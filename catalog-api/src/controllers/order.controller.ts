@@ -5,10 +5,12 @@ import { updateOrderSchema } from "../schemas/order.schema";
 import { getOrdersForCatalog, updateOrderStatus } from "../services/order.service";
 import { z } from "zod";
 import { convertOrderToSaleSchema } from "../schemas/sales.schema";
-import { makeSaleService } from "../services/sale.service";
-const saleService = makeSaleService();
+import { makeSaleService, OrderAlreadyConvertedError } from "../services/sale.service";
 
-export async function convertOrderToSaleController(req: AuthenticatedRequest, res: Response) {
+type ConversionService = Pick<ReturnType<typeof makeSaleService>, "convertOrderToSale">;
+
+/** Built with its service so the HTTP answers can be tested without a database. */
+export function createConvertOrderToSaleController(saleService: ConversionService) { return async function convertOrderToSaleController(req: AuthenticatedRequest, res: Response) {
   const parsed = convertOrderToSaleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, message: "Datos de conversión inválidos" });
   if (!req.user) return res.status(401).json({ success: false, message: "Sesión requerida" });
@@ -16,6 +18,8 @@ export async function convertOrderToSaleController(req: AuthenticatedRequest, re
   catch (error) {
     // A requestId reused by another operation hits UNIQUE (userId, requestId): same answer as /sales.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("requestId")) return res.status(409).json({ success: false, error: "IDEMPOTENCY_CONFLICT", message: "IDEMPOTENCY_CONFLICT" });
+    // F2a-4: optional saleId of the owner's existing sale; older panels read only error/message and ignore it.
+    if (error instanceof OrderAlreadyConvertedError) return res.status(409).json({ success: false, error: "ORDER_ALREADY_CONVERTED", message: "ORDER_ALREADY_CONVERTED", saleId: error.saleId });
     const code = error instanceof Error ? error.message : "CONVERSION_FAILED";
     if (["ORDER_NOT_FOUND", "CUSTOMER_NOT_FOUND"].includes(code)) return res.status(404).json({ success: false, error: code, message: code });
     if (["IDEMPOTENCY_CONFLICT", "STOCK_INSUFFICIENT", "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", "ORDER_STATUS_NOT_CONVERTIBLE", "ORDER_ALREADY_CONVERTED", "CUSTOMER_ARCHIVED",
@@ -26,7 +30,9 @@ export async function convertOrderToSaleController(req: AuthenticatedRequest, re
     if (code === "ACCOUNT_CLOSED") return res.status(401).json({ success: false, message: "Sesión no disponible" });
     return res.status(500).json({ success: false, error: "CONVERSION_FAILED", message: "No se pudo convertir el pedido." });
   }
-}
+}; }
+
+export const convertOrderToSaleController = createConvertOrderToSaleController(makeSaleService());
 
 export async function getCatalogOrdersController(req: AuthenticatedRequest, res: Response) {
   const cursor = z.string().uuid().optional().safeParse(req.query.cursor);

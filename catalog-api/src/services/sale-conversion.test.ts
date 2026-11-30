@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { makeSaleService } from "./sale.service";
+import { makeSaleService, OrderAlreadyConvertedError } from "./sale.service";
 
 type Setup = { status?: string; stock?: number; orderPrice?: number; currentPrice?: number; inventory?: boolean; owner?: boolean };
 function setup(options: Setup = {}) {
@@ -20,7 +20,8 @@ function setup(options: Setup = {}) {
       assert.equal(args.where?.ownerId, "owner");
       return state.customer.id === args.where?.id && state.customer.ownerId === args.where?.ownerId ? state.customer : null;
     } },
-    order: { findFirst: async () => options.owner === false ? null : state.order },
+    // Orders are read through the catalog owner: another account finds nothing.
+    order: { findFirst: async ({ where }: any) => options.owner === false || where.catalog?.userId !== "owner" ? null : state.order },
     saleOperation: {
       findFirst: async ({ where }: any) => { assert.equal(where.OR, undefined, "receipts are looked up by operationId only"); const op = state.operations.find((candidate: any) => candidate.userId === where.userId && candidate.id === where.id); return op ? { ...op, sale: state.sales.find((sale: any) => sale.id === op.saleId) } : null; },
       create: async ({ data }: any) => { const op = { ...data }; state.operations.push(op); return op; },
@@ -188,4 +189,29 @@ test("conversion: new requestId replays; a second key for a converted order is O
   assert.equal(retry.idempotent, true); assert.equal(retry.sale.id, first.sale.id); assert.equal(f.state.movements.length, 1);
   await assert.rejects(f.service.convertOrderToSale("owner", f.ids.order, { ...input, operationId: randomUUID(), requestId: randomUUID() }), /ORDER_ALREADY_CONVERTED/);
   assert.equal(f.state.sales.length, 1); assert.equal(f.state.stock, 3);
+});
+
+test("conversion (F2a-4): the same operationId returns the same sale; another key gets ORDER_ALREADY_CONVERTED with the owner's saleId", async () => {
+  const f = setup(); const input = { ...f.input, mode: "CONFIRMED", payments: [] };
+  const first = await f.service.convertOrderToSale("owner", f.ids.order, input);
+  // A lost response retried several times: same operationId, a new requestId each time, one sale and one stock movement.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const replay = await f.service.convertOrderToSale("owner", f.ids.order, { ...input, requestId: randomUUID() });
+    assert.equal(replay.idempotent, true); assert.equal(replay.sale.id, first.sale.id);
+  }
+  assert.equal(f.state.sales.length, 1); assert.equal(f.state.movements.length, 1); assert.equal(f.state.stock, 3);
+  const error: any = await f.service.convertOrderToSale("owner", f.ids.order, { ...input, operationId: randomUUID(), requestId: randomUUID() }).then(() => null, (cause: unknown) => cause);
+  assert.ok(error instanceof OrderAlreadyConvertedError); assert.equal(error.message, "ORDER_ALREADY_CONVERTED"); assert.equal(error.saleId, first.sale.id);
+  assert.equal(f.state.sales.length, 1); assert.equal(f.state.stock, 3);
+});
+
+test("conversion (F2a-4): another account never learns the saleId of a converted order", async () => {
+  const f = setup(); const input = { ...f.input, mode: "CONFIRMED", payments: [] };
+  const first = await f.service.convertOrderToSale("owner", f.ids.order, input);
+  for (const operationId of [randomUUID(), input.operationId]) {
+    const error: any = await f.service.convertOrderToSale("intruder", f.ids.order, { ...input, operationId, requestId: randomUUID() }).then(() => null, (cause: unknown) => cause);
+    assert.ok(error instanceof Error); assert.equal(error.message, "ORDER_NOT_FOUND"); assert.equal((error as { saleId?: string }).saleId, undefined);
+    assert.equal(JSON.stringify(error).includes(first.sale.id), false);
+  }
+  assert.equal(f.state.sales.length, 1);
 });

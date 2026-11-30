@@ -544,7 +544,7 @@
             "description": "ORDER_NOT_FOUND o CUSTOMER_NOT_FOUND"
           },
           "409": {
-            "description": "CUSTOMER_ARCHIVED, ORDER_BUYER_PHONE_TOO_LONG o conflictos existentes de stock, estado, precio o idempotencia, ORDER_CONVERSION_DELIVERY_REMOVED"
+            "description": "CUSTOMER_ARCHIVED, ORDER_BUYER_PHONE_TOO_LONG o conflictos existentes de stock, estado, precio o idempotencia, ORDER_CONVERSION_DELIVERY_REMOVED. ORDER_ALREADY_CONVERTED incluye saleId (opcional, desde F2a-4): la venta propia que ya existe para el pedido"
           },
           "500": {
             "description": "CONVERSION_FAILED"

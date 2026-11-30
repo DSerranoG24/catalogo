@@ -294,13 +294,23 @@ async function main() {
   // F2a-3c: converting and delivering in one call is no longer offered, even fully paid; nothing is created.
   await rejects(() => sales.convertOrderToSale(a, partial, { ...keys(), mode: "DELIVERED", acceptPriceDifference: false, payments: [cash("40000"), { method: "CARD", amount: "45000" }] } as never), "ORDER_CONVERSION_DELIVERY_REMOVED", "delivered conversion");
   assert.equal(await db.sale.count({ where: { sourceOrderId: partial } }), 0, "nothing created");
-  const converted = json<{ sale: SaleView }>(await sales.convertOrderToSale(a, partial, { ...keys(), mode: "CONFIRMED", acceptPriceDifference: false } as never));
+  const conversionKeys = keys();
+  const converted = json<{ sale: SaleView }>(await sales.convertOrderToSale(a, partial, { ...conversionKeys, mode: "CONFIRMED", acceptPriceDifference: false } as never));
   assert.deepEqual([converted.sale.status, converted.sale.paymentMode, converted.sale.payments.paid, converted.sale.payments.balance], ["CONFIRMED", "TRACKED", "0", "85000"], "without payments: an advance of 0");
+  // F2a-4: a lost response retried with the same operationId (new requestId) returns the same sale; another key
+  // answers ORDER_ALREADY_CONVERTED with the owner's saleId; another account learns nothing.
+  const conversionReplay = await sales.convertOrderToSale(a, partial, { ...conversionKeys, requestId: randomUUID(), mode: "CONFIRMED", acceptPriceDifference: false } as never);
+  assert.deepEqual([conversionReplay.idempotent, conversionReplay.sale.id], [true, converted.sale.id], "same operationId, same sale");
+  const secondKey = await sales.convertOrderToSale(a, partial, { ...keys(), mode: "CONFIRMED", acceptPriceDifference: false } as never).then(() => null, (error: unknown) => error as { message?: string; saleId?: string });
+  assert.deepEqual([secondKey?.message, secondKey?.saleId], ["ORDER_ALREADY_CONVERTED", converted.sale.id], "another key: the existing sale");
+  const foreignKey = await sales.convertOrderToSale(b, partial, { ...keys(), mode: "CONFIRMED", acceptPriceDifference: false } as never).then(() => null, (error: unknown) => error as { message?: string; saleId?: string });
+  assert.deepEqual([foreignKey?.message, foreignKey?.saleId], ["ORDER_NOT_FOUND", undefined], "another account: not found, no saleId");
+  assert.equal(await db.sale.count({ where: { sourceOrderId: partial } }), 1, "one sale for the order");
   const chargedLater = json<SaleView>(await sales.transition(a, converted.sale.id, { ...keys(), expectedVersion: converted.sale.version, payments: [cash("40000"), { method: "CARD", amount: "45000" }] }));
   assert.deepEqual([chargedLater.status, chargedLater.payments.paid, chargedLater.payments.balance], ["DELIVERED", "85000", "0"], "charged and delivered from its detail");
   const pending = json<{ sale: SaleView }>(await sales.convertOrderToSale(a, await order(), { ...keys(), mode: "CONFIRMED", acceptPriceDifference: false, payments: [cash("20000")] } as never));
   assert.deepEqual([pending.sale.status, pending.sale.payments.balance], ["CONFIRMED", "65000"]);
-  passed("Order conversion (F2a-3c): «convert and deliver» rejected atomically (ORDER_CONVERSION_DELIVERY_REMOVED); a confirmed conversion is TRACKED with an advance of 0 or with payments, then charged and delivered like any sale");
+  passed("Order conversion (F2a-3c/F2a-4): «convert and deliver» rejected atomically (ORDER_CONVERSION_DELIVERY_REMOVED); a confirmed conversion is TRACKED with an advance of 0 or with payments, then charged and delivered like any sale; a retry with the same operationId replays it, another key gets ORDER_ALREADY_CONVERTED with the owner's saleId and another account gets ORDER_NOT_FOUND");
 
   stage = "CROSS_ACCOUNT";
   const foreign = pending.sale.id, foreignEntry = (await db.salePaymentEntry.findFirstOrThrow({ where: { saleId: foreign } })).id;

@@ -26,6 +26,7 @@ const testFiles = [
   "src/services/inventory-publication-image.test.ts",
   "src/services/inventory-publication.test.ts",
   "src/services/sale-conversion.test.ts",
+  "src/controllers/order-conversion.controller.test.ts",
   "src/services/product-bulk.test.ts",
   "src/repositories/order-privacy.test.ts",
   "src/services/account-closure.test.ts",

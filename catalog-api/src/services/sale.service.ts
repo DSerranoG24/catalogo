@@ -9,6 +9,11 @@ import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
 import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, convertOrderToSaleSchema } from "../schemas/sales.schema";
 import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, recordPayments, saleMoneyState, settleSale } from "./sale-payment";
 
+/** A second key for an order that already has a sale (F2a-4): the message stays the code; saleId is the owner's sale. */
+export class OrderAlreadyConvertedError extends Error {
+  constructor(readonly saleId: string) { super("ORDER_ALREADY_CONVERTED"); this.name = "OrderAlreadyConvertedError"; }
+}
+
 const jsonSafe = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === "bigint" ? v.toString() : v));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const byItem = <T extends { inventoryItemId: string }>(lines: T[]) => [...lines].sort((a, b) => compare(a.inventoryItemId, b.inventoryItemId));
@@ -77,7 +82,9 @@ export function makeSaleService(database = prisma) {
       const order = await tx.order.findFirst({ where: { id: orderId, catalog: { userId } }, include: { items: { include: { product: { include: { inventoryItem: { include: { commercialTerms: true } } } } } }, catalog: true } });
       if (!order) throw new Error("ORDER_NOT_FOUND");
       // A second key for an already converted order: the order lock serializes them; answer with a conflict, not a unique-index 500.
-      if (await tx.sale.findFirst({ where: { sourceOrderId: orderId, userId }, select: { id: true } })) throw new Error("ORDER_ALREADY_CONVERTED");
+      // F2a-4: the error carries the owner's existing sale so the panel can open it (the lookup is scoped to userId).
+      const existingSale = await tx.sale.findFirst({ where: { sourceOrderId: orderId, userId }, select: { id: true } });
+      if (existingSale) throw new OrderAlreadyConvertedError(existingSale.id);
       if (!["PENDING", "CONFIRMED"].includes(order.status)) throw new Error("ORDER_STATUS_NOT_CONVERTIBLE");
       const customer = input.customerId ? await findActiveSaleCustomer(tx, userId, input.customerId) : null;
       const bases = order.items.map((line: any) => { const item = line.product?.inventoryItem; if (!line.productId || !item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); return { line, item }; });
