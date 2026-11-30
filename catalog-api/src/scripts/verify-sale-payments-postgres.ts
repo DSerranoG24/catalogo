@@ -205,7 +205,12 @@ async function schemaStages(db: Db) {
 
   stage = "DELIVERY_AND_DUE_DATE";
   const delivered = await db.sale.update({ where: { id: tracked.id }, data: { status: "DELIVERED", deliveredAt: new Date(), paymentDueDate: new Date("2026-12-11T00:00:00Z") } });
-  await db.sale.update({ where: { id: delivered.id }, data: { paymentDueDate: new Date("2026-12-20T00:00:00Z") } });
+  // Since F2-1 (decision 4) a set due date only changes together with its record.
+  await db.$transaction(async tx => {
+    await tx.sale.update({ where: { id: delivered.id }, data: { paymentDueDate: new Date("2026-12-20T00:00:00Z") } });
+    await tx.receivableDueDateChange.create({ data: { ownerId: a.id, saleId: delivered.id, previousDueDate: new Date("2026-12-11T00:00:00Z"),
+      newDueDate: new Date("2026-12-20T00:00:00Z"), reason: "Pidió más plazo", operationId: key() } });
+  });
   await rejects(() => db.sale.update({ where: { id: delivered.id }, data: { paymentDueDate: null } }), /SALE_PAYMENT_DUE_DATE_INVALID/, "clearing the due date");
   await rejects(() => db.sale.update({ where: { id: delivered.id }, data: { paymentTermDays: 60 } }), /SALE_PAYMENT_TERM_LOCKED/, "term after delivery");
   await rejects(() => db.sale.update({ where: { id: delivered.id }, data: { customerId: beto.id } }), /SALE_CUSTOMER_LOCKED/, "customer after delivery");

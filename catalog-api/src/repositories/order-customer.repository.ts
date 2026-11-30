@@ -5,6 +5,7 @@ import { lockOwnedOrder } from "./order-privacy.repository";
 import { lockInventoryOwner } from "./inventory.repository";
 import { customerPhoneSchema } from "../schemas/customer.schema";
 import type { ConfirmOrderCustomer } from "../schemas/order-customer.schema";
+import { customerResponseOmit } from "./customer.repository";
 
 const sourceSelect = {
   id: true, customerId: true, status: true, anonymizedAt: true, customerName: true, customerPhone: true,
@@ -57,7 +58,7 @@ export function makeOrderCustomerRepository(database = prisma) {
         const previous = await tx.orderCustomerOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
         if (previous) {
           if (previous.orderId !== orderId || previous.requestHash !== requestHash) throw new OrderCustomerConflict("IDEMPOTENCY_CONFLICT");
-          const customer = await tx.customer.findFirstOrThrow({ where: { id: previous.customerId, ownerId } });
+          const customer = await tx.customer.findFirstOrThrow({ where: { id: previous.customerId, ownerId }, omit: customerResponseOmit });
           return { customer, orderId, associatedSaleId: previous.associatedSaleId, idempotent: true };
         }
         const phone = input.action === "CREATE" ? input.customer.phone : input.phone;
@@ -69,10 +70,10 @@ export function makeOrderCustomerRepository(database = prisma) {
           const found = await matches(tx, ownerId, phone);
           if (found.matches.length) throw new OrderCustomerConflict("CUSTOMER_PHONE_MATCH", found.matches, found.hasMore);
           const fields = input.customer;
-          customer = await tx.customer.create({ data: { ownerId, fullName: fields.fullName, phone: fields.phone, email: fields.email, address: fields.address, notes: fields.notes } });
+          customer = await tx.customer.create({ data: { ownerId, fullName: fields.fullName, phone: fields.phone, email: fields.email, address: fields.address, notes: fields.notes }, omit: customerResponseOmit });
         } else {
           await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} AND "ownerId" = ${ownerId} FOR SHARE`;
-          customer = await tx.customer.findFirst({ where: { id: input.customerId, ownerId } });
+          customer = await tx.customer.findFirst({ where: { id: input.customerId, ownerId }, omit: customerResponseOmit });
           if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
           if (customer.archivedAt) throw new OrderCustomerConflict("CUSTOMER_ARCHIVED");
           if (customer.phone !== phone) throw new OrderCustomerConflict("CUSTOMER_MATCH_CHANGED");

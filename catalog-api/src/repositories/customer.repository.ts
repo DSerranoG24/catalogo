@@ -29,6 +29,12 @@ async function phoneMatch(tx: Prisma.TransactionClient, ownerId: string, phone: 
   }));
 }
 
+/**
+ * F2-1: customers."creditLimit" is a BigInt, which JSON cannot carry. Every query whose row reaches a response leaves
+ * it out; the receivables API (F2-2) reads it explicitly.
+ */
+export const customerResponseOmit = { creditLimit: true } as const;
+
 export function makeCustomerRepository(database = prisma) {
   return {
     async create(ownerId: string, input: CreateCustomerInput) {
@@ -38,7 +44,7 @@ export function makeCustomerRepository(database = prisma) {
         const customer = await tx.customer.create({ data: {
           ownerId, fullName: input.fullName, phone: input.phone,
           email: input.email, address: input.address, notes: input.notes,
-        } });
+        }, omit: customerResponseOmit });
         return { customer, duplicatePhone };
       });
     },
@@ -46,12 +52,12 @@ export function makeCustomerRepository(database = prisma) {
       const rows = await database.customer.findMany({
         where: customerListWhere(ownerId, query),
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        skip: (query.page - 1) * CUSTOMER_PAGE_SIZE, take: CUSTOMER_PAGE_SIZE + 1,
+        skip: (query.page - 1) * CUSTOMER_PAGE_SIZE, take: CUSTOMER_PAGE_SIZE + 1, omit: customerResponseOmit,
       });
       return { customers: rows.slice(0, CUSTOMER_PAGE_SIZE), page: query.page, pageSize: CUSTOMER_PAGE_SIZE, hasMore: rows.length > CUSTOMER_PAGE_SIZE };
     },
     detail(ownerId: string, id: string) {
-      return database.customer.findFirst({ where: { id, ownerId } });
+      return database.customer.findFirst({ where: { id, ownerId }, omit: customerResponseOmit });
     },
     async update(ownerId: string, id: string, input: UpdateCustomerInput) {
       return database.$transaction(async tx => {
@@ -62,7 +68,7 @@ export function makeCustomerRepository(database = prisma) {
           fullName: input.fullName, phone: input.phone, email: input.email, address: input.address, notes: input.notes,
         } });
         if (!updated.count) throw new Error("CUSTOMER_NOT_FOUND");
-        const customer = await tx.customer.findFirstOrThrow({ where: { id, ownerId } });
+        const customer = await tx.customer.findFirstOrThrow({ where: { id, ownerId }, omit: customerResponseOmit });
         return { customer, duplicatePhone };
       });
     },
@@ -74,7 +80,7 @@ export function makeCustomerRepository(database = prisma) {
           where: { id, ownerId, archivedAt: archived ? null : { not: null } },
           data: { archivedAt: archived ? new Date() : null },
         });
-        const customer = await tx.customer.findFirst({ where: { id, ownerId } });
+        const customer = await tx.customer.findFirst({ where: { id, ownerId }, omit: customerResponseOmit });
         if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
         return customer;
       });

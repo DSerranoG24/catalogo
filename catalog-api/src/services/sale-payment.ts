@@ -169,14 +169,16 @@ export async function recordPayments(tx: Tx, w: LedgerWriter, ownerId: string, s
 }
 
 /** Reverses one entry; entries paired with the credit balance reverse their credit entry in the same operation. */
-async function reverseEntry(tx: Tx, w: LedgerWriter, ownerId: string, entry: { id: string; saleId: string; amount: bigint; creditEntryId: string | null }, reason: string) {
+async function reverseEntry(tx: Tx, w: LedgerWriter, ownerId: string, entry: { id: string; saleId: string | null; amount: bigint; creditEntryId: string | null }, reason: string) {
+  // Since F2-1 the ledger also holds opening debts (saleId NULL); every caller reads entries by saleId, so this never fails.
+  const saleId = entry.saleId ?? fail("PAYMENT_NOT_FOUND");
   let creditEntryId: string | null = null;
   if (entry.creditEntryId) {
     const original = await tx.customerCreditEntry.findFirst({ where: { id: entry.creditEntryId, ownerId } });
     if (!original) fail("CREDIT_ENTRY_NOT_FOUND");
     creditEntryId = (await w.credit(original!.customerId, { kind: "REVERSAL", amount: original!.amount, saleId: original!.saleId, reversesEntryId: original!.id, reason })).id;
   }
-  return w.sale(entry.saleId, { kind: "REVERSAL", amount: entry.amount, reversesEntryId: entry.id, creditEntryId, reason });
+  return w.sale(saleId, { kind: "REVERSAL", amount: entry.amount, reversesEntryId: entry.id, creditEntryId, reason });
 }
 
 /**

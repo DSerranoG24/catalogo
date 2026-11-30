@@ -15,7 +15,7 @@ const updateInput = (version = 1) => ({ operationId: randomUUID(), expectedVersi
 
 function fixture() {
   const customers: Customer[] = [customerId, otherId].map((id, index) => ({ id, ownerId: index ? otherOwner : owner, fullName: index ? "Foreign" : "Original",
-    phone: "3000000000", email: "original@example.invalid", address: null, notes: null, archivedAt: null, createdAt: new Date(0), updatedAt: new Date(0) }));
+    phone: "3000000000", email: "original@example.invalid", address: null, notes: null, archivedAt: null, creditLimit: null, createdAt: new Date(0), updatedAt: new Date(0) }));
   let sales: Sale[] = [], lines: SaleLine[] = [];
   let operations: { id: string; requestId: string; saleId: string; userId: string; type: string; requestHash: string; status: string }[] = [];
   let failOperation = false, failLine = false;

@@ -108,6 +108,9 @@ model User {
   customerCreditEntries CustomerCreditEntry[]
   saleMoneyOperations SaleMoneyOperation[]
   receivableSettings ReceivableSettings?
+  openingDebts CustomerOpeningDebt[]
+  customerReceipts CustomerReceipt[]
+  dueDateChanges ReceivableDueDateChange[]
 
   @@index([createdAt])
 
@@ -123,6 +126,9 @@ model Customer {
   address String? @db.VarChar(300)
   notes String? @db.VarChar(2000)
   archivedAt DateTime?
+  /// F2-1: credit limit (cupo) in COP, 0 to 1e12; NULL = no limit. Exceeding it only warns. Omitted from every read by
+  /// default (src/config/prisma.ts): responses that return whole customer rows must not carry a BigInt.
+  creditLimit BigInt?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
@@ -130,6 +136,8 @@ model Customer {
   orders Order[]
   orderOperations OrderCustomerOperation[]
   creditEntries CustomerCreditEntry[]
+  openingDebts CustomerOpeningDebt[]
+  receipts CustomerReceipt[]
 
   @@unique([id, ownerId])
   @@index([ownerId, phone])
@@ -300,6 +308,8 @@ model Sale {
   movements InventoryMovement[]
   paymentEntries SalePaymentEntry[]
   creditEntries CustomerCreditEntry[]
+  receiptTargets CustomerReceipt[]
+  dueDateChanges ReceivableDueDateChange[]
   @@unique([id, userId])
   @@index([userId, createdAt, id])
   @@index([userId, status, createdAt])
@@ -1137,13 +1147,14 @@ enum SalePaymentMethod {
   OTHER
 }
 
-/// RECEIPT_ALLOCATION (abonos) is added in F2-1.
+/// RECEIPT_ALLOCATION (part of an abono applied to a document) was added in F2-1.
 enum SalePaymentEntryKind {
   PAYMENT
   CREDIT_USE
   EXCESS_TO_CREDIT
   SALE_REFUND
   REVERSAL
+  RECEIPT_ALLOCATION
 }
 
 enum CustomerCreditEntryKind {
@@ -1153,11 +1164,15 @@ enum CustomerCreditEntryKind {
   REVERSAL
 }
 
-/// Append-only money ledger of one sale. UPDATE, DELETE and TRUNCATE are rejected by triggers; a REVERSAL undoes an entry.
+/// Append-only money ledger of one document: a sale or, from F2-1, an opening debt (exactly one, CHECK).
+/// UPDATE, DELETE and TRUNCATE are rejected by triggers; a REVERSAL undoes an entry.
 model SalePaymentEntry {
   id              String               @id @default(uuid())
   ownerId         String
-  saleId          String
+  saleId          String?
+  openingDebtId   String?
+  /// RECEIPT_ALLOCATION only: the abono this part belongs to.
+  receiptId       String?
   kind            SalePaymentEntryKind
   amount          BigInt
   method          SalePaymentMethod?
@@ -1173,16 +1188,24 @@ model SalePaymentEntry {
   position        Int
   createdAt       DateTime             @default(now())
   owner           User                 @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  sale            Sale                 @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  sale            Sale?                @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  openingDebt     CustomerOpeningDebt? @relation(fields: [openingDebtId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  receipt         CustomerReceipt?     @relation(fields: [receiptId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   creditEntry     CustomerCreditEntry? @relation(fields: [creditEntryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   reverses        SalePaymentEntry?    @relation("SalePaymentReversal", fields: [reversesEntryId, saleId], references: [id, saleId], onDelete: Restrict, onUpdate: Restrict)
   reversedBy      SalePaymentEntry[]   @relation("SalePaymentReversal")
+  reversesOnDebt  SalePaymentEntry?    @relation("OpeningDebtPaymentReversal", fields: [reversesEntryId, openingDebtId], references: [id, openingDebtId], onDelete: Restrict, onUpdate: Restrict)
+  reversedOnDebt  SalePaymentEntry[]   @relation("OpeningDebtPaymentReversal")
 
   @@unique([id, ownerId])
   @@unique([id, saleId])
+  @@unique([id, openingDebtId])
   @@unique([ownerId, operationId, saleId, position])
+  @@unique([ownerId, operationId, openingDebtId, position])
   @@index([ownerId, saleId, createdAt])
+  @@index([ownerId, openingDebtId, createdAt])
   @@index([creditEntryId, ownerId])
+  @@index([receiptId, ownerId])
   @@map("sale_payment_entries")
 }
 
@@ -1194,6 +1217,8 @@ model CustomerCreditEntry {
   kind            CustomerCreditEntryKind
   amount          BigInt
   saleId          String?
+  /// F2-1: FROM_SALE/USED of an opening debt (credit crossed against it, or the net paid of a voided one).
+  openingDebtId   String?
   method          SalePaymentMethod?
   methodNote      String?                 @db.VarChar(80)
   reference       String?                 @db.VarChar(100)
@@ -1205,6 +1230,7 @@ model CustomerCreditEntry {
   owner           User                    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   customer        Customer                @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   sale            Sale?                   @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  openingDebt     CustomerOpeningDebt?    @relation(fields: [openingDebtId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
   reverses        CustomerCreditEntry?    @relation("CustomerCreditReversal", fields: [reversesEntryId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
   reversedBy      CustomerCreditEntry[]   @relation("CustomerCreditReversal")
   saleEntries     SalePaymentEntry[]
@@ -1214,6 +1240,7 @@ model CustomerCreditEntry {
   @@unique([ownerId, operationId, position])
   @@index([ownerId, customerId, createdAt])
   @@index([saleId, ownerId])
+  @@index([openingDebtId, ownerId])
   @@map("customer_credit_entries")
 }
 
@@ -1244,4 +1271,93 @@ model ReceivableSettings {
   owner           User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
 
   @@map("receivable_settings")
+}
+
+// ---- F2-1: receivables portfolio (Cartera por cobrar). Migration 20261130100000_receivables_portfolio. ----
+
+enum OpeningDebtStatus {
+  ACTIVE
+  VOIDED
+}
+
+/// Debt from before the app (deuda inicial, decision 10): a document like a delivered sale, without lines or stock,
+/// paid on the same ledger. Never deleted; the amount and note are never edited; the due date changes with a record;
+/// ACTIVE -> VOIDED is terminal and moves the net paid to the credit balance.
+model CustomerOpeningDebt {
+  id             String                    @id @default(uuid())
+  ownerId        String
+  customerId     String
+  amount         BigInt
+  dueDate        DateTime                  @db.Date
+  note           String?                   @db.VarChar(300)
+  status         OpeningDebtStatus         @default(ACTIVE)
+  voidedAt       DateTime?
+  voidReason     String?                   @db.VarChar(300)
+  version        Int                       @default(1)
+  operationId    String
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+  owner          User                      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  customer       Customer                  @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  entries        SalePaymentEntry[]
+  creditEntries  CustomerCreditEntry[]
+  receipts       CustomerReceipt[]
+  dueDateChanges ReceivableDueDateChange[]
+
+  @@unique([id, ownerId])
+  @@unique([id, customerId])
+  @@unique([ownerId, operationId])
+  @@index([ownerId, customerId, dueDate])
+  @@map("customer_opening_debts")
+}
+
+/// Abono: money received from a customer for its debt, split into RECEIPT_ALLOCATION entries (amount = sum of the
+/// parts). Append-only: voiding is a REVERSAL of each part. No chosen document = oldest due date first.
+model CustomerReceipt {
+  id                  String               @id @default(uuid())
+  ownerId             String
+  customerId          String
+  amount              BigInt
+  method              SalePaymentMethod
+  methodNote          String?              @db.VarChar(80)
+  reference           String?              @db.VarChar(100)
+  /// CASH only, informative (change = cashReceived - amount, never stored).
+  cashReceived        BigInt?
+  /// Bogotá date, never in the future.
+  receivedOn          DateTime             @db.Date
+  targetSaleId        String?
+  targetOpeningDebtId String?
+  operationId         String
+  createdAt           DateTime             @default(now())
+  owner               User                 @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  customer            Customer             @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  targetSale          Sale?                @relation(fields: [targetSaleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  targetOpeningDebt   CustomerOpeningDebt? @relation(fields: [targetOpeningDebtId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
+  allocations         SalePaymentEntry[]
+
+  @@unique([id, ownerId])
+  @@unique([ownerId, operationId])
+  @@index([ownerId, customerId, createdAt])
+  @@map("customer_receipts")
+}
+
+/// Record of every change of a set due date (decision 4), of a delivered sale or an opening debt. Append-only.
+model ReceivableDueDateChange {
+  id              String               @id @default(uuid())
+  ownerId         String
+  saleId          String?
+  openingDebtId   String?
+  previousDueDate DateTime             @db.Date
+  newDueDate      DateTime             @db.Date
+  reason          String               @db.VarChar(300)
+  operationId     String
+  createdAt       DateTime             @default(now())
+  owner           User                 @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  sale            Sale?                @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  openingDebt     CustomerOpeningDebt? @relation(fields: [openingDebtId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([ownerId, operationId])
+  @@index([ownerId, saleId, createdAt])
+  @@index([ownerId, openingDebtId, createdAt])
+  @@map("receivable_due_date_changes")
 }
