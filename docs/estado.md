@@ -153,6 +153,13 @@ Cierre de F2a-3 con F2a-3c (27/11/2026, en `main` desde `7adbbf5`; [reglas en el
 - **PostgreSQL real** (clúster PostgreSQL 17 local desechable en el puerto 55497, eliminado al terminar; 42 migraciones): `test:sale-payments-api-postgres`, `test:sales-postgres` (24 etapas), `test:sale-payments-postgres`, `test:account-lock-postgres`, `test:dashboard-postgres`, `test:expenses-postgres` (15), `test:scheduled-postgres` y `test:inventory-batches-postgres` (10), correctos.
 - **Frontend:** lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos. Navegador: `test:sale-detail-browser` (con los bloques de F2a-3c), `test:sell-browser`, `test:sales-browser`, `test:customer-sales-browser`, `test:dashboard-browser`, `test:panel-browser`, `test:order-customers-browser`, `verify-order-privacy-browser` y `test:expenses-browser`, correctos.
 
+Cierre de F2a con F2a-4 (30/11/2026, en la rama `f2a-4`, sin publicar; [reglas en el contrato, 18.1](sales-payments-cartera-contract.md#181-f2a-4-reintento-de-la-conversión-y-reemplazo-por-el-mismo-método-30112026)):
+- **Agents.md:** prohíbe leer `.env` y credenciales, consultar producción (también con Prisma) y hacer merge o push a `main` sin autorización del dueño en el mismo turno.
+- **API:** `ORDER_ALREADY_CONVERTED` incluye `saleId` (opcional, solo la venta del dueño). Sin cambios de esquema. El controlador de la conversión se construye con su servicio (`createConvertOrderToSaleController`) para probarlo por HTTP. `openapi.json` actualizado a mano en esa ruta (el generador produce un archivo más antiguo que el confirmado).
+- **Interfaz:** la conversión conserva su `operationId` hasta una respuesta definitiva; «Este pedido ya se convirtió en venta» abre la venta o, sin `saleId`, enlaza a Historial. «Anular y reemplazar» preselecciona un método distinto del anulado y bloquea el mismo método.
+- **API, comprobaciones:** `npm.cmd run build` correcto y `npm.cmd test` 401/401; no existe script `lint`. PostgreSQL 17 local desechable (puerto 55498, eliminado al terminar; 42 migraciones): `test:sale-payments-api-postgres` (con la etapa F2a-4), `test:sales-postgres` (24 etapas), `test:sale-payments-postgres` y `test:account-lock-postgres`, correctos.
+- **Frontend:** lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` (incluye la nueva `verify-order-conversion-ui`) y `npm.cmd run build`, correctos. Navegador: `test:sale-detail-browser` con los bloques de F2a-4, correcto.
+
 ## Pendientes vigentes
 
 - **Ventas F0d (reglas e interfaz):** publicadas en `main` (`b177f12`) con su migración aplicada, según el responsable. No se verificó desde esta sesión.
@@ -167,6 +174,7 @@ Cierre de F2a-3 con F2a-3c (27/11/2026, en `main` desde `7adbbf5`; [reglas en el
 - **F2a-3a, Nueva venta:** en `main` (`e28655d`). Necesita F2a-1 y F2a-2b desplegadas antes (envía `payments`). Las tarjetas siguen sin fotos: la lista de inventario no trae URL de imagen y hace falta un cambio de API.
 - **F2a-3b, Historial y detalle:** en `main` (`19cf72c`, subido a `origin/main` el 27/11/2026). Necesita F2a-1 y F2a-2b en producción, igual que F2a-3a; el resultado del despliegue en Vercel no se verificó desde esta sesión. Resuelve el cobro del resto de una venta con anticipo y la confirmación del cierre de cuenta. Pendiente:
   - pagos obligatorios al confirmar: resuelto en F2a-3c (en `main`) con la decisión del dueño del 27/11/2026: la conversión crea una venta confirmada con anticipo de 0 y ya no entrega;
+  - reintento de la conversión y reemplazo por el mismo método: resueltos en F2a-4 (rama `f2a-4`, sin publicar);
   - la lista general muestra las 50 ventas más recientes (límite de la API); el filtro de cliente sí pagina.
 - **Posible traba de la publicación de inventario contra el cierre de cuenta** (anterior y fuera de F2a-2a): ver el [contrato de pagos, 15.A](sales-payments-cartera-contract.md#15-correcciones-del-planificador).
 - **`test:inventory-postgres`** falla en su etapa inicial por el cliente de Prisma sobre la cadena parcial (anterior a F2a-2a).

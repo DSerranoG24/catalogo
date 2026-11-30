@@ -607,3 +607,16 @@ Decisiones del dueño, implementadas en F2a-3c sin cambios de esquema. Prevalece
 
 **Ensayo:** `test:sale-payments-api-postgres` (etapas `VOID_AND_REPLACE`, `PAYMENTS_REQUIRED_AND_LEGACY` y `ORDER_CONVERSION_WITH_PAYMENTS`), con `test:sales-postgres`, `test:sale-payments-postgres` y `test:account-lock-postgres` adaptados a la regla.
 
+### 18.1 F2a-4: reintento de la conversión y reemplazo por el mismo método (30/11/2026)
+
+Sin cambios de esquema. Cada lado funciona con la versión anterior del otro (API y frontend se publican a la vez).
+
+| Regla | Comportamiento | Lado |
+| --- | --- | --- |
+| **Reintento de la conversión** | El panel de Pedidos conserva el mismo `operationId` en todos los reintentos de una misma conversión (pedido + modo + aceptación de precios) y envía un `requestId` nuevo en cada intento. La clave solo se libera con una respuesta definitiva: éxito o un error 4xx de negocio. Sin conexión, 5xx (incluido el del proxy cuando la API corta la respuesta), 401, 408 y 429 no son definitivos. Si la respuesta se perdió después de crear la venta, el reintento recibe la misma venta (`idempotent: true`). | Frontend |
+| **`ORDER_ALREADY_CONVERTED` con `saleId`** | El 409 añade el campo opcional `saleId`: la venta que ya existe para el pedido, buscada solo entre las del dueño autenticado. Los campos `success`, `error` y `message` no cambian. Otra cuenta recibe `404 ORDER_NOT_FOUND` sin `saleId`. | `POST /orders/:orderId/convert-to-sale` |
+| **Aviso «ya se convirtió»** | El panel muestra «Este pedido ya se convirtió en venta» y abre `/dashboard/ventas/historial?venta=<uuid>`. Sin `saleId` (API anterior) o con un id que no es un UUID, muestra el mismo mensaje con un enlace a Historial y recarga los pedidos. Ningún código de error se muestra en crudo. | Frontend |
+| **Anular y reemplazar: método distinto** | Se preselecciona el primer método, en el orden de los botones (Efectivo, Nequi, Daviplata, Banco, Tarjeta), distinto del pago anulado; «Transferencia» abre en un medio distinto del anulado. Si el método elegido es el anulado, «Anular y registrar» queda desactivado con «Elige un método distinto al anulado» y no se envía nada. Reemplazar un uso de saldo a favor admite cualquier método. La API no cambia: sigue aceptando el mismo método. | Frontend |
+
+**Pruebas:** `sale-conversion.test.ts` y `order-conversion.controller.test.ts` (API), etapa `ORDER_CONVERSION_WITH_PAYMENTS` de `test:sale-payments-api-postgres`, `verify-order-conversion-ui.mjs` y `verify-sale-detail-ui.mjs` (frontend) y los bloques F2a-4 de `test:sale-detail-browser`.
+
