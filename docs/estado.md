@@ -161,6 +161,11 @@ Cierre de F2a con F2a-4 (30/11/2026, publicado en `main` en `d1c8a3b`; [reglas e
 - **API, comprobaciones:** `npm.cmd run build` correcto y `npm.cmd test` 401/401; no existe script `lint`. PostgreSQL 17 local desechable (puerto 55498, eliminado al terminar; 42 migraciones): `test:sale-payments-api-postgres` (con la etapa F2a-4), `test:sales-postgres` (24 etapas), `test:sale-payments-postgres` y `test:account-lock-postgres`, correctos.
 - **Frontend:** lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` (incluye la nueva `verify-order-conversion-ui`) y `npm.cmd run build`, correctos. Navegador: `test:sale-detail-browser` con los bloques de F2a-4, correcto.
 
+Cartera F2-1, esquema (30/11/2026, en la rama `f2-1`, sin publicar y **sin aplicar en producción**; [contrato, sección 19](sales-payments-cartera-contract.md#19-esquema-f2-1-implementado); [runbook](despliegue-f2-1.md)):
+- **Migración** `20261130100000_receivables_portfolio`: deuda inicial, abonos, registro de cambios de vencimiento, cupo en clientes, `RECEIPT_ALLOCATION`, documento en el libro (venta o deuda inicial), cruce de saldo a favor con deudas, CHECK, FKs compuestas, índices de cartera e invariantes al confirmar. Solo añade.
+- **API:** cliente de Prisma con los modelos nuevos; `creditLimit` omitido en las respuestas de clientes; ensayo nuevo `test:receivables-schema-postgres`; el ensayo de F2a-1 registra el cambio de vencimiento. Sin rutas nuevas; el fiado sigue apagado.
+- **Comprobaciones:** PostgreSQL 17 local desechable (puerto 55498, eliminado al terminar; 43 migraciones): `test:receivables-schema-postgres` (13 etapas, sin deriva), `test:sales-postgres` (24), `test:sale-payments-postgres`, `test:sale-payments-api-postgres` y `test:account-lock-postgres`, correctos. API: `tsc`, `npm.cmd run build` y `npm.cmd test` 401/401, con secretos de prueba y la base local (ver el pendiente sobre `.env`). Frontend sin cambios: lint (las 4 advertencias de siempre), `npm.cmd test` y `npm.cmd run build`, correctos.
+
 ## Pendientes vigentes
 
 - **Ventas F0d (reglas e interfaz):** publicadas en `main` (`b177f12`) con su migración aplicada, según el responsable. No se verificó desde esta sesión.
@@ -182,6 +187,7 @@ Cierre de F2a con F2a-4 (30/11/2026, publicado en `main` en `d1c8a3b`; [reglas e
 - **Cierre de cuenta:** bloquea si hay pedidos sin resolver. Decidido (contrato de pagos, corrección C): las ventas `CONFIRMED` sin entregar, los saldos a favor y el dinero por devolver solo avisan en una vista previa y el dueño confirma. Se implementa en F2a-2.
 - **Validación con PostgreSQL real** de ventas, clientes y compatibilidades, con volumen representativo y EXPLAIN.
 - **OpenAPI:** `catalog-api/openapi.json` está desfasado respecto al generador en campos de cotización (`nit`, `quotationTerms`).
+- **Pruebas de la API y `.env` (detectado el 30/11/2026):** `npm.cmd test` funcionaba porque el cliente de Prisma generado dentro de `catalog-api` carga `catalog-api/.env` al importarse (`JWT_SECRET`, `DATABASE_URL`, `SUPABASE_URL`). Además, el doble de base de datos de `inventory.test.ts` deja pasar al cliente real lo que no intercepta: desde F2a-2a, `moveInventory` ejecuta `pg_advisory_xact_lock` (`$executeRaw`) contra la `DATABASE_URL` cargada. **Comprobar a qué base apunta ese `.env`** y corregir las pruebas para que fijen sus propias variables y no lleguen nunca a una base real. `prisma.config.ts` también importa `dotenv/config`: cualquier comando de Prisma lanzado dentro de `catalog-api` carga `.env`.
 - **Sin cambios desde el corte anterior:** revisión jurídica de retención y anonimización, sitemap, auditoría WCAG, revocación de JWT, CSP, observabilidad, CI y staging.
 
 Reglas de trabajo: [Agents.md](../Agents.md). Decisiones: [decisiones](decisiones.md).
