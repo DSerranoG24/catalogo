@@ -1,6 +1,6 @@
 # Contrato de Pagos de la venta (F2a) y Cartera por cobrar (F2)
 
-**Estado:** aprobado por el dueño el 26/11/2026. F2a-1 (esquema), F2a-2a (bloqueo único) y F2a-2b (API de pagos, [sección 17](#17-api-f2a-2b-implementada)) están implementados; las reglas de F2a-3c (pagos obligatorios, conversión sin entrega y «anular y reemplazar») están en la [sección 18](#18-reglas-de-f2a-3c-decisiones-del-27112026). El esquema de cartera F2-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 19](#19-esquema-f2-1-implementado)). Incluye sus decisiones ([sección 14](#14-decisiones-del-dueño)) y las correcciones del planificador A a E ([sección 15](#15-correcciones-del-planificador)), que prevalecen sobre cualquier texto anterior. El esquema de F2a-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 16](#16-esquema-f2a-1-implementado)). Este documento no autoriza despliegues.
+**Estado:** aprobado por el dueño el 26/11/2026. F2a-1 (esquema), F2a-2a (bloqueo único) y F2a-2b (API de pagos, [sección 17](#17-api-f2a-2b-implementada)) están implementados; las reglas de F2a-3c (pagos obligatorios, conversión sin entrega y «anular y reemplazar») están en la [sección 18](#18-reglas-de-f2a-3c-decisiones-del-27112026). El esquema de cartera F2-1 está implementado, ensayado en local y aplicado en producción el 30/11/2026 ([sección 19](#19-esquema-f2-1-implementado)). Incluye sus decisiones ([sección 14](#14-decisiones-del-dueño)) y las correcciones del planificador A a E ([sección 15](#15-correcciones-del-planificador)), que prevalecen sobre cualquier texto anterior. El esquema de F2a-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 16](#16-esquema-f2a-1-implementado)). Este documento no autoriza despliegues.
 
 Se apoya en el código desplegado de Ventas ([contrato v2.1](sales-contract.md)), Clientes ([historial](customer-sales-history.md)), Inicio ([resumen](dashboard-summary.md)) y el cierre de cuenta (`catalog-api/src/services/account-closure.service.ts`). Sigue el formato de [Gastos F1b](expenses-f1b-contract.md). Si el código y este documento chocan, manda el código: los choques encontrados y cómo se resolvieron están en la [sección 13](#13-choques-con-el-código-y-cómo-se-resuelven).
 
@@ -622,7 +622,7 @@ Sin cambios de esquema. Cada lado funciona con la versión anterior del otro (AP
 
 ## 19. Esquema F2-1 implementado
 
-Migración `20261130100000_receivables_portfolio` (30/11/2026), una transacción, **solo añade** y no reescribe filas. No está aplicada en producción. Despliegue: [runbook de F2-1](despliegue-f2-1.md). Consulta previa: [`verify-receivables-preflight.sql`](sql/verify-receivables-preflight.sql). Ensayo: `npm.cmd run test:receivables-schema-postgres`. Sin API ni interfaz; el fiado sigue apagado (`CREDIT_SALES_ENABLED = false`).
+Migración `20261130100000_receivables_portfolio` (30/11/2026), una transacción, **solo añade** y no reescribe filas. Aplicada en producción por el dueño el 30/11/2026. Despliegue: [runbook de F2-1](despliegue-f2-1.md). Consulta previa: [`verify-receivables-preflight.sql`](sql/verify-receivables-preflight.sql). Ensayo: `npm.cmd run test:receivables-schema-postgres`. Sin API ni interfaz; el fiado sigue apagado (`CREDIT_SALES_ENABLED = false`).
 
 | Objeto | Detalle |
 | --- | --- |
