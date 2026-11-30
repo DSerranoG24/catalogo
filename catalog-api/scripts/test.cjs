@@ -63,6 +63,7 @@ const testFiles = [
   "src/routes/product-import.routes.test.ts",
   "src/repositories/catalog-write-lock.test.ts",
   "src/proxy-rate-limit.test.ts",
+  "src/testing/local-database-guard.test.ts",
 ];
 
 function isUserInfoSystemError(error) {
@@ -79,7 +80,16 @@ if (require.main !== module) {
     process.geteuid = () => 1;
   }
 } else {
+  // Tests never use the caller's database or secrets, and never read a .env file (docs/testing.md).
+  // The API variables are removed from the inherited environment and replaced by harmless values;
+  // DATABASE_URL points to a local port where nothing listens, so a stray query fails instead of connecting.
+  const { require: requireTs } = require("tsx/cjs/api");
+  const { API_VARIABLES, UNIT_TEST_DATABASE_URL, harmlessTestSecrets } = requireTs("../src/testing/local-database-guard.ts", __filename);
   const env = { ...process.env };
+  for (const name of [...API_VARIABLES, "ALLOW_LOCAL_DB_TESTS"]) delete env[name];
+  Object.assign(env, { DATABASE_URL: UNIT_TEST_DATABASE_URL }, harmlessTestSecrets());
+  const guardPath = path.resolve(__dirname, "unit-test-guard.cjs").replaceAll(path.sep, "/");
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require="${guardPath}"`].filter(Boolean).join(" ");
   const needsWindowsFallback = process.platform === "win32" && typeof process.geteuid !== "function";
 
   if (needsWindowsFallback) {

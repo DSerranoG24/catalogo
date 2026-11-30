@@ -68,11 +68,16 @@ test("entries, exits and counted adjustments preserve valid balances", () => {
 function fixture() {
   let stock = 5;
   let movements: { id: string; itemId: string; key: string; type: string; quantity: number; reason: string; previousStock: number; resultingStock: number }[] = [];
-  let allowed = true, failWrite = false, locked = false, active = false, closed = false;
+  let allowed = true, failWrite = false, locked = false, active = false, closed = false, moneyLocked = false;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
-      const before = { stock, movements: structuredClone(movements) }; active = true; locked = false;
+      const before = { stock, movements: structuredClone(movements) }; active = true; locked = false; moneyLocked = false;
       try { return await work(database); } catch (error) { stock = before.stock; movements = before.movements; throw error; } finally { active = false; }
+    };
+    // Account money lock (Agents.md, step 1): intercepted here, never sent to a real database.
+    if (key === "$executeRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      assert.ok(active); assert.match(sql.join("?"), /pg_advisory_xact_lock\(hashtext\('account-money-v1'\)/); assert.deepEqual(values, ["owner"]);
+      moneyLocked = true; return 1;
     };
     if (key === "$queryRaw") return async (_sql: TemplateStringsArray, ...values: unknown[]) => {
       if (_sql.join("").includes("FROM users")) { assert.ok(active); assert.deepEqual(values, ["owner"]); return closed ? [] : [{ id: "owner" }]; }
@@ -89,13 +94,14 @@ function fixture() {
     if (key === "inventoryMovement") return {
       findUnique: async (args: Prisma.InventoryMovementFindUniqueArgs) => { assert.ok(active && locked); return movements.find(row => row.itemId === args.where.itemId_key?.itemId && row.key === args.where.itemId_key.key) ?? null; },
       create: async (args: { data: typeof input & { itemId: string; previousStock: number; resultingStock: number } }) => {
-        assert.ok(active && locked); if (failWrite) throw new Error("fixture-write-failure");
+        assert.ok(active && locked && moneyLocked, "a movement takes the account money lock first"); if (failWrite) throw new Error("fixture-write-failure");
         const row = { id: "movement", ...args.data }; movements.push(row); return row;
       },
       findMany: async () => { assert.ok(allowed); return movements; },
       count: async () => { assert.ok(allowed); return movements.length; },
     };
-    return Reflect.get(_target, key);
+    // Anything not intercepted fails instead of reaching the real client.
+    throw new Error(`Unexpected database operation: ${String(key)}`);
   } });
   return { database, get stock() { return stock; }, get movements() { return movements; }, deny: () => { allowed = false; }, fail: () => { failWrite = true; }, close: () => { closed = true; } };
 }

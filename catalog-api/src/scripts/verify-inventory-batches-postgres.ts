@@ -1,3 +1,4 @@
+import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, mkdir } from "node:fs/promises";

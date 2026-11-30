@@ -2,11 +2,41 @@
 
 Referencia del 25 de octubre de 2026. Ejecutar desde el paquete indicado, con Node.js `24.x` y dependencias del lockfile instaladas mediante `npm ci`. En PowerShell usar `npm.cmd`. No conectar pruebas a producción ni tomar `.env` como prueba del destino.
 
+## Aislamiento: ninguna prueba de la API se conecta a una base real
+
+Desde el 30/11/2026 (rama `t-1`) lo garantiza el código, no solo la costumbre ([`local-database-guard.ts`](../catalog-api/src/testing/local-database-guard.ts)):
+
+- **Ningún `.env`.** En los procesos de prueba, todo archivo `.env` o `.env.*` es invisible: no existe para `fs.existsSync` y su lectura falla. Ni Prisma Client (que carga el `.env` de `catalog-api` si se generó allí) ni `dotenv` pueden cargarlo.
+- **`DATABASE_URL` local o nada.** Antes de que una prueba importe Prisma, una guarda aborta con `LOCAL_DATABASE_GUARD: …` si `DATABASE_URL` no apunta a `localhost`, `127.0.0.1` o `::1` (tampoco admite `?host=` ni `?hostaddr=`). El mensaje nunca muestra la URL.
+- **Pruebas unitarias sin base.** `npm.cmd test` ([test.cjs](../catalog-api/scripts/test.cjs)) quita del entorno heredado las variables de la API y fija `DATABASE_URL=postgresql://unit-tests@127.0.0.1:1/no_database_for_unit_tests` (en ese puerto no escucha nadie), un `JWT_SECRET` aleatorio y un Storage en `127.0.0.1:9`. Una consulta que escape de un doble falla, no conecta.
+- **Dobles estrictos.** Un doble de base de datos (`new Proxy(prisma, …)`) lanza un error ante cualquier propiedad que no intercepta, incluidos `$queryRaw`, `$executeRaw` y los bloqueos de asesoría. Una prueba de la suite rechaza cualquier doble que reenvíe al cliente real (`Reflect.get(_target, …)`).
+- **Ensayos PostgreSQL (`test:*-postgres`).** Su primera importación es la guarda: exigen además `ALLOW_LOCAL_DB_TESTS=1`, bloquean `.env`, sustituyen los secretos del shell por valores de prueba y validan otra vez la URL que reciben por la entrada estándar (base `catalogo_test` en loopback).
+
+### Cómo ejecutar cada tipo
+
+| Tipo | Comando (desde `catalog-api`) | Necesita |
+|---|---|---|
+| Unitarias e HTTP con dobles | `npm.cmd test` | Nada más: ni `.env` ni base. |
+| Una sola prueba unitaria | `npm.cmd test -- src/services/inventory.test.ts` (se suma a la lista) | Igual que la anterior. |
+| Compilación | `npm.cmd run build` | Cliente de Prisma generado. |
+| Ensayo PostgreSQL | `npm.cmd run build`, después `$env:ALLOW_LOCAL_DB_TESTS = "1"` y `'postgresql://<usuario>@127.0.0.1:<puerto>/catalogo_test' \| npm.cmd run test:sales-postgres` (o el ensayo que toque) | Un PostgreSQL local y desechable con la base `catalogo_test`. Cada ensayo crea su propio esquema y lo borra al terminar. |
+| Ensayo sin script npm | `'…/catalogo_test' \| node dist/scripts/verify-<nombre>-postgres.js [argumentos]`, con `ALLOW_LOCAL_DB_TESTS=1` | Ídem. `verify-catalog-theme` y `verify-catalog-highlights` exigen como argumento una ruta terminada en `catalog-theme-postgres-results.json` o `catalog-highlights-postgres-results.json`. |
+
+Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgres --auth=trust`, `pg_ctl -D <carpeta> -o "-p 55498 -h 127.0.0.1" start`, `createdb -h 127.0.0.1 -p 55498 -U postgres catalogo_test`; al terminar, `pg_ctl stop` y borrar la carpeta.
+
+**Estado del 30/11/2026** (clúster PostgreSQL 17 local): pasan `test:account-lock-postgres`, `test:dashboard-postgres`, `test:expenses-postgres` (15), `test:inventory-batches-postgres` (10), `test:sales-postgres` (24), `test:sale-payments-postgres`, `test:sale-payments-api-postgres` y `test:scheduled-postgres`. Fallan igual en `main`, sin relación con la guarda:
+- `test:inventory-postgres`: `BASELINE_MIGRATIONS`, P2022 (causa en el diagnóstico I-0, rama `i-0`);
+- `verify-catalog-theme-postgres`: `LOCAL_DATABASE_IDENTITY`;
+- `verify-catalog-highlights-postgres`: `ISOLATED_SCHEMA`;
+- `verify-platform-metrics-postgres`: `CONFIRMATION_DATABASE_CLOCK`;
+- `test:inventory-workbook-http-postgres`: `app.listen is not a function`;
+- `verify-order-idempotency-postgres`: falla al cargar `session-version`.
+
 ## Comandos y alcance
 
 | Paquete / comando | Prerrequisitos | Qué verifica / persistencia |
 |---|---|---|
-| API: `npm.cmd test` | Dependencias y cliente Prisma generado. | Suite declarada por [test.cjs](../catalog-api/scripts/test.cjs): esquemas, servicios, repositorios, HTTP loopback, autorización, PDF y límites. Usa dobles de persistencia/transacciones; no certifica PostgreSQL real ni Storage remoto. |
+| API: `npm.cmd test` | Dependencias y cliente Prisma generado. Sin `.env` ni base (sección anterior). | Suite declarada por [test.cjs](../catalog-api/scripts/test.cjs): esquemas, servicios, repositorios, HTTP loopback, autorización, PDF y límites. Usa dobles estrictos de persistencia/transacciones; no certifica PostgreSQL real ni Storage remoto. |
 | API: `npm.cmd run build` | Cliente Prisma generado (`npm.cmd run prisma:generate`). | TypeScript mediante `tsc`; no ejecuta compras ni migraciones. |
 | Frontend: `npm.cmd run lint` | Dependencias instaladas. | ESLint; no verifica interacción o persistencia. |
 | Frontend: `npm.cmd run build` | Configuración local válida. | Compilación Next y TypeScript; no acredita conectividad de producción. |
@@ -14,7 +44,7 @@ Referencia del 25 de octubre de 2026. Ejecutar desde el paquete indicado, con No
 | Frontend: `npm.cmd run test:import-flow` | Dependencias instaladas. | [Flujo](../catalog-generator/scripts/verify-product-import-flow.mjs): 22 grupos actuales, lector/transporte simulados, estados, lotes, aviso, identificación y exclusión de rechazos. Sin navegador ni base real. |
 | Frontend: `npm.cmd run test:import-browser` | Build previo; Chrome/Edge local y OpenSSL de Git for Windows según las rutas del script; puertos 4328/4329 libres. | [Navegador](../catalog-generator/scripts/verify-product-import-browser.mjs): Chromium, worker XLSX y proxy reales contra API HTTPS simulada loopback. No usa PostgreSQL ni Storage real. Prueba selección, reporte, aviso, continuación, errores, reintentos y móvil. |
 | Frontend: `node scripts/verify-public-seo.mjs` | Build específico y puertos 4317/4318 libres; seguir [preparación SEO](../catalog-generator/docs/public-seo.md#verificación-local-sin-producción). | [SEO](../catalog-generator/scripts/verify-public-seo.mjs): peticiones HTTP y HTML sin ejecutar JS de navegador; API loopback simulada, metadata, ausencia, timeout y fallback OG. No prueba tarjetas de WhatsApp reales. |
-| API: `npm.cmd test -- src/scripts/verify-order-idempotency-postgres.ts` | PostgreSQL real aislado, base loopback `catalogo_test`, esquema actual aplicado previamente con autorización y `DATABASE_URL` segura de proceso. | [Integración optativa](../catalog-api/src/scripts/verify-order-idempotency-postgres.ts): añade el verificador al runner. API HTTP local y Prisma/PostgreSQL reales; crea y limpia sus fixtures. Incluye cotizaciones en su versión actual. No ejecuta migraciones ni integra la suite habitual por defecto. |
+| API: `verify-order-idempotency-postgres` | Como los demás ensayos PostgreSQL (sección anterior): `ALLOW_LOCAL_DB_TESTS=1` y la URL loopback de `catalogo_test` por la entrada estándar. Ya no se ejecuta con `npm.cmd test -- …`: esa suite fija una base que no existe. | [Integración optativa](../catalog-api/src/scripts/verify-order-idempotency-postgres.ts): API HTTP local y Prisma/PostgreSQL reales; crea y limpia sus fixtures. Hoy falla al cargar `session-version` (también en `main`). |
 
 El [documento de pruebas de API](../catalog-api/docs/testing.md) conserva el workaround de Windows para `os.userInfo`. Un sandbox puede impedir CDP en Chromium; distinguir ese fallo de infraestructura de una aserción del producto antes de declarar un resultado.
 
