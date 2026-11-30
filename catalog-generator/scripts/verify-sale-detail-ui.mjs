@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { apiStatusOf, cancelOutcome, changeGiven, detailActions, filterSales, ledgerRows, reasonError, refundMethod, rowMoney, saleIdFrom, salePayments } from "../lib/sale-detail-ui.mjs";
+import { apiStatusOf, cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, filterSales, ledgerRows, reasonError, refundMethod, replaceMethodError, rowMoney, saleIdFrom, salePayments, SAME_METHOD_ERROR, voidedMethod } from "../lib/sale-detail-ui.mjs";
 import { closureNoticeRows, parseClosurePreview } from "../lib/account-closure-ui.mjs";
 import { formatPesos } from "../lib/pos-ui.mjs";
 
@@ -90,5 +90,24 @@ assert.throws(() => parseClosurePreview({ preview: { ...preview, balanceDue: 0 }
 assert.deepEqual(closureNoticeRows(preview, formatPesos).map(r => [r.key, r.value]), [["pendingOrderBalance", formatPesos("300000")], ["customerCredit", formatPesos("70000")], ["refundDue", formatPesos("60000")], ["undeliveredSales", "2"]]);
 assert.equal(closureNoticeRows(preview, formatPesos)[1].label, "Saldos a favor de 1 cliente");
 checks.push("Closure notice: preview and 409 parsed alike; only open figures listed (owed, pending, credit balances, money to refund, undelivered sales)");
+
+// «Anular y reemplazar» (F2a-4): a method other than the voided one is preselected; the same method blocks «Confirmar».
+{
+  const order = ["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD"], transfers = ["NEQUI", "DAVIPLATA", "BANK_TRANSFER"];
+  const book = [entry(1, "PAYMENT", "200000"), entry(2, "PAYMENT", "100000", { method: "NEQUI" }), entry(3, "CREDIT_USE", "50000"), entry(4, "PAYMENT", "10000", { method: "OTHER", methodNote: "Bono" })];
+  assert.deepEqual([1, 2, 3, 4].map(n => voidedMethod(book, id(n))), ["CASH", "NEQUI", null, "OTHER"]);
+  assert.equal(voidedMethod(book, id(99)), null, "unknown entry");
+  assert.equal(defaultReplaceMethod("CASH", order), "NEQUI", "cash voided: the first other method");
+  assert.equal(defaultReplaceMethod("NEQUI", order), "CASH");
+  assert.equal(defaultReplaceMethod(null, order), "CASH", "a credit use: any method");
+  assert.equal(defaultReplaceMethod("OTHER", order), "CASH");
+  assert.equal(defaultReplaceMethod("NEQUI", transfers), "DAVIPLATA", "«Transferencia» after a voided Nequi opens on another transfer");
+  for (const voided of ["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD", "OTHER", null]) assert.equal(replaceMethodError(voided, defaultReplaceMethod(voided, order)), null, `preselection never blocked (${voided})`);
+  assert.equal(replaceMethodError("CASH", "CASH"), SAME_METHOD_ERROR);
+  assert.equal(replaceMethodError("BANK_TRANSFER", "BANK_TRANSFER"), "Elige un método distinto al anulado");
+  assert.equal(replaceMethodError("NEQUI", "DAVIPLATA"), null);
+  assert.equal(replaceMethodError(null, "CASH"), null, "replacing a credit use never blocks");
+  checks.push("Anular y reemplazar: preselects a method other than the voided one (also inside «Transferencia»); the same method blocks «Confirmar» with «Elige un método distinto al anulado»");
+}
 
 console.log(JSON.stringify({ success: true, checks }, null, 2));

@@ -3,12 +3,13 @@
 import { Button } from "@/components/ui/Button";
 import Link from "next/link";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest, OrderStatus } from "@/lib/api";
 import OrderCustomerReview from "./OrderCustomerReview";
 import { canReviewOrderCustomer } from "@/lib/order-customer-review.mjs";
 import OrderPrivacyActions from "./OrderPrivacyActions";
+import { ConversionKeys, convertOrder, HISTORY_PATH, saleHref } from "@/lib/order-conversion.mjs";
 
 type OrderItem = { productName: string; quantity: number; unitPrice: number; subtotal: number };
 // F2a-3c: «Confirmar y entregar» is no longer offered; a confirmed sale is charged and delivered from its detail.
@@ -51,6 +52,9 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
   const router = useRouter();
   const [conversionMode, setConversionMode] = useState<ConversionMode>("DRAFT");
   const [priceConfirmationId, setPriceConfirmationId] = useState("");
+  // F2a-4: the operationId of a conversion survives retries until a definitive answer; «ya se convirtió» opens the sale.
+  const conversionKeys = useRef(new ConversionKeys());
+  const [alreadyConverted, setAlreadyConverted] = useState<{ orderId: string; message: string; saleId: string | null } | null>(null);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const cursor = cursors.at(-1);
@@ -88,28 +92,25 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
     }
   }
 
-  function conversionErrorMessage(code: string) {
-    if (code.includes("STOCK_INSUFFICIENT")) return "No hay existencias suficientes para confirmar esta venta. Puedes convertirla como borrador o corregir el inventario.";
-    if (code.includes("ORDER_ITEM_NOT_INVENTORY")) return "Uno o más productos del pedido no están vinculados al inventario.";
-    if (code.includes("ORDER_STATUS_NOT_CONVERTIBLE")) return "Este pedido ya no se puede convertir por su estado actual.";
-    if (code.includes("ORDER_CONVERSION_DELIVERY_REMOVED")) return "Un pedido ya no se convierte y entrega en un paso. Conviértelo en venta confirmada y cóbrala y entrégala desde Historial.";
-    if (code.includes("IDEMPOTENCY_CONFLICT")) return "La solicitud ya fue procesada con datos diferentes. Actualiza los pedidos antes de reintentar.";
-    return code || "No se pudo convertir el pedido.";
-  }
-
   async function convert(order: CustomerOrder, acceptPriceDifference = false) {
-    setConvertingId(order.id); setError("");
+    setConvertingId(order.id); setError(""); setAlreadyConverted(null);
     try {
-      const response = await apiRequest<{ sale: ConvertedSale; idempotent: boolean }>(`/orders/${order.id}/convert-to-sale`, { method: "POST", body: JSON.stringify({ operationId: crypto.randomUUID(), requestId: crypto.randomUUID(), mode: conversionMode, acceptPriceDifference,
-        // A confirmed conversion records its payments: an advance of 0 (F2a-3c); it is charged in the sale's detail.
-        ...(conversionMode === "CONFIRMED" ? { payments: [] } : {}) }) });
-      setOrders(current => current.map(value => value.id === order.id ? { ...value, convertedSale: response.sale } : value));
-      setConversionOrderId(""); setPriceConfirmationId("");
-      if (conversionMode === "CONFIRMED") router.push(`/dashboard/ventas/historial?venta=${response.sale.id}`);
-    } catch (requestError) {
-      const message = requestError instanceof Error ? requestError.message : "No se pudo convertir el pedido.";
-      if (message.includes("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION")) setPriceConfirmationId(order.id);
-      else setError(conversionErrorMessage(message));
+      const outcome = await convertOrder<ConvertedSale>({ keys: conversionKeys.current, orderId: order.id, mode: conversionMode, acceptPriceDifference,
+        send: (path, body) => apiRequest<{ sale: ConvertedSale; idempotent: boolean }>(path, { method: "POST", body: JSON.stringify(body) }) });
+      if (outcome.ok) {
+        setOrders(current => current.map(value => value.id === order.id ? { ...value, convertedSale: outcome.sale } : value));
+        setConversionOrderId(""); setPriceConfirmationId("");
+        if (conversionMode === "CONFIRMED") router.push(saleHref(outcome.sale.id));
+        return;
+      }
+      const { failure } = outcome;
+      if (failure.kind === "priceConfirmation") setPriceConfirmationId(order.id);
+      else if (failure.kind === "alreadyConverted") {
+        setConversionOrderId(""); setPriceConfirmationId("");
+        setAlreadyConverted({ orderId: order.id, message: failure.message, saleId: failure.saleId });
+        if (failure.saleId) router.push(saleHref(failure.saleId));
+        else setReloadKey(key => key + 1);
+      } else setError(failure.message);
     } finally { setConvertingId(""); }
   }
 
@@ -131,6 +132,8 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
         <Button variant="secondary" type="button" onClick={() => { setLoading(true); setReloadKey((key) => key + 1); }} >Actualizar</Button>
       </div>
       {error && <p role="alert" className="mt-4 rounded-md bg-[#fff1ec] px-4 py-3 text-sm text-[#a5432a]">{error}</p>}
+      {alreadyConverted && <p role="status" data-order-already-converted className="mt-4 rounded-md bg-[#f2faf4] px-4 py-3 text-sm text-[#276749]">{alreadyConverted.message}.{" "}
+        <Link className="font-semibold underline" href={alreadyConverted.saleId ? saleHref(alreadyConverted.saleId) : HISTORY_PATH}>{alreadyConverted.saleId ? "Abrir la venta" : "Ir a Historial"}</Link></p>}
       {orders.length === 0 ? (
         <div className="mt-4 rounded-3xl border border-dashed border-[#cbd7cc] bg-white/70 px-5 py-14 text-center">
           <h3 className="font-semibold text-[#202b27]">Aún no hay órdenes</h3>

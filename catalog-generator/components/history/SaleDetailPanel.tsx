@@ -10,13 +10,15 @@ import PaymentBox from "@/components/sell/PaymentBox";
 import { focus } from "@/components/sell/CustomerField";
 import { buildReturn, buyerName, describeFailure, displayStatus, formatDate, lineBalances, parseSale, type ReturnRows, type Sale } from "@/lib/sales-ui.mjs";
 import { addPaymentRow, amountText, formatPesos, parseAmountText, payExactly, paymentsBody, totalChange, validatePayments, type MethodButton, type PaymentRow } from "@/lib/pos-ui.mjs";
-import { cancelOutcome, changeGiven, detailActions, ledgerRows, reasonError, REFUND_METHOD_LABELS, REFUND_METHODS, refundMethod, salePayments, STAGE_LABELS,
+import { cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, ledgerRows, reasonError, replaceMethodError, voidedMethod, REFUND_METHOD_LABELS, REFUND_METHODS, refundMethod, salePayments, STAGE_LABELS,
   type SalePayments } from "@/lib/sale-detail-ui.mjs";
 import StatusPill from "./StatusPill";
 
 type Mode = null | "charge" | "pay" | "deliver" | "cancel" | "return" | "refund" | "credit" | { void: string } | { replace: string };
 type ReplaceMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD";
 const TRANSFERS: ReplaceMethod[] = ["NEQUI", "DAVIPLATA", "BANK_TRANSFER"];
+/** Order of the dialog's buttons: the preselected method is the first one that differs from the voided payment. */
+const REPLACE_ORDER: ReplaceMethod[] = ["CASH", ...TRANSFERS, "CARD"];
 type Loaded = { sale: Sale; payments: SalePayments };
 const ZERO = BigInt(0);
 const REPLACE_LABELS: Record<ReplaceMethod, string> = { CASH: "Efectivo", NEQUI: "Nequi", DAVIPLATA: "Daviplata", BANK_TRANSFER: "Transferencia bancaria", CARD: "Tarjeta" };
@@ -65,7 +67,9 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
 
   function setMode(next: Mode) {
     setModeState(next); setRows([]); setReason(""); setRefundNow("later"); setMethod("CASH"); setMethodNote(""); setFormError([]); setReturnRows({}); command.clearFailure(); setMessage("");
-    setReplaceMethod("CASH"); setReplaceReceived("");
+    // F2a-4: the right payment starts on a method other than the voided one.
+    setReplaceMethod(next && typeof next === "object" && "replace" in next && loaded?.payments.mode === "TRACKED"
+      ? defaultReplaceMethod<ReplaceMethod>(voidedMethod(loaded.payments.entries, next.replace), REPLACE_ORDER) : "CASH"); setReplaceReceived("");
     if (next === "refund" && loaded?.payments.mode === "TRACKED") setAmount(amountText(loaded.payments.refundDue));
     else if (next === "credit" && loaded?.payments.customerCredit) setAmount(amountText(loaded.payments.customerCredit));
     else setAmount("");
@@ -104,6 +108,8 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   const voidRow = voidId ? ledger.find(row => row.id === voidId) : null;
   const replaceId = mode && typeof mode === "object" && "replace" in mode ? mode.replace : null;
   const replaceRow = replaceId ? ledger.find(row => row.id === replaceId) : null;
+  const replacedMethod = tracked && replaceId ? voidedMethod(tracked.entries, replaceId) : null;
+  const sameMethod = replaceMethodError(replacedMethod, replaceMethod);
   const replaceChange = replaceRow && replaceMethod === "CASH" ? (() => { const received = parseAmountText(replaceReceived), amount = BigInt(replaceRow.amount); return received !== null && received >= amount ? received - amount : null; })() : null;
   const base = { resourceId: sale.id, method: "POST" as const };
 
@@ -148,7 +154,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   }
   /** «Anular y reemplazar» (F2a-3c): the voided payment and the right one, for the same amount, in one operation. */
   function submitReplace() {
-    if (!replaceRow || !replaceId) return;
+    if (!replaceRow || !replaceId || sameMethod) return;
     const errors = [reasonError(reason)].filter((e): e is string => Boolean(e));
     const received = replaceMethod === "CASH" && replaceReceived.trim() ? parseAmountText(replaceReceived) : null;
     if (replaceMethod === "CASH" && replaceReceived.trim() && (received === null || received < BigInt(replaceRow.amount))) errors.push("El efectivo recibido no alcanza para el pago.");
@@ -328,7 +334,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         <legend className="text-sm font-semibold">¿Cómo se pagó en realidad?</legend>
         <div role="radiogroup" aria-label="Medio del pago correcto" className="grid grid-cols-3 gap-2">
           {(["CASH", "TRANSFER", "CARD"] as const).map(kind => { const active = kind === "TRANSFER" ? TRANSFERS.includes(replaceMethod) : replaceMethod === kind;
-            return <button key={kind} type="button" role="radio" aria-checked={active} onClick={() => { setReplaceMethod(kind === "TRANSFER" ? "NEQUI" : kind); setFormError([]); }}
+            return <button key={kind} type="button" role="radio" aria-checked={active} onClick={() => { setReplaceMethod(kind === "TRANSFER" ? defaultReplaceMethod(replacedMethod, TRANSFERS) : kind); setFormError([]); }}
               className={`min-h-11 min-w-0 rounded-xl border px-1 text-sm font-semibold ${active ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white text-[var(--vy-text)]"} ${focus}`}>
               {kind === "CASH" ? "Efectivo" : kind === "CARD" ? "Tarjeta" : "Transferencia"}</button>; })}
         </div>
@@ -343,7 +349,8 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
           <p className="grid min-w-0 gap-1 text-sm font-medium">Cambio<output htmlFor="replace-received" data-replace-change className="flex min-h-12 min-w-0 items-center overflow-hidden rounded-2xl bg-[#ECFDF3] px-4 text-xl font-bold text-[#067647]">{replaceChange === null ? "—" : formatPesos(replaceChange)}</output></p>
         </div>}
       </fieldset>
-      <button type="button" data-detail-replace disabled={busy} onClick={submitReplace} className={danger}>Anular y registrar {REPLACE_LABELS[replaceMethod]}</button>
+      {sameMethod && <p id="replace-same-method" data-replace-same-method role="status" className="text-sm font-medium text-[#B42318]">{sameMethod}</p>}
+      <button type="button" data-detail-replace disabled={busy || sameMethod !== null} aria-describedby={sameMethod ? "replace-same-method" : undefined} onClick={submitReplace} className={danger}>Anular y registrar {REPLACE_LABELS[replaceMethod]}</button>
     </>)}
 
     {voidRow && form(`Anular ${voidRow.label} de ${formatPesos(voidRow.amount)}`, <>

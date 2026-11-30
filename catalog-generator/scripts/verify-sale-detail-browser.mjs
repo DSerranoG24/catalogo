@@ -17,9 +17,11 @@ const ana = customers[0];
 const catalog = { id: randomUUID(), publicId: randomUUID(), name: "Tienda de prueba", slug: "prueba", template: "TECH", active: true, archivedAt: null, logoUrl: null };
 const order = (n, name) => ({ id: randomUUID(), customerName: name, customerPhone: "3000000000", customerEmail: null, customerAddress: null, notes: null, customerConsentAt: null, customerConsentVersion: null,
   anonymizedAt: null, quotationSellerSnapshot: null, status: "PENDING", total: 4000 * n, createdAt: "2026-11-27T12:00:00.000Z", quotationNumber: null, items: [{ productName: "Funda de pedido", quantity: n, unitPrice: 4000, subtotal: 4000 * n }], convertedSale: null });
-const orders = [order(1, "Comprador escritorio"), order(2, "Comprador móvil")];
+const orders = [order(1, "Comprador escritorio"), order(2, "Comprador móvil"), order(3, "Comprador sin respuesta"), order(1, "Comprador otra pestaña"), order(2, "Comprador API vieja")];
 const sales = new Map(), receipts = new Map(), creditOps = new Map();
 let dropNext = null, forceExcess = false, closurePreviewOverride = null, closed = false;
+// F2a-4: an API from before F2a-4 answers ORDER_ALREADY_CONVERTED without saleId.
+let conversionWithoutSaleId = false;
 
 function line(name, sku, price, quantity) { return { id: randomUUID(), inventoryItemId: randomUUID(), quantity, itemName: name, sku, unitPrice: String(price), unitDiscount: "0", lineTotal: String(price * quantity), unitCost: null }; }
 function addSale({ status, customer = null, mode = "TRACKED", lines, payments = [] }) {
@@ -165,11 +167,14 @@ function mutate(method, p, body) {
   if (method === "POST" && m) {
     const o = orders.find(x => x.id === m[1]); if (!o) throw new Fail(404, "ORDER_NOT_FOUND");
     if (body.mode === "DELIVERED") return { status: 409, body: { success: false, error: "ORDER_CONVERSION_DELIVERY_REMOVED", message: "ORDER_CONVERSION_DELIVERY_REMOVED" } };
-    if (o.convertedSale) throw new Fail(409, "ORDER_ALREADY_CONVERTED");
-    const s = addSale({ status: body.mode === "CONFIRMED" ? "CONFIRMED" : "DRAFT", lines: o.items.map(i => line(i.productName, "PED-1", i.unitPrice, i.quantity)), mode: body.mode === "CONFIRMED" ? "TRACKED" : "LEGACY" });
-    if (body.mode === "CONFIRMED") payments(s, body.payments ?? [], body.customerCreditAmount, body.operationId);
-    o.convertedSale = view(s, false);
-    return { status: 200, body: { success: true, sale: view(s, true), idempotent: false } };
+    // Idempotent by operationId (hash without requestId); another key for a converted order: ORDER_ALREADY_CONVERTED with saleId (F2a-4).
+    return once(body, "convert", () => {
+      if (o.convertedSale) return { status: 409, body: { success: false, error: "ORDER_ALREADY_CONVERTED", message: "ORDER_ALREADY_CONVERTED", ...(conversionWithoutSaleId ? {} : { saleId: o.convertedSale.id }) } };
+      const s = addSale({ status: body.mode === "CONFIRMED" ? "CONFIRMED" : "DRAFT", lines: o.items.map(i => line(i.productName, "PED-1", i.unitPrice, i.quantity)), mode: body.mode === "CONFIRMED" ? "TRACKED" : "LEGACY" });
+      if (body.mode === "CONFIRMED") payments(s, body.payments ?? [], body.customerCreditAmount, body.operationId);
+      o.convertedSale = view(s, false);
+      return { status: 200, body: { success: true, sale: view(s, true), idempotent: false } };
+    });
   }
   m = p.match(/^\/api\/customers\/([^/]+)\/credit\/refunds$/);
   if (method === "POST" && m) {
@@ -584,6 +589,24 @@ try {
     await waitText("Escribe un motivo de 3 a 300 caracteres.");
     assert.equal(writes("/replace").length, 0, "nothing sent without a reason");
     await typeIn("#replace-reason", "Pagó en efectivo, no por Nequi");
+    // F2a-4: a method other than the voided one is preselected; choosing the voided method turns «Confirmar» off with a reason.
+    const radio = label => `[...${panel}.querySelectorAll('[role="radio"]')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
+    const checked = label => evaluate(`${radio(label)}?.getAttribute('aria-checked')`);
+    const replaceOff = () => evaluate(`${inPanel("[data-detail-replace]")}.disabled`);
+    assert.deepEqual([await checked("Efectivo"), await checked("Transferencia")], ["true", "false"], "Nequi voided: Efectivo preselected");
+    assert.equal(await replaceOff(), false);
+    await click(radio("Transferencia"), "Transferencia");
+    await waitFor(`${radio("Daviplata")}?.getAttribute('aria-checked')==='true'`, "Transferencia abre en Daviplata, no en Nequi");
+    await click(radio("Nequi"), "Nequi");
+    await waitFor(`${inPanel("[data-replace-same-method]")}?.textContent.trim()==="Elige un método distinto al anulado"`, "aviso de método igual");
+    assert.equal(await replaceOff(), true, "the same method blocks «Confirmar»");
+    assert.equal(await evaluate(`${inPanel("[data-detail-replace]")}.getAttribute('aria-describedby')`), "replace-same-method");
+    await evaluate(`${inPanel("[data-detail-replace]")}.click()`);
+    assert.equal(writes("/replace").length, 0, "nothing sent with the same method");
+    await click(radio("Efectivo"), "Efectivo");
+    await waitFor(`!${inPanel("[data-replace-same-method]")}`, "aviso retirado");
+    assert.equal(await replaceOff(), false);
+    checks.push("«Anular y reemplazar» (F2a-4): Nequi voided → Efectivo preselected, «Transferencia» opens on Daviplata; choosing Nequi disables «Anular y registrar» with «Elige un método distinto al anulado» and sends nothing");
     assert.equal(await evaluate(`${inPanel("[data-replace-amount]")}.textContent.replace(/\\s+/g," ")`), "$ 85.000", "the amount is fixed: the voided one");
     await typeIn("#replace-received", "100000");
     await waitFor(`${inPanel("[data-replace-change]")}?.textContent.replace(/\\s+/g," ")==="$ 15.000"`, "cambio informativo");
@@ -678,6 +701,57 @@ try {
       if (width < 1024) await click(`document.querySelector('[role="dialog"] button[aria-label="Cerrar"]')`, "cerrar hoja");
     }
     checks.push("Pedidos: «Convertir a venta» only offers «Crear borrador» and «Crear y confirmar»; confirming sends payments: [] (TRACKED, advance of 0) and opens /dashboard/ventas/historial?venta=<id> with «Cobrar y entregar» in view (1440 px panel, 375 px sheet); charged and delivered there");
+
+    // F2a-4: retries keep the operationId; «ya se convirtió» opens the existing sale, or links to Historial with an older API.
+    await viewport(1440);
+    const openConversion = async target => {
+      await command("Page.navigate", { url: `http://localhost:4338/dashboard/catalogos/${catalog.id}` });
+      await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Órdenes')`, "espacio del catálogo");
+      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Órdenes').click()`);
+      const article = `[...document.querySelectorAll('article')].find(a=>a.textContent.includes(${JSON.stringify(target.customerName)}))`;
+      await waitFor(`${article}&&[...${article}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Convertir a venta')`, "pedido sin convertir");
+      await evaluate(`[...${article}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Convertir a venta').click()`);
+      await waitFor(`${article}.querySelector('select')`, "modo de conversión");
+      await evaluate(`(()=>{const s=${article}.querySelector('select');s.value='CONFIRMED';s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+      const confirm = `[...${article}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Confirmar conversión')`;
+      return () => click(confirm, "Confirmar conversión");
+    };
+    const convertElsewhere = target => mutate("POST", `/api/orders/${target.id}/convert-to-sale`, { operationId: randomUUID(), requestId: randomUUID(), mode: "CONFIRMED", acceptPriceDifference: false, payments: [] });
+    const [lostTarget, elsewhereTarget, oldApiTarget] = orders.slice(2);
+
+    let confirmConversion = await openConversion(lostTarget);
+    dropNext = "/convert-to-sale";
+    await confirmConversion();
+    // The API dropped the connection after committing: the same-origin proxy answers 5xx, which is not definitive.
+    await waitText("El servidor no pudo convertir el pedido. Reintenta: se enviará la misma operación y no se duplicará la venta.");
+    await confirmConversion();
+    await waitFor(`location.pathname==='/dashboard/ventas/historial'&&new URL(location.href).searchParams.has('venta')`, "venta tras el reintento");
+    const [lostConversion, retriedConversion] = writes(`/orders/${lostTarget.id}/convert-to-sale`);
+    assert.equal(writes(`/orders/${lostTarget.id}/convert-to-sale`).length, 2);
+    assert.equal(lostConversion.body.operationId, retriedConversion.body.operationId, "same operationId on the retry");
+    assert.notEqual(lostConversion.body.requestId, retriedConversion.body.requestId, "a new requestId");
+    assert.equal(await evaluate(`new URL(location.href).searchParams.get('venta')`), lostTarget.convertedSale.id, "the sale created behind the lost reply");
+    assert.equal([...sales.values()].filter(x => x.lines[0]?.itemName === "Funda de pedido" && x.lines[0]?.quantity === 3).length, 1, "one sale, not two");
+    checks.push("Pedidos (F2a-4): a conversion whose reply was lost is retried with the same operationId (new requestId) and opens the one sale created");
+
+    confirmConversion = await openConversion(elsewhereTarget);
+    convertElsewhere(elsewhereTarget);
+    await confirmConversion();
+    await waitFor(`new URL(location.href).searchParams.get('venta')===${JSON.stringify(elsewhereTarget.convertedSale.id)}`, "abre la venta existente");
+    await waitFor(`${inPanel(`[data-sale-detail="${elsewhereTarget.convertedSale.id}"]`)}`, "detalle de la venta existente");
+    assert.equal(await evaluate(`document.body.innerText.includes("ORDER_ALREADY_CONVERTED")`), false);
+    checks.push("Pedidos (F2a-4): converted in another tab → ORDER_ALREADY_CONVERTED with saleId opens /dashboard/ventas/historial?venta=<that sale>");
+
+    conversionWithoutSaleId = true;
+    confirmConversion = await openConversion(oldApiTarget);
+    convertElsewhere(oldApiTarget);
+    await confirmConversion();
+    await waitFor(`document.querySelector('[data-order-already-converted]')?.textContent.includes("Este pedido ya se convirtió en venta")`, "aviso sin saleId");
+    assert.equal(await evaluate(`document.querySelector('[data-order-already-converted] a').getAttribute('href')`), "/dashboard/ventas/historial", "link to Historial");
+    assert.equal(await evaluate(`document.body.innerText.includes("ORDER_ALREADY_CONVERTED")`), false, "never the raw code");
+    assert.equal(await evaluate(`location.pathname`), `/dashboard/catalogos/${catalog.id}`, "stays on Pedidos");
+    conversionWithoutSaleId = false;
+    checks.push("Pedidos (F2a-4): an older API without saleId shows «Este pedido ya se convirtió en venta» with a link to Historial; the raw code never appears");
 
     assert.deepEqual(unknown, [], "every request was expected");
     assert.ok(mutations.filter(m => m.path.startsWith("/api/sales/")).every(m => m.body.operationId && m.body.requestId), "money actions carry operationId and requestId");

@@ -111,6 +111,18 @@ export function ledgerRows(entries) {
       voided: e.voided, voidReason: reversal?.reason ?? null, voidedAt: reversal?.createdAt ?? null, reason: e.kind === "SALE_REFUND" ? e.reason ?? null : null };
   });
 }
+/** «Anular y reemplazar» (F2a-4): methods of the right payment, and the method of the one being voided. */
+export const REPLACE_METHODS = ["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD"];
+export const SAME_METHOD_ERROR = "Elige un método distinto al anulado";
+/** Method of the payment being replaced; null for a use of credit balance (any method is a real change). */
+export function voidedMethod(entries, entryId) {
+  const entry = entries.find(e => e.id === entryId);
+  return entry?.kind === "PAYMENT" ? entry.method ?? null : null;
+}
+/** The first method, in the dialog's order, that differs from the voided one. */
+export function defaultReplaceMethod(voided, among = REPLACE_METHODS) { return among.find(method => method !== voided) ?? among[0]; }
+/** Replacing a payment with one of the same method changes nothing: «Confirmar» stays off with this text. */
+export function replaceMethodError(voided, chosen) { return voided !== null && chosen === voided ? SAME_METHOD_ERROR : null; }
 /** Change handed back on the cash payments still standing (informative: never part of any total). */
 export function changeGiven(entries) {
   return entries.filter(e => e.kind === "PAYMENT" && !e.voided && e.change !== null).reduce((sum, e) => sum + BigInt(e.change), 0n);
