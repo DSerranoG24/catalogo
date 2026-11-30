@@ -82,7 +82,7 @@ test("every PostgreSQL rehearsal imports the guard first", () => {
   const scripts = fs.readdirSync(path.join(root, "src/scripts")).filter(name => /^verify-.*-postgres\.ts$/.test(name));
   assert.ok(scripts.length >= 13);
   for (const name of scripts) {
-    const firstImport = fs.readFileSync(path.join(root, "src/scripts", name), "utf8").split("\n").find(line => line.startsWith("import "));
+    const firstImport = fs.readFileSync(path.join(root, "src/scripts", name), "utf8").split(/\r?\n/).find(line => line.startsWith("import "));
     assert.equal(firstImport, 'import "./local-db-test-guard";', name);
   }
 });
