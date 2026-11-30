@@ -1,0 +1,214 @@
+# Contrato de Inventario v2
+
+Fecha: 2026-11-30 (v2, tras el diagnóstico I-0). Estado: **listo para aprobar**. Todas las decisiones de negocio están cerradas (sección 1) y las contradicciones técnicas del diagnóstico `docs/inventory-v2-diagnosis.md` quedan resueltas (sección 1.2). En el repo: `docs/inventory-v2-contract.md` (rama `i-0`), que sustituye al borrador `docs/inventario-v2-contrato.md`.
+
+Objetivo: que el inventario sea la **fuente única** de cada cosa que se vende (ficha, categoría, foto, precio, oferta, costo, stock, garantía) y quede listo para un negocio de celulares y accesorios: celulares por IMEI, accesorios por cantidad, forros con muchos diseños y precios por referencia, servicios sin stock, productos dañados y garantías. Principio del dueño: «lo más centrado posible para que no haya desorden».
+
+## 1. Decisiones
+
+### 1.1 Del dueño (2026-11-30)
+
+| Tema | Decisión |
+|---|---|
+| Tipos de producto | Tres: **Por unidad** (IMEI/serial, celulares), **Por cantidad** (accesorios, repuestos), **Servicio** (sin stock). |
+| Condición | Nuevo, Usado o Reacondicionado, visible en la ficha, el ticket y la tienda. |
+| Dañados | Estado **Averiado**: no se vende ni sale en la tienda. Tres salidas: **Reparar** (vuelve a disponible), **Enviar al proveedor**, **Dar de baja** (pérdida). |
+| Garantías | (a) La que el negocio da al vender: con Inventario v2. (b) La del proveedor: con «Debo»/proveedores (F2c). |
+| Garantía por defecto | Al crear un producto: **180 días nuevo, 30 días usado o reacondicionado, 0 accesorios**. Editable por producto y por variante. |
+| Variantes | Una referencia (p. ej. «Forro iPhone 13 Pro») tiene varias variantes (diseños, colores, capacidades), cada una con **su propio precio**, costo, stock, foto, SKU y código de barras. |
+| Búsqueda | Encontrar rápido por modelo de celular («13 pro»), nombre, diseño, SKU, código de barras o IMEI. |
+| Categorías | Del dueño, en el inventario. El catálogo puede **ocultarlas y ordenarlas libremente** (solo presentación; no crea ni renombra). |
+| Sobrescrituras en la tienda | **Se quitan** las de nombre, descripción y precio. Todo sale del inventario. |
+| Precio de los servicios | **Precio de lista en el inventario, editable en Vender solo para servicios.** Queda registrado el precio de lista y el cobrado. Los productos siguen con precio fijo y descuento. |
+| Ofertas | **Pasan al inventario, por variante** (precio de oferta con inicio y fin). Una oferta vigente aplica igual en la tienda y en Vender. |
+| Hoja de inventario tipo Excel | **Se convierte en la vía de importar y exportar** (descargar en Excel, editar, subir con vista previa). Se deja de editar en la cuadrícula. |
+| Catálogo | Solo tienda: diseño, publicación, orden y visibilidad, pedidos y reseñas. |
+
+### 1.2 Técnicas del planificador, tras I-0 (2026-11-30)
+
+| # | Contradicción del diagnóstico | Resolución |
+|---|---|---|
+| 1 | El libro de movimientos solo registra stock disponible; un traslado averiado → proveedor no cabe | Se añade al libro un **cubo** (`AVAILABLE`, `DAMAGED`, `AT_SUPPLIER`) y un tipo **`TRANSFER`** entre cubos. Aditivo: los movimientos existentes quedan en `AVAILABLE`. Las CHECK nuevas admiten `TRANSFER` sin cambiar el significado de `IN`/`OUT`/`ADJUSTMENT`. |
+| 2 | El stock se descuenta al confirmar, no al entregar | **La unidad con IMEI se elige al confirmar.** «Confirmar, entregar después» aparta ese equipo exacto. La conversión de un pedido con una variante `UNIT` pide el IMEI en el diálogo de conversión. |
+| 3 | Precio editable vs. «precios calculados en el servidor» | Excepción aprobada por el dueño (1a), **solo para líneas de servicio**: el cliente envía el precio cobrado; el servidor valida entero ≥ 0 y ≤ 1e12, guarda el precio de lista copiado y el cobrado. |
+| 4 | Confirmar bloquea artículos, comprueba stock y escribe movimientos | Las líneas de servicio **se saltan** bloqueo de stock, comprobación y movimientos. |
+| 5 | El fin de garantía solo se conoce al entregar y las líneas no se reescriben | Tabla aparte **`sale_line_warranties`**, escrita en la misma transacción de la entrega (una fila por línea o por unidad). |
+| 6 | Las ofertas del catálogo son precio | Resuelto por el dueño (2a): pasan al inventario. Ver 3.2 y 5.3. |
+| 7 | Entre la migración y el push, la API vieja crea artículos sin referencia | **Trigger** que crea la referencia 1:1 al insertar un artículo sin `productId`. |
+| — | Mover compatibilidades | **No se mueven.** Con referencias 1:1 no hace falta. Al agrupar variantes (I-3) se crea el conjunto de la referencia copiando las compatibilidades con eventos `COPIED_FROM`; los conjuntos anteriores quedan retirados como historial. |
+| — | Productos que solo existen en el catálogo | Siguen funcionando. En la fase de Catálogo, un asistente los lista y los pasa al inventario con un clic. |
+| — | `Product.price` es `INT` (tope $2.147.483.647) | Se corrige en la fase de Catálogo, cuando la tienda lea el precio del inventario (`BigInt`). |
+| — | La tienda nunca tuvo una sola fuente (nombre y descripción copiados al publicar, categoría del catálogo) | Se corrige en la fase de Catálogo: la tienda lee del inventario. |
+
+## 2. Punto de partida (repo, 2026-11-30)
+
+- `InventoryItem`: nombre, SKU (único por dueño), stock, stock mínimo, `dataVersion`/`stockVersion`, imágenes, publicaciones y `CompatibilitySet`. No tiene categoría, descripción, marca, tipo, condición ni código de barras.
+- `ItemCommercialTerms`: precio de venta y costo de referencia por artículo, con versión.
+- `InventoryMovement`: libro de stock disponible (`IN`/`OUT`/`ADJUSTMENT`, delta, origen, lote, venta y rol de venta), con CHECK que cuadran cada fila.
+- Compatibilidades: diccionario de marcas y modelos por dueño y conjunto por artículo (`kind` e `inventoryItemId` congelados en la base de datos), con estados PENDING/VERIFIED/REJECTED/WITHDRAWN.
+- `SaleLine` guarda nombre, SKU, precio y costo al momento de la venta. `SaleReturnLine` separa revendible y dañado: hoy lo dañado no vuelve al stock y se pierde sin registro.
+- Catálogo: `Product` tiene su propia categoría, marca, modelo, especificaciones, precio (`INT`), oferta (`salePrice`, fechas) y stock. `InventoryPublication` une artículo, catálogo y producto, con sobrescrituras de título, descripción y precio.
+- `InventoryWorkbook`: hoja tipo Excel guardada como instantánea por dueño.
+- Búsqueda actual: rápida (1,3 ms con 10.000 variantes) pero no encuentra «13pro», «iphone13pro» ni «marmol».
+
+## 3. Modelo
+
+### 3.1 Referencia (nuevo: `inventory_products`)
+La ficha común a sus variantes:
+- nombre base;
+- tipo (`UNIT`, `QUANTITY`, `SERVICE`);
+- categoría del dueño;
+- marca (texto);
+- descripción;
+- garantía por defecto en días (al crear: 180 si es nuevo, 30 si es usado o reacondicionado, 0 si es accesorio o repuesto; editable);
+- foto principal;
+- estado activo o archivado.
+
+Un artículo vendible siempre pertenece a una referencia.
+
+- La migración crea **una referencia por cada `InventoryItem` existente** (1:1), copiando el nombre, con garantía 0 para no inventar garantías en lo ya cargado. Un trigger crea la referencia 1:1 de cualquier artículo nuevo que llegue sin ella.
+- Compatibilidades: ver 1.2.
+
+### 3.2 Variante = `InventoryItem` actual
+El `InventoryItem` sigue siendo lo que se vende y se mueve: SKU, stock, movimientos, líneas de venta y publicaciones **no cambian de dueño**. Se añade:
+- `productId` (referencia);
+- atributos de variante: hasta 3 pares visibles, p. ej. Diseño = «Mármol negro», Color = «Azul», Capacidad = «128 GB»;
+- condición (`NEW`, `USED`, `REFURBISHED`);
+- código de barras (opcional, único por dueño);
+- garantía propia (opcional; si falta, usa la de la referencia);
+- clave de búsqueda precalculada (ver 6).
+
+Precio, costo y **oferta** viven en `ItemCommercialTerms` (por variante, versionado):
+- precio de venta y costo de referencia (ya existen);
+- **precio de oferta, inicio y fin** (nuevos, opcionales). La oferta es menor que el precio y sus fechas son coherentes (CHECK).
+- **Precio vigente** = precio de oferta si hoy (hora de Bogotá) está dentro del rango; si no, el precio de venta. Lo calcula el servidor, igual para Vender y la tienda.
+
+Acción masiva: «cambiar precio u oferta a variantes seleccionadas» (p. ej. todos los forros premium a $35.000, o 20 % menos hasta el domingo). Deja una nueva versión de términos por variante.
+
+Nombre visible de la variante: nombre de la referencia + atributos, p. ej. «Forro iPhone 13 Pro · Mármol negro». Se guarda calculado para búsqueda y para la copia en la venta.
+
+### 3.3 Categorías (nuevo: `inventory_categories`)
+- Por dueño, con nombre único e icono opcional. Orden manual.
+- La tienda las hereda. El catálogo guarda solo su presentación: orden y visibilidad propios por catálogo.
+- La migración de las `Category` por catálogo existentes sigue la propuesta de I-0: unir nombres iguales y conservar el orden actual como orden de presentación.
+
+### 3.4 Unidades con IMEI/serial (nuevo: `inventory_units`, tipo `UNIT`)
+- Cada unidad tiene IMEI 1, IMEI 2 (opcional), serial (opcional), condición, costo de compra propio (opcional) y nota.
+- El IMEI y el serial son únicos por dueño (IMEI: 15 dígitos con verificación Luhn, que avisa y no bloquea).
+- Estado de la unidad: `AVAILABLE`, `RESERVED` (apartada en una venta confirmada sin entregar), `SOLD`, `DAMAGED`, `IN_REPAIR`, `AT_SUPPLIER`, `WRITTEN_OFF`. Más adelante, `IN_SERVICE` para equipos del taller (F4).
+- **Stock disponible de una variante `UNIT` = unidades `AVAILABLE`.** Se mantiene en `InventoryItem.stock` con movimientos, como hoy, y cada movimiento de una variante `UNIT` referencia su unidad.
+- Toda transición de unidad crea un evento inmutable (de, a, motivo, venta u operación, actor).
+
+### 3.5 Servicio (tipo `SERVICE`)
+- Sin stock, sin movimientos, nunca agotado.
+- Tiene **precio de lista** en sus términos comerciales. En Vender el precio de la línea es editable (1.2 #3): la línea guarda el precio de lista copiado y el cobrado. El descuento sigue funcionando igual.
+- Al confirmar, la línea de servicio se salta bloqueo de stock, comprobación y movimientos.
+- Lo usa Servicio técnico (mano de obra).
+
+### 3.6 Existencias por cubo (tipo `QUANTITY`)
+- `stock` sigue siendo el cubo **disponible**.
+- El libro añade los cubos **averiado** y **en proveedor**. Sus saldos se calculan del libro y se guardan como contadores (`damagedStock`, `atSupplierStock`) que el servicio mantiene en la misma transacción, comprobados en las pruebas igual que `stock`.
+- Lo que está en reparación cuenta como averiado hasta que vuelve. La baja sale de averiado y no tiene cubo.
+
+## 4. Movimientos y transiciones
+
+Libro único (`InventoryMovement`) con cubo y tipo `TRANSFER`. Cada operación es idempotente con clave persistida y exige motivo de al menos 3 caracteres.
+
+| Acción | Cantidad (cubos) | Unidad (IMEI) |
+|---|---|---|
+| Marcar averiado | TRANSFER disponible → averiado | AVAILABLE → DAMAGED |
+| Reparar | TRANSFER averiado → disponible | DAMAGED/IN_REPAIR → AVAILABLE |
+| Enviar al proveedor | TRANSFER averiado → en proveedor | DAMAGED → AT_SUPPLIER |
+| Vuelve del proveedor (reparado o reposición) | TRANSFER en proveedor → disponible | AT_SUPPLIER → AVAILABLE (reposición = unidad nueva con su IMEI; la anterior queda `WRITTEN_OFF` con motivo «reemplazada por el proveedor») |
+| Proveedor no responde o rechaza | OUT del cubo en proveedor (baja) | AT_SUPPLIER → WRITTEN_OFF |
+| Dar de baja | OUT del cubo averiado (baja) | DAMAGED → WRITTEN_OFF |
+| Devolución de venta «dañada» (desde v2) | IN al cubo averiado | SOLD → DAMAGED |
+
+Reglas:
+- La **pérdida** de una baja se valora con el costo de la unidad si lo tiene, o si no con el costo de referencia vigente. Se guarda en el movimiento como copia. Reportes la muestra como «Pérdidas por daños». Sin costo: «n bajas sin costo».
+- Las devoluciones dañadas anteriores a v2 no se migran.
+- «Enviar al proveedor» no exige proveedor registrado hasta F2c: es texto libre (nombre y nota). Con F2c se enlaza al proveedor.
+- Nada se borra. Un error se corrige con el movimiento contrario y su motivo.
+
+## 5. Ventas, garantías y catálogo
+
+### 5.1 Vender
+- Buscar o escanear y agregar. Una referencia con varias variantes muestra sus variantes como chips (diseño, precio vigente, stock) para elegir con un toque. Una oferta vigente se ve tachando el precio normal.
+- Precio de la línea = precio vigente de la variante al agregarla; el servidor lo recalcula al confirmar. La línea guarda como copia el precio normal, la oferta aplicada (si hubo) y el precio cobrado.
+- Una variante `UNIT` **exige elegir la unidad al confirmar** (escanear el IMEI o escogerlo de las disponibles). El IMEI queda en `sale_line_units`. Al confirmar la unidad pasa a `RESERVED` o, si se entrega en el mismo paso, a `SOLD`; al entregar, `SOLD`; si se cancela, vuelve a `AVAILABLE`; si se devuelve, a `AVAILABLE` o `DAMAGED` según se marque.
+- Un servicio se agrega con su precio de lista, editable.
+- La línea guarda además, como copia: tipo, condición y atributos de la variante.
+
+### 5.2 Garantía que da el negocio (a)
+- Días de garantía: los de la variante, o si no los de la referencia. Cuentan **desde la entrega**.
+- Al entregar se escribe `sale_line_warranties` (fin de garantía por línea o por unidad). Cambiar después la garantía del producto no altera lo ya vendido.
+- Se ve en el detalle de la venta y en el recibo (F5b), y se consulta buscando el IMEI o la venta: «En garantía hasta 30/05/2027» o «Garantía vencida».
+- **Reclamo de garantía** desde el detalle de la venta, por línea y dentro del plazo (fuera de plazo pide confirmación con motivo):
+  - **Cambio**: el producto devuelto entra a averiado (o la unidad pasa a `DAMAGED`) y se entrega otro igual sin cobrar. Es un movimiento de cambio enlazado al reclamo, no una venta nueva. El nuevo IMEI hereda el fin de garantía original.
+  - **Enviar a servicio técnico**: cuando exista F4. Abre una orden marcada «garantía» (sin cobro de mano de obra).
+  - **Rechazar** (p. ej. daño por mal uso): queda registrado con motivo.
+- Tabla `warranty_claims` con estado (`OPEN`, `EXCHANGED`, `IN_SERVICE`, `REJECTED`, `CLOSED`), idempotente e inmutable en su historial.
+
+### 5.3 Catálogo (llega con la fase de Catálogo, R6 + F1f)
+- Publicar por referencia. La tienda muestra la referencia con selector de variantes y el precio vigente de cada una (con la oferta del inventario).
+- Una variante sin stock muestra «Agotado» y se puede seguir pidiendo. Las averiadas no cuentan. Un servicio puede publicarse sin stock.
+- Nombre, descripción, precio, oferta, categoría, fotos y stock salen **solo** del inventario. Se retiran las sobrescrituras de título, descripción y precio, y la oferta del catálogo (`salePrice` y fechas).
+- Plan de retiro (en la fase de Catálogo): antes de retirar, la app muestra al dueño la lista de productos cuyo nombre, descripción, precio u oferta en la tienda difieren del inventario, y le deja elegir por producto cuál conservar. Lo elegido pasa al inventario. Las ofertas vigentes del catálogo se copian a la variante enlazada.
+- El catálogo conserva: diseño, plantillas, banners, orden y visibilidad de categorías y productos, destacados, pedidos y reseñas.
+- Hasta esa fase, la tienda sigue como hoy: publicación por variante y su propia oferta. Las ofertas del inventario aplican en Vender desde I-2.
+
+### 5.4 Importar y exportar (antes «la hoja»)
+- La edición en cuadrícula se retira de la interfaz en I-3.
+- Exportar descarga el inventario en Excel (referencias, variantes, precios, ofertas, stock por cubo, categorías). Importar usa el flujo de vista previa y confirmación que ya existe para lotes (INV1), ampliado con las columnas nuevas en una versión nueva del perfil.
+- La tabla `InventoryWorkbook` no se borra (historial). Queda solo lectura y se ofrece descargar su última instantánea.
+
+## 6. Búsqueda rápida
+
+Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
+- Busca sobre una **clave compacta precalculada** por variante: nombre de la referencia, atributos, marca, SKU, código de barras, y nombres y alias de los modelos compatibles; más IMEI y serial de sus unidades. Sin tildes, sin mayúsculas, sin espacios ni guiones («13pro» = «13 pro» = «iphone13pro»).
+- La clave se recalcula en la misma transacción que cambia cualquiera de sus partes.
+- Coincidencia exacta de código de barras, IMEI o SKU: va directo a esa variante o unidad. En Vender se agrega al ticket.
+- Resultados agrupados por referencia, con sus variantes en chips (precio vigente, disponible y averiado). Orden: coincidencia exacta, luego relevancia, luego disponibles primero.
+- Filtros: categoría, tipo, condición, «compatible con» (modelo), «con stock», «en oferta», «averiados», «stock bajo».
+- Rendimiento medido en I-0: 0,3 ms la página y 7,8 ms el conteo con 10.000 variantes. Sin índice nuevo. `pg_trgm` solo si una cuenta supera unas 100.000 variantes (con aprobación).
+
+## 7. Privacidad y aislamiento
+- Toda tabla nueva lleva `ownerId` y FK compuestas `(id, ownerId)`.
+- IMEI, serial y costos son privados: no se muestran en la tienda pública ni en pedidos.
+- La unicidad de IMEI es por dueño. Nunca se revela que existe en otra cuenta.
+- Pruebas siempre contra PostgreSQL local desechable, con la guarda de T-1.
+
+## 8. Casos límite
+- Convertir una variante `QUANTITY` con stock a `UNIT` exige registrar tantos IMEI como stock. Si no, se rechaza. Convertir a `SERVICE` exige stock 0 en todos los cubos.
+- Un IMEI repetido en la cuenta se rechaza y muestra a qué variante pertenece.
+- Vender una unidad que otra venta acaba de tomar: bloqueo y `UNIT_NOT_AVAILABLE`. Se elige otra.
+- Una oferta que vence entre agregar al ticket y confirmar: el servidor cobra el precio vigente al confirmar y avisa del cambio, como cualquier cambio de precio.
+- Una referencia archivada con stock avisa y no se archiva hasta que todos sus cubos estén en 0.
+- Importar con perfil viejo (INV1) sigue funcionando para `QUANTITY`. Para `UNIT` se agrega un perfil de importación de IMEI aparte, en una fase posterior.
+- Pedidos del catálogo con una variante `UNIT`: el IMEI se elige al convertir el pedido (que confirma la venta).
+
+## 9. Fases (cada una desplegable con API y frontend publicados a la vez)
+
+| Fase | Contenido | Depende de |
+|---|---|---|
+| I-0 | Diagnóstico | Hecho 2026-11-30 (`2caf9d3`, rama `i-0`) |
+| I-1 | Esquema aditivo: referencias 1:1 + trigger, categorías del dueño, tipo, condición, atributos, código de barras, garantía en días, oferta en términos comerciales, clave de búsqueda; relleno sin cambiar comportamiento. Antes: arreglar `test:inventory-postgres` (datos previos con SQL explícito) | Contrato aprobado, T-1 publicado, F2-1 publicado |
+| I-2 | API de referencias, variantes, categorías, búsqueda, precio y oferta masivos; Vender aplica la oferta vigente | I-1 |
+| I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5 |
+| I-4 | Cubos y `TRANSFER` en el libro; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2 |
+| I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada |
+| I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
+| I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
+
+Catálogo (R6 + F1f, incluido el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
+
+## 10. Criterios de salida
+- Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
+- Ventas, Cartera, lotes y publicaciones existentes siguen igual tras I-1 (mismas pruebas en verde).
+- Stock de cada cubo = suma del libro. Para `UNIT`, disponible = unidades `AVAILABLE`.
+- El precio vigente (con oferta) es el mismo en Vender y en la tienda para una misma variante y momento.
+- Una baja registra la pérdida con su costo copiado. Un reclamo nunca crea una venta ni mueve dinero.
+- La búsqueda encuentra por modelo compatible, atributo, SKU, código de barras e IMEI («13pro», «iphone13pro», «marmol»).
+
+## 11. Preguntas abiertas
+Ninguna.
