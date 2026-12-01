@@ -214,7 +214,7 @@ Cartera F2-4a, fiado en Vender y en el detalle (01/12/2026, publicada en `main` 
   - lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` (37 grupos, con el fiado en `verify-pos-ui`) y `npm.cmd run build`, correctos;
   - navegador: `test:fiado-browser` (nuevo, 12 etapas), `test:sell-browser` y `test:sale-detail-browser`, correctos.
 
-Cartera F2-4b, página Cartera y cuenta del cliente (01/12/2026, rama `f2-4b` sobre `main` en `851294d`, sin merge ni push; [contrato, sección 23](sales-payments-cartera-contract.md#23-página-cartera-y-cuenta-del-cliente-f2-4b)):
+Cartera F2-4b, página Cartera y cuenta del cliente (01/12/2026, publicada en `main` en `4ac6ff2` con autorización del dueño; [contrato, sección 23](sales-payments-cartera-contract.md#23-página-cartera-y-cuenta-del-cliente-f2-4b)):
 - **Solo frontend.** Sin cambios de API, esquema ni migración.
   - `/dashboard/cartera` con cifras, filtros, búsqueda, lista paginada y la cuenta del cliente: abonos con «Abonar el total», anulación, cruce de saldo a favor, deudas iniciales, cupo, plazo del negocio y WhatsApp manual.
   - «Cartera» en el menú y en la barra móvil, que ahora tiene una columna por entrada.
@@ -223,6 +223,16 @@ Cartera F2-4b, página Cartera y cuenta del cliente (01/12/2026, rama `f2-4b` so
   - lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` (37 grupos, más el nuevo `verify-cartera-ui`) y `npm.cmd run build`, correctos;
   - navegador: `test:cartera-browser` (nuevo, 16 comprobaciones), `test:sell-browser`, `test:sale-detail-browser`, `test:dashboard-browser` y `test:fiado-browser`, correctos;
   - también `test:panel-browser`, con el menú, la barra móvil y el número de entradas actualizados.
+
+Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2`, sin merge ni push; migración **no aplicada**; [contrato, sección 9](inventory-v2-contract.md#9-fases-cada-una-desplegable-con-api-y-frontend-publicados-a-la-vez); [runbook](despliegue-i-1.md)):
+- **Paso 0** (commit aparte, `9e712db`): `test:inventory-postgres` crea sus datos previos con SQL explícito y vuelve a pasar.
+- **Migración** `20261201100000_inventory_v2_base` (44.ª): referencias `inventory_products` (una por artículo, mismo id y nombre, `QUANTITY`, activas), categorías del dueño `inventory_categories` (vacías), y en `inventory_items` `productId` (obligatorio tras el relleno), tres pares de atributos, condición (`NEW`), código de barras único por dueño, garantía en días (0) y clave de búsqueda. FKs compuestas por dueño, CHECK y triggers que crean la referencia de un artículo dado de alta sin ella y mantienen la clave al cambiar nombre, SKU, código de barras, atributos, nombre o marca de la referencia y compatibilidades (modelos, alias, conjuntos y estado). Solo reescribe filas en el relleno.
+- **API:** cliente de Prisma con los modelos nuevos; ensayo nuevo `test:inventory-v2-schema-postgres`; `test:sales-postgres`, `test:sale-payments-postgres` y `test:expenses-postgres` crean con SQL los artículos de su esquema intermedio. Sin rutas nuevas ni cambios de comportamiento. Frontend sin cambios.
+- **PostgreSQL real:** clúster PostgreSQL 17 local desechable (puerto 55500, eliminado al terminar; 44 migraciones).
+  - `test:inventory-v2-schema-postgres`: 11 etapas; la migración tardó 2,3 s sobre 10 005 artículos (proceso de Prisma incluido), sin deriva.
+  - También pasaron `test:inventory-postgres`, `test:inventory-batches-postgres`, `test:sales-postgres`, `test:sale-payments-postgres`, `test:sale-payments-api-postgres`, `test:account-lock-postgres`, `test:expenses-postgres`, `test:scheduled-postgres`, `test:receivables-schema-postgres`, `test:receivables-api-postgres`, `test:dashboard-postgres` y `test:dashboard-receivables-postgres`. `test:inventory-workbook-http-postgres` sigue fallando como antes (`app.listen is not a function`).
+  - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
+- **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
 ## Pendientes vigentes
 
@@ -241,12 +251,13 @@ Cartera F2-4b, página Cartera y cuenta del cliente (01/12/2026, rama `f2-4b` so
   - reintento de la conversión y reemplazo por el mismo método: resueltos en F2a-4 (en `main`, `d1c8a3b`);
   - la lista general muestra las 50 ventas más recientes (límite de la API); el filtro de cliente sí pagina.
 - **Posible traba de la publicación de inventario contra el cierre de cuenta** (anterior y fuera de F2a-2a): ver el [contrato de pagos, 15.A](sales-payments-cartera-contract.md#15-correcciones-del-planificador).
-- **`test:inventory-postgres`** falla en su etapa inicial por el cliente de Prisma sobre la cadena parcial (anterior a F2a-2a).
+- **`test:inventory-postgres`:** corregido en I-1 (`9e712db`, rama `i-1`).
+- **Inventario v2 I-1:** rama `i-1`, sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-i-1.md) y después autoriza el push. Las partes de la clave sin interfaz (atributos, código de barras, marca) ya la actualizan por trigger; su edición llega en I-2.
 - **Cierre de cuenta:** bloquea si hay pedidos sin resolver. Decidido (contrato de pagos, corrección C): las ventas `CONFIRMED` sin entregar, los saldos a favor y el dinero por devolver solo avisan en una vista previa y el dueño confirma. Se implementa en F2a-2.
 - **Validación con PostgreSQL real** de ventas, clientes y compatibilidades, con volumen representativo y EXPLAIN.
 - **OpenAPI:** `catalog-api/openapi.json` está desfasado respecto al generador en campos de cotización (`nit`, `quotationTerms`).
 - **Pruebas de la API y `.env`:** resuelto en T-1 (en `main`, `fc4348e`). Falta que el dueño compruebe a qué base apuntaba `catalog-api/.env`: hasta T-1, las 6 pruebas de movimientos de `inventory.test.ts` ejecutaban `pg_advisory_xact_lock` (sin leer ni escribir filas) contra esa `DATABASE_URL`. `prisma.config.ts` sigue importando `dotenv/config`: cualquier comando de Prisma lanzado dentro de `catalog-api` carga `.env`.
-- **Cartera:** F2-2, F2-3 y F2-4a en `main` (`851294d`); F2-4b (página Cartera) en la rama `f2-4b`, sin publicar. Ninguna lleva migración. Pendiente: anular un cruce de saldo a favor sobre una deuda inicial (sin ruta), «Debo» (F2c) y recordatorios (F3).
+- **Cartera:** F2-2, F2-3, F2-4a y F2-4b en `main` (`4ac6ff2`). Ninguna lleva migración. Pendiente: anular un cruce de saldo a favor sobre una deuda inicial (sin ruta), «Debo» (F2c) y recordatorios (F3).
 - **Sin cambios desde el corte anterior:** revisión jurídica de retención y anonimización, sitemap, auditoría WCAG, revocación de JWT, CSP, observabilidad, CI y staging.
 
 Reglas de trabajo: [Agents.md](../Agents.md). Decisiones: [decisiones](decisiones.md).

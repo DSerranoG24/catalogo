@@ -1,6 +1,6 @@
 # Contrato de Inventario v2
 
-Fecha: 2026-11-30 (v2, tras el diagnóstico I-0), revisado 2026-12-01 con las correcciones del planificador. Estado: **listo para aprobar**. Todas las decisiones de negocio están cerradas (sección 1) y las contradicciones técnicas del diagnóstico `docs/inventory-v2-diagnosis.md` quedan resueltas (sección 1.2). En el repo: `docs/inventory-v2-contract.md` (rama `i-0`), que sustituye al borrador `docs/inventario-v2-contrato.md`.
+Fecha: 2026-11-30 (v2, tras el diagnóstico I-0), revisado 2026-12-01 con las correcciones del planificador. Estado: **listo para aprobar**. Todas las decisiones de negocio están cerradas (sección 1) y las contradicciones técnicas del diagnóstico `docs/inventory-v2-diagnosis.md` quedan resueltas (sección 1.2). En el repo: `docs/inventory-v2-contract.md` (rama `i-0`), que sustituye al borrador `docs/inventario-v2-contrato.md`. **I-1 implementada el 2026-12-01** en la rama `i-1`, sin publicar (sección 9.1).
 
 Objetivo: que el inventario sea la **fuente única** de cada cosa que se vende (ficha, categoría, foto, precio, oferta, costo, stock, garantía) y quede listo para un negocio de celulares y accesorios: celulares por IMEI, accesorios por cantidad, forros con muchos diseños y precios por referencia, servicios sin stock, productos dañados y garantías. Principio del dueño: «lo más centrado posible para que no haya desorden».
 
@@ -195,13 +195,22 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | Fase | Contenido | Depende de |
 |---|---|---|
 | I-0 | Diagnóstico | Hecho 2026-11-30 (`a5b9638`, rama `i-0`; tras el rebase sobre `main`, `b32cdc9`) |
-| I-1 | Esquema aditivo: referencias 1:1 + trigger, categorías del dueño, tipo, condición, atributos, código de barras, garantía en días por variante, clave de búsqueda (sin columnas de oferta); relleno sin cambiar comportamiento. Antes: arreglar `test:inventory-postgres` (datos previos con SQL explícito) | Contrato aprobado, T-1 publicado, F2-1 publicado |
+| I-1 | Esquema aditivo: referencias 1:1 + trigger, categorías del dueño, tipo, condición, atributos, código de barras, garantía en días por variante, clave de búsqueda (sin columnas de oferta); relleno sin cambiar comportamiento. Antes: arreglar `test:inventory-postgres` (datos previos con SQL explícito) | **Implementada 2026-12-01** en la rama `i-1` (sin publicar; migración `20261201100000_inventory_v2_base` no aplicada; [runbook](despliegue-i-1.md)). Ver 9.1 |
 | I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1 |
 | I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5 |
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2 |
 | I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada |
 | I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
 | I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
+
+### 9.1 I-1 implementada (esquema base)
+
+- **Referencias:** `inventory_products` (dueño, nombre, tipo `UNIT`/`QUANTITY`/`SERVICE`, categoría opcional, marca, descripción, foto principal opcional, `ACTIVE`/`ARCHIVED` con su fecha, versión). El relleno crea una referencia `QUANTITY` activa por artículo, **con el mismo id** que el artículo y su nombre. Un artículo dado de alta sin `productId` (API publicada) recibe su referencia 1:1 por trigger. Mientras la referencia tenga una sola variante sin atributos, renombrar el artículo renombra la referencia.
+- **Categorías:** `inventory_categories` (nombre único por dueño sin distinguir mayúsculas ni espacios de los extremos, icono opcional, orden). Se crean vacías; no se copian las del catálogo.
+- **Variante** (`inventory_items`): `productId` obligatorio, hasta tres pares atributo/valor completos y en orden, `condition` (`NEW` por defecto; también `USED`, `REFURBISHED`), `barcode` (ASCII imprimible sin espacios, hasta 64, único por dueño), `warrantyDays` (0 a 3650) y `searchKey`. Los cambios de atributos, condición, código de barras y garantía suben `dataVersion`.
+- **Aislamiento:** FKs compuestas `(id, dueño)` hacia referencia y categoría con `RESTRICT`; la foto principal debe ser una imagen de un artículo del mismo dueño; id y dueño de una referencia no cambian.
+- **Clave de búsqueda:** partes normalizadas (sin tildes, minúsculas, solo `a-z0-9`), únicas y ordenadas, separadas por `|` y con `|` en los extremos: nombre y SKU del artículo, código de barras, valores de atributos, nombre y marca de la referencia, y nombres y alias de los modelos compatibles (`PENDING` o `VERIFIED`, con conjunto, modelo y nombre sin retirar). Se mantiene **por triggers** en la misma transacción: al dar de alta o cambiar nombre, SKU, código de barras, atributos o referencia del artículo; al cambiar nombre o marca de la referencia; y al cambiar compatibilidades, conjuntos, modelos o sus nombres. Así cubre la API publicada, los lotes, la hoja y el servicio de compatibilidades sin cambiar su código. IMEI y serial se añadirán en I-5. Sin índice nuevo (sección 6).
+- **Fuera de I-1:** ofertas, cubos y `TRANSFER`, unidades con IMEI, garantías vendidas, rutas e interfaz. Las compatibilidades siguen por artículo.
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 

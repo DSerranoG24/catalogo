@@ -24,8 +24,11 @@ Desde el 30/11/2026 (rama `t-1`) lo garantiza el código, no solo la costumbre (
 
 Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgres --auth=trust`, `pg_ctl -D <carpeta> -o "-p 55498 -h 127.0.0.1" start`, `createdb -h 127.0.0.1 -p 55498 -U postgres catalogo_test`; al terminar, `pg_ctl stop` y borrar la carpeta.
 
-**Estado del 30/11/2026** (clúster PostgreSQL 17 local): pasan `test:account-lock-postgres`, `test:dashboard-postgres`, `test:expenses-postgres` (15), `test:inventory-batches-postgres` (10), `test:sales-postgres` (24), `test:sale-payments-postgres`, `test:sale-payments-api-postgres` y `test:scheduled-postgres`. El 01/12/2026 (F2-2) se añadió `test:receivables-api-postgres`, que también pasa. Fallan igual en `main`, sin relación con la guarda:
-- `test:inventory-postgres`: `BASELINE_MIGRATIONS`, P2022 (causa en el diagnóstico I-0, rama `i-0`);
+**Estado del 30/11/2026** (clúster PostgreSQL 17 local): pasan `test:account-lock-postgres`, `test:dashboard-postgres`, `test:expenses-postgres` (15), `test:inventory-batches-postgres` (10), `test:sales-postgres` (24), `test:sale-payments-postgres`, `test:sale-payments-api-postgres` y `test:scheduled-postgres`. El 01/12/2026 (F2-2) se añadió `test:receivables-api-postgres`, que también pasa.
+
+**Desde I-1 (01/12/2026, rama `i-1`):** `test:inventory-postgres` vuelve a pasar (12 etapas): crea sus datos previos con SQL explícito. `test:sales-postgres`, `test:sale-payments-postgres` y `test:expenses-postgres` también escriben con SQL los artículos que crean antes de aplicar las migraciones posteriores. Regla: un ensayo que escribe en un esquema intermedio no usa el cliente de Prisma actual en las tablas que cambian después (el cliente nombra todas sus columnas). Nuevo: `test:inventory-v2-schema-postgres` (esquema de Inventario v2, 11 etapas, dos dueños y 10 000 artículos de un tercero).
+
+Fallan igual en `main`, sin relación con la guarda:
 - `verify-catalog-theme-postgres`: `LOCAL_DATABASE_IDENTITY`;
 - `verify-catalog-highlights-postgres`: `ISOLATED_SCHEMA`;
 - `verify-platform-metrics-postgres`: `CONFIRMATION_DATABASE_CLOCK`;
