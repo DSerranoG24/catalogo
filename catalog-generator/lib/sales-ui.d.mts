@@ -12,6 +12,8 @@ export type Sale = {
   lines: SaleLine[]; returns: SaleReturn[];
   /** F2a-2b block, validated with salePayments (lib/sale-detail-ui.mjs). */
   paymentMode?: "TRACKED" | "LEGACY"; payments?: unknown;
+  /** F2-2: term fixed on confirming and due date fixed at delivery (a DATE as ISO, Bogotá day). */
+  paymentTermDays?: number | null; paymentDueDate?: string | null;
 };
 export type DraftLine = { inventoryItemId: string; itemName: string; sku: string; unitPrice: string | null; stock: number | null; quantity: string; unitDiscount: string };
 export type Failure = { title: string; detail: string; action: "reload" | "refreshPrices" | "retry" | "login" | null };

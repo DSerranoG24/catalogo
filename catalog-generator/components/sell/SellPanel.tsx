@@ -9,19 +9,27 @@ import { Sheet, AmountInput } from "@/components/expenses/Sheet";
 import { describeFailure, parseSale } from "@/lib/sales-ui.mjs";
 import { addPaymentRow, amountText, applySoldLines, formatPesos, parseAmountText, parseCreditBalance, parsePosItems, payExactly, paymentsBody, totalChange, validatePayments,
   type MethodButton, type PaymentRow, type PosItem } from "@/lib/pos-ui.mjs";
+import { dayOf, formatDay, parseReceivableSettings, parseTerm, TERM_ERROR } from "@/lib/fiado-ui.mjs";
 import CustomerField, { focus } from "./CustomerField";
+import { CreditLimitNotice, FiadoNeedsCustomer, FiadoTerm } from "./FiadoParts";
 import PaymentBox from "./PaymentBox";
 import ProductGrid, { ProductSearch, Thumb } from "./ProductGrid";
 import VenderHeader from "./VenderHeader";
 import { useSellDraft, type TicketLine } from "./useSellDraft";
 
-type Done = { kind: "delivered" | "confirmed"; saleId: string; total: string; change: bigint; paid: string | null; balance: string | null };
+type Done = { kind: "delivered" | "confirmed"; saleId: string; total: string; change: bigint; paid: string | null; balance: string | null;
+  /** F2-4a: part left on credit (delivered) or to collect when it is delivered on credit (confirmed), and its due date. */
+  fiado: string | null; dueDate: string | null; termDays: number | null };
 const ZERO = BigInt(0);
 
 /**
  * Vender › Nueva venta (docs/diseno/vender-escritorio.png, F2a-3a). The ticket is a server draft; its totals are the
  * server's. «Cobrar y entregar» is one idempotent call: POST /sales/:id/confirm with deliverImmediately and payments,
- * after the draft is saved (PATCH with expectedVersion). Fiado is off until F2.
+ * after the draft is saved (PATCH with expectedVersion).
+ * Fiado (F2-4a): offered only when the API has it (GET /receivables/settings answers, with the business term). The part
+ * on credit is a payment row; «Cobrar y entregar» sends it as creditAmount with the term (paymentTermDays). «Confirmar,
+ * entregar después» does not send it (the debt is born at delivery): it stays as what the order still owes. Over the
+ * customer's limit the server answers 409 CREDIT_LIMIT_EXCEEDED and the ticket offers «Fiar de todas formas».
  */
 export default function SellPanel() {
   const draft = useSellDraft();
@@ -37,6 +45,9 @@ export default function SellPanel() {
   const [todaySales, setTodaySales] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Fiado: null until (and unless) the API answers with the business term; then the term of this sale, editable.
+  const [fiadoTerm, setFiadoTerm] = useState<number | null>(null);
+  const [term, setTerm] = useState("");
   const command = useSafeCommand(describeFailure);
   const search = useRef<HTMLInputElement>(null), newSale = useRef<HTMLButtonElement>(null);
   const rowKey = useRef(0);
@@ -79,6 +90,16 @@ export default function SellPanel() {
   }, [customer]);
   const credit = customer && creditOf?.customerId === customer.id ? creditOf.balance : null;
 
+  // Fiado is on when GET /receivables/settings answers (F2-2 API); an older API answers 404 and «Fiado» never shows.
+  useEffect(() => {
+    let active = true;
+    apiRequest<unknown>("/receivables/settings").then(parseReceivableSettings).then(settings => {
+      if (!active) return;
+      setFiadoTerm(settings.defaultTermDays); setTerm(current => current || String(settings.defaultTermDays));
+    }, () => undefined);
+    return () => { active = false; };
+  }, []);
+
   // F1 focuses the product search (the browser's help is suppressed on this page only).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "F1") { event.preventDefault(); search.current?.focus(); } };
@@ -93,7 +114,12 @@ export default function SellPanel() {
   const stockOf = useMemo(() => new Map((items ?? []).map(item => [item.id, item.stock])), [items]);
   const busy = command.busy !== null;
   const total = synced && sale ? sale.total : null;
-  const check = total === null ? null : validatePayments(total, rows, credit);
+  const fiadoOn = fiadoTerm !== null;
+  const hasFiado = rows.some(row => row.method === "FIADO");
+  const termDays = parseTerm(term);
+  const paymentOptions = { fiadoEnabled: fiadoOn, hasCustomer: Boolean(customer) };
+  const check = total === null ? null : validatePayments(total, rows, credit, paymentOptions);
+  const termBlocked = hasFiado && termDays === null;
   const units = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   function edit(next: (current: TicketLine[]) => TicketLine[]) { setDone(null); setMessage(""); command.clearFailure(); setLines(next); }
@@ -109,21 +135,27 @@ export default function SellPanel() {
   const removeRow = (key: string) => setRows(current => current.filter(row => row.key !== key));
   const payTotal = () => { if (total !== null) setRows(current => payExactly(current, total)); };
 
-  /** Saves the draft, then one confirm call (with payments, and delivery for «Cobrar y entregar»). */
-  async function charge(deliver: boolean) {
+  /**
+   * Saves the draft, then one confirm call (with payments, and delivery for «Cobrar y entregar»). With fiado it also
+   * sends the term and, at delivery, creditAmount; `confirmLimit` (after the limit notice) adds confirmCreditLimit.
+   */
+  async function charge(deliver: boolean, confirmLimit = false) {
     setMessage("");
     let saved;
     try { saved = await draft.flush(); } catch { return; }
     if (!saved || !draft.lines.length) return;
-    const checked = validatePayments(saved.total, rows, credit);
-    if (deliver ? !checked.canDeliver : !checked.canConfirmLater) return;
-    const change = totalChange(rows), body = { expectedVersion: saved.version, deliverImmediately: deliver, ...paymentsBody(rows) };
+    const checked = validatePayments(saved.total, rows, credit, paymentOptions);
+    if ((deliver ? !checked.canDeliver : !checked.canConfirmLater) || termBlocked) return;
+    const fiado = checked.status.fiado;
+    const change = totalChange(rows), body = { expectedVersion: saved.version, deliverImmediately: deliver, ...paymentsBody(rows, { deliver }),
+      ...(fiado > ZERO && termDays !== null ? { paymentTermDays: termDays } : {}), ...(confirmLimit && deliver && fiado > ZERO ? { confirmCreditLimit: true } : {}) };
     await command.run({ action: deliver ? "chargeAndDeliver" : "confirmLater", resourceId: saved.id, path: `/sales/${saved.id}/confirm`, method: "POST", body, withRequestId: true,
       label: deliver ? "Cobrando y entregando…" : "Confirmando venta…" }, reply => {
       const result = (reply as { result?: { payments?: { paid?: string; balance?: string } } } | null)?.result;
       const confirmed = parseSale(result);
-      setDone({ kind: deliver ? "delivered" : "confirmed", saleId: confirmed.id, total: confirmed.total, change, paid: result?.payments?.paid ?? null, balance: result?.payments?.balance ?? null });
-      draft.reset(); setRows([]);
+      setDone({ kind: deliver ? "delivered" : "confirmed", saleId: confirmed.id, total: confirmed.total, change, paid: result?.payments?.paid ?? null, balance: result?.payments?.balance ?? null,
+        fiado: fiado > ZERO ? (deliver ? result?.payments?.balance ?? fiado.toString() : fiado.toString()) : null, dueDate: dayOf(confirmed.paymentDueDate), termDays: fiado > ZERO ? termDays : null });
+      draft.reset(); setRows([]); if (fiadoTerm !== null) setTerm(String(fiadoTerm));
       // The cards and «Ventas hoy» change now, without a reload: the confirmed lines are applied to the stock on
       // screen at once, then the product list and the summary are read again (newest answer wins).
       itemsSeq.current++; setItems(current => current ? applySoldLines(current, confirmed.lines) : current);
@@ -140,11 +172,12 @@ export default function SellPanel() {
   function recover() {
     const code = command.failure?.code;
     command.clearFailure(); reloadItems();
-    if (code === "VERSION_CONFLICT" || code === "PAYMENT_EXCEEDS_BALANCE") void draft.flush().catch(() => undefined);
+    if (code === "VERSION_CONFLICT" || code === "PAYMENT_EXCEEDS_BALANCE" || code === "CREDIT_AMOUNT_MISMATCH") void draft.flush().catch(() => undefined);
   }
 
   const failure = command.failure ?? (draft.state === "error" ? draft.failure : null);
-  const blocked = !lines.length ? "Agrega productos al ticket." : !synced ? "Guardando el ticket para tener el total del servidor…" : check?.deliverBlockedReason ?? null;
+  const blocked = !lines.length ? "Agrega productos al ticket." : !synced ? "Guardando el ticket para tener el total del servidor…" : termBlocked ? TERM_ERROR : check?.deliverBlockedReason ?? null;
+  const limitNotice = command.failure?.code === "CREDIT_LIMIT_EXCEEDED";
   const ticket = (prefix: string) => <div className="space-y-4">
     <div className={`flex items-center gap-3 ${prefix === "sheet" ? "-mt-3 justify-end" : "justify-between"}`}>
       {prefix !== "sheet" && <h2 className="flex items-center gap-2 text-xl font-bold text-[var(--vy-text)]"><Tag aria-hidden="true" className="size-5 text-[var(--vy-blue-600)]" />Ticket</h2>}
@@ -157,8 +190,12 @@ export default function SellPanel() {
     {done ? <div className="space-y-4 rounded-3xl bg-[#ECFDF3] p-5 text-center" data-sale-done={done.kind}>
       <CircleCheck aria-hidden="true" className="mx-auto size-10 text-[#067647]" />
       <p role="status" className="text-lg font-bold text-[var(--vy-text)]">{done.kind === "delivered" ? "Venta entregada" : "Venta confirmada"} · {formatPesos(done.total)}{done.change > ZERO ? ` · Cambio ${formatPesos(done.change)}` : ""}</p>
-      {done.kind === "confirmed" && <p className="text-sm text-[var(--vy-text-muted)]">Pagado {formatPesos(done.paid ?? "0")} · Falta {formatPesos(done.balance ?? "0")} para entregar. Cóbrala y entrégala desde{" "}
-        <Link href={`/dashboard/ventas/historial?venta=${done.saleId}`} className={`font-semibold text-[var(--vy-blue-600)] underline ${focus}`}>Historial</Link>.</p>}
+      {done.kind === "delivered" && done.fiado && <p data-done-fiado className="text-sm font-semibold text-[#B93815]">Fiado {formatPesos(done.fiado)}{done.dueDate ? ` · vence ${formatDay(done.dueDate)}` : ""}</p>}
+      {done.kind === "confirmed" && (done.fiado ? <p data-done-pending className="text-sm text-[var(--vy-text-muted)]">Pagado {formatPesos(done.paid ?? "0")} · <strong className="text-[#B93815]">Por cobrar del pedido {formatPesos(done.balance ?? done.fiado)}</strong>.
+        Se fía al entregarla{done.termDays !== null ? `, con ${done.termDays} ${done.termDays === 1 ? "día" : "días"} de plazo` : ""}: hazlo desde{" "}
+        <Link href={`/dashboard/ventas/historial?venta=${done.saleId}`} className={`font-semibold text-[var(--vy-blue-600)] underline ${focus}`}>Historial</Link>.</p>
+        : <p className="text-sm text-[var(--vy-text-muted)]">Pagado {formatPesos(done.paid ?? "0")} · Falta {formatPesos(done.balance ?? "0")} para entregar. Cóbrala y entrégala desde{" "}
+        <Link href={`/dashboard/ventas/historial?venta=${done.saleId}`} className={`font-semibold text-[var(--vy-blue-600)] underline ${focus}`}>Historial</Link>.</p>)}
       <button ref={newSale} type="button" onClick={startNew} className={`inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[var(--vy-blue-600)] px-6 font-semibold text-white hover:bg-[var(--vy-blue-700)] ${focus}`}><Plus aria-hidden="true" className="size-5" />Nueva venta</button>
     </div> : <>
       <CustomerField idPrefix={prefix} value={customer} disabled={busy} onChange={next => { setDone(null); setRows(current => current.filter(row => row.method !== "CREDIT")); setCustomer(next); }} />
@@ -194,9 +231,13 @@ export default function SellPanel() {
         <span data-ticket-total className="text-3xl font-bold tracking-tight text-[var(--vy-blue-600)] sm:text-4xl">{total !== null ? formatPesos(total) : lines.length ? "Calculando…" : formatPesos(0)}</span>
       </div>
       {sale && synced && sale.discountTotal !== "0" && <p className="-mt-2 text-right text-sm text-[var(--vy-text-muted)]">Subtotal {formatPesos(sale.subtotal)} · Descuento {formatPesos(sale.discountTotal)}</p>}
-      {lines.length > 0 && <PaymentBox idPrefix={prefix} rows={rows} status={check?.status ?? null} credit={credit} disabled={busy || total === null} onAdd={addRow} onChange={changeRow} onRemove={removeRow} onPayTotal={payTotal} />}
+      {lines.length > 0 && <PaymentBox idPrefix={prefix} rows={rows} status={check?.status ?? null} credit={credit} disabled={busy || total === null} onAdd={addRow} onChange={changeRow} onRemove={removeRow} onPayTotal={payTotal} fiado={fiadoOn} />}
+      {hasFiado && check?.needsCustomer && <FiadoNeedsCustomer searchId={`${prefix}-customer-q`} />}
+      {hasFiado && <FiadoTerm idPrefix={prefix} term={term} onChange={value => { setTerm(value); command.clearFailure(); }}
+        note="La deuda nace al entregar. Con «Confirmar, entregar después», esta parte queda por cobrar del pedido." />}
       {check && check.errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{check.errors.map(error => <li key={error}>{error}</li>)}</ul>}
-      {failure && <div role="alert" className="space-y-2 rounded-2xl border border-[#F4C7C2] bg-[#FEF3F2] p-4 text-sm text-[#7A271A]">
+      {limitNotice && <CreditLimitNotice details={command.failure?.details} busy={busy} onBack={() => command.clearFailure()} onConfirm={() => { command.clearFailure(); void charge(true, true); }} />}
+      {failure && !limitNotice && <div role="alert" className="space-y-2 rounded-2xl border border-[#F4C7C2] bg-[#FEF3F2] p-4 text-sm text-[#7A271A]">
         <p className="font-semibold text-[#B42318]">{failure.title}</p><p>{failure.detail}</p>
         <div className="flex flex-wrap gap-2">
           {command.failure?.action === "retry" && <button type="button" onClick={() => void command.retry()} className={`min-h-11 rounded-xl bg-[var(--vy-blue-600)] px-4 font-semibold text-white ${focus}`}>Reintentar</button>}
@@ -205,13 +246,13 @@ export default function SellPanel() {
         </div>
       </div>}
       <div className="space-y-2">
-        <button type="button" data-charge disabled={busy || !check?.canDeliver || !lines.length} aria-describedby={blocked ? `${prefix}-charge-why` : undefined} onClick={() => void charge(true)}
+        <button type="button" data-charge disabled={busy || !check?.canDeliver || !lines.length || termBlocked || limitNotice} aria-describedby={blocked ? `${prefix}-charge-why` : undefined} onClick={() => void charge(true)}
           className={`flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[linear-gradient(90deg,#0450E5,#0341BD)] px-3 text-base font-semibold xl:text-lg text-white shadow-[0_16px_30px_-18px_rgba(4,80,229,0.9)] disabled:bg-none disabled:bg-[#A9B5CC] disabled:shadow-none ${focus}`}>
           <CreditCard aria-hidden="true" className="size-5" />{command.busy ?? `Cobrar y entregar${total !== null ? ` · ${formatPesos(total)}` : ""}`}<ArrowRight aria-hidden="true" className="hidden size-5 xl:block" /></button>
         {blocked && <p id={`${prefix}-charge-why`} className="text-center text-sm text-[var(--vy-text-muted)]">{blocked}</p>}
         <div className="grid grid-cols-2 gap-2 text-sm">
           <button type="button" disabled={busy || !lines.length} onClick={() => void saveDraft()} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--vy-border)] bg-white px-2 font-semibold text-[var(--vy-blue-600)] hover:bg-[var(--vy-surface-soft)] disabled:text-[var(--vy-text-subtle)] ${focus}`}><ShieldCheck aria-hidden="true" className="size-4 shrink-0" />Guardar borrador</button>
-          <button type="button" disabled={busy || !lines.length || !check?.canConfirmLater} onClick={() => void charge(false)} className={`min-h-11 rounded-xl border border-[var(--vy-border)] bg-white px-2 font-semibold leading-tight text-[var(--vy-blue-600)] hover:bg-[var(--vy-surface-soft)] disabled:text-[var(--vy-text-subtle)] ${focus}`}>Confirmar, entregar después</button>
+          <button type="button" data-confirm-later disabled={busy || !lines.length || !check?.canConfirmLater || termBlocked || limitNotice} onClick={() => void charge(false)} className={`min-h-11 rounded-xl border border-[var(--vy-border)] bg-white px-2 font-semibold leading-tight text-[var(--vy-blue-600)] hover:bg-[var(--vy-surface-soft)] disabled:text-[var(--vy-text-subtle)] ${focus}`}>Confirmar, entregar después</button>
         </div>
       </div>
     </>}

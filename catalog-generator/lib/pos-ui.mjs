@@ -2,15 +2,23 @@
 // Money is a decimal string or BigInt, never a Number. The total is always the server's (the saved draft);
 // these helpers only split it among payment rows, they never compute what a sale costs.
 
-/** Payment methods the API accepts (F2a-2b), plus CREDIT for «Saldo a favor» (sent as customerCreditAmount). */
-export const PAYMENT_METHODS = ["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD", "CREDIT"];
+/**
+ * Payment methods the API accepts (F2a-2b), plus CREDIT for «Saldo a favor» (sent as customerCreditAmount) and FIADO
+ * (F2-4a): the part left on credit, never a payment. At delivery it is sent as creditAmount; otherwise it is simply
+ * what is still to collect.
+ */
+export const PAYMENT_METHODS = ["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD", "CREDIT", "FIADO"];
 export const TRANSFER_METHODS = ["NEQUI", "DAVIPLATA", "BANK_TRANSFER"];
-export const METHOD_LABELS = { CASH: "Efectivo", NEQUI: "Nequi", DAVIPLATA: "Daviplata", BANK_TRANSFER: "Transferencia bancaria", CARD: "Tarjeta", CREDIT: "Saldo a favor" };
-/** The four buttons of the payment box. Transferencia opens as Nequi and can switch to Daviplata or banco. */
+export const METHOD_LABELS = { CASH: "Efectivo", NEQUI: "Nequi", DAVIPLATA: "Daviplata", BANK_TRANSFER: "Transferencia bancaria", CARD: "Tarjeta", CREDIT: "Saldo a favor", FIADO: "Fiado" };
+/**
+ * The buttons of the payment box, in the design's order (docs/diseno/vender-escritorio.png). Transferencia opens as Nequi
+ * and can switch to Daviplata or banco. Fiado only when the API has it on; Saldo a favor only when the customer has some.
+ */
 export const METHOD_BUTTONS = [
   { id: "CASH", label: "Efectivo", method: "CASH" },
   { id: "TRANSFER", label: "Transferencia", method: "NEQUI" },
   { id: "CARD", label: "Tarjeta", method: "CARD" },
+  { id: "FIADO", label: "Fiado", method: "FIADO" },
   { id: "CREDIT", label: "Saldo a favor", method: "CREDIT" },
 ];
 const MAX = 1_000_000_000_000n;
@@ -35,7 +43,9 @@ export function paidOf(rows) {
 export function paymentStatus(total, rows) {
   const due = BigInt(total), paid = paidOf(rows);
   const remaining = due > paid ? due - paid : 0n, excess = paid > due ? paid - due : 0n;
-  return { total: due, paid, remaining, excess, complete: paid === due };
+  // `paid` covers every row (so «Completo» includes the part on credit); `fiado` is that part.
+  const fiado = paidOf(rows.filter(row => row.method === "FIADO"));
+  return { total: due, paid, remaining, excess, complete: paid === due, fiado };
 }
 /** Change of one cash row: received − amount, or null when nothing (or too little) was received. */
 export function cashChange(row) {
@@ -51,7 +61,7 @@ export const totalChange = rows => rows.reduce((sum, row) => sum + (cashChange(r
  * a single row and never proposes more than the customer has; tapping it again does nothing.
  */
 export function addPaymentRow(rows, button, total, creditAvailable, key) {
-  if (button.method === "CREDIT" && rows.some(row => row.method === "CREDIT")) return rows;
+  if ((button.method === "CREDIT" || button.method === "FIADO") && rows.some(row => row.method === button.method)) return rows;
   const { remaining } = paymentStatus(total, rows);
   let amount = remaining;
   if (button.method === "CREDIT") amount = remaining < BigInt(creditAvailable ?? 0) ? remaining : BigInt(creditAvailable ?? 0);
@@ -59,10 +69,11 @@ export function addPaymentRow(rows, button, total, creditAvailable, key) {
 }
 
 /**
- * Checks the rows against the server total. `deliver` (Cobrar y entregar) needs exactly the total, because fiado is
- * off until F2; `later` (Confirmar, entregar después) accepts an advance from 0 up to the total.
+ * Checks the rows against the server total. `deliver` (Cobrar y entregar) needs exactly the total, the part on credit
+ * (Fiado) included; `later` (Confirmar, entregar después) accepts an advance from 0 up to the total. Fiado needs a
+ * customer (`hasCustomer`); `fiadoEnabled` only changes the explanation of a missing amount.
  */
-export function validatePayments(total, rows, creditAvailable) {
+export function validatePayments(total, rows, creditAvailable, { fiadoEnabled = false, hasCustomer = false } = {}) {
   const errors = [];
   if (rows.some(row => { const value = parseAmountText(row.amount); return value === null || value < 1n; })) errors.push("Escribe el importe de cada pago (mínimo $ 1).");
   if (rows.some(row => row.method === "CASH" && row.received && parseAmountText(row.received) === null)) errors.push("Revisa el efectivo recibido: solo números.");
@@ -72,12 +83,14 @@ export function validatePayments(total, rows, creditAvailable) {
   if (credit > BigInt(creditAvailable ?? 0)) errors.push(`El saldo a favor disponible es ${formatPesos(creditAvailable ?? 0)}.`);
   const status = paymentStatus(total, rows);
   if (status.excess > 0n) errors.push(`Los pagos superan el total por ${formatPesos(status.excess)}. Si te dieron de más en efectivo, escríbelo en «Recibido».`);
-  const valid = errors.length === 0;
+  const needsCustomer = status.fiado > 0n && !hasCustomer;
+  const valid = errors.length === 0 && !needsCustomer;
   return {
-    errors, status,
+    errors, status, needsCustomer,
     canDeliver: valid && status.complete,
     canConfirmLater: valid,
-    deliverBlockedReason: !valid ? null : status.complete ? null
+    deliverBlockedReason: !valid ? null : status.complete ? null : fiadoEnabled
+      ? `Falta ${formatPesos(status.remaining)}. Registra otro pago, fía el resto o usa «Confirmar, entregar después».`
       : `Falta ${formatPesos(status.remaining)}. Por ahora la venta se entrega pagada por completo: registra el resto o usa «Confirmar, entregar después».`,
   };
 }
@@ -109,14 +122,19 @@ export function applySoldLines(items, lines) {
   return items.map(item => sold.has(item.id) ? { ...item, stock: Math.max(item.stock - sold.get(item.id), 0) } : item);
 }
 
-/** Body fields of confirm (F2a-2b): payments always present (so the sale is TRACKED), credit apart. */
-export function paymentsBody(rows) {
-  const payments = rows.filter(row => row.method !== "CREDIT").map(row => {
+/**
+ * Body fields of confirm and deliver (F2a-2b): payments always present (so the sale is TRACKED), credit balance apart.
+ * Fiado (F2-4a) is no payment: at delivery it goes as creditAmount, which the server checks equals what is left;
+ * without delivery (`deliver: false`) it is not sent and stays as what the order still owes.
+ */
+export function paymentsBody(rows, { deliver = true } = {}) {
+  const payments = rows.filter(row => row.method !== "CREDIT" && row.method !== "FIADO").map(row => {
     const amount = parseAmountText(row.amount).toString(), received = row.method === "CASH" ? parseAmountText(row.received) : null;
     return { method: row.method, amount, ...(received !== null && received >= BigInt(amount) ? { cashReceived: received.toString() } : {}) };
   });
   const credit = rows.filter(row => row.method === "CREDIT").reduce((sum, row) => sum + parseAmountText(row.amount), 0n);
-  return { payments, ...(credit > 0n ? { customerCreditAmount: credit.toString() } : {}) };
+  const fiado = rows.filter(row => row.method === "FIADO").reduce((sum, row) => sum + parseAmountText(row.amount), 0n);
+  return { payments, ...(credit > 0n ? { customerCreditAmount: credit.toString() } : {}), ...(deliver && fiado > 0n ? { creditAmount: fiado.toString() } : {}) };
 }
 
 /** "$ 12.345" with a non-breaking space, like formatCop in sales-ui. */

@@ -19,7 +19,8 @@ export type SafeCommand = {
   /** Text shown while the request is in flight. */
   label: string;
 };
-export type SafeCommandFailure = Failure & { code?: string; command: SafeCommand };
+/** `details`: the error body of the API (e.g. the figures of CREDIT_LIMIT_EXCEEDED), never shown raw. */
+export type SafeCommandFailure = Failure & { code?: string; details?: unknown; command: SafeCommand };
 export type FailureDescriber = (error: unknown) => Failure;
 
 /**
@@ -48,7 +49,7 @@ export function useSafeCommand(describe: FailureDescriber = describeFailure) {
       await onSuccess(reply);
       return true;
     } catch (error) {
-      setFailure({ ...describer.current(error), code: error instanceof ApiError ? error.code : undefined, command });
+      setFailure({ ...describer.current(error), code: error instanceof ApiError ? error.code : undefined, details: error instanceof ApiError ? error.details : undefined, command });
       return false;
     } finally {
       inFlight.current = false; setBusy(null);

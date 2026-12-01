@@ -10,7 +10,8 @@ import { focus } from "@/components/sell/CustomerField";
 import VenderHeader from "@/components/sell/VenderHeader";
 import { buyerName, describeFailure, displayStatus, formatDate, itemCount, parseSale, parseSaleList, type Sale } from "@/lib/sales-ui.mjs";
 import { parseCustomerSales, parseCustomerSearch, type HistoryCustomer } from "@/lib/customer-sales.mjs";
-import { apiStatusOf, FILTER_LABELS, filterSales, HISTORY_FILTERS, rowMoney, saleIdFrom, type HistoryFilter } from "@/lib/sale-detail-ui.mjs";
+import { apiStatusOf, FILTER_LABELS, filterSales, HISTORY_FILTERS, rowMoney, saleIdFrom, salePayments, type HistoryFilter } from "@/lib/sale-detail-ui.mjs";
+import { bogotaToday, fiadoOf, formatDay } from "@/lib/fiado-ui.mjs";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import SaleDetailPanel, { MissingSale } from "./SaleDetailPanel";
 import StatusPill from "./StatusPill";
@@ -109,6 +110,7 @@ export default function HistoryPanel() {
   const listLoading = customer ? pagesLoading && !pages : recentLoading && !lastSales;
   const listError = customer ? pagesError : recentError ? `${recentError.title}. ${recentError.detail}` : "";
   // The sheet (mobile) has its own close button; the side panel shows the detail's.
+  const today = bogotaToday();
   const detail = selectedId ? <SaleDetailPanel key={selectedId} saleId={selectedId} onClose={close} onChanged={changed} inSheet={!desktop} />
     : requested !== null ? <MissingSale onClose={close} inSheet={!desktop} /> : null;
 
@@ -158,6 +160,8 @@ export default function HistoryPanel() {
         {visible && visible.length === 0 && !listLoading && <p className="text-sm text-[var(--vy-text-muted)]">{source?.length ? "No hay ventas con este estado." : customer ? "Este cliente no tiene ventas vinculadas." : <>Aún no hay ventas. Registra la primera en <Link href="/dashboard/ventas" className={`font-semibold text-[var(--vy-blue-600)] underline ${focus}`}>Nueva venta</Link>.</>}</p>}
         {visible && visible.length > 0 && <ul aria-label="Ventas" className="space-y-2">{visible.map(sale => {
           const money = rowMoney(sale), selected = sale.id === selectedId, units = itemCount(sale), buyer = buyerName(sale) ?? "Sin cliente";
+          // F2-4a: a delivered sale on credit shows its due date and, past it, «Vencido» in red.
+          const fiado = money ? fiadoOf(sale, salePayments(sale), today) : null;
           return <li key={sale.id}>
             <button type="button" data-sale-row={sale.id} aria-current={selected ? "true" : undefined} onClick={() => open(sale.id)}
               className={`grid w-full gap-1.5 rounded-2xl border p-3 text-left text-sm transition hover:border-[var(--vy-blue-600)] ${selected ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"} ${focus}`}>
@@ -166,7 +170,8 @@ export default function HistoryPanel() {
               <span className="flex flex-wrap items-center justify-between gap-2">
                 {money ? <span data-row-money className="flex flex-wrap gap-x-3 text-[var(--vy-text)]"><span>Pagado <strong>{formatPesos(money.paid)}</strong></span>
                   {money.refundDue !== "0" ? <span className="text-[#B42318]">Por devolver <strong>{formatPesos(money.refundDue)}</strong></span>
-                    : <span className={money.balance !== "0" ? "text-[#B93815]" : undefined}>Saldo <strong>{formatPesos(money.balance)}</strong></span>}</span>
+                    : <span className={money.balance !== "0" ? "text-[#B93815]" : undefined}>Saldo <strong>{formatPesos(money.balance)}</strong>{fiado?.dueDate ? <span data-row-due> · vence {formatDay(fiado.dueDate)}</span> : null}</span>}
+                  {fiado?.overdue && <span data-row-overdue className="rounded-full border border-[#FECDCA] bg-[#FEF3F2] px-2 py-0.5 text-xs font-bold text-[#B42318]">Vencido</span>}</span>
                   : <span data-row-legacy className="rounded-full bg-[var(--vy-surface-soft)] px-2 py-0.5 text-xs text-[var(--vy-text-muted)]">sin registro de pagos</span>}
                 <StatusPill status={displayStatus(sale)} />
               </span>

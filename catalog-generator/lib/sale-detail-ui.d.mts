@@ -7,7 +7,7 @@ export type LedgerEntry = { id: string; kind: "PAYMENT" | "CREDIT_USE" | "EXCESS
   methodNote?: string | null; reference?: string | null; cashReceived: string | null; change: string | null; reversesEntryId: string | null; reason?: string | null; voided: boolean; createdAt: string };
 export type SalePayments =
   | { mode: "LEGACY"; customerCredit: string | null }
-  | { mode: "TRACKED"; total: string; returnedValue: string; effectiveTotal: string; paid: string; balance: string; refundDue: string; stage: PaymentStage | null; entries: LedgerEntry[]; customerCredit: string | null };
+  | { mode: "TRACKED"; creditSalesEnabled: boolean; total: string; returnedValue: string; effectiveTotal: string; paid: string; balance: string; refundDue: string; stage: PaymentStage | null; entries: LedgerEntry[]; customerCredit: string | null };
 export type LedgerRow = { id: string; kind: LedgerEntry["kind"]; label: string; amount: string; sign: 1 | -1; createdAt: string; change: string | null; reference: string | null;
   voided: boolean; voidReason: string | null; voidedAt: string | null; reason: string | null };
 export type DetailActions = { continueDraft: boolean; chargeAndDeliver: boolean; registerPayment: boolean; deliver: boolean; cancel: boolean; registerReturn: boolean;

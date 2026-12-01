@@ -52,7 +52,7 @@ export function salePayments(sale) {
     && (p.entries === undefined || (Array.isArray(p.entries) && p.entries.every(validEntry)))
     && (p.customerCredit === undefined || p.customerCredit === null || money(p.customerCredit));
   if (!ok) throw new Error("Los pagos de la venta no son válidos. Recarga antes de continuar.");
-  return { mode: "TRACKED", total: p.total, returnedValue: p.returnedValue, effectiveTotal: p.effectiveTotal, paid: p.paid, balance: p.balance, refundDue: p.refundDue,
+  return { mode: "TRACKED", creditSalesEnabled: p.creditSalesEnabled, total: p.total, returnedValue: p.returnedValue, effectiveTotal: p.effectiveTotal, paid: p.paid, balance: p.balance, refundDue: p.refundDue,
     stage: p.stage, entries: p.entries ?? [], customerCredit: p.customerCredit ?? null };
 }
 

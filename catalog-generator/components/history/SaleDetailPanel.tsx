@@ -2,19 +2,22 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Ban, CircleCheck, CreditCard, PackageCheck, RotateCcw, Undo2, Wallet, X } from "lucide-react";
+import { Ban, CalendarClock, CircleCheck, CreditCard, PackageCheck, RotateCcw, Undo2, Wallet, X } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { useSafeCommand, type SafeCommand } from "@/components/common/useSafeCommand";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import PaymentBox from "@/components/sell/PaymentBox";
-import { focus } from "@/components/sell/CustomerField";
+import CustomerField, { focus } from "@/components/sell/CustomerField";
+import { CreditLimitNotice, FiadoNeedsCustomer, FiadoTerm } from "@/components/sell/FiadoParts";
+import type { TicketCustomer } from "@/components/sell/useSellDraft";
+import { bogotaToday, dayOf, dueDateError, fiadoOf, formatDay, parseReceivableSettings, parseTerm, TERM_ERROR } from "@/lib/fiado-ui.mjs";
 import { buildReturn, buyerName, describeFailure, displayStatus, formatDate, lineBalances, parseSale, type ReturnRows, type Sale } from "@/lib/sales-ui.mjs";
 import { addPaymentRow, amountText, formatPesos, parseAmountText, payExactly, paymentsBody, totalChange, validatePayments, type MethodButton, type PaymentRow } from "@/lib/pos-ui.mjs";
 import { cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, ledgerRows, reasonError, replaceMethodError, voidedMethod, REFUND_METHOD_LABELS, REFUND_METHODS, refundMethod, salePayments, STAGE_LABELS,
   type SalePayments } from "@/lib/sale-detail-ui.mjs";
 import StatusPill from "./StatusPill";
 
-type Mode = null | "charge" | "pay" | "deliver" | "cancel" | "return" | "refund" | "credit" | { void: string } | { replace: string };
+type Mode = null | "charge" | "pay" | "deliver" | "cancel" | "return" | "refund" | "credit" | "dueDate" | "terms" | { void: string } | { replace: string };
 type ReplaceMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD";
 const TRANSFERS: ReplaceMethod[] = ["NEQUI", "DAVIPLATA", "BANK_TRANSFER"];
 /** Order of the dialog's buttons: the preselected method is the first one that differs from the voided payment. */
@@ -34,6 +37,10 @@ const field = `min-h-11 w-full min-w-0 rounded-xl border border-[var(--vy-field-
  * and only the actions of the F2a-2b API that its state allows. Every money action keeps its operationId across
  * «Reintentar» (useSafeCommand), so a lost answer never charges, delivers or refunds twice. After each success the
  * sale is read again: every figure on screen is the server's.
+ * Fiado (F2-4a), only when the sale says the API has it (payments.creditSalesEnabled): «Cobrar y entregar» can leave the
+ * rest on credit (creditAmount), linking a customer at that moment when the sale has none (customerId); a delivered sale
+ * on credit shows «Fiado $X · vence dd/mm/aaaa» and «Cambiar vencimiento» (POST /sales/:id/due-date, with reason); the
+ * term of a confirmed sale changes with PATCH /sales/:id/payment-terms.
  */
 export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = false }: { saleId: string; onClose: () => void; onChanged: (saleId: string) => void; inSheet?: boolean }) {
   const [revision, setRevision] = useState(0);
@@ -48,6 +55,9 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   const [returnRows, setReturnRows] = useState<ReturnRows>({});
   const [formError, setFormError] = useState<string[]>([]);
   const [replaceMethod, setReplaceMethod] = useState<ReplaceMethod>("CASH"), [replaceReceived, setReplaceReceived] = useState("");
+  const [linkCustomer, setLinkCustomer] = useState<TicketCustomer | null>(null);
+  const [dueDate, setDueDate] = useState(""), [termText, setTermText] = useState("");
+  const [defaultTerm, setDefaultTerm] = useState<number | null>(null);
   const command = useSafeCommand(describeFailure);
   const heading = useRef<HTMLHeadingElement>(null), formHeading = useRef<HTMLHeadingElement>(null);
   const rowKey = useRef(0);
@@ -61,12 +71,23 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   }, [saleId, revision]);
   const reload = useCallback(() => setRevision(value => value + 1), []);
   const loaded = state?.loaded ?? null, loading = state?.revision !== revision;
+  const fiadoOn = loaded?.payments.mode === "TRACKED" && loaded.payments.creditSalesEnabled === true;
+  // The business term, to show the due date of a confirmed sale that has no term of its own (confirmed before F2-2).
+  useEffect(() => {
+    if (!fiadoOn || defaultTerm !== null) return;
+    let active = true;
+    apiRequest<unknown>("/receivables/settings").then(parseReceivableSettings).then(settings => { if (active) setDefaultTerm(settings.defaultTermDays); }, () => undefined);
+    return () => { active = false; };
+  }, [fiadoOn, defaultTerm]);
   const shownId = loaded?.sale.id;
   useEffect(() => { if (shownId) heading.current?.focus(); }, [shownId]);
   useEffect(() => { if (modeState) formHeading.current?.focus(); }, [modeState]);
 
   function setMode(next: Mode) {
     setModeState(next); setRows([]); setReason(""); setRefundNow("later"); setMethod("CASH"); setMethodNote(""); setFormError([]); setReturnRows({}); command.clearFailure(); setMessage("");
+    setLinkCustomer(null);
+    setDueDate(next === "dueDate" && loaded ? dayOf(loaded.sale.paymentDueDate) ?? "" : "");
+    setTermText(next === "terms" && loaded ? String(loaded.sale.paymentTermDays ?? defaultTerm ?? "") : "");
     // F2a-4: the right payment starts on a method other than the voided one.
     setReplaceMethod(next && typeof next === "object" && "replace" in next && loaded?.payments.mode === "TRACKED"
       ? defaultReplaceMethod<ReplaceMethod>(voidedMethod(loaded.payments.entries, next.replace), REPLACE_ORDER) : "CASH"); setReplaceReceived("");
@@ -90,16 +111,25 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
 
   const { sale, payments } = loaded;
   const tracked = payments.mode === "TRACKED" ? payments : null;
+  const today = bogotaToday();
+  const fiado = fiadoOf(sale, payments, today);
+  // Term of a confirmed TRACKED sale: its own, or the business default the server applies at delivery.
+  const termsEditable = fiadoOn && sale.status === "CONFIRMED";
+  const saleTerm = sale.paymentTermDays ?? defaultTerm;
   const actions = detailActions(sale, payments);
   // A form whose action no longer applies to the sale read again (delivered elsewhere, payment voided…) closes itself.
   const allowed = (value: Mode) => value === null ? true : typeof value === "object" ? ("void" in value ? actions.voidable.includes(value.void) : actions.replaceable.includes(value.replace))
-    : { charge: actions.chargeAndDeliver, pay: actions.registerPayment, deliver: actions.deliver, cancel: actions.cancel, return: actions.registerReturn, refund: actions.refundMoney, credit: actions.refundCredit }[value];
+    : { charge: actions.chargeAndDeliver, pay: actions.registerPayment, deliver: actions.deliver, cancel: actions.cancel, return: actions.registerReturn, refund: actions.refundMoney, credit: actions.refundCredit,
+      dueDate: fiadoOf(sale, payments) !== null, terms: termsEditable }[value];
   const mode = allowed(modeState) ? modeState : null;
   const status = displayStatus(sale), buyer = buyerName(sale);
   const busy = command.busy !== null;
   const balance = tracked?.balance ?? "0";
   const credit = sale.customerId && payments.customerCredit && BigInt(payments.customerCredit) > ZERO ? payments.customerCredit : null;
-  const check = mode === "charge" || mode === "pay" ? validatePayments(balance, rows, credit) : null;
+  const chargeFiado = fiadoOn && mode === "charge";
+  const hasFiado = chargeFiado && rows.some(row => row.method === "FIADO");
+  const check = mode === "charge" || mode === "pay" ? validatePayments(balance, rows, credit, { fiadoEnabled: chargeFiado, hasCustomer: Boolean(sale.customerId || linkCustomer) }) : null;
+  const limitNotice = command.failure?.code === "CREDIT_LIMIT_EXCEEDED";
   const balances = lineBalances(sale);
   const ledger = tracked ? ledgerRows(tracked.entries) : [];
   const change = tracked ? changeGiven(tracked.entries) : ZERO;
@@ -116,12 +146,32 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   function addRow(button: MethodButton) { setRows(current => addPaymentRow(current, button, balance, credit, `d${++rowKey.current}`)); }
   const refundInput = () => { const chosen = refundMethod(method, methodNote); return chosen; };
 
-  function submitCharge(deliver: boolean) {
+  /** With fiado, delivery sends creditAmount (and customerId when linking one now); `confirmLimit` after the limit notice. */
+  function submitCharge(deliver: boolean, confirmLimit = false) {
     if (!check || (deliver ? !check.canDeliver : !check.canConfirmLater || check.status.paid <= ZERO)) return;
-    const body = { expectedVersion: sale.version, ...paymentsBody(rows) }, cash = totalChange(rows);
+    const fiadoAmount = check.status.fiado;
+    const body = { expectedVersion: sale.version, ...paymentsBody(rows, { deliver }),
+      ...(deliver && fiadoAmount > ZERO && !sale.customerId && linkCustomer ? { customerId: linkCustomer.id } : {}),
+      ...(deliver && fiadoAmount > ZERO && confirmLimit ? { confirmCreditLimit: true } : {}) }, cash = totalChange(rows);
     void send(deliver ? { ...base, action: "detailChargeAndDeliver", path: `/sales/${sale.id}/deliver`, body, label: "Cobrando y entregando…" }
       : { ...base, action: "detailAdvance", path: `/sales/${sale.id}/payments`, body, label: "Registrando pago…" },
-    deliver ? `Venta cobrada y entregada.${cash > ZERO ? ` Cambio ${formatPesos(cash)}.` : ""}` : `Pago registrado.${cash > ZERO ? ` Cambio ${formatPesos(cash)}.` : ""}`);
+    deliver ? `Venta ${fiadoAmount > ZERO ? "entregada" : "cobrada y entregada"}.${fiadoAmount > ZERO ? ` Fiado ${formatPesos(fiadoAmount)}.` : ""}${cash > ZERO ? ` Cambio ${formatPesos(cash)}.` : ""}`
+      : `Pago registrado.${cash > ZERO ? ` Cambio ${formatPesos(cash)}.` : ""}`);
+  }
+  /** New due date of a delivered sale on credit, with its reason (decision 4): recorded by the server. */
+  function submitDueDate() {
+    const current = dayOf(sale.paymentDueDate);
+    const errors = [dueDateError(dueDate, current), reasonError(reason)].filter((e): e is string => Boolean(e));
+    if (errors.length) { setFormError(errors); return; }
+    void send({ ...base, action: "detailDueDate", path: `/sales/${sale.id}/due-date`, body: { expectedVersion: sale.version, dueDate, reason: reason.trim() }, label: "Cambiando el vencimiento…" },
+      `Vencimiento cambiado al ${formatDay(dueDate)}.`);
+  }
+  /** Term of a confirmed sale: the due date is fixed from it at delivery. */
+  function submitTerms() {
+    const days = parseTerm(termText);
+    if (days === null) { setFormError([TERM_ERROR]); return; }
+    void send({ ...base, method: "PATCH", action: "detailTerms", path: `/sales/${sale.id}/payment-terms`, body: { expectedVersion: sale.version, paymentTermDays: days }, label: "Cambiando el plazo…" },
+      `Plazo cambiado a ${days} ${days === 1 ? "día" : "días"}.`);
   }
   function submitCancel() {
     const errors = [reasonError(reason)].filter((e): e is string => Boolean(e));
@@ -226,6 +276,9 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         {tracked.refundDue !== "0" ? <Row label="Por devolver" value={formatPesos(tracked.refundDue)} tone="text-[#B42318]" data="refund-due" />
           : <Row label="Saldo" value={formatPesos(tracked.balance)} tone={tracked.balance !== "0" ? "text-[#B93815]" : undefined} data="balance" />}
         {change > ZERO && <Row label="Cambio entregado" value={formatPesos(change)} data="change" />}
+        {fiado && <p data-sale-fiado className="flex flex-wrap items-center gap-2 pt-1 font-semibold text-[#B93815]">Fiado {formatPesos(fiado.balance)}{fiado.dueDate ? ` · vence ${formatDay(fiado.dueDate)}` : ""}
+          {fiado.overdue && <span data-overdue className="rounded-full border border-[#FECDCA] bg-[#FEF3F2] px-2 py-0.5 text-xs font-bold text-[#B42318]">Vencido</span>}</p>}
+        {termsEditable && saleTerm !== null && <p data-sale-term className="pt-1 text-[var(--vy-text-muted)]">Plazo de pago si se fía: <strong className="text-[var(--vy-text)]">{saleTerm} {saleTerm === 1 ? "día" : "días"}</strong></p>}
       </> : <p data-legacy className="text-[var(--vy-text-muted)]">Pago no registrado (venta anterior al registro de pagos).</p>}
       {credit && <p data-customer-credit className="pt-1 text-[#6D28D9]">Saldo a favor de {buyer ?? "el cliente"}: <strong>{formatPesos(credit)}</strong></p>}
     </dl>
@@ -256,7 +309,8 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
       </li>)}</ol>
     </section>}
 
-    {failure && <Notice title={failure.title} detail={failure.detail}>
+    {limitNotice && mode === "charge" && <CreditLimitNotice details={failure?.details} busy={busy} onBack={() => command.clearFailure()} onConfirm={() => { command.clearFailure(); submitCharge(true, true); }} />}
+    {failure && !(limitNotice && mode === "charge") && <Notice title={failure.title} detail={failure.detail}>
       {failure.action === "retry" && <button type="button" onClick={() => void command.retry()} className={`${secondary} border-[var(--vy-blue-600)] text-[var(--vy-blue-700)]`}>Reintentar</button>}
       {failure.action === "reload" && <button type="button" onClick={() => { command.clearFailure(); reload(); }} className={secondary}>Recargar la venta</button>}
       {failure.action === "login" && <Link href="/login" className={secondary}>Iniciar sesión</Link>}
@@ -267,13 +321,36 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     {(mode === "charge" || mode === "pay") && form(mode === "charge" ? `Cobrar ${formatPesos(balance)} y entregar` : "Registrar pago", <>
       <p className="text-sm text-[var(--vy-text-muted)]">Falta {formatPesos(balance)}. {mode === "charge" ? "Se registra el pago y se entrega en una sola operación."
         : sale.status === "DELIVERED" ? "Esta venta entregada quedó con saldo por una anulación anterior. Registra lo que falta, como máximo el saldo." : "El pago queda como anticipo; la venta sigue sin entregar."}</p>
-      <PaymentBox idPrefix="detail" rows={rows} status={check?.status ?? null} credit={credit} disabled={busy} legend="¿Cómo pagó el resto?"
+      <PaymentBox idPrefix="detail" rows={rows} status={check?.status ?? null} credit={credit} disabled={busy} legend="¿Cómo pagó el resto?" fiado={chargeFiado}
         onAdd={addRow} onChange={(key, patch) => setRows(current => current.map(row => row.key === key ? { ...row, ...patch } : row))} onRemove={key => setRows(current => current.filter(row => row.key !== key))}
         onPayTotal={() => setRows(current => payExactly(current, balance))} />
+      {hasFiado && !sale.customerId && <div className="space-y-2" data-detail-link-customer>
+        <p className="text-sm font-medium text-[var(--vy-text)]">Cliente al que se le fía (queda vinculado a la venta)</p>
+        <CustomerField idPrefix="detail" value={linkCustomer} disabled={busy} onChange={next => { setLinkCustomer(next); command.clearFailure(); }} />
+      </div>}
+      {hasFiado && check?.needsCustomer && <FiadoNeedsCustomer searchId="detail-customer-q" />}
+      {hasFiado && <FiadoTerm idPrefix="detail" term={saleTerm === null ? "" : String(saleTerm)}
+        note={saleTerm === null ? "Se aplicará el plazo de pago del negocio." : "Para cambiar el plazo, cancela este cobro y usa «Cambiar plazo»."} />}
       {check && check.errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{check.errors.map(error => <li key={error}>{error}</li>)}</ul>}
-      {mode === "charge" ? <button type="button" data-detail-charge disabled={busy || !check?.canDeliver} onClick={() => submitCharge(true)} className={primary}><CreditCard aria-hidden="true" className="size-5" />Cobrar y entregar · {formatPesos(balance)}</button>
+      {mode === "charge" ? <button type="button" data-detail-charge disabled={busy || !check?.canDeliver || limitNotice} onClick={() => submitCharge(true)} className={primary}><CreditCard aria-hidden="true" className="size-5" />Cobrar y entregar · {formatPesos(balance)}</button>
         : <button type="button" data-detail-pay disabled={busy || !check?.canConfirmLater || !check || check.status.paid <= ZERO} onClick={() => submitCharge(false)} className={primary}><Wallet aria-hidden="true" className="size-5" />Registrar pago{check && check.status.paid > ZERO ? ` · ${formatPesos(check.status.paid)}` : ""}</button>}
-      {mode === "charge" && check && !check.canDeliver && check.errors.length === 0 && <p className="text-center text-sm text-[var(--vy-text-muted)]">Falta {formatPesos(check.status.remaining)} para entregar.</p>}
+      {mode === "charge" && check && !check.canDeliver && check.errors.length === 0 && !check.needsCustomer && <p className="text-center text-sm text-[var(--vy-text-muted)]">Falta {formatPesos(check.status.remaining)} para entregar.{chargeFiado ? " Agrega otro pago o fía el resto." : ""}</p>}
+    </>)}
+
+    {mode === "dueDate" && fiado && form("Cambiar vencimiento", <>
+      <p className="text-sm text-[var(--vy-text-muted)]">Fiado {formatPesos(fiado.balance)}{fiado.dueDate ? `, vence el ${formatDay(fiado.dueDate)}` : ""}. El cambio queda registrado con su motivo.</p>
+      <label htmlFor="due-date-new" className="grid gap-1 text-sm font-medium">Nueva fecha de vencimiento
+        <input id="due-date-new" type="date" min="2000-01-01" max="2100-12-31" value={dueDate} onChange={event => { setDueDate(event.target.value); setFormError([]); }} className={field} /></label>
+      {dueDate && formatDay(dueDate) && <p className="text-sm font-semibold" data-due-date-preview>Vencerá el {formatDay(dueDate)}</p>}
+      {reasonField("due-date", "Motivo del cambio")}
+      <button type="button" data-detail-due-date disabled={busy} onClick={submitDueDate} className={primary}><CalendarClock aria-hidden="true" className="size-5" />Cambiar vencimiento</button>
+    </>)}
+
+    {mode === "terms" && form("Cambiar plazo de pago", <>
+      <p className="text-sm text-[var(--vy-text-muted)]">Si se fía al entregarla, vencerá a los días que indiques contados desde la entrega.</p>
+      <label htmlFor="terms-days" className="grid w-32 gap-1 text-sm font-medium">Plazo (días)
+        <input id="terms-days" inputMode="numeric" maxLength={3} value={termText} onChange={event => { setTermText(event.target.value); setFormError([]); }} className={field} /></label>
+      <button type="button" data-detail-terms disabled={busy} onClick={submitTerms} className={primary}><CalendarClock aria-hidden="true" className="size-5" />Guardar plazo</button>
     </>)}
 
     {mode === "deliver" && form("¿Entregar la venta?", <>
@@ -367,10 +444,12 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         {actions.registerReturn && <button type="button" disabled={busy} onClick={() => setMode("return")} className={secondary}><RotateCcw aria-hidden="true" className="size-4" />Registrar devolución</button>}
         {actions.refundMoney && <button type="button" disabled={busy} onClick={() => setMode("refund")} className={secondary}><Undo2 aria-hidden="true" className="size-4" />Devolver dinero</button>}
         {actions.refundCredit && <button type="button" disabled={busy} onClick={() => setMode("credit")} className={secondary}><Undo2 aria-hidden="true" className="size-4" />Devolver saldo a favor</button>}
+        {fiado && <button type="button" data-open-due-date disabled={busy} onClick={() => setMode("dueDate")} className={secondary}><CalendarClock aria-hidden="true" className="size-4" />Cambiar vencimiento</button>}
+        {termsEditable && <button type="button" data-open-terms disabled={busy} onClick={() => setMode("terms")} className={secondary}><CalendarClock aria-hidden="true" className="size-4" />Cambiar plazo</button>}
         {actions.cancel && <button type="button" disabled={busy} onClick={() => setMode("cancel")} className={`${secondary} text-[#B42318]`}><Ban aria-hidden="true" className="size-4" />Cancelar venta</button>}
       </div>
       {actions.continueDraft && <Link href={`/dashboard/ventas?borrador=${sale.id}`} className={primary}><CircleCheck aria-hidden="true" className="size-5" />Continuar en Vender</Link>}
-      {!actions.chargeAndDeliver && !actions.deliver && !actions.registerPayment && !actions.registerReturn && !actions.refundMoney && !actions.refundCredit && !actions.cancel && !actions.continueDraft && actions.voidable.length === 0 && actions.replaceable.length === 0
+      {!actions.chargeAndDeliver && !actions.deliver && !actions.registerPayment && !actions.registerReturn && !actions.refundMoney && !actions.refundCredit && !actions.cancel && !actions.continueDraft && actions.voidable.length === 0 && actions.replaceable.length === 0 && !fiado
         && <p className="text-sm text-[var(--vy-text-muted)]">Esta venta ya no tiene acciones pendientes.</p>}
     </div>}
   </section>;
