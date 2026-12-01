@@ -810,7 +810,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Solo lectura; el propietario sale de la sesión. Días en America/Bogota. Importes BigInt como strings decimales (pueden ser negativos). Ventas: CONFIRMED, DELIVERED o RETURNED por día de confirmedAt con el total histórico; CANCELLED y DRAFT no cuentan; cada devolución resta (unitPrice − unitDiscount) × receivedQuantity el día en que se registra. costOfSales: unitCost × quantity de las líneas vendidas menos unitCost × resellableQuantity devuelto; las líneas sin costo no suman y su venta cuenta en salesWithoutCostCount. expensesTotal es null mientras el módulo de gastos no exista (modules.expenses=false). estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). Definiciones completas en docs/dashboard-summary.md. Cache-Control private,no-store.",
+        "description": "Solo lectura; el propietario sale de la sesión. Días en America/Bogota. Importes BigInt como strings decimales (pueden ser negativos). Ventas: CONFIRMED, DELIVERED o RETURNED por día de confirmedAt con el total histórico; CANCELLED y DRAFT no cuentan; cada devolución resta (unitPrice − unitDiscount) × receivedQuantity el día en que se registra. costOfSales: unitCost × quantity de las líneas vendidas menos unitCost × resellableQuantity devuelto; las líneas sin costo no suman y su venta cuenta en salesWithoutCostCount. expensesTotal es null mientras el módulo de gastos no exista (modules.expenses=false). estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). Definiciones completas en docs/dashboard-summary.md. Cache-Control private,no-store. F2-3: bloque opcional receivables {debtTotal, debtCustomers, overdueTotal, overdueCount, pendingOrderBalance, creditTotal} (importes como cadenas) y modules.receivables. Son las cifras de GET /receivables/summary (misma consulta) en el día de Bogotá del reloj de la base. Un cliente debe funcionar sin el bloque.",
         "parameters": [
           {
             "name": "days",
@@ -3082,7 +3082,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Solo lectura. {success,preview:{unresolvedOrders,undeliveredSales,pendingOrderBalance,balanceDue,customerCredit:{total,customers},refundDue:{total,sales},requiresConfirmation}}. Sin exportación hasta F5."
+        "description": "Solo lectura. {success,preview:{unresolvedOrders,undeliveredSales,pendingOrderBalance,balanceDue,customerCredit:{total,customers},refundDue:{total,sales},requiresConfirmation}}. Sin exportación hasta F5. F2-3: openingDebts {total, count} (deudas iniciales activas con saldo) también exige confirmación; los saldos a favor ya contaban (customerCredit)."
       }
     },
     "/api/auth/close": {
@@ -3117,7 +3117,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Si requiresConfirmation y no llega confirmOpenBalances: true, 409 ACCOUNT_CLOSURE_REQUIRES_CONFIRMATION con la vista previa. Los pedidos sin resolver siguen bloqueando como antes."
+        "description": "Si requiresConfirmation y no llega confirmOpenBalances: true, 409 ACCOUNT_CLOSURE_REQUIRES_CONFIRMATION con la vista previa. Los pedidos sin resolver siguen bloqueando como antes. F2-3: las deudas iniciales abiertas también requieren confirmOpenBalances."
       }
     },
     "/api/receivables": {

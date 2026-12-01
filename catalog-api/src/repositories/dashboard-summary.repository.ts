@@ -1,6 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "../config/prisma";
-import { DASHBOARD_MODULES, presentSummary, type DashboardDays } from "../services/dashboard-summary";
+import { DASHBOARD_MODULES, presentSummary, RECEIVABLES_MODULE, type DashboardDays } from "../services/dashboard-summary";
+import { readReceivablesSummary } from "../services/receivables.service";
+import { bogotaToday } from "../services/receivables";
 
 // Definitions: src/services/dashboard-summary.ts. DateTime columns are timestamp(3) holding UTC wall time, so the
 // Bogotá day of an instant is (column AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date, and day bounds are
@@ -121,7 +123,7 @@ type Database = Pick<PrismaClient, "$transaction">;
  * Fixed number of statements per request: SET TRANSACTION, statement_timeout, clock, summary and, only with the
  * expenses module, one more. Read-only snapshot so every figure comes from the same instant.
  */
-export async function readDashboardSummary(ownerId: string, days: DashboardDays, { database = prisma as Database, expenses = DASHBOARD_MODULES.expenses } = {}) {
+export async function readDashboardSummary(ownerId: string, days: DashboardDays, { database = prisma as Database, expenses = DASHBOARD_MODULES.expenses, receivables = RECEIVABLES_MODULE } = {}) {
   return database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
@@ -135,6 +137,8 @@ export async function readDashboardSummary(ownerId: string, days: DashboardDays,
       if (!row) throw new Error("DASHBOARD_UNAVAILABLE");
       expenseData = row.data;
     }
-    return presentSummary(summary.data, expenseData, clock.asOf, days);
+    // F2-3: the Cartera summary of F2-2, same query, same snapshot, on the Bogotá day of the database clock.
+    const receivablesData = receivables ? await readReceivablesSummary(tx, ownerId, bogotaToday(clock.asOf)) : null;
+    return presentSummary(summary.data, expenseData, clock.asOf, days, receivablesData);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 2000, timeout: 5000 });
 }

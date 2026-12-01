@@ -114,7 +114,7 @@ async function main() {
     ["DELIVERED", "100000", "2026-03-01T05:00:00.000Z"], ["CONFIRMED", "7000", "2026-03-01T04:59:59.999Z"], ["RETURNED", big.toString(), "2026-02-10T17:00:00.000Z"]]);
   assert.equal(sumA.recent[2]?.customerName, "Cliente A");
   assert.deepEqual(sumA.setup, { hasInventoryItems: true, hasPublishedCatalog: true, hasSales: true });
-  assert.deepEqual(sumA.modules, { expenses: false, scheduledExpenses: true });
+  assert.deepEqual(sumA.modules, { expenses: false, scheduledExpenses: true, receivables: false }, "presentSummary without the Cartera block (F2-3)");
   passed("Owner A: 23:59:59.999/00:00 Bogotá borders, cancelled and drafts excluded, return subtracted on its own day, resellable cost back, damaged cost kept, sale without cost counted once, BigInt beyond 2^53, low/out stock, pending non-anonymized orders, recent 5 by confirmation");
 
   stage = "OWNER_A_30_DAYS";

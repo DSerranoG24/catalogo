@@ -23,6 +23,7 @@
     "test:sale-payments-api-postgres": "node dist/scripts/verify-sale-payments-api-postgres.js",
     "test:receivables-schema-postgres": "node dist/scripts/verify-receivables-schema-postgres.js",
     "test:receivables-api-postgres": "node dist/scripts/verify-receivables-api-postgres.js",
+    "test:dashboard-receivables-postgres": "node dist/scripts/verify-dashboard-receivables-postgres.js",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

@@ -105,6 +105,28 @@ export function summarySql(ownerId: string, today: string) {
            (SELECT "count" FROM collected) AS "receiptsThisMonth"`;
 }
 
+/**
+ * The Cartera summary of an account on a Bogotá day, in the caller's transaction (read-only). Shared by
+ * GET /receivables/summary (F2-2) and the Inicio summary (F2-3, GET /dashboard/summary): one query, one set of rules.
+ */
+export async function readReceivablesSummary(tx: Tx, ownerId: string, today: string) {
+  const [row] = await tx.$queryRaw<Record<string, bigint | number>[]>(summarySql(ownerId, today));
+  if (!row) throw new Error("RECEIVABLES_UNAVAILABLE");
+  const money = (key: string) => BigInt(row[key] ?? 0).toString(), count = (key: string) => Number(row[key] ?? 0);
+  return { asOf: today, debtTotal: money("debtTotal"), debtCustomers: count("debtCustomers"), overdueTotal: money("overdueTotal"), overdueCustomers: count("overdueCustomers"),
+    pendingOrderBalance: money("pendingOrderBalance"), creditTotal: money("creditTotal"), creditCustomers: count("creditCustomers"),
+    collectedThisMonth: money("collectedThisMonth"), receiptsThisMonth: count("receiptsThisMonth") };
+}
+export type ReceivablesSummary = Awaited<ReturnType<typeof readReceivablesSummary>>;
+
+/** Active opening debts with a balance (F2-3, account closure preview): total owed and how many. Read-only. */
+export async function openOpeningDebts(tx: Tx, ownerId: string) {
+  const [row] = await tx.$queryRaw<{ total: bigint; count: number }[]>`
+    SELECT COALESCE(SUM(d."balance"), 0)::bigint AS "total", COUNT(*)::int AS "count"
+      FROM (${documentsSql(ownerId, null)}) d WHERE d."type" = 'OPENING_DEBT' AND d."balance" > 0`;
+  return { total: BigInt(row?.total ?? 0), count: Number(row?.count ?? 0) };
+}
+
 export type ListQuery = z.infer<typeof receivablesListSchema>;
 /**
  * Customers with a balance owed, credit in favour or orders to collect, one row each with the figures of 5.2. Default
@@ -441,11 +463,7 @@ export function makeReceivablesService(database = prisma) {
     },
     /** Cartera summary: «Te deben» (and how many customers), overdue, collected this month and credit in favour. */
     summary(ownerId: string) {
-      return read(ownerId, async tx => {
-        const today = bogotaToday();
-        const [row] = await tx.$queryRaw<Record<string, bigint | number>[]>(summarySql(ownerId, today));
-        return { asOf: today, ...row };
-      });
+      return read(ownerId, tx => readReceivablesSummary(tx, ownerId, bogotaToday()));
     },
     /** Customers with a portfolio, paginated (25), overdue first; filters by status and search by name or phone. */
     list(ownerId: string, query: ListQuery) {

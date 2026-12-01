@@ -32,7 +32,7 @@ test("new account: every figure in zero, setup false; expenses null only when no
   assert.deepEqual(summary.salesSeries.map(p => p.total), Array(7).fill("0"));
   assert.deepEqual(summary.recent, []);
   assert.deepEqual(summary.setup, { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false });
-  assert.deepEqual(summary.modules, { expenses: false, scheduledExpenses: true });
+  assert.deepEqual(summary.modules, { expenses: false, scheduledExpenses: true, receivables: false });
 });
 
 test("profit = sales − cost − (expenses ?? 0) with BigInt beyond Number precision; negative allowed", () => {
@@ -45,7 +45,7 @@ test("profit = sales − cost − (expenses ?? 0) with BigInt beyond Number prec
   assert.equal(withExpenses.month.expensesTotal, "1000000000000");
   assert.equal(withExpenses.month.estimatedProfit, "9007198254740992999");
   assert.deepEqual(withExpenses.month.previousMonth, { salesTotal: "100", expensesTotal: "50", estimatedProfit: "-200" });
-  assert.deepEqual(withExpenses.modules, { expenses: true, scheduledExpenses: true });
+  assert.deepEqual(withExpenses.modules, { expenses: true, scheduledExpenses: true, receivables: false });
   assert.equal(presentSummary({ ...raw, month: { ...raw.month, sales: "-5000" } }, null, at, 7).month.estimatedProfit, "-5001", "a month with only returns is negative");
 });
 
@@ -94,12 +94,42 @@ test("SQL: owner bound as a parameter in every owned table; fixed statements; ex
     },
   };
   const database = { $transaction: async (work: (t: typeof tx) => Promise<unknown>, options: { isolationLevel: string }) => { assert.equal(options.isolationLevel, "RepeatableRead"); return work(tx); } };
-  const off = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: false });
+  const off = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: false, receivables: false });
   assert.equal(statements.length, 4); assert.equal(off.month.expensesTotal, null); assert.equal(off.month.estimatedProfit, "9");
   statements.length = 0;
-  const on = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true });
+  const on = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: false });
   assert.equal(statements.length, 5); assert.equal(on.month.expensesTotal, "7"); assert.equal(on.month.estimatedProfit, "2"); assert.equal(on.modules.expenses, true);
   assert.match(statements[0] ?? "", /READ ONLY/);
+  assert.equal("receivables" in on, false, "without the module the block is absent"); assert.equal(on.modules.receivables, false);
+});
+
+test("receivables block (F2-3): the F2-2 Cartera summary on the Bogotá day of the database clock, in the same read-only snapshot", async () => {
+  const statements: string[] = [];
+  // 2026-12-01T03:00Z is still 30/11 in Bogotá: the Cartera month and «vencido» use that day.
+  const clock = new Date("2026-12-01T03:00:00Z");
+  const tx = new Proxy({}, { get(_target, key) {
+    if (key === "$executeRaw") return async (parts: TemplateStringsArray) => { statements.push(parts.join("?")); return 0; };
+    if (key === "$queryRaw") return async (query: TemplateStringsArray | { sql: string; values: unknown[] }) => {
+      const text = "sql" in query ? query.sql : query.join("?");
+      statements.push(text);
+      if (text.includes("CURRENT_TIMESTAMP")) return [{ asOf: clock }];
+      if (text.includes("expenseDate")) return [{ data: { month: "0", previousMonth: "0" } }];
+      if (text.includes("debtTotal")) {
+        const values = (query as { values: unknown[] }).values;
+        assert.ok(values.includes("owner-a") && values.includes("2026-11-30") && values.includes("2026-11-01"), "owner and Bogotá day as parameters");
+        return [{ debtTotal: 12345678901234567n, debtCustomers: 6, overdueTotal: 680000n, overdueCustomers: 3, pendingOrderBalance: 5n, creditTotal: 100000n, creditCustomers: 1, collectedThisMonth: 0n, receiptsThisMonth: 0 }];
+      }
+      return [{ data: { ...zero } }];
+    };
+    throw new Error(`Unexpected transaction property ${String(key)}`);
+  } });
+  const database = { $transaction: async (work: (t: unknown) => Promise<unknown>) => work(tx) };
+  const summary = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: true });
+  assert.deepEqual(summary.receivables, { debtTotal: "12345678901234567", debtCustomers: 6, overdueTotal: "680000", overdueCount: 3, pendingOrderBalance: "5", creditTotal: "100000" });
+  assert.equal(summary.modules.receivables, true);
+  assert.equal(statements.length, 6, "one more statement, no N+1");
+  assert.doesNotThrow(() => JSON.stringify(summary), "money as strings");
+  assert.throws(() => presentSummary({ ...zero }, null, clock, 7, { debtTotal: "-1", debtCustomers: 0, overdueTotal: "0", overdueCustomers: 0, pendingOrderBalance: "0", creditTotal: "0" }));
 });
 
 test("route: 401 without session, 400 invalid query, owner from the session, private no-store, generic 500", async () => {

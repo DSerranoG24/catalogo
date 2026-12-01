@@ -4,6 +4,7 @@ import { prisma } from "../config/prisma";
 import type { Prisma } from "@prisma/client";
 import { accountClosureMoneyLock } from "../repositories/account-lock";
 import { attachPayments, creditBalanceOf } from "./sale-payment";
+import { openOpeningDebts } from "./receivables.service";
 
 export type ClosureCredentials = { password?: string; idToken?: string; confirmOpenBalances?: boolean };
 
@@ -17,7 +18,7 @@ const unresolvedOrdersWhere = (userId: string) => ({ catalog: { userId }, OR: [{
 /**
  * What closing would leave open (correction C): money pending on confirmed sales, unpaid delivered balances,
  * customer credit balances, money «por devolver» on sales without a customer, sales not delivered and orders to
- * review. Amounts are BigInt COP. Read-only.
+ * review; since F2-3 also the active opening debts with a balance (Cartera F2-1). Amounts are BigInt COP. Read-only.
  */
 export async function readClosurePreview(tx: Prisma.TransactionClient, userId: string) {
   const unresolvedOrders = await tx.order.count({ where: unresolvedOrdersWhere(userId) });
@@ -35,9 +36,10 @@ export async function readClosurePreview(tx: Prisma.TransactionClient, userId: s
   for (const entry of credits) byCustomer.set(entry.customerId, [...(byCustomer.get(entry.customerId) ?? []), entry]);
   let creditTotal = 0n, creditCustomers = 0;
   for (const entries of byCustomer.values()) { const balance = creditBalanceOf(entries); if (balance > 0n) { creditTotal += balance; creditCustomers += 1; } }
-  const requiresConfirmation = undeliveredSales > 0 || pendingOrderBalance > 0n || balanceDue > 0n || refundDue > 0n || creditTotal > 0n;
+  const openingDebts = await openOpeningDebts(tx, userId);
+  const requiresConfirmation = undeliveredSales > 0 || pendingOrderBalance > 0n || balanceDue > 0n || refundDue > 0n || creditTotal > 0n || openingDebts.total > 0n;
   return { unresolvedOrders, undeliveredSales, pendingOrderBalance, balanceDue, customerCredit: { total: creditTotal, customers: creditCustomers },
-    refundDue: { total: refundDue, sales: refundDueSales }, requiresConfirmation };
+    refundDue: { total: refundDue, sales: refundDueSales }, openingDebts, requiresConfirmation };
 }
 
 /** GET /auth/close/preview: same figures, in a read-only transaction. */

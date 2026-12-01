@@ -23,6 +23,9 @@ import { z } from "zod";
  * - scheduledDueSoonCount / scheduledOverdueCount (F1b): PENDING scheduled payments due between today and today + 7, and
  *   before today. Scheduled payments never add to sales, costs, expenses or profit; this read never generates them.
  * - recent: the 5 latest sales with a confirmation (any status but DRAFT), by confirmedAt.
+ * - receivables (F2-3, optional block): the Cartera summary of F2-2 (readReceivablesSummary, the same query as
+ *   GET /receivables/summary) on the Bogotá day of the database clock: debtTotal («Te deben») and debtCustomers,
+ *   overdueTotal and overdueCount (customers with an overdue document), pendingOrderBalance and creditTotal (apart).
  * Money is always a decimal string computed with BigInt; it is never converted to Number.
  */
 
@@ -30,6 +33,8 @@ import { z } from "zod";
 export const DASHBOARD_MODULES: Readonly<{ expenses: boolean }> = { expenses: true };
 /** F1b scheduled payments (migration 20261126000000_scheduled_expense_payments): attention counts are read from it. */
 export const SCHEDULED_EXPENSES_MODULE = true;
+/** F2-3: Cartera figures (receivables block) from the F2-2 summary. */
+export const RECEIVABLES_MODULE = true;
 
 export const DASHBOARD_DAYS = [7, 30, 90] as const;
 export type DashboardDays = (typeof DASHBOARD_DAYS)[number];
@@ -57,6 +62,8 @@ export const rawSummarySchema = z.object({
   setup: z.object({ hasInventoryItems: z.boolean(), hasPublishedCatalog: z.boolean(), hasSales: z.boolean() }).strict(),
 }).strict();
 export const rawExpensesSchema = z.object({ month: money, previousMonth: money }).strict();
+const amount = z.string().regex(/^(0|[1-9][0-9]*)$/);
+export const rawReceivablesSchema = z.object({ debtTotal: amount, debtCustomers: count, overdueTotal: amount, overdueCustomers: count, pendingOrderBalance: amount, creditTotal: amount }).passthrough();
 export type RawSummary = z.infer<typeof rawSummarySchema>;
 export type RawExpenses = z.infer<typeof rawExpensesSchema>;
 
@@ -75,9 +82,10 @@ export function fillSeries(today: string, days: DashboardDays, points: { date: s
   return series;
 }
 
-export function presentSummary(rawData: unknown, rawExpenses: unknown | null, generatedAt: Date, days: DashboardDays) {
+export function presentSummary(rawData: unknown, rawExpenses: unknown | null, generatedAt: Date, days: DashboardDays, rawReceivables: unknown | null = null) {
   const raw = rawSummarySchema.parse(rawData);
   const expenses = rawExpenses === null ? null : rawExpensesSchema.parse(rawExpenses);
+  const receivables = rawReceivables === null ? null : rawReceivablesSchema.parse(rawReceivables);
   return {
     success: true as const,
     generatedAt: generatedAt.toISOString(),
@@ -93,7 +101,10 @@ export function presentSummary(rawData: unknown, rawExpenses: unknown | null, ge
     salesSeries: fillSeries(raw.today, days, raw.series),
     recent: raw.recent.map(sale => ({ kind: "SALE" as const, ...sale })),
     setup: raw.setup,
-    modules: { expenses: expenses !== null, scheduledExpenses: SCHEDULED_EXPENSES_MODULE },
+    // Optional (F2-3): absent when the module is off. A client must work without it.
+    ...(receivables ? { receivables: { debtTotal: receivables.debtTotal, debtCustomers: receivables.debtCustomers, overdueTotal: receivables.overdueTotal,
+      overdueCount: receivables.overdueCustomers, pendingOrderBalance: receivables.pendingOrderBalance, creditTotal: receivables.creditTotal } } : {}),
+    modules: { expenses: expenses !== null, scheduledExpenses: SCHEDULED_EXPENSES_MODULE, receivables: receivables !== null },
   };
 }
 export type DashboardSummary = ReturnType<typeof presentSummary>;
