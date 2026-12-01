@@ -251,7 +251,8 @@ Si se pierde la respuesta, «Reintentar» reenvía la misma `operationId` con un
 
 **Diferencias con la maqueta:**
 - Sin cabecera propia: logo, eslogan, «Inventario ▾», campana y «Bodega: Principal» no están; se usa el menú lateral común.
-- Ocultos hasta su fase: chips de categoría (F1e), icono de lector (F1d), «Fiado» (F2), atajo F2 y recibos (F5b). La insignia de pedidos nuevos en «Pedidos» no se muestra.
+- **«Fiado» (F2-4a):** cuarto botón, con el icono de apretón de manos de la maqueta. Solo aparece si la API tiene el fiado (`GET /receivables/settings` responde). Añade una fila «Fiado» con lo que falta (no es un pago), exige cliente («Buscar o crear cliente» lleva al buscador) y muestra «Plazo (días)» con el del negocio y «Vence el dd/mm/aaaa». En la columna del ticket (22–27 rem) los cuatro botones van en 2 × 2; en una fila solo desde 28 rem, porque «Transferencia» no cabe. Con cupo superado, aviso naranja «Supera su cupo de fiado · Cupo $X, debe hoy $Y, quedaría debiendo $Z» con «Volver» y «Fiar de todas formas».
+- Ocultos hasta su fase: chips de categoría (F1e), icono de lector (F1d), atajo F2 y recibos (F5b). La insignia de pedidos nuevos en «Pedidos» no se muestra.
 - **Sin fotos:** la lista de inventario no trae URL de imagen (`/inventory/items/:id/images` solo da la ruta de almacenamiento, sin URL firmada). Las tarjetas y las líneas muestran la inicial del producto en un mosaico azul. Mostrar fotos requiere un cambio de API.
 - **Un solo dato de disponibilidad**, en vez de la pastilla «Stock: n» más «n disponibles».
 - En el ticket, cada línea ocupa dos filas (nombre y papelera; cantidad y subtotal), para caber en la columna de 22 a 27 rem; el descuento por unidad es plegable.

@@ -413,7 +413,7 @@ Las lecturas (`GET`) no escriben y se calculan en una transacción `READ ONLY`.
 | **F2-1 Esquema de cartera** (hecho, [sección 19](#19-esquema-f2-1-implementado)) | `customer_receipts`; valor `RECEIPT_ALLOCATION` y `receiptId`; `customer_opening_debts`, con `saleId` nulo y `openingDebtId` en el libro (CHECK de un documento); `receivable_due_date_changes`; `customers."creditLimit"`; invariantes nuevas en los triggers diferidos. | **Sí** |
 | **F2-2 API de cartera** (hecho, [sección 20](#20-api-de-cartera-f2-2-implementada)) | Abonos por vencimiento o al documento elegido, anulación, cruce manual del saldo a favor, deudas iniciales (crear, anular, cambiar vencimiento), cambio de vencimiento de ventas, listados, cupo y **activación del fiado**. | No |
 | **F2-3 Cifras e integración** (hecho, [sección 21](#21-cartera-en-inicio-y-en-el-cierre-de-cuenta-f2-3)) | Bloque `receivables` en `summary` y filas de atención; deuda en la vista previa del cierre. | No |
-| **F2-4 Interfaz de Cartera** | Página Cartera (menú «Dinero»), ficha de cartera del cliente con «Abonar», «Abonar el total», «Cruzar saldo a favor» y «Deuda inicial»; tarjeta «Te deben»; aviso de cupo en Vender. | No |
+| **F2-4 Interfaz de Cartera** (F2-4a, fiado en Vender y en el detalle: hecho, [sección 22](#22-fiado-en-vender-y-en-el-detalle-de-la-venta-f2-4a)) | Página Cartera (menú «Dinero»), ficha de cartera del cliente con «Abonar», «Abonar el total», «Cruzar saldo a favor» y «Deuda inicial»; tarjeta «Te deben»; aviso de cupo en Vender. | No |
 | **F2-5 Despliegue** | Runbook y `estado.md`. | Requiere F2-1 aplicada |
 
 **Nota para F2-1:** PostgreSQL no deja usar un valor de enum añadido con `ALTER TYPE … ADD VALUE` en la misma transacción que lo crea. `RECEIPT_ALLOCATION` debe añadirse en una migración propia, o los CHECK y triggers que lo nombren deben comparar con `kind::text`.
@@ -827,3 +827,50 @@ Implementada el 01/12/2026 en la rama `f2-3`, sobre `main` en `058933b` (F2-2 pu
 ### 21.3 Lo que queda para F2-4
 
 La página Cartera, a la que enlazarán la tarjeta y la fila; la ficha del cliente; el fiado en Vender.
+
+## 22. Fiado en Vender y en el detalle de la venta (F2-4a)
+
+Implementado el 01/12/2026 en la rama `f2-4a`, sobre `main` en `b2286ae` (F2-3 publicada). **Solo frontend:** sin cambios de API, esquema ni migración. Usa las rutas de la sección 20, ya publicadas.
+
+### 22.1 Comportamiento
+
+| Pantalla | Qué hace | API |
+| --- | --- | --- |
+| Vender, ticket | Botón «Fiado» (cuarto, como en la maqueta) solo si `GET /receivables/settings` responde; si no (API sin fiado), no aparece. Añade una fila con lo que falta, que no es un pago. Exige cliente: aviso con «Buscar o crear cliente», que lleva al buscador del ticket. «Plazo (días)» parte del plazo del negocio y es editable por venta (0 a 365), con «Vence el dd/mm/aaaa» (día de Bogotá + plazo). | — |
+| Vender, «Cobrar y entregar» | Envía `payments`, `creditAmount` (la fila de fiado) y `paymentTermDays` en `POST /sales/:id/confirm` con `deliverImmediately`. Resumen: «Venta entregada · $X · Fiado $Y · vence dd/mm/aaaa», con la fecha del servidor (`paymentDueDate`). | 20.2 |
+| Vender, «Confirmar, entregar después» | Envía los pagos y `paymentTermDays`, **sin** `creditAmount` (la API lo rechaza sin entrega: la deuda nace al entregar). Resumen: «Por cobrar del pedido $X. Se fía al entregarla…». | 20.2 |
+| Aviso de cupo | Ante `409 CREDIT_LIMIT_EXCEEDED`: «Supera su cupo de fiado · Cupo $X, debe hoy $Y, quedaría debiendo $Z», con las cifras del error. «Volver» cierra el aviso sin enviar nada. «Fiar de todas formas» reenvía con `confirmCreditLimit: true`. | 20.1 |
+| Detalle, «Cobrar y entregar» | Si la venta trae `payments.creditSalesEnabled`, el fiado puede cubrir el resto: `POST /sales/:id/deliver` con `creditAmount` y, si la venta no tiene cliente, el buscador para vincular uno en ese momento (`customerId`). Muestra el vencimiento con el plazo de la venta, o el del negocio si no tiene. El mismo aviso de cupo. | 20.2 |
+| Detalle, venta entregada con fiado | «Fiado $X · vence dd/mm/aaaa» y, pasado el vencimiento, «Vencido» en rojo. «Cambiar vencimiento»: fecha nueva (distinta de la actual) y motivo obligatorio, con `POST /sales/:id/due-date`. | 20.2 |
+| Detalle, venta confirmada | «Plazo de pago si se fía: N días» y «Cambiar plazo» (0 a 365), con `PATCH /sales/:id/payment-terms`. | 20.2 |
+| Historial | Una venta entregada con fiado muestra «Saldo $X · vence dd/mm/aaaa» y, pasado el vencimiento, «Vencido» en rojo. | — |
+
+- Ningún código de error aparece en crudo: `CREDIT_LIMIT_EXCEEDED`, `CREDIT_AMOUNT_MISMATCH`, `CREDIT_NOT_ENABLED`, `DUE_DATE_UNCHANGED` y `RECEIVABLES_UNAVAILABLE` tienen mensaje propio. `SALE_BALANCE_DUE`, `CUSTOMER_REQUIRED_FOR_CREDIT` e `INVALID_PAYMENT_INPUT` (plazo, fecha o motivo) mencionan el fiado y el plazo.
+- Fechas en dd/mm/aaaa con el día de Bogotá.
+- En móvil, el ticket y el detalle siguen siendo hojas inferiores.
+
+### 22.2 Idempotencia
+
+- Cada intención conserva su `operationId` en los reintentos, con un `requestId` nuevo en cada envío. Una respuesta perdida después de confirmar no duplica la venta: el servidor repite el recibo.
+- «Fiar de todas formas» es otra intención (otro cuerpo, con `confirmCreditLimit`), así que viaja con otra `operationId`. El 409 de cupo no escribe nada, ni siquiera el recibo (20.1): no hay operación anterior que repetir y la nueva clave no puede duplicar nada.
+
+### 22.3 Interpretaciones
+
+1. **«La API indica el fiado encendido».** En Vender es que responda `GET /receivables/settings`: una API anterior a F2-2 no tiene la ruta. En el detalle es `payments.creditSalesEnabled` de la venta.
+2. **Cliente para fiar en «Confirmar, entregar después».** También se exige cliente, aunque la deuda nazca al entregar, para que el pedido no quede sin cliente.
+3. **Plazo en el detalle.** En «Cobrar y entregar» se muestra, no se edita: `deliver` no acepta `paymentTermDays`. Se cambia antes con «Cambiar plazo».
+4. **«Cambiar vencimiento».** Solo se ofrece en ventas entregadas con fiado (saldo y cliente), aunque la API lo admite en cualquier venta entregada con seguimiento.
+5. **«Registrar pago» en una venta entregada con saldo** sigue como en F2a-3c (`POST /sales/:id/payments`). Los abonos de Cartera son de F2-4b.
+6. **Botones de pago.** En la columna del ticket (22–27 rem) los cuatro van en 2 × 2; en una fila solo desde 28 rem, porque «Transferencia» no cabe.
+
+### 22.4 Pruebas
+
+- `scripts/verify-pos-ui.mjs`, dentro de `npm test`: reglas puras del fiado y de `lib/fiado-ui.mjs`.
+- `npm.cmd run test:fiado-browser`, nuevo, contra una API simulada con las reglas de F2-2. Cubre:
+  - fiado apagado y fiado total con cliente exigido y plazo;
+  - pago mixto y «Confirmar, entregar después» con parte fiada;
+  - aviso de cupo con «Volver» y «Fiar de todas formas»;
+  - respuesta perdida sin duplicar y móvil a 375 px;
+  - en el detalle: cobrar el resto vinculando un cliente, cambiar el vencimiento y cambiar el plazo;
+  - Historial con «Vencido».
+- `test:sell-browser`: la lectura de `/receivables/settings` (404, fiado apagado) pasa a estar prevista.
