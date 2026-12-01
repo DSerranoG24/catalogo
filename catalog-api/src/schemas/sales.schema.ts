@@ -31,9 +31,19 @@ const paymentsField = z.array(salePaymentInputSchema).max(10);
 /** Sending payments or customerCreditAmount (even payments: []) is what makes a confirmed sale TRACKED; omitting both keeps today's LEGACY flow. */
 const paymentFields = { payments: paymentsField.optional(), customerCreditAmount: paymentAmount.optional() };
 
-export const confirmSaleSchema = z.object({ operationId: uuid, requestId: uuid, expectedVersion: z.number().int().positive(), deliverImmediately: z.boolean().default(false), ...paymentFields }).strict();
+/**
+ * Fiado (F2-2): creditAmount names the balance left on credit at delivery and must equal it; without it a delivery with
+ * a balance is SALE_BALANCE_DUE. confirmCreditLimit goes ahead over the customer's limit (409 CREDIT_LIMIT_EXCEEDED).
+ */
+const paymentTermDays = z.number().int().min(0).max(365);
+const creditFields = { creditAmount: paymentAmount.optional(), confirmCreditLimit: z.boolean().optional() };
+export const confirmSaleSchema = z.object({ operationId: uuid, requestId: uuid, expectedVersion: z.number().int().positive(), deliverImmediately: z.boolean().default(false), ...paymentFields,
+  paymentTermDays: paymentTermDays.optional(), ...creditFields }).strict().superRefine((v, ctx) => {
+  if (!v.deliverImmediately && (v.creditAmount !== undefined || v.confirmCreditLimit !== undefined)) ctx.addIssue({ code: "custom", path: ["creditAmount"], message: "El fiado nace al entregar." });
+});
 export const transitionSaleSchema = z.object({ operationId: uuid, requestId: uuid, expectedVersion: z.number().int().positive() }).strict();
-export const deliverSaleSchema = transitionSaleSchema.extend(paymentFields).strict();
+/** Delivery: payments, and (F2-2) the customer to link and the fiado. */
+export const deliverSaleSchema = transitionSaleSchema.extend({ ...paymentFields, customerId: uuid.optional(), ...creditFields }).strict();
 export const cancelSaleSchema = transitionSaleSchema.extend({ reason: z.string().trim().min(3).max(300), refundNow: refundInputSchema.optional() }).strict();
 export const returnLineSchema = z.object({ saleLineId: uuid, receivedQuantity: quantity, resellableQuantity: z.number().int().min(0), damagedQuantity: z.number().int().min(0) }).strict().superRefine((v, ctx) => { if (v.resellableQuantity + v.damagedQuantity !== v.receivedQuantity) ctx.addIssue({ code: "custom", message: "La disposición debe coincidir con la cantidad recibida.", path: ["resellableQuantity"] }); });
 export const returnSaleSchema = transitionSaleSchema.extend({ reason: z.string().trim().min(3).max(300), lines: z.array(returnLineSchema).min(1).max(100), refundNow: refundInputSchema.optional() }).strict();
@@ -55,7 +65,8 @@ export const convertOrderToSaleSchema = z.object({
   mode: z.enum(["DRAFT", "CONFIRMED", "DELIVERED"]).default("DRAFT"),
   acceptPriceDifference: z.boolean().default(false),
   ...paymentFields,
+  paymentTermDays: paymentTermDays.optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.operationId === value.requestId) ctx.addIssue({ code: "custom", path: ["requestId"], message: "operationId y requestId deben ser distintos." });
-  if (value.mode === "DRAFT" && (value.payments !== undefined || value.customerCreditAmount !== undefined)) ctx.addIssue({ code: "custom", path: ["payments"], message: "Un borrador no registra pagos." });
+  if (value.mode === "DRAFT" && (value.payments !== undefined || value.customerCreditAmount !== undefined || value.paymentTermDays !== undefined)) ctx.addIssue({ code: "custom", path: ["payments"], message: "Un borrador no registra pagos." });
 });

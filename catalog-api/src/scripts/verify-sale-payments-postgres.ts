@@ -429,7 +429,9 @@ async function compatibilityStage(db: Db) {
   await service.cancel(owner.id, two.id, { ...keys(), expectedVersion: twoConfirmed.version, reason: "Cliente desistió" });
   const rows = await db.sale.findMany({ where: { userId: owner.id }, select: { status: true, paymentMode: true, paymentTermDays: true, paymentDueDate: true } });
   assert.deepEqual(rows.map(r => r.status).sort(), ["CANCELLED", "DELIVERED"]);
-  assert.ok(rows.every(r => r.paymentMode === "TRACKED" && r.paymentTermDays === null && r.paymentDueDate === null), "the current API (F2a-3c) creates TRACKED sales; no term while fiado is off");
+  // F2-2: the term is fixed on confirming (business default 30 without a settings row); only the delivery sets a due date.
+  assert.ok(rows.every(r => r.paymentMode === "TRACKED" && r.paymentTermDays === 30), "the current API creates TRACKED sales with the business term");
+  assert.deepEqual(rows.map(r => [r.status, r.paymentDueDate !== null]).sort(), [["CANCELLED", false], ["DELIVERED", true]], "the due date is set at delivery only");
   assert.equal(await db.salePaymentEntry.count({ where: { ownerId: owner.id } }), 1, "the delivery payment; the partial return leaves 20.000 «por devolver» (no customer)");
   assert.equal((await db.inventoryItem.findUniqueOrThrow({ where: { id: itemRow.id } })).stock, 9, "stock: 10 − 2 − 1 + 1 returned + 1 cancelled");
   passed("Current sales service on the new schema: confirm (payments required), deliver, partial return and cancel work, sales are TRACKED, stock unchanged in behaviour");

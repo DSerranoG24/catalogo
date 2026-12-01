@@ -10,7 +10,8 @@ import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
 export const saleCustomerInclude = (userId: string) => ({
   lines: true,
   returns: { include: { lines: true }, orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
-  customer: { where: { ownerId: userId }, select: { id: true, fullName: true, phone: true, email: true, archivedAt: true } },
+  // creditLimit (F2-2) is a BigInt: the sales routes write it as a string.
+  customer: { where: { ownerId: userId }, select: { id: true, fullName: true, phone: true, email: true, archivedAt: true, creditLimit: true } },
 } satisfies Prisma.SaleInclude);
 
 const emptySnapshot = { customerId: null, customerNameSnapshot: null, customerPhoneSnapshot: null, customerEmailSnapshot: null };

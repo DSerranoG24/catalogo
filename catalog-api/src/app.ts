@@ -21,6 +21,7 @@ import productImageRoutes from "./routes/product-image.routes";
 import publicCatalogRoutes from "./routes/public-catalog.routes";
 import orderRoutes from "./routes/order.routes";
 import { makeSalesRouter } from "./routes/sales.routes";
+import { makeReceivablesRouter } from "./routes/receivables.routes";
 import productReviewRoutes from "./routes/product-review.routes";
 import { apiErrorHandler, routeNotFound } from "./middlewares/error.middleware";
 import { rateLimit } from "express-rate-limit";
@@ -60,6 +61,8 @@ app.use("/api", makeCompatibilityRouter());
 app.use("/api", makeExpenseRouter());
 app.use("/api/inventory", makeInventoryWorkbookRouter());
 app.use("/api", makeSalesRouter());
+// Cartera (F2-2): /receivables, /customers/:id/{receivables,receipts,credit/apply,opening-debts}, /sales/:id/{due-date,payment-terms}.
+app.use("/api", makeReceivablesRouter());
 app.use("/api/inventory", makeInventoryBatchRouter());
 app.use("/api/inventory", makeInventoryPublicationRouter());
 app.use("/api/products/catalog/:catalogId/import", makeProductImportRouter());

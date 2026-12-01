@@ -368,11 +368,10 @@ async function compatibilityStage(db: Db) {
   await db.customer.update({ where: { id: created.customer.id }, data: { creditLimit: 500000n } });
   const list = await customers.list(owner.id, customerListSchema.parse({}));
   const detail = await customers.detail(owner.id, created.customer.id);
-  for (const value of [created, list, detail]) {
-    const text = JSON.stringify(value);
-    assert.equal(text.includes("creditLimit"), false, "customer responses do not carry the credit limit");
-  }
-  passed("Current services on the new schema: confirm, deliver, partial return and cancel write sale entries as before; customer create, list and detail stay JSON without the credit limit");
+  // F2-2: customer responses carry the limit as a string (BigInt cannot go to JSON); null = no limit.
+  for (const value of [created, list, detail]) assert.doesNotThrow(() => JSON.stringify(value), "customer responses stay JSON");
+  assert.deepEqual([created.customer.creditLimit, list.customers.find(c => c.id === created.customer.id)?.creditLimit, detail?.creditLimit], [null, "500000", "500000"]);
+  passed("Current services on the new schema: confirm, deliver, partial return and cancel write sale entries as before; customer create, list and detail stay JSON with the limit as a string");
 }
 
 main().then(() => { console.log(JSON.stringify({ success: true, checks: results, observations, productionAccess: false }, null, 2)); })

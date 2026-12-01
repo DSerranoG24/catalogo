@@ -11,6 +11,7 @@ import { PrismaClient } from "@prisma/client";
 import { makeSaleService } from "../services/sale.service";
 import { makeSaleMoneyService } from "../services/sale-money.service";
 import { closurePreview, requestAccountClosure } from "../services/account-closure.service";
+import { addDays, bogotaToday } from "../services/receivables";
 
 // Rehearsal of the payments API of a sale (F2a-2b, docs/sales-payments-cartera-contract.md) on a local throwaway
 // PostgreSQL with the real migrations and triggers. Never production.
@@ -90,9 +91,11 @@ async function main() {
   let d = await draft(a, phone);
   let sale = json<SaleView>(await sales.confirm(a, d.id, { ...keys(), expectedVersion: d.version, deliverImmediately: true,
     payments: [{ method: "NEQUI", amount: "50000" }, cash("35000", "50000")] }));
-  assert.deepEqual([sale.status, sale.paymentMode, sale.payments.paid, sale.payments.balance, sale.payments.stage, sale.paymentDueDate], ["DELIVERED", "TRACKED", "85000", "0", "PAID", null]);
+  // F2-2 (contract 3.1): every TRACKED delivery fixes its due date from the term (30 days by default), paid or not.
+  assert.deepEqual([sale.status, sale.paymentMode, sale.payments.paid, sale.payments.balance, sale.payments.stage, sale.paymentDueDate],
+    ["DELIVERED", "TRACKED", "85000", "0", "PAID", `${addDays(bogotaToday(), 30)}T00:00:00.000Z`]);
   assert.deepEqual(sale.payments.entries?.map(e => [e.kind, e.amount, e.change]), [["PAYMENT", "50000", null], ["PAYMENT", "35000", "15000"]], "cash received is stored, the change only shown");
-  passed("Mixed payment at confirm and deliver: 50.000 Nequi + 35.000 cash (received 50.000, change 15.000); TRACKED, paid, no due date (fiado off)");
+  passed("Mixed payment at confirm and deliver: 50.000 Nequi + 35.000 cash (received 50.000, change 15.000); TRACKED, paid, due date from the 30-day term");
 
   stage = "ADVANCE_THEN_DELIVERY";
   const tv = await item(a, 400000n);
@@ -101,7 +104,7 @@ async function main() {
   assert.deepEqual([sale.status, sale.paymentMode, sale.payments.balance, sale.payments.stage], ["CONFIRMED", "TRACKED", "400000", "PENDING_ORDER"], "payments: [] makes the sale TRACKED");
   let advanced = json<{ result: SaleView; idempotent: boolean }>(await money.advance(a, sale.id, { ...keys(), expectedVersion: sale.version, payments: [{ method: "BANK_TRANSFER", amount: "150000" }] }));
   assert.deepEqual([advanced.result.payments.paid, advanced.result.payments.balance], ["150000", "250000"]);
-  await rejects(() => sales.transition(a, sale.id, { ...keys(), expectedVersion: advanced.result.version }), "SALE_BALANCE_DUE", "delivery with a balance and fiado off");
+  await rejects(() => sales.transition(a, sale.id, { ...keys(), expectedVersion: advanced.result.version }), "SALE_BALANCE_DUE", "delivery with a balance and no creditAmount");
   await rejects(() => sales.transition(a, sale.id, { ...keys(), expectedVersion: advanced.result.version, payments: [cash("250001")] }), "PAYMENT_EXCEEDS_BALANCE", "paying more than owed");
   sale = json<SaleView>(await sales.transition(a, sale.id, { ...keys(), expectedVersion: advanced.result.version, payments: [cash("250000")] }));
   assert.deepEqual([sale.status, sale.payments.paid, sale.payments.balance], ["DELIVERED", "400000", "0"]);

@@ -9,6 +9,7 @@ const testFiles = [
   "src/services/sale-customer.test.ts",
   "src/services/sale-integrity.test.ts",
   "src/services/sale-payment.test.ts",
+  "src/services/receivables.test.ts",
   "src/services/expense.test.ts",
   "src/services/expense-overview.test.ts",
   "src/services/scheduled-expense.test.ts",

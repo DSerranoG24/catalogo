@@ -50,6 +50,8 @@ function setup(options: Setup = {}) {
     inventoryMovement: { create: async ({ data }: any) => { state.movements.push(data); return data; } },
     // Payments book of the sale (F2a-2b/F2a-3c): a confirmed conversion is TRACKED, with its payments or none.
     customerCreditEntry: { findMany: async () => [] },
+    // F2-2: the payment term is fixed on confirming; this account has no settings row (default 30 days).
+    receivableSettings: { findUnique: async ({ where }: any) => { assert.equal(where.ownerId, "owner"); return null; } },
     salePaymentEntry: {
       findMany: async ({ where }: any) => state.entries.filter((e: any) => e.ownerId === where.ownerId && (where.saleId?.in ? where.saleId.in.includes(e.saleId) : e.saleId === where.saleId)),
       create: async ({ data }: any) => { const entry = { id: randomUUID(), createdAt: new Date(), reversesEntryId: null, creditEntryId: null, ...data }; state.entries.push(entry); return entry; },

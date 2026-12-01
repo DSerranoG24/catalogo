@@ -30,10 +30,13 @@ async function phoneMatch(tx: Prisma.TransactionClient, ownerId: string, phone: 
 }
 
 /**
- * F2-1: customers."creditLimit" is a BigInt, which JSON cannot carry. Every query whose row reaches a response leaves
- * it out; the receivables API (F2-2) reads it explicitly.
+ * customers."creditLimit" (F2-1) is a BigInt, which JSON cannot carry: every customer that reaches a response goes
+ * through presentCustomer, which writes it as a string (null = no limit). Since F2-2 it is part of every customer
+ * response; the sales routes write it as a string with the rest of their BigInts.
  */
-export const customerResponseOmit = { creditLimit: true } as const;
+export function presentCustomer<T extends { creditLimit: bigint | null }>(customer: T): Omit<T, "creditLimit"> & { creditLimit: string | null } {
+  return { ...customer, creditLimit: customer.creditLimit === null ? null : customer.creditLimit.toString() };
+}
 
 export function makeCustomerRepository(database = prisma) {
   return {
@@ -44,20 +47,21 @@ export function makeCustomerRepository(database = prisma) {
         const customer = await tx.customer.create({ data: {
           ownerId, fullName: input.fullName, phone: input.phone,
           email: input.email, address: input.address, notes: input.notes,
-        }, omit: customerResponseOmit });
-        return { customer, duplicatePhone };
+        } });
+        return { customer: presentCustomer(customer), duplicatePhone };
       });
     },
     async list(ownerId: string, query: CustomerListQuery) {
       const rows = await database.customer.findMany({
         where: customerListWhere(ownerId, query),
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        skip: (query.page - 1) * CUSTOMER_PAGE_SIZE, take: CUSTOMER_PAGE_SIZE + 1, omit: customerResponseOmit,
+        skip: (query.page - 1) * CUSTOMER_PAGE_SIZE, take: CUSTOMER_PAGE_SIZE + 1,
       });
-      return { customers: rows.slice(0, CUSTOMER_PAGE_SIZE), page: query.page, pageSize: CUSTOMER_PAGE_SIZE, hasMore: rows.length > CUSTOMER_PAGE_SIZE };
+      return { customers: rows.slice(0, CUSTOMER_PAGE_SIZE).map(presentCustomer), page: query.page, pageSize: CUSTOMER_PAGE_SIZE, hasMore: rows.length > CUSTOMER_PAGE_SIZE };
     },
-    detail(ownerId: string, id: string) {
-      return database.customer.findFirst({ where: { id, ownerId }, omit: customerResponseOmit });
+    async detail(ownerId: string, id: string) {
+      const customer = await database.customer.findFirst({ where: { id, ownerId } });
+      return customer ? presentCustomer(customer) : null;
     },
     async update(ownerId: string, id: string, input: UpdateCustomerInput) {
       return database.$transaction(async tx => {
@@ -65,11 +69,11 @@ export function makeCustomerRepository(database = prisma) {
         if (!await tx.customer.findFirst({ where: { id, ownerId }, select: { id: true } })) throw new Error("CUSTOMER_NOT_FOUND");
         const duplicatePhone = input.phone === undefined ? false : await phoneMatch(tx, ownerId, input.phone, id);
         const updated = await tx.customer.updateMany({ where: { id, ownerId }, data: {
-          fullName: input.fullName, phone: input.phone, email: input.email, address: input.address, notes: input.notes,
+          fullName: input.fullName, phone: input.phone, email: input.email, address: input.address, notes: input.notes, creditLimit: input.creditLimit,
         } });
         if (!updated.count) throw new Error("CUSTOMER_NOT_FOUND");
-        const customer = await tx.customer.findFirstOrThrow({ where: { id, ownerId }, omit: customerResponseOmit });
-        return { customer, duplicatePhone };
+        const customer = await tx.customer.findFirstOrThrow({ where: { id, ownerId } });
+        return { customer: presentCustomer(customer), duplicatePhone };
       });
     },
     async setArchived(ownerId: string, id: string, archived: boolean) {
@@ -80,9 +84,9 @@ export function makeCustomerRepository(database = prisma) {
           where: { id, ownerId, archivedAt: archived ? null : { not: null } },
           data: { archivedAt: archived ? new Date() : null },
         });
-        const customer = await tx.customer.findFirst({ where: { id, ownerId }, omit: customerResponseOmit });
+        const customer = await tx.customer.findFirst({ where: { id, ownerId } });
         if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
-        return customer;
+        return presentCustomer(customer);
       });
     },
   };

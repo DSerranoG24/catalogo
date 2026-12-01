@@ -4,14 +4,15 @@ import type { Prisma } from "@prisma/client";
 /**
  * Payments of a sale (F2a-2b, docs/sales-payments-cartera-contract.md sections 4–5).
  *
- * Fiado switch. While false, a sale cannot be delivered with an unpaid balance (SALE_BALANCE_DUE) and no due date
- * is set. F2-2 turns it on (abonos exist then): delivery with a balance and a customer creates the debt and sets
- * "Sale".paymentDueDate from paymentTermDays. This is the only place to change.
+ * Fiado switch, on since F2-2 (abonos exist). A delivery may leave a balance only when the request names it
+ * explicitly (creditAmount = the balance left after its payments) and the sale has a customer; without creditAmount
+ * a balance is still SALE_BALANCE_DUE, so a client that never sends it (the frontend published before F2-4) cannot
+ * create a debt by accident. Every TRACKED delivery sets "Sale".paymentDueDate from paymentTermDays (contract 3.1).
  */
-export const CREDIT_SALES_ENABLED = false;
+export const CREDIT_SALES_ENABLED = true;
 
 type Tx = Prisma.TransactionClient;
-export type EntryKind = "PAYMENT" | "CREDIT_USE" | "EXCESS_TO_CREDIT" | "SALE_REFUND" | "REVERSAL";
+export type EntryKind = "PAYMENT" | "CREDIT_USE" | "EXCESS_TO_CREDIT" | "SALE_REFUND" | "REVERSAL" | "RECEIPT_ALLOCATION";
 export type CreditKind = "FROM_SALE" | "USED" | "REFUND" | "REVERSAL";
 export type PaymentMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD" | "OTHER";
 export type LedgerEntry = { id: string; kind: EntryKind | string; amount: bigint; reversesEntryId: string | null; creditEntryId?: string | null };
@@ -19,7 +20,10 @@ export type CreditEntry = { id: string; kind: CreditKind | string; amount: bigin
 export type PaymentInput = { method: PaymentMethod; amount: string; methodNote?: string; reference?: string; cashReceived?: string };
 export type RefundInput = { method: PaymentMethod; methodNote?: string; reference?: string };
 
-export class PaymentError extends Error {}
+export class PaymentError extends Error {
+  /** Figures for the caller (stable fields, never personal data), e.g. the debt that a receipt would exceed. */
+  constructor(code: string, readonly details?: Record<string, string | number | null>) { super(code); this.name = "PaymentError"; }
+}
 const fail = (code: string): never => { throw new PaymentError(code); };
 
 // ---- Pure calculations (contract 5.1 and 5.2) ----
@@ -111,22 +115,34 @@ export async function withMoneyReceipt<T>(tx: Tx, ownerId: string, input: { oper
 
 // ---- Ledger writes ----
 
-/** Writes entries of one operation, numbering them per sale and for the credit ledger (unique per operation). */
+type DocumentEntryData = { kind: EntryKind; amount: bigint; method?: PaymentMethod | null; methodNote?: string | null; reference?: string | null; cashReceived?: bigint | null;
+  creditEntryId?: string | null; reversesEntryId?: string | null; reason?: string | null; receiptId?: string | null };
+/** A document of the money ledger: a sale or, since F2-1, an opening debt. */
+export type MoneyDocument = { saleId: string; openingDebtId?: undefined } | { openingDebtId: string; saleId?: undefined };
+
+/**
+ * Writes entries of one operation, numbering them per document and for the credit ledger (unique per operation).
+ * Use ONE writer per operation: two writers would repeat positions and hit the idempotency indexes.
+ */
 export function ledgerWriter(tx: Tx, ownerId: string, operationId: string) {
-  const salePositions = new Map<string, number>();
+  const positions = new Map<string, number>();
   let creditPosition = 0;
+  async function entry(document: MoneyDocument, data: DocumentEntryData) {
+    const key = document.saleId ? `s:${document.saleId}` : `d:${document.openingDebtId}`;
+    const position = (positions.get(key) ?? 0) + 1; positions.set(key, position);
+    return tx.salePaymentEntry.create({ data: { ownerId, saleId: document.saleId ?? null, openingDebtId: document.openingDebtId ?? null, operationId, position, kind: data.kind, amount: data.amount,
+      method: data.method ?? null, methodNote: data.methodNote ?? null, reference: data.reference ?? null, cashReceived: data.cashReceived ?? null, creditEntryId: data.creditEntryId ?? null,
+      reversesEntryId: data.reversesEntryId ?? null, reason: data.reason ?? null, receiptId: data.receiptId ?? null } });
+  }
   return {
-    async sale(saleId: string, data: { kind: EntryKind; amount: bigint; method?: PaymentMethod | null; methodNote?: string | null; reference?: string | null; cashReceived?: bigint | null;
-      creditEntryId?: string | null; reversesEntryId?: string | null; reason?: string | null }) {
-      const position = (salePositions.get(saleId) ?? 0) + 1; salePositions.set(saleId, position);
-      return tx.salePaymentEntry.create({ data: { ownerId, saleId, operationId, position, kind: data.kind, amount: data.amount, method: data.method ?? null, methodNote: data.methodNote ?? null,
-        reference: data.reference ?? null, cashReceived: data.cashReceived ?? null, creditEntryId: data.creditEntryId ?? null, reversesEntryId: data.reversesEntryId ?? null, reason: data.reason ?? null } });
-    },
-    async credit(customerId: string, data: { kind: CreditKind; amount: bigint; saleId?: string | null; method?: PaymentMethod | null; methodNote?: string | null; reference?: string | null;
-      reversesEntryId?: string | null; reason?: string | null }) {
+    sale: (saleId: string, data: DocumentEntryData) => entry({ saleId }, data),
+    document: entry,
+    async credit(customerId: string, data: { kind: CreditKind; amount: bigint; saleId?: string | null; openingDebtId?: string | null; method?: PaymentMethod | null; methodNote?: string | null;
+      reference?: string | null; reversesEntryId?: string | null; reason?: string | null }) {
       creditPosition += 1;
       return tx.customerCreditEntry.create({ data: { ownerId, customerId, operationId, position: creditPosition, kind: data.kind, amount: data.amount, saleId: data.saleId ?? null,
-        method: data.method ?? null, methodNote: data.methodNote ?? null, reference: data.reference ?? null, reversesEntryId: data.reversesEntryId ?? null, reason: data.reason ?? null } });
+        openingDebtId: data.openingDebtId ?? null, method: data.method ?? null, methodNote: data.methodNote ?? null, reference: data.reference ?? null,
+        reversesEntryId: data.reversesEntryId ?? null, reason: data.reason ?? null } });
     },
   };
 }
@@ -168,17 +184,20 @@ export async function recordPayments(tx: Tx, w: LedgerWriter, ownerId: string, s
     reference: payment.reference ?? null, cashReceived: payment.cashReceived === undefined ? null : BigInt(payment.cashReceived) });
 }
 
-/** Reverses one entry; entries paired with the credit balance reverse their credit entry in the same operation. */
-async function reverseEntry(tx: Tx, w: LedgerWriter, ownerId: string, entry: { id: string; saleId: string | null; amount: bigint; creditEntryId: string | null }, reason: string) {
-  // Since F2-1 the ledger also holds opening debts (saleId NULL); every caller reads entries by saleId, so this never fails.
-  const saleId = entry.saleId ?? fail("PAYMENT_NOT_FOUND");
+/**
+ * Reverses one entry of a sale or an opening debt; entries paired with the credit balance reverse their credit entry
+ * (same document) in the same operation.
+ */
+export async function reverseEntry(tx: Tx, w: LedgerWriter, ownerId: string, entry: { id: string; saleId: string | null; openingDebtId?: string | null; amount: bigint; creditEntryId: string | null }, reason: string) {
+  const document: MoneyDocument = entry.saleId ? { saleId: entry.saleId } : entry.openingDebtId ? { openingDebtId: entry.openingDebtId } : fail("PAYMENT_NOT_FOUND");
   let creditEntryId: string | null = null;
   if (entry.creditEntryId) {
     const original = await tx.customerCreditEntry.findFirst({ where: { id: entry.creditEntryId, ownerId } });
     if (!original) fail("CREDIT_ENTRY_NOT_FOUND");
-    creditEntryId = (await w.credit(original!.customerId, { kind: "REVERSAL", amount: original!.amount, saleId: original!.saleId, reversesEntryId: original!.id, reason })).id;
+    creditEntryId = (await w.credit(original!.customerId, { kind: "REVERSAL", amount: original!.amount, saleId: original!.saleId, openingDebtId: original!.openingDebtId,
+      reversesEntryId: original!.id, reason })).id;
   }
-  return w.sale(saleId, { kind: "REVERSAL", amount: entry.amount, reversesEntryId: entry.id, creditEntryId, reason });
+  return w.document(document, { kind: "REVERSAL", amount: entry.amount, reversesEntryId: entry.id, creditEntryId, reason });
 }
 
 /**
@@ -249,7 +268,7 @@ export async function entryKind(tx: Tx, ownerId: string, saleId: string, entryId
 
 type SaleView = { id: string; status: string; total: bigint; customerId: string | null; paymentMode: string; lines: SaleLineValue[]; returns: { lines: ReturnLineValue[] }[] };
 const presentEntry = (entry: Prisma.SalePaymentEntryGetPayload<object>, reversed: Set<string>) => ({
-  id: entry.id, kind: entry.kind, amount: entry.amount, method: entry.method, methodNote: entry.methodNote, reference: entry.reference, cashReceived: entry.cashReceived,
+  id: entry.id, kind: entry.kind, amount: entry.amount, method: entry.method, methodNote: entry.methodNote, reference: entry.reference, cashReceived: entry.cashReceived, receiptId: entry.receiptId,
   change: entry.cashReceived === null ? null : entry.cashReceived - entry.amount, reversesEntryId: entry.reversesEntryId, reason: entry.reason, voided: reversed.has(entry.id),
   operationId: entry.operationId, createdAt: entry.createdAt });
 

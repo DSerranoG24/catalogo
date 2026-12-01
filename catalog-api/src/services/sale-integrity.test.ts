@@ -76,6 +76,8 @@ function fixture() {
       },
       inventoryMovement: { async create({ data }: any) { assert.equal(data.resultingStock, data.previousStock + data.delta); return push(state.movements, { ...data, at: state.movements.length }); } },
       saleReturn: { async create({ data }: any) { return push(state.returns, { id: randomUUID(), ...data }); } },
+      // F2-2: the payment term is fixed on confirming; no settings row (default 30 days).
+      receivableSettings: { async findUnique({ where }: any) { assert.equal(where.ownerId, owner); return null; } },
       // Payments book (F2a-3c: every confirmation is TRACKED). No customers here, so no credit entries.
       salePaymentEntry: {
         async findMany({ where }: any) { await tick(); return structuredClone(state.entries.filter(e => e.ownerId === where.ownerId && (where.saleId?.in ? where.saleId.in.includes(e.saleId) : e.saleId === where.saleId))); },

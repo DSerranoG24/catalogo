@@ -4,10 +4,12 @@ import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { z } from "zod";
-import { createInternalSale, updateInternalSaleDraft, saleCustomerInclude, findActiveSaleCustomer, orderBuyerSnapshots } from "./sale-customer";
+import { createInternalSale, updateInternalSaleDraft, saleCustomerInclude, findActiveSaleCustomer, orderBuyerSnapshots, captureCustomer } from "./sale-customer";
 import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
 import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, convertOrderToSaleSchema } from "../schemas/sales.schema";
-import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, recordPayments, saleMoneyState, settleSale } from "./sale-payment";
+import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, PaymentError, recordPayments, reversedIds, saleMoneyState, settleSale } from "./sale-payment";
+import { checkCreditLimit, defaultTermDays } from "./receivables.service";
+import { dateValue, dueDateFor } from "./receivables";
 
 /** A second key for an order that already has a sale (F2a-4): the message stays the code; saleId is the owner's sale. */
 export class OrderAlreadyConvertedError extends Error {
@@ -29,8 +31,10 @@ export function makeSaleService(database = prisma) {
   // Sale FOR UPDATE -> items ORDER BY id FOR UPDATE.
   // The receipt is looked up by operationId only, before status/version checks: same key and same
   // content (any requestId) replays it; same key with other content is a conflict.
-  async function begin(tx: any, userId: string, saleId: string, input: { operationId: string; requestId?: string }, type: string) {
+  async function begin(tx: any, userId: string, saleId: string, input: { operationId: string; requestId?: string; customerId?: string }, type: string) {
     await lockAccountForMoney(tx, userId);
+    // F2-2: a delivery that links a customer takes it before the sale (rows by kind: customer -> sale).
+    if (input.customerId) await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} AND "ownerId" = ${userId} FOR SHARE`;
     await tx.$queryRaw`SELECT id FROM "Sale" WHERE id = ${saleId} AND "userId" = ${userId} FOR UPDATE`;
     const sale = await own(tx, userId, saleId);
     const previous = await tx.saleOperation.findFirst({ where: { userId, id: input.operationId } });
@@ -50,10 +54,19 @@ export function makeSaleService(database = prisma) {
   // ---- Payments (F2a-2b). A request with payments or customerCreditAmount makes the sale TRACKED; without them
   // the LEGACY flow, results and errors are exactly the previous ones.
   const tracks = (input: { payments?: unknown; customerCreditAmount?: unknown }) => input.payments !== undefined || input.customerCreditAmount !== undefined;
-  // With the fiado switch off, a delivered TRACKED sale must be fully paid (no due date is set).
-  async function requirePaid(tx: any, userId: string, saleId: string) {
-    const { figures } = await saleMoneyState(tx, userId, saleId);
-    if (figures.balance > 0n && !CREDIT_SALES_ENABLED) throw new Error("SALE_BALANCE_DUE");
+  /**
+   * Fiado at delivery (F2-2). Without creditAmount a delivered TRACKED sale must be fully paid (SALE_BALANCE_DUE), as
+   * before: a client that does not know about fiado never creates a debt. With it, the balance left after the payments
+   * must be exactly creditAmount, the sale needs a customer, and the customer's limit is checked (409
+   * CREDIT_LIMIT_EXCEEDED unless confirmCreditLimit). The debt is born here, at delivery (decision 3).
+   */
+  async function settleDelivery(tx: any, userId: string, saleId: string, input: { creditAmount?: string; confirmCreditLimit?: boolean }) {
+    const { sale, figures } = await saleMoneyState(tx, userId, saleId);
+    if (input.creditAmount === undefined) { if (figures.balance > 0n) throw new Error("SALE_BALANCE_DUE"); return; }
+    if (!CREDIT_SALES_ENABLED) throw new Error("CREDIT_NOT_ENABLED");
+    if (!sale.customerId) throw new Error("CUSTOMER_REQUIRED_FOR_CREDIT");
+    if (figures.balance === 0n || BigInt(input.creditAmount) !== figures.balance) throw new PaymentError("CREDIT_AMOUNT_MISMATCH", { balance: figures.balance.toString() });
+    await checkCreditLimit(tx, userId, sale.customerId, figures.balance, input.confirmCreditLimit === true);
   }
   async function trackedResult(tx: any, userId: string, saleId: string) {
     const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: saleResultInclude });
@@ -102,7 +115,9 @@ export function makeSaleService(database = prisma) {
       const op = await tx.saleOperation.create({ data: { id: input.operationId, saleId: sale.id, userId, type: "ORDER_CONVERSION", requestId: input.requestId, expectedSaleVersion: 1, requestHash: saleCommandHash(input), status: "PREPARED" } });
       if (input.mode !== "DRAFT") {
         for (const row of lines) { await tx.inventoryItem.update({ where: { id: row.item.id }, data: { stock: { decrement: row.line.quantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: row.item.id, saleId: sale.id, saleLineId: saleLines.get(row.item.id).id, saleMovementRole: "SALE_CONFIRMATION", key: input.operationId, type: "OUT", quantity: row.line.quantity, previousStock: row.item.stock, resultingStock: row.item.stock - row.line.quantity, delta: -row.line.quantity, reason: "Conversión de pedido", actorUserId: userId, origin: "SALE" } }); }
-        await tx.sale.update({ where: { id: sale.id }, data: { status: input.mode, confirmedAt: new Date(), deliveredAt: input.mode === "DELIVERED" ? new Date() : null, version: { increment: 1 }, ...(tracked ? { paymentMode: "TRACKED" } : {}) } });
+        // F2-2: the payment term is fixed on confirming (the business default unless the request sets one).
+        await tx.sale.update({ where: { id: sale.id }, data: { status: input.mode, confirmedAt: new Date(), deliveredAt: input.mode === "DELIVERED" ? new Date() : null, version: { increment: 1 },
+          ...(tracked ? { paymentMode: "TRACKED", paymentTermDays: input.paymentTermDays ?? await defaultTermDays(tx, userId) } : {}) } });
         if (tracked) {
           await recordPayments(tx, ledgerWriter(tx, userId, input.operationId), userId, sale.id, input.payments ?? [], input.customerCreditAmount);
         }
@@ -126,21 +141,38 @@ export function makeSaleService(database = prisma) {
       for (const line of lines) { const item = items.get(line.inventoryItemId); if (!item || item.stock < line.quantity) throw new Error("STOCK_INSUFFICIENT"); if (!item.commercialTerms || item.commercialTerms.version !== line.commercialTermsVersion) throw new Error("PRICE_CHANGED"); }
       for (const line of lines) { const item = items.get(line.inventoryItemId); await tx.inventoryItem.update({ where: { id: item.id }, data: { stock: { decrement: line.quantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: item.id, saleId, saleLineId: line.id, saleMovementRole: "SALE_CONFIRMATION", key: input.operationId, type: "OUT", quantity: line.quantity, previousStock: item.stock, resultingStock: item.stock - line.quantity, delta: -line.quantity, reason: "Confirmación de venta", actorUserId: userId, origin: "SALE" } }); }
       const status = input.deliverImmediately ? "DELIVERED" : "CONFIRMED";
-      await tx.sale.update({ where: { id: saleId }, data: { status, confirmedAt: new Date(), deliveredAt: input.deliverImmediately ? new Date() : null, version: { increment: 1 }, paymentMode: "TRACKED" }, include: saleResultInclude });
+      // F2-2: the term is fixed on confirming; a delivery fixes the due date (Bogotá day of delivery + term), paid or not.
+      const termDays = input.paymentTermDays ?? await defaultTermDays(tx, userId);
+      const deliveredAt = input.deliverImmediately ? new Date() : null;
+      await tx.sale.update({ where: { id: saleId }, data: { status, confirmedAt: new Date(), deliveredAt, version: { increment: 1 }, paymentMode: "TRACKED", paymentTermDays: termDays,
+        ...(deliveredAt ? { paymentDueDate: dateValue(dueDateFor(deliveredAt, termDays)) } : {}) }, include: saleResultInclude });
       await recordPayments(tx, ledgerWriter(tx, userId, input.operationId), userId, saleId, input.payments, input.customerCreditAmount);
-      if (input.deliverImmediately) await requirePaid(tx, userId, saleId);
+      if (input.deliverImmediately) await settleDelivery(tx, userId, saleId, input);
       const result = await trackedResult(tx, userId, saleId);
       await succeed(tx, op, result); return result;
     }); },
     async transition(userId: string, saleId: string, input: z.infer<typeof deliverSaleSchema>) { return database.$transaction(async tx => {
       const { sale, replayed } = await begin(tx, userId, saleId, input, "DELIVER"); if (replayed !== undefined) return replayed;
       if (sale.status !== "CONFIRMED" || sale.version !== input.expectedVersion) throw new Error("INVALID_TRANSITION");
-      if (tracks(input) && sale.paymentMode !== "TRACKED") throw new Error("LEGACY_SALE_PAYMENTS_UNSUPPORTED");
+      const tracked = sale.paymentMode === "TRACKED";
+      if ((tracks(input) || input.creditAmount !== undefined || input.customerId !== undefined) && !tracked) throw new Error("LEGACY_SALE_PAYMENTS_UNSUPPORTED");
       const op = await operation(tx, userId, saleId, input, "DELIVER");
-      const updated = await tx.sale.update({ where: { id: saleId }, data: { status: "DELIVERED", deliveredAt: new Date(), version: { increment: 1 } }, include: saleResultInclude });
-      if (sale.paymentMode !== "TRACKED") { await succeed(tx, op, updated); return updated; }
+      // F2-2 (decision 2): the delivery may link or change the customer (to give credit), with fresh snapshots,
+      // unless the sale uses credit in favour of the previous customer. After delivery the customer is fixed.
+      let customer = {};
+      if (tracked && input.customerId && input.customerId !== sale.customerId) {
+        const { entries } = await saleMoneyState(tx, userId, saleId);
+        const undone = reversedIds(entries);
+        if (entries.some(entry => entry.kind === "CREDIT_USE" && !undone.has(entry.id))) throw new Error("CUSTOMER_CHANGE_BLOCKED");
+        customer = await captureCustomer(tx, userId, input.customerId);
+      }
+      const deliveredAt = new Date();
+      const termDays = tracked ? sale.paymentTermDays ?? await defaultTermDays(tx, userId) : null;
+      const updated = await tx.sale.update({ where: { id: saleId }, data: { status: "DELIVERED", deliveredAt, version: { increment: 1 }, ...customer,
+        ...(tracked ? { paymentTermDays: termDays, paymentDueDate: dateValue(dueDateFor(deliveredAt, termDays)) } : {}) }, include: saleResultInclude });
+      if (!tracked) { await succeed(tx, op, updated); return updated; }
       if (tracks(input)) await recordPayments(tx, ledgerWriter(tx, userId, input.operationId), userId, saleId, input.payments, input.customerCreditAmount);
-      await requirePaid(tx, userId, saleId);
+      await settleDelivery(tx, userId, saleId, input);
       const result = await trackedResult(tx, userId, saleId);
       await succeed(tx, op, result); return result;
     }); },

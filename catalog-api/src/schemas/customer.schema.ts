@@ -17,8 +17,14 @@ const fields = {
   notes: nullableText(2000),
 };
 
+/**
+ * Cupo de fiado (F2-2): a string of COP digits from 0 to 1e12; "" or null = no limit. Exceeding it asks for
+ * confirmation at delivery, it never blocks for good (decision 5).
+ */
+export const creditLimitSchema = z.union([z.null(), z.literal(""), z.string().refine(value => /^\d{1,13}$/.test(value) && BigInt(value) <= 1_000_000_000_000n)])
+  .transform(value => value === null || value === "" ? null : BigInt(value));
 export const createCustomerSchema = z.object(fields).strict();
-export const updateCustomerSchema = z.object(fields).partial().strict()
+export const updateCustomerSchema = z.object({ ...fields, creditLimit: creditLimitSchema }).partial().strict()
   .refine(value => Object.values(value).some(field => field !== undefined), "Indica al menos un campo para actualizar");
 export const customerIdSchema = z.uuid();
 export const customerListSchema = z.object({

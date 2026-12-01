@@ -570,7 +570,7 @@
             }
           }
         },
-        "description": "Los snapshots proceden exclusivamente del pedido. customerId opcional enlaza un cliente activo propio sin sustituir los snapshots ni crear clientes. Conserva precios, stock e idempotencia del flujo anterior. En CONFIRMED/DELIVERED acepta payments y customerCreditAmount como confirmar (TRACKED); DELIVERED exige pagar todo (SALE_BALANCE_DUE). Un borrador no admite pagos. Desde F2a-3c, mode CONFIRMED crea una venta TRACKED (sin pagos: anticipo de 0) y mode DELIVERED responde 409 ORDER_CONVERSION_DELIVERY_REMOVED: la venta se cobra y entrega desde su detalle."
+        "description": "Los snapshots proceden exclusivamente del pedido. customerId opcional enlaza un cliente activo propio sin sustituir los snapshots ni crear clientes. Conserva precios, stock e idempotencia del flujo anterior. En CONFIRMED/DELIVERED acepta payments y customerCreditAmount como confirmar (TRACKED); DELIVERED exige pagar todo (SALE_BALANCE_DUE). Un borrador no admite pagos. Desde F2a-3c, mode CONFIRMED crea una venta TRACKED (sin pagos: anticipo de 0) y mode DELIVERED responde 409 ORDER_CONVERSION_DELIVERY_REMOVED: la venta se cobra y entrega desde su detalle. F2-2: paymentTermDays opcional en mode CONFIRMED (por defecto, el del negocio); no en un borrador."
       }
     },
     "/api/sales": {
@@ -589,7 +589,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Cada venta trae payments: {mode:LEGACY} o, en TRACKED, {mode,creditSalesEnabled,total,returnedValue,effectiveTotal,paid,balance,refundDue,stage} calculados en el servidor."
+        "description": "Cada venta trae payments: {mode:LEGACY} o, en TRACKED, {mode,creditSalesEnabled,total,returnedValue,effectiveTotal,paid,balance,refundDue,stage} calculados en el servidor. El cliente vinculado trae creditLimit como cadena o null (F2-2)."
       },
       "post": {
         "summary": "Crear borrador, opcionalmente asociado a un cliente activo propio",
@@ -1459,7 +1459,8 @@
           {
             "$ref": "#/components/parameters/id"
           }
-        ]
+        ],
+        "description": "Incluye creditLimit como cadena o null (F2-2)."
       },
       "patch": {
         "summary": "Actualizar parcialmente cliente propio",
@@ -1499,7 +1500,8 @@
               }
             }
           }
-        }
+        },
+        "description": "F2-2: creditLimit (cupo de fiado) como cadena de 0 a 1e12; \"\" o null = sin cupo. Toda respuesta con un cliente trae creditLimit como cadena o null."
       },
       "delete": {
         "summary": "Eliminación física no permitida; usar archivado",
@@ -2552,7 +2554,7 @@
             "description": "NOT_FOUND"
           },
           "409": {
-            "description": "VERSION_CONFLICT, STOCK_INSUFFICIENT, PRICE_CHANGED, IDEMPOTENCY_CONFLICT, PAYMENT_EXCEEDS_BALANCE, SALE_BALANCE_DUE, CUSTOMER_REQUIRED_FOR_CREDIT, CREDIT_INSUFFICIENT"
+            "description": "VERSION_CONFLICT, STOCK_INSUFFICIENT, PRICE_CHANGED, IDEMPOTENCY_CONFLICT, PAYMENT_EXCEEDS_BALANCE, SALE_BALANCE_DUE, CUSTOMER_REQUIRED_FOR_CREDIT, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED"
           }
         },
         "security": [
@@ -2575,12 +2577,12 @@
             }
           }
         },
-        "description": "Sin payments ni customerCreditAmount: flujo LEGACY de siempre, mismas respuestas y errores. Con ellos (payments: [] incluido): TRACKED; los pagos nunca superan el total. Con deliverImmediately y saldo pendiente: SALE_BALANCE_DUE (fiado apagado hasta F2). Pagos: método CASH, NEQUI, DAVIPLATA, BANK_TRANSFER, CARD u OTHER (con nota); cashReceived solo en CASH, informativo (el cambio se muestra, no se guarda). Importes COP enteros como cadenas. Desde F2a-3c los pagos son obligatorios: sin payments ni customerCreditAmount responde 400 PAYMENTS_REQUIRED (un anticipo de 0 es payments: []). Toda venta confirmada queda TRACKED."
+        "description": "Sin payments ni customerCreditAmount: flujo LEGACY de siempre, mismas respuestas y errores. Con ellos (payments: [] incluido): TRACKED; los pagos nunca superan el total. Con deliverImmediately y saldo pendiente: SALE_BALANCE_DUE. Pagos: método CASH, NEQUI, DAVIPLATA, BANK_TRANSFER, CARD u OTHER (con nota); cashReceived solo en CASH, informativo (el cambio se muestra, no se guarda). Importes COP enteros como cadenas. Desde F2a-3c los pagos son obligatorios: sin payments ni customerCreditAmount responde 400 PAYMENTS_REQUIRED (un anticipo de 0 es payments: []). Toda venta confirmada queda TRACKED. paymentTermDays (0 a 365, por defecto el del negocio) se fija al confirmar; creditAmount y confirmCreditLimit solo con deliverImmediately. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays."
       }
     },
     "/api/sales/{id}/deliver": {
       "post": {
-        "summary": "Entregar una venta confirmada, con pagos opcionales si es TRACKED",
+        "summary": "Entregar una venta confirmada; si es TRACKED, con pagos, cliente y fiado opcionales",
         "responses": {
           "200": {
             "description": "Respuesta de la API"
@@ -2592,10 +2594,10 @@
             "description": "Sesión requerida"
           },
           "404": {
-            "description": "NOT_FOUND"
+            "description": "NOT_FOUND, CUSTOMER_NOT_FOUND"
           },
           "409": {
-            "description": "INVALID_TRANSITION, IDEMPOTENCY_CONFLICT, LEGACY_SALE_PAYMENTS_UNSUPPORTED, PAYMENT_EXCEEDS_BALANCE, SALE_BALANCE_DUE, CUSTOMER_REQUIRED_FOR_CREDIT, CREDIT_INSUFFICIENT"
+            "description": "INVALID_TRANSITION, IDEMPOTENCY_CONFLICT, LEGACY_SALE_PAYMENTS_UNSUPPORTED, PAYMENT_EXCEEDS_BALANCE, SALE_BALANCE_DUE, CUSTOMER_REQUIRED_FOR_CREDIT, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED, CUSTOMER_CHANGE_BLOCKED, CUSTOMER_ARCHIVED"
           }
         },
         "security": [
@@ -2618,7 +2620,7 @@
             }
           }
         },
-        "description": "Una venta TRACKED solo se entrega pagada por completo (SALE_BALANCE_DUE si queda saldo; fiado apagado, sin vencimiento). Pagos en una venta LEGACY: LEGACY_SALE_PAYMENTS_UNSUPPORTED."
+        "description": "Pagos en una venta LEGACY: LEGACY_SALE_PAYMENTS_UNSUPPORTED (también customerId o creditAmount). customerId vincula o cambia el cliente en la entrega con instantáneas nuevas (CUSTOMER_CHANGE_BLOCKED si la venta usa saldo a favor del cliente anterior); después de entregar no cambia. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays."
       }
     },
     "/api/sales/{id}/cancel": {
@@ -3117,6 +3119,538 @@
         ],
         "description": "Si requiresConfirmation y no llega confirmOpenBalances: true, 409 ACCOUNT_CLOSURE_REQUIRES_CONFIRMATION con la vista previa. Los pedidos sin resolver siguen bloqueando como antes."
       }
+    },
+    "/api/receivables": {
+      "get": {
+        "summary": "Cartera: clientes con deuda, saldo a favor o pedidos por cobrar (25 por página)",
+        "description": "filter=all|open|overdue|due_soon|current|credit, q (nombre o teléfono), cursor. Orden: vencidos, vencen en 7 días, al día, sin deuda; luego el vencimiento más antiguo. Cada cliente: debt, overdue, pendingOrderBalance, credit, creditLimit, documents, oldestDueDate, nextDueDate, status (OVERDUE|DUE_SOON|CURRENT|NO_DEBT), daysOverdue, daysToDue. Solo lectura (READ ONLY). Ventas LEGACY nunca entran.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{result:{asOf, customers, nextCursor, pageSize}}"
+          },
+          "400": {
+            "description": "INVALID_RECEIVABLES_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/receivables/summary": {
+      "get": {
+        "summary": "Resumen de Cartera",
+        "description": "debtTotal («Te deben»), debtCustomers, overdueTotal, overdueCustomers, pendingOrderBalance (aparte), creditTotal, creditCustomers, collectedThisMonth y receiptsThisMonth (abonos no anulados con fecha de este mes en Bogotá). Solo lectura.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{result:{asOf, ...cifras}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/receivables/settings": {
+      "get": {
+        "summary": "Plazo de pago por defecto",
+        "description": "Sin fila: {defaultTermDays: 30, version: 0}; la lectura no la crea.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{result:{defaultTermDays, version, updatedAt}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          }
+        }
+      },
+      "put": {
+        "summary": "Cambiar el plazo de pago por defecto",
+        "description": "defaultTermDays 0 a 365; expectedVersion (0 = sin fila) opcional, si llega debe coincidir.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceivableSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{defaultTermDays, version, updatedAt}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "409": {
+            "description": "VERSION_CONFLICT"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/receivables": {
+      "get": {
+        "summary": "Extracto de cartera del cliente",
+        "description": "Cifras (debt, overdue, pendingOrderBalance, credit, exposure, creditLimit, creditLimitExceeded), documentos abiertos con saldo, estado y mora, movimientos en orden con saldo acumulado (fiado suma, abono resta), deudas iniciales, abonos con sus partes y anulación, cambios de vencimiento y movimientos del saldo a favor. Solo lectura.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{result:{...}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/receipts": {
+      "post": {
+        "summary": "Abono del cliente",
+        "description": "Sin saleId ni openingDebtId: se reparte por vencimiento más antiguo (ventas TRACKED entregadas y deudas iniciales activas). Con documento elegido: todo a ese documento. amount <= deuda: si no, 409 RECEIPT_EXCEEDS_DEBT con debt. expectedDebt distinto: 409 BALANCE_CHANGED con debt. receivedOn nunca futura (400). Bloqueo único de la cuenta, idempotente (hash sin requestId). {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{receipt, allocations, customer}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, NOT_FOUND, OPENING_DEBT_NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, RECEIPT_EXCEEDS_DEBT, NO_OPEN_DEBT, BALANCE_CHANGED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/receipts/{receiptId}/void": {
+      "post": {
+        "summary": "Anular un abono",
+        "description": "REVERSAL de cada parte con su motivo, todo o nada. Si una parte ya había pasado a saldo a favor (venta devuelta, deuda anulada) se recupera primero. Nunca se borra. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/receiptId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerReceiptVoid"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{receipt, customer}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, RECEIPT_NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, PAYMENT_ALREADY_VOIDED, CREDIT_ALREADY_USED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/credit/apply": {
+      "post": {
+        "summary": "Cruzar saldo a favor contra la deuda",
+        "description": "Manual y registrado (CREDIT_USE + USED): al documento elegido o por vencimiento. amount <= saldo a favor (CREDIT_INSUFFICIENT) y <= deuda (PAYMENT_EXCEEDS_BALANCE con debt); expectedCredit distinto: BALANCE_CHANGED. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyCustomerCredit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{allocations, customer}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, NOT_FOUND, OPENING_DEBT_NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, CREDIT_INSUFFICIENT, PAYMENT_EXCEEDS_BALANCE, NO_OPEN_DEBT, BALANCE_CHANGED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/opening-debts": {
+      "post": {
+        "summary": "Registrar deuda inicial",
+        "description": "Monto, vencimiento (puede estar vencida) y nota. No para clientes archivados. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOpeningDebt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result: deuda, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, CUSTOMER_ARCHIVED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/opening-debts/{debtId}/void": {
+      "post": {
+        "summary": "Anular deuda inicial",
+        "description": "VOIDED con motivo (terminal); lo abonado neto pasa al saldo a favor del cliente. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/debtId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidOpeningDebt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{debt, credit}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, OPENING_DEBT_NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, OPENING_DEBT_ALREADY_VOIDED, CREDIT_ALREADY_USED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/customers/{id}/opening-debts/{debtId}/due-date": {
+      "post": {
+        "summary": "Cambiar el vencimiento de una deuda inicial",
+        "description": "Con motivo, expectedVersion y registro en receivable_due_date_changes. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/debtId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeDueDate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{debt, change}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, OPENING_DEBT_NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, VERSION_CONFLICT, DUE_DATE_UNCHANGED, OPENING_DEBT_ALREADY_VOIDED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/due-date": {
+      "post": {
+        "summary": "Cambiar el vencimiento de una venta entregada",
+        "description": "Solo TRACKED DELIVERED; con motivo, expectedVersion y registro. Una venta entregada antes de F2-2 sin vencimiento cuenta como vencida el día de su entrega. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeDueDate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result: venta con payments y dueDateChanges, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, VERSION_CONFLICT, DUE_DATE_UNCHANGED, INVALID_PAYMENT_STATE, LEGACY_SALE_PAYMENTS_UNSUPPORTED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/payment-terms": {
+      "patch": {
+        "summary": "Cambiar el plazo de una venta confirmada",
+        "description": "Solo TRACKED CONFIRMED, 0 a 365 días; el vencimiento se fija al entregar. {result:{result,idempotent}}. Importes COP como cadenas; fechas AAAA-MM-DD (Bogotá).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalePaymentTerms"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result: venta, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_PAYMENT_INPUT (Zod estricto, fecha futura, uuid inválido)"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED (sesión o cuenta cerrada)"
+          },
+          "404": {
+            "description": "CUSTOMER_NOT_FOUND, NOT_FOUND. Lo ajeno responde como inexistente."
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT, VERSION_CONFLICT, INVALID_PAYMENT_STATE, LEGACY_SALE_PAYMENTS_UNSUPPORTED"
+          },
+          "500": {
+            "description": "RECEIVABLES_UNAVAILABLE (solo el código va al log)"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3170,6 +3704,22 @@
       },
       "imageId": {
         "name": "imageId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "receiptId": {
+        "name": "receiptId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "debtId": {
+        "name": "debtId",
         "in": "path",
         "required": true,
         "schema": {
@@ -3957,6 +4507,20 @@
                 "type": "null"
               }
             ]
+          },
+          "creditLimit": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "const": ""
+              },
+              {
+                "type": "string"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -4189,6 +4753,11 @@
           },
           "customerCreditAmount": {
             "type": "string"
+          },
+          "paymentTermDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
           }
         },
         "required": [
@@ -5334,6 +5903,17 @@
           },
           "customerCreditAmount": {
             "type": "string"
+          },
+          "paymentTermDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          },
+          "creditAmount": {
+            "type": "string"
+          },
+          "confirmCreditLimit": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5404,6 +5984,17 @@
           },
           "customerCreditAmount": {
             "type": "string"
+          },
+          "customerId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "creditAmount": {
+            "type": "string"
+          },
+          "confirmCreditLimit": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5938,6 +6529,306 @@
             "additionalProperties": false
           }
         }
+      },
+      "CustomerReceipt": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "CASH",
+              "NEQUI",
+              "DAVIPLATA",
+              "BANK_TRANSFER",
+              "CARD",
+              "OTHER"
+            ]
+          },
+          "methodNote": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 80
+          },
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "cashReceived": {
+            "type": "string"
+          },
+          "receivedOn": {
+            "type": "string"
+          },
+          "saleId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "openingDebtId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedDebt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "amount",
+          "method"
+        ],
+        "additionalProperties": false
+      },
+      "CustomerReceiptVoid": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ApplyCustomerCredit": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "saleId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "openingDebtId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedCredit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "amount"
+        ],
+        "additionalProperties": false
+      },
+      "CreateOpeningDebt": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "amount",
+          "dueDate"
+        ],
+        "additionalProperties": false
+      },
+      "VoidOpeningDebt": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ChangeDueDate": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "expectedVersion",
+          "dueDate",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "SalePaymentTerms": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "paymentTermDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          }
+        },
+        "required": [
+          "operationId",
+          "requestId",
+          "expectedVersion",
+          "paymentTermDays"
+        ],
+        "additionalProperties": false
+      },
+      "ReceivableSettings": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "defaultTermDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          }
+        },
+        "required": [
+          "defaultTermDays"
+        ],
+        "additionalProperties": false
+      },
+      "ReceivablesListQuery": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "default": "all",
+            "type": "string",
+            "enum": [
+              "all",
+              "open",
+              "overdue",
+              "due_soon",
+              "current",
+              "credit"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

@@ -7,9 +7,10 @@ import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSale
   saleCustomerLinkSchema, saleRefundSchema, creditRefundSchema, creditRefundVoidSchema } from "../schemas/sales.schema";
 import { makeSaleService } from "../services/sale.service";
 import { makeSaleMoneyService } from "../services/sale-money.service";
+import { sendReceivablesError } from "./receivables.routes";
 
 // Payment fields of the existing sale bodies; a Zod error on them answers INVALID_PAYMENT_INPUT instead of INVALID_SALE_INPUT.
-const PAYMENT_FIELDS = new Set(["payments", "customerCreditAmount", "refundNow"]);
+const PAYMENT_FIELDS = new Set(["payments", "customerCreditAmount", "refundNow", "paymentTermDays", "creditAmount", "confirmCreditLimit"]);
 // Payment errors (F2a-2b, docs/sales-payments-cartera-contract.md section 8).
 const PAYMENT_CONFLICTS = ["PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "LEGACY_SALE_PAYMENTS_UNSUPPORTED", "INVALID_PAYMENT_STATE", "CUSTOMER_REQUIRED_FOR_CREDIT", "CREDIT_INSUFFICIENT",
   "CREDIT_ALREADY_USED", "PAYMENT_ALREADY_REFUNDED", "PAYMENT_ALREADY_VOIDED", "PAYMENT_NOT_VOIDABLE", "REFUND_EXCEEDS_DUE", "REFUND_REQUIRES_NO_CUSTOMER", "CUSTOMER_CHANGE_BLOCKED"];
@@ -42,6 +43,8 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
       if (code === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
       if (["VERSION_CONFLICT", "INVALID_TRANSITION", "STOCK_INSUFFICIENT", "PRICE_CHANGED", "IDEMPOTENCY_CONFLICT", "RETURN_EXCEEDS_SOLD"].includes(code)) return res.status(409).json({ error: code, message: code });
       if (SPANISH[code]) return res.status(SPANISH[code][0]).json({ error: code, message: SPANISH[code][1] });
+      // Fiado (F2-2): CREDIT_LIMIT_EXCEEDED carries creditLimit, currentBalance and resultingBalance.
+      if (["CREDIT_LIMIT_EXCEEDED", "CREDIT_AMOUNT_MISMATCH", "CREDIT_NOT_ENABLED"].includes(code) && sendReceivablesError(res, error)) return;
       if (PAYMENT_CONFLICTS.includes(code)) return res.status(409).json({ error: code, message: code });
       if (code === "REFUND_NOW_REQUIRES_NO_CUSTOMER") return res.status(400).json({ error: "INVALID_PAYMENT_INPUT", message: "«Devolver ahora» solo aplica a ventas sin cliente; con cliente el dinero queda como saldo a favor." });
       if (["NOT_FOUND", "PAYMENT_NOT_FOUND", "CREDIT_ENTRY_NOT_FOUND"].includes(code)) return res.status(404).json({ error: code, message: code });
