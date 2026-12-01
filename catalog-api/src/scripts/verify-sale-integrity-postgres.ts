@@ -78,7 +78,9 @@ async function main() {
   const owner = await database.user.create({ data: { email: `sale_${randomUUID()}@example.invalid` } });
   const opening = new Map<string, number>();
   async function item(stock: number, sku: string) {
-    const row = await database.inventoryItem.create({ data: { userId: owner.id, name: `Item ${sku}`, sku, stock } });
+    // Plain SQL: this runs before the later migrations too, and the current client names their new columns.
+    const row = { id: randomUUID(), sku };
+    await database.$executeRaw`INSERT INTO inventory_items (id, "userId", name, sku, stock, "updatedAt") VALUES (${row.id}, ${owner.id}, ${`Item ${sku}`}, ${sku}, ${stock}, now())`;
     await database.itemCommercialTerms.create({ data: { itemId: row.id, userId: owner.id, unitSalePrice: 100n } });
     opening.set(row.id, stock); return row;
   }

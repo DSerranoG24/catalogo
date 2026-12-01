@@ -111,6 +111,8 @@ model User {
   openingDebts CustomerOpeningDebt[]
   customerReceipts CustomerReceipt[]
   dueDateChanges ReceivableDueDateChange[]
+  inventoryProducts InventoryProduct[]
+  inventoryCategories InventoryCategory[]
 
   @@index([createdAt])
 
@@ -177,7 +179,25 @@ model InventoryItem {
   stockVersion Int @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Inventario v2 (I-1): the reference this variant belongs to. Required in the database; an item inserted without it
+  /// (the API published before I-2) gets its 1:1 reference from the trigger inventory_item_v2_guard.
+  productId String @default(dbgenerated())
+  /// Up to 3 visible attribute pairs (Diseño = «Mármol negro»…), complete and in order (CHECK inventory_items_v2_check).
+  attribute1Name String? @db.VarChar(40)
+  attribute1Value String? @db.VarChar(80)
+  attribute2Name String? @db.VarChar(40)
+  attribute2Value String? @db.VarChar(80)
+  attribute3Name String? @db.VarChar(40)
+  attribute3Value String? @db.VarChar(80)
+  condition InventoryItemCondition @default(NEW)
+  /// Unique per owner (NULLs never collide).
+  barcode String? @db.VarChar(64)
+  /// Warranty the business gives, in days (0 to 3650). Existing items migrated with 0.
+  warrantyDays Int @default(0)
+  /// Compact search key (contract section 6), kept by database triggers; never written by the API.
+  searchKey String?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product InventoryProduct @relation(fields: [productId, userId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   movements InventoryMovement[]
   commercialTerms ItemCommercialTerms?
   saleLines SaleLine[]
@@ -188,8 +208,75 @@ model InventoryItem {
 
   @@unique([id, userId])
   @@unique([userId, sku])
+  @@unique([userId, barcode])
   @@index([userId, createdAt])
+  @@index([productId, userId])
   @@map("inventory_items")
+}
+
+// ---- Inventario v2, I-1 (docs/inventory-v2-contract.md). Migration 20261201100000_inventory_v2_base. ----
+
+enum InventoryProductKind {
+  UNIT
+  QUANTITY
+  SERVICE
+}
+
+enum InventoryProductStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum InventoryItemCondition {
+  NEW
+  USED
+  REFURBISHED
+}
+
+/// Reference: the card shared by its variants (InventoryItem). Every existing item got its own (1:1, same id).
+model InventoryProduct {
+  id             String                 @id @default(uuid())
+  ownerId        String
+  name           String
+  kind           InventoryProductKind   @default(QUANTITY)
+  categoryId     String?
+  brand          String?                @db.VarChar(80)
+  description    String?                @db.VarChar(2000)
+  /// An image of one of the owner's items (trigger inventory_product_guard).
+  primaryImageId String?
+  status         InventoryProductStatus @default(ACTIVE)
+  archivedAt     DateTime?
+  version        Int                    @default(1)
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  owner          User                   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  category       InventoryCategory?     @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  primaryImage   InventoryItemImage?    @relation(fields: [primaryImageId], references: [id], onDelete: SetNull)
+  variants       InventoryItem[]
+
+  @@unique([id, ownerId])
+  @@index([ownerId, status, name])
+  @@index([ownerId, categoryId])
+  @@index([primaryImageId])
+  @@map("inventory_products")
+}
+
+/// The owner's categories (the store inherits them in the Catálogo phase). Name unique per owner, case ignored.
+model InventoryCategory {
+  id        String             @id @default(uuid())
+  ownerId   String
+  name      String             @db.VarChar(80)
+  icon      String?            @db.VarChar(40)
+  position  Int                @default(0)
+  version   Int                @default(1)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  owner     User               @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  products  InventoryProduct[]
+
+  @@unique([id, ownerId])
+  @@index([ownerId, position, id])
+  @@map("inventory_categories")
 }
 
 model InventoryItemImage {
@@ -202,6 +289,7 @@ model InventoryItemImage {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   item InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  primaryOf InventoryProduct[]
   @@unique([inventoryItemId, storagePath])
   @@index([inventoryItemId, isPrimary, position])
 }

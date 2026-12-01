@@ -73,13 +73,15 @@ async function main() {
   assert.equal(Number((await ledgerRows())[0].n), 0);
   // Data of earlier modules must survive the additive migration untouched.
   const legacy = await database.user.create({ data: { email: `legacy_${randomUUID()}@example.invalid` } });
-  const legacyItem = await database.inventoryItem.create({ data: { userId: legacy.id, name: "Legacy item", sku: "LEGACY-EXP", stock: 7 } });
+  // Plain SQL: the current client names columns of later migrations.
+  const legacyItem = { id: randomUUID() };
+  await database.$executeRaw`INSERT INTO inventory_items (id, "userId", name, sku, stock, "updatedAt") VALUES (${legacyItem.id}, ${legacy.id}, 'Legacy item', 'LEGACY-EXP', 7, now())`;
   pass(stage);
 
   stage = "MIGRATION_APPLIES";
   await cp(path.join(migrationRoot, MIGRATION), path.join(folder, "migrations", MIGRATION), { recursive: true });
   assert.equal(deploy(), 0);
-  assert.equal((await database.inventoryItem.findUniqueOrThrow({ where: { id: legacyItem.id } })).stock, 7, "existing data untouched");
+  assert.equal((await database.$queryRaw<{ stock: number }[]>`SELECT stock FROM inventory_items WHERE id = ${legacyItem.id}`)[0]?.stock, 7, "existing data untouched");
   assert.equal((await database.$queryRawUnsafe<unknown[]>(objectsQuery)).length, 18, "5 tables, 5 types, 3 functions and 5 triggers");
   const constraints = await database.$queryRaw<{ conname: string; validated: boolean }[]>`SELECT conname, convalidated AS validated FROM pg_constraint WHERE connamespace = ${schema}::regnamespace AND conname = ANY(${CHECKS})`;
   assert.deepEqual(constraints.map(c => c.conname).sort(), [...CHECKS].sort()); assert.ok(constraints.every(c => c.validated));

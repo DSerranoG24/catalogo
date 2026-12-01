@@ -94,7 +94,8 @@ async function main() {
   // Production-shaped sales before the migration, written with plain SQL (the current client already names the new columns).
   stage = "LEGACY_FIXTURES";
   const owner = await db.user.create({ data: { email: `${runId}-legacy@example.invalid` }, select: { id: true } });
-  const item = await db.inventoryItem.create({ data: { userId: owner.id, name: "Funda", sku: `L-${runId.slice(0, 8)}`, stock: 50 }, select: { id: true } });
+  const item = { id: randomUUID() };
+  await db.$executeRaw`INSERT INTO inventory_items (id, "userId", name, sku, stock, "updatedAt") VALUES (${item.id}, ${owner.id}, 'Funda', ${`L-${runId.slice(0, 8)}`}, 50, now())`;
   const legacyIds: string[] = [];
   for (const [status, delivered, cancelled] of [["DRAFT", false, false], ["CONFIRMED", false, false], ["DELIVERED", true, false], ["CANCELLED", false, true], ["RETURNED", true, false]] as const) {
     const id = randomUUID(); legacyIds.push(id);
