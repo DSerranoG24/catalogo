@@ -28,6 +28,7 @@ Rutas de la API bajo `/api`. Las tablas usan el nombre SQL real: los modelos de 
 | Gastos operativos F1a: categorías y gastos puntuales (en `main`; migración aplicada según el responsable) | `expense_categories`, `expenses`, `expense_operations`, `expense_events` y `recurring_expense_templates` | `/expense-categories` (incluye `seed`, `archive`, `reactivate`), `/expenses` (incluye `summary`, `overview`, `:id/void`) | `/dashboard/gastos` (menú «Dinero») y tarjeta en Inicio |
 | Gastos F1b: gastos fijos y pagos programados (en `main` desde `1450a71`; migración aplicada según el responsable). Cierre del 26/11/2026 sin confirmar: meses futuros con proyección, fijos terminados y cabecera | `scheduled_expense_payments`, `expenses."scheduledPaymentId"` y uso de `recurring_expense_templates` | `/expenses/scheduled` (incluye `sync`, `:id/pay`, `:id/cancel`), `/expenses/recurring` (incluye `pause`, `resume`, `end`) | Tarjetas, chip «Fijos» y tarjeta «Gastos fijos» en `/dashboard/gastos`; filas de pagos en «Requiere tu atención» de Inicio |
 | Pagos de la venta: esquema F2a-1 (en `main`, migración **no aplicada** en producción) y API F2a-2b (sin commit), sin interfaz | `sale_payment_entries`, `customer_credit_entries`, `sale_money_operations`, `receivable_settings` y `"Sale"."paymentMode"`, `paymentTermDays`, `paymentDueDate` | `/sales/:id/payments` (y `/:entryId/void`), `/sales/:id/customer`, `/sales/:id/refunds`, `/customers/:id/credit` (y `refunds`), `/auth/close/preview`; pagos en `confirm`, `deliver`, `cancel`, `returns` y `convert-to-sale` | Vender: cobro (F2a-3a), Historial y detalle (F2a-3b); aviso en el cierre de cuenta (F2a-3b) |
+| Cartera por cobrar F2-2: API sin interfaz (rama `f2-2`, sin publicar; sin migración) | `customer_receipts`, `customer_opening_debts`, `receivable_due_date_changes`, `customers."creditLimit"` (esquema F2-1) y los libros de F2a | `/receivables` (lista, `summary`, `settings`), `/customers/:id/receivables`, `/customers/:id/receipts` (y `void`), `/customers/:id/credit/apply`, `/customers/:id/opening-debts` (y `void`, `due-date`), `/sales/:id/due-date`, `/sales/:id/payment-terms`; fiado con `creditAmount` en `confirm` y `deliver` | Ninguna (F2-3 y F2-4) |
 | Compatibilidades privadas por artículo (incremento 1) | `device_brands`, `device_brand_names`, `device_models`, `device_model_names`, `compatibility_sets`, `item_compatibilities`, `compatibility_operations`, `compatibility_events` | `/device-brands`, `/device-models`, `/inventory/items/:id/compatibilities`, `compatibility-events` | Bloque «Compatibilidades» en `/dashboard/inventario` |
 
 Contratos por módulo: [inventario](inventory.md), [hoja](inventory-sheet-contract.md), [ventas](sales-contract.md), [historial de clientes](customer-sales-history.md), [compatibilidades](inventory-compatibilities-design.md), [gastos](expenses-contract.md), [pagos de la venta y cartera (F2a/F2, aprobado)](sales-payments-cartera-contract.md), [cotizaciones](quotations.md), [importación](product-import.md) y [cuentas](accounts.md).
@@ -173,6 +174,26 @@ Cartera F2-1, esquema (30/11/2026; migración aplicada en producción por el due
 - **API:** cliente de Prisma con los modelos nuevos; `creditLimit` omitido en las respuestas de clientes; ensayo nuevo `test:receivables-schema-postgres`; el ensayo de F2a-1 registra el cambio de vencimiento. Sin rutas nuevas; el fiado sigue apagado.
 - **Comprobaciones** (repetidas el 30/11/2026 tras rebasar sobre T-1, con la guarda de pruebas): PostgreSQL 17 local desechable (puerto 55498, eliminado al terminar; 43 migraciones): `test:receivables-schema-postgres` (13 etapas, sin deriva), `test:sales-postgres` (24), `test:sale-payments-postgres`, `test:sale-payments-api-postgres` y `test:account-lock-postgres`, correctos. API: `tsc`, `npm.cmd run build` y `npm.cmd test` 407/407 (sin `.env` ni base, T-1). Frontend sin cambios: lint (las 4 advertencias de siempre), `npm.cmd test` y `npm.cmd run build`, correctos.
 
+Cartera F2-2, API (01/12/2026, rama `f2-2` sobre `main` en `86ce736`, sin merge ni push; [contrato, sección 20](sales-payments-cartera-contract.md#20-api-de-cartera-f2-2-implementada)):
+- **Decisiones del dueño del 01/12/2026:** el cupo superado responde `409 CREDIT_LIMIT_EXCEEDED` hasta que la petición trae `confirmCreditLimit: true`; el fiado se pide con `creditAmount`, igual al saldo que queda. Sin él, `SALE_BALANCE_DUE` como antes.
+- **API:**
+  - abonos por vencimiento o al documento elegido, y su anulación;
+  - cruce manual del saldo a favor;
+  - deudas iniciales (crear, anular y cambiar el vencimiento);
+  - vencimiento de ventas entregadas y plazo de ventas confirmadas;
+  - ajustes del plazo;
+  - resumen, lista y extracto;
+  - `creditLimit` como cadena en toda respuesta con un cliente;
+  - fiado encendido (`CREDIT_SALES_ENABLED`); toda entrega `TRACKED` fija su vencimiento.
+
+  Sin cambios de esquema. `openapi.json` editado a mano: regenerarlo borra contenido escrito a mano.
+- **API, comprobaciones:** `tsc` y `npm.cmd run build` correctos; `npm.cmd test` 417/417, con 10 pruebas nuevas en `receivables.test.ts` (dobles estrictos, orden de bloqueo, repetición antes de leer, códigos y BigInt por HTTP). No existe script `lint`.
+- **PostgreSQL real:** clúster PostgreSQL 17 local desechable en el puerto 55498, 43 migraciones, eliminado al terminar.
+  - `test:receivables-api-postgres` (nuevo): 16 etapas con dos dueños y HTTP. Incluye EXPLAIN con 20 000 ventas más 100 000 de otra cuenta: lista 123 ms y resumen 112 ms, por el índice parcial de F2-1 y sin `Seq Scan` sobre `"Sale"`.
+  - También pasaron `test:sales-postgres` (24), `test:sale-payments-postgres`, `test:sale-payments-api-postgres`, `test:account-lock-postgres`, `test:receivables-schema-postgres`, `test:dashboard-postgres`, `test:expenses-postgres`, `test:scheduled-postgres` e `test:inventory-batches-postgres`.
+  - En tres ensayos se actualizaron las aserciones del fiado apagado: sin plazo, sin vencimiento y sin cupo en las respuestas.
+- **Frontend sin cambios:** lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` (37 grupos) y `npm.cmd run build`, correctos.
+
 ## Pendientes vigentes
 
 - **Ventas F0d (reglas e interfaz):** publicadas en `main` (`b177f12`) con su migración aplicada, según el responsable. No se verificó desde esta sesión.
@@ -195,6 +216,7 @@ Cartera F2-1, esquema (30/11/2026; migración aplicada en producción por el due
 - **Validación con PostgreSQL real** de ventas, clientes y compatibilidades, con volumen representativo y EXPLAIN.
 - **OpenAPI:** `catalog-api/openapi.json` está desfasado respecto al generador en campos de cotización (`nit`, `quotationTerms`).
 - **Pruebas de la API y `.env`:** resuelto en T-1 (en `main`, `fc4348e`). Falta que el dueño compruebe a qué base apuntaba `catalog-api/.env`: hasta T-1, las 6 pruebas de movimientos de `inventory.test.ts` ejecutaban `pg_advisory_xact_lock` (sin leer ni escribir filas) contra esa `DATABASE_URL`. `prisma.config.ts` sigue importando `dotenv/config`: cualquier comando de Prisma lanzado dentro de `catalog-api` carga `.env`.
+- **Cartera F2-2:** en la rama `f2-2`, sin publicar. No lleva migración. Faltan F2-3 (cifras de Inicio, filas de atención y deudas iniciales en la vista previa del cierre) y F2-4 (interfaz de Cartera y fiado en Vender).
 - **Sin cambios desde el corte anterior:** revisión jurídica de retención y anonimización, sitemap, auditoría WCAG, revocación de JWT, CSP, observabilidad, CI y staging.
 
 Reglas de trabajo: [Agents.md](../Agents.md). Decisiones: [decisiones](decisiones.md).

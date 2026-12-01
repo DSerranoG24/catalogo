@@ -1,6 +1,6 @@
 # Contrato de Pagos de la venta (F2a) y Cartera por cobrar (F2)
 
-**Estado:** aprobado por el dueño el 26/11/2026. F2a-1 (esquema), F2a-2a (bloqueo único) y F2a-2b (API de pagos, [sección 17](#17-api-f2a-2b-implementada)) están implementados; las reglas de F2a-3c (pagos obligatorios, conversión sin entrega y «anular y reemplazar») están en la [sección 18](#18-reglas-de-f2a-3c-decisiones-del-27112026). El esquema de cartera F2-1 está implementado, ensayado en local y aplicado en producción el 30/11/2026 ([sección 19](#19-esquema-f2-1-implementado)). Incluye sus decisiones ([sección 14](#14-decisiones-del-dueño)) y las correcciones del planificador A a E ([sección 15](#15-correcciones-del-planificador)), que prevalecen sobre cualquier texto anterior. El esquema de F2a-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 16](#16-esquema-f2a-1-implementado)). Este documento no autoriza despliegues.
+**Estado:** aprobado por el dueño el 26/11/2026. F2a-1 (esquema), F2a-2a (bloqueo único) y F2a-2b (API de pagos, [sección 17](#17-api-f2a-2b-implementada)) están implementados; las reglas de F2a-3c (pagos obligatorios, conversión sin entrega y «anular y reemplazar») están en la [sección 18](#18-reglas-de-f2a-3c-decisiones-del-27112026). El esquema de cartera F2-1 está implementado, ensayado en local y aplicado en producción el 30/11/2026 ([sección 19](#19-esquema-f2-1-implementado)). La API de cartera F2-2 está implementada y ensayada en local, sin migración ni publicar (rama `f2-2`, [sección 20](#20-api-de-cartera-f2-2-implementada)), con dos decisiones del dueño del 01/12/2026 que cambian la decisión 5 y la forma de pedir el fiado. Incluye sus decisiones ([sección 14](#14-decisiones-del-dueño)) y las correcciones del planificador A a E ([sección 15](#15-correcciones-del-planificador)), que prevalecen sobre cualquier texto anterior. El esquema de F2a-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 16](#16-esquema-f2a-1-implementado)). Este documento no autoriza despliegues.
 
 Se apoya en el código desplegado de Ventas ([contrato v2.1](sales-contract.md)), Clientes ([historial](customer-sales-history.md)), Inicio ([resumen](dashboard-summary.md)) y el cierre de cuenta (`catalog-api/src/services/account-closure.service.ts`). Sigue el formato de [Gastos F1b](expenses-f1b-contract.md). Si el código y este documento chocan, manda el código: los choques encontrados y cómo se resolvieron están en la [sección 13](#13-choques-con-el-código-y-cómo-se-resuelven).
 
@@ -10,7 +10,7 @@ Se apoya en el código desplegado de Ventas ([contrato v2.1](sales-contract.md))
 2. La parte fiada se vuelve deuda en Cartera. **Fiar exige un cliente vinculado.** Si al entregar queda saldo y la venta no tiene cliente, se cobra todo o se vincula un cliente en ese momento.
 3. **La deuda nace al entregar.** Antes, la parte sin pagar es «por cobrar del pedido». El plazo corre desde la entrega.
 4. **Plazo por defecto del negocio: 30 días**, editable en cada venta. Define el vencimiento y el estado «vencido». El vencimiento de una venta entregada **se puede cambiar con motivo y registro**.
-5. **Cupo de fiado opcional** por cliente. Superarlo avisa en Vender y el dueño decide: no bloquea.
+5. **Cupo de fiado opcional** por cliente. Superarlo avisa en Vender y el dueño decide. **Desde el 01/12/2026 (sección 20):** la API responde `409 CREDIT_LIMIT_EXCEEDED` con las cifras y solo continúa si la petición trae la confirmación explícita (`confirmCreditLimit: true`); no es un bloqueo definitivo.
 6. **Anticipos:** se pueden registrar pagos en una venta `CONFIRMED` sin entregar.
 7. **Abonos:** por defecto se aplican a la deuda más antigua del cliente; se puede elegir una venta. **Un abono no puede superar lo que se debe**; la app muestra la deuda y ofrece «Abonar el total».
 8. Venta cancelada o devuelta con dinero recibido: **primero reduce la deuda de esa venta**; lo que sobre queda como **saldo a favor** del cliente. Ese saldo se usa como medio de pago en otra venta, se cruza a mano contra sus deudas o se devuelve con «Devolver dinero» (registrado, con medio de pago). Sin cliente, el sobrante se devuelve en el momento o queda «por devolver». **Nunca se borran pagos.**
@@ -183,7 +183,7 @@ exposiciónParaCupo    = deudaCliente + porCobrarDePedidos + saldo de la venta q
 
 - **Vencida:** saldo > 0 y vencimiento < hoy. El día del vencimiento todavía no está vencida. Días de mora = `hoy − vencimiento`.
 - **Más antigua primero** (orden de aplicación de abonos y cruces, decisión 10): **fecha de vencimiento** ascendente (`paymentDueDate` de la venta o `dueDate` de la deuda inicial); a igual vencimiento, la entrega o el registro más antiguo; después `id`.
-- El cupo se compara con `exposiciónParaCupo`; superarlo solo genera un aviso.
+- El cupo se compara con `exposiciónParaCupo`; superarlo pide confirmación (decisión 5, sección 20).
 - «Te deben» = Σ `deudaCliente` de la cuenta. «Por cobrar de pedidos» se informa aparte y **no** suma en «Te deben».
 
 ### 5.3 Ejemplo principal: venta de $300.000
@@ -246,7 +246,7 @@ No hay redondeos: todo son pesos enteros y no hay porcentajes ni impuestos.
 
 - Al confirmar: bloque «Cómo pagó» con una o varias filas de medio e importe, «Usar saldo a favor» (si el cliente tiene) y «Fiado» por el resto (desde F2). «Fiado» exige cliente; sin cliente, se puede vincular uno ahí mismo.
 - Con saldo pendiente, el plazo aparece con el valor del negocio (30 días) y se puede cambiar; se muestra la fecha de vencimiento que quedará al entregar.
-- **Cupo:** antes de confirmar o entregar con fiado, la pantalla lee la cartera del cliente; si `exposiciónParaCupo` supera el cupo, avisa («Supera el cupo en $X») y el dueño decide. El servidor no bloquea y devuelve `creditLimitExceeded`.
+- **Cupo:** antes de confirmar o entregar con fiado, la pantalla lee la cartera del cliente; si `exposiciónParaCupo` supera el cupo, avisa («Supera el cupo en $X») y el dueño decide. El servidor responde `409 CREDIT_LIMIT_EXCEEDED` (`creditLimit`, `currentBalance`, `resultingBalance`) hasta que la petición trae `confirmCreditLimit: true` (sección 20).
 - En efectivo, campo opcional «Recibido» y el cambio calculado.
 - En una venta `CONFIRMED`: «Registrar anticipo» y «Cambiar cliente». Al entregar, el diálogo muestra lo pendiente y ofrece cobrarlo o, si no hay cliente, vincular uno para fiarle (decisión 2).
 - Al cancelar o devolver una venta sin cliente con dinero recibido: «Devolver ahora» (con medio de pago) o dejarlo «por devolver».
@@ -411,7 +411,7 @@ Las lecturas (`GET`) no escriben y se calculan en una transacción `READ ONLY`.
 | **F2a-3 Interfaz de cobro** | «Cómo pagó» en Vender, anticipo, cambio de cliente, cobro y cliente al entregar, «Devolver ahora», pagos en el detalle, anular, «Devolver dinero», aviso de por devolver en Inicio y diálogo de cierre. | No |
 | **F2a-4 Pruebas y despliegue** | Ensayos PostgreSQL y de navegador, runbook de F2a-2/3 y `estado.md`. | Requiere F2a-1 aplicada |
 | **F2-1 Esquema de cartera** (hecho, [sección 19](#19-esquema-f2-1-implementado)) | `customer_receipts`; valor `RECEIPT_ALLOCATION` y `receiptId`; `customer_opening_debts`, con `saleId` nulo y `openingDebtId` en el libro (CHECK de un documento); `receivable_due_date_changes`; `customers."creditLimit"`; invariantes nuevas en los triggers diferidos. | **Sí** |
-| **F2-2 API de cartera** | Abonos por vencimiento o al documento elegido, anulación, cruce manual del saldo a favor, deudas iniciales (crear, anular, cambiar vencimiento), cambio de vencimiento de ventas, listados, cupo y **activación del fiado**. | No |
+| **F2-2 API de cartera** (hecho, [sección 20](#20-api-de-cartera-f2-2-implementada)) | Abonos por vencimiento o al documento elegido, anulación, cruce manual del saldo a favor, deudas iniciales (crear, anular, cambiar vencimiento), cambio de vencimiento de ventas, listados, cupo y **activación del fiado**. | No |
 | **F2-3 Cifras e integración** | Bloque `receivables` en `summary` y filas de atención; deuda en la vista previa del cierre. | No |
 | **F2-4 Interfaz de Cartera** | Página Cartera (menú «Dinero»), ficha de cartera del cliente con «Abonar», «Abonar el total», «Cruzar saldo a favor» y «Deuda inicial»; tarjeta «Te deben»; aviso de cupo en Vender. | No |
 | **F2-5 Despliegue** | Runbook y `estado.md`. | Requiere F2-1 aplicada |
@@ -645,3 +645,154 @@ Migración `20261130100000_receivables_portfolio` (30/11/2026), una transacción
 
 **Compatibilidad:** el código publicado escribe filas que cumplen las reglas nuevas y nunca cambia un vencimiento fijado. El código de esta rama omite `creditLimit` en las respuestas de clientes (`customerResponseOmit`), porque JSON no admite `BigInt`. La API nueva necesita la migración antes del push.
 
+## 20. API de cartera F2-2 implementada
+
+Implementada el 01/12/2026 en la rama `f2-2`, sobre el esquema de F2-1 ya aplicado. **Sin migración ni cambios de esquema.** Sin interfaz (F2-3 y F2-4). Código:
+- `catalog-api/src/services/receivables.ts`: reglas puras (orden «más antigua primero», reparto, estados, cursor, extracto).
+- `receivables.service.ts`: operaciones y lecturas.
+- `routes/receivables.routes.ts` y `schemas/receivables.schema.ts`.
+- En `sale.service.ts`: fiado al entregar, plazo y vencimiento.
+- En `customer.repository.ts`: cupo en las respuestas.
+
+Ensayo: `npm.cmd run test:receivables-api-postgres`.
+
+### 20.1 Decisiones del dueño (01/12/2026)
+
+| Tema | Decisión | Sustituye a |
+| --- | --- | --- |
+| Cupo superado | La API responde `409 CREDIT_LIMIT_EXCEEDED` con `creditLimit`, `currentBalance` (exposición antes de esta venta) y `resultingBalance`, sin escribir nada. Continúa solo con `confirmCreditLimit: true`. | Decisión 5 y 7.1 («el servidor no bloquea y devuelve `creditLimitExceeded`») |
+| Cómo se pide el fiado | Campo explícito `creditAmount` en `confirm` (con `deliverImmediately`) y `deliver`: el saldo que queda fiado, igual al saldo tras los pagos. Sin él, un saldo al entregar sigue siendo `SALE_BALANCE_DUE`. El fiado sigue sin ser un medio de pago: no hay movimiento de fiado en el libro. | Sección 8 («con saldo > 0: exige cliente»), que hacía deuda de cualquier saldo |
+
+**Por qué el campo explícito:** el frontend publicado ya entrega ventas `TRACKED` y cuenta con `SALE_BALANCE_DUE`. Un «Sí, entregar» con datos viejos o un cobro corto no debe crear una deuda sin que nadie la pida.
+
+### 20.2 Rutas
+
+Todas bajo `/api`, privadas, con `Cache-Control: private, no-store` y Zod estricto. Importes COP en cadena y fechas `AAAA-MM-DD` de Bogotá.
+
+Las escrituras siguen el orden de bloqueo de Agents.md, todo en una transacción:
+1. `lockAccountForMoney`;
+2. recibo en `sale_money_operations` (se repite antes de cualquier comprobación; hash sin `requestId`);
+3. cliente `FOR SHARE`;
+4. ventas por `id` `FOR UPDATE`;
+5. deudas iniciales por `id` `FOR UPDATE`.
+
+Responden `{ result: { result, idempotent } }`. Las lecturas son `READ ONLY` y responden `{ result }`.
+
+| Ruta | Entrada | Salida | Errores propios |
+| --- | --- | --- | --- |
+| `GET /receivables` | `filter` (`all`, `open`, `overdue`, `due_soon`, `current`, `credit`), `q` (nombre o teléfono), `cursor` | `asOf`, `customers[]` (`debt`, `overdue`, `pendingOrderBalance`, `credit`, `creditLimit`, `documents`, `oldestDueDate`, `nextDueDate`, `status`, `daysOverdue`, `daysToDue`), `nextCursor`, `pageSize` (25) | 400 `INVALID_RECEIVABLES_QUERY` |
+| `GET /receivables/summary` | — | `debtTotal` («Te deben»), `debtCustomers`, `overdueTotal`, `overdueCustomers`, `pendingOrderBalance`, `creditTotal`, `creditCustomers`, `collectedThisMonth`, `receiptsThisMonth` | — |
+| `GET /receivables/settings` | — | `defaultTermDays` (30 sin fila), `version` (0 sin fila), `updatedAt` | — |
+| `PUT /receivables/settings` | `defaultTermDays` (0 a 365), `expectedVersion?` | Lo mismo | 409 `VERSION_CONFLICT` |
+| `GET /customers/:id/receivables` | — | Extracto: cifras, `creditLimit`, `creditLimitExceeded`, `documents` abiertos, `movements` con saldo acumulado, `openingDebts`, `receipts` con sus partes, `dueDateChanges`, `creditEntries`, `creditBalance` | 404 `CUSTOMER_NOT_FOUND` |
+| `POST /customers/:id/receipts` | `operationId`, `requestId`, `amount`, `method`, `methodNote?`, `reference?`, `cashReceived?`, `receivedOn?`, `saleId?` o `openingDebtId?`, `expectedDebt?` | `receipt`, `allocations[]`, `customer` (cifras) | 400 fecha futura; 404 `NOT_FOUND`, `OPENING_DEBT_NOT_FOUND`; 409 `RECEIPT_EXCEEDS_DEBT` (con `debt`), `NO_OPEN_DEBT`, `BALANCE_CHANGED` (con `debt`) |
+| `POST /customers/:id/receipts/:receiptId/void` | `operationId`, `requestId`, `reason` | `receipt` (`voided`), `customer` | 404 `RECEIPT_NOT_FOUND`; 409 `PAYMENT_ALREADY_VOIDED`, `CREDIT_ALREADY_USED` |
+| `POST /customers/:id/credit/apply` | `operationId`, `requestId`, `amount`, `saleId?` o `openingDebtId?`, `expectedCredit?` | `allocations[]`, `customer` | 409 `CREDIT_INSUFFICIENT`, `PAYMENT_EXCEEDS_BALANCE` (con `debt`), `NO_OPEN_DEBT`, `BALANCE_CHANGED` |
+| `POST /customers/:id/opening-debts` | `operationId`, `requestId`, `amount`, `dueDate`, `note?` | La deuda con su `balance` | 409 `CUSTOMER_ARCHIVED` |
+| `POST /customers/:id/opening-debts/:debtId/void` | `operationId`, `requestId`, `reason` | `debt`, `credit` | 404 `OPENING_DEBT_NOT_FOUND`; 409 `OPENING_DEBT_ALREADY_VOIDED`, `CREDIT_ALREADY_USED` |
+| `POST /customers/:id/opening-debts/:debtId/due-date` | `operationId`, `requestId`, `expectedVersion`, `dueDate`, `reason` | `debt`, `change` | 409 `VERSION_CONFLICT`, `DUE_DATE_UNCHANGED`, `OPENING_DEBT_ALREADY_VOIDED` |
+| `POST /sales/:id/due-date` | Igual | La venta con `payments` y `dueDateChanges` | 404 `NOT_FOUND`; 409 `VERSION_CONFLICT`, `DUE_DATE_UNCHANGED`, `INVALID_PAYMENT_STATE`, `LEGACY_SALE_PAYMENTS_UNSUPPORTED` |
+| `PATCH /sales/:id/payment-terms` | `operationId`, `requestId`, `expectedVersion`, `paymentTermDays` | La venta | 409 `VERSION_CONFLICT`, `INVALID_PAYMENT_STATE`, `LEGACY_SALE_PAYMENTS_UNSUPPORTED` |
+| `POST /sales/:id/confirm` (cambia) | + `paymentTermDays?`; con `deliverImmediately`: `creditAmount?`, `confirmCreditLimit?` | La venta | 409 `CREDIT_AMOUNT_MISMATCH` (con `balance`), `CREDIT_LIMIT_EXCEEDED`, `CUSTOMER_REQUIRED_FOR_CREDIT` |
+| `POST /sales/:id/deliver` (cambia) | + `customerId?`, `creditAmount?`, `confirmCreditLimit?` | La venta | Los anteriores, `CUSTOMER_CHANGE_BLOCKED` y `CUSTOMER_ARCHIVED` |
+| `POST /orders/:orderId/convert-to-sale` (cambia) | + `paymentTermDays?` (no en un borrador) | Igual que antes | — |
+| `PATCH /customers/:id` (cambia) | + `creditLimit`: cadena de 0 a 1e12, `""` o `null` = sin cupo | El cliente con `creditLimit` en cadena | 400 `INVALID_CUSTOMER_INPUT` |
+
+**Errores comunes a todas:**
+- 400 `INVALID_PAYMENT_INPUT`;
+- 401 `AUTH_REQUIRED` (sesión o cuenta cerrada);
+- 404 `CUSTOMER_NOT_FOUND`;
+- 409 `IDEMPOTENCY_CONFLICT`;
+- 500 `RECEIVABLES_UNAVAILABLE` (al log solo va el código).
+
+Cada código lleva un `message` en español. Un error de la base de datos nunca llega en crudo. Lo ajeno responde como inexistente.
+
+**Cupo en todas las respuestas:** `creditLimit` sale como cadena o `null` en `/customers` (alta, lista, detalle, edición, archivo), en la revisión del cliente de un pedido y en el cliente vinculado de `/sales`. Sustituye a `customerResponseOmit` de F2-1.
+
+**Entrega:**
+- Toda entrega `TRACKED` fija `paymentDueDate` = día de Bogotá de la entrega + `paymentTermDays`, aunque esté pagada (3.1).
+- Confirmar fija `paymentTermDays`: el de la petición o el del negocio.
+- `CREDIT_SALES_ENABLED` está encendido, y `payments.creditSalesEnabled` es `true`.
+
+### 20.3 Diferencias del encargo con el contrato (manda el contrato)
+
+| Encargo | Contrato y lo implementado |
+| --- | --- |
+| `RECEIPT_EXCEEDS_BALANCE` | `RECEIPT_EXCEEDS_DEBT` (5.4 y 8), con `debt` para «Abonar el total». |
+| Fiado como método `CREDIT` del pago mixto | El fiado no es un medio (3.2): campo `creditAmount` (decisión 20.1). |
+| Cupo: aviso que solo continúa con confirmación | Era «no bloquea»; el dueño eligió la confirmación (20.1). |
+| Conectar «Te deben» en Inicio si hay sitio | La tarjeta existe oculta (`SummaryCards.tsx`), pero el bloque `receivables` de `summary` es de F2-3 (fases). No se conectó. |
+| Lista con estados y búsqueda | El contrato solo nombraba `filter=open\|overdue`. Se añadieron `due_soon`, `current`, `credit`, `all` y `q`, y el resumen como ruta propia, además de los totales que pedía el contrato. |
+| Usar saldo a favor en una venta nueva | Ya existía en F2a (`customerCreditAmount`); no cambió. |
+| Devolver dinero | Sigue como en F2a. |
+
+### 20.4 Interpretaciones del implementador
+
+1. **El cupo solo se comprueba al entregar con fiado:**
+   - la exposición es la deuda del cliente (esta venta incluida) más sus pedidos por cobrar;
+   - confirmar sin entregar no pide `creditAmount` ni comprueba el cupo, porque la deuda nace al entregar;
+   - `creditAmount` sin `deliverImmediately` es un 400 en la ruta.
+2. **Con `expectedDebt` y un documento elegido** se compara con el saldo de ese documento; sin documento, con la deuda total del cliente.
+3. **Cruce de saldo a favor por encima de la deuda:** `PAYMENT_EXCEEDS_BALANCE` con `debt`. El contrato no nombraba el código.
+4. **Deuda inicial:**
+   - no se crea para un cliente archivado (`CUSTOMER_ARCHIVED`), como una venta nueva;
+   - abonos, cruces y cambios de vencimiento sí se admiten para archivados;
+   - abonos y cruces suben la `version` de cada documento que tocan, ventas y deudas iniciales (4).
+5. **Anular un abono** revierte todas sus partes. Si una parte ya había pasado a saldo a favor (venta devuelta o deuda anulada), se recupera primero ese excedente. Si el cliente ya lo usó: `CREDIT_ALREADY_USED`. Una anulación repetida es `PAYMENT_ALREADY_VOIDED`.
+6. **Venta entregada antes de F2-2 sin vencimiento** (saldos reparados de F2a-3c): cuenta como vencida desde el día de su entrega. Al cambiarle el vencimiento, ese día queda como fecha anterior en el registro.
+7. **Estados de la lista:**
+   - `OVERDUE`: algún documento vencido;
+   - `DUE_SOON`: el próximo vence en 7 días o menos (el día del vencimiento cuenta como «vence hoy»);
+   - `CURRENT`: al día;
+   - `NO_DEBT`: solo saldo a favor o pedidos por cobrar.
+
+   Orden: `OVERDUE`, `DUE_SOON`, `CURRENT`, `NO_DEBT`; después el vencimiento más antiguo y el `id`. Cursor por clave compuesta.
+8. **«Cobrado este mes»** es la suma de los abonos no anulados con `receivedOn` en el mes actual de Bogotá. Los pagos al vender no cuentan: son ventas, no cartera.
+9. **Extracto:**
+   - una venta entra al entregarse con lo que quedó fiado: el total menos lo pagado antes o en la operación de entrega;
+   - después siguen sus abonos, cruces, devoluciones, excedentes y anulaciones, en orden;
+   - una deuda inicial entra con su monto y, si se anula, sale con él;
+   - no aparecen las ventas pagadas del todo al entregar y sin pagos posteriores;
+   - el saldo acumulado termina en la deuda del cliente;
+   - no está paginado.
+10. **Fechas en SQL como texto** (`'AAAA-MM-DD'::date`): un `Date` se convertía con la zona horaria de la sesión y en un servidor con hora de Bogotá corría un día. El ensayo lo detectó.
+
+### 20.5 Rendimiento (EXPLAIN ANALYZE)
+
+Datos del ensayo, en un clúster PostgreSQL 17 local:
+- una cuenta con 20 000 ventas `TRACKED` entregadas, 500 clientes, 500 deudas iniciales y 20 000 pagos;
+- otra cuenta con 100 000 ventas, para que `"Sale"` no sea casi toda de la cuenta medida.
+
+| Consulta | Tiempo | Plan |
+| --- | ---: | --- |
+| Lista (primera página) | 123 ms | `Index Scan using "Sale_receivables_customer_due_idx"` (índice parcial de F2-1) para las 20 000 ventas. El tiempo se va en el `HashAggregate` del libro por venta (~55 ms) y en agrupar por cliente (~40 ms). Sin `Seq Scan` sobre `"Sale"`. |
+| Resumen | 112 ms | Mismo plan para los documentos. Los pedidos por cobrar usan `Sale_userId_status_createdAt_idx`. |
+
+Los saldos se derivan del libro en cada lectura (sección 2). Si una cuenta crece mucho, se puede añadir una vista materializada sin cambiar el contrato.
+
+### 20.6 Despliegue y compatibilidad
+
+- **Sin migración:** usa el esquema de F2-1, ya aplicado. La API se publica sola.
+- **API nueva con el frontend publicado:**
+  - el frontend publicado nunca envía `creditAmount`, así que una entrega con saldo sigue respondiendo `SALE_BALANCE_DUE` como hoy;
+  - las ventas entregadas traen ahora `paymentTermDays` y `paymentDueDate`, y `creditSalesEnabled: true`. El validador de pagos del frontend solo exige que sea booleano;
+  - `creditLimit` aparece en clientes y ventas. Los lectores del frontend copian campos conocidos e ignoran los demás (`customer-sales.mjs`, `order-customer-review.mjs`);
+  - un detalle de venta con `RECEIPT_ALLOCATION` ya era válido (`sale-detail-ui.mjs`).
+- **Frontend publicado con la API anterior:** sin cambios, porque esta fase no toca el frontend.
+- **Vista previa del cierre:** ya cuenta las ventas entregadas con saldo, pero no las deudas iniciales. Eso queda para F2-3 (fases).
+
+### 20.7 Lo que queda
+
+- **F2-3:**
+  - bloque `receivables` en `summary` y tarjeta «Te deben» en Inicio;
+  - filas de atención («n cuentas vencidas»);
+  - deudas iniciales en la vista previa del cierre.
+- **F2-4:**
+  - página Cartera con lista, filtros y búsqueda;
+  - ficha del cliente con extracto, «Abonar», «Abonar el total», «Cruzar saldo a favor», «Deuda inicial», cambiar vencimiento y anular;
+  - en Vender, fiado con `creditAmount`, plazo, aviso de cupo y confirmación;
+  - cupo en la ficha del cliente;
+  - ajuste del plazo del negocio.
+- **Fuera de esta fase:**
+  - anular un cruce de saldo a favor sobre una deuda inicial: no hay ruta, y en ventas entregadas aplica «anular y reemplazar» de F2a-3c;
+  - `generate-openapi.ts` no se actualizó, porque regenerar borra contenido escrito a mano: `openapi.json` se editó a mano.
