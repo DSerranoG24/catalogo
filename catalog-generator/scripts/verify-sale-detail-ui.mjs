@@ -84,11 +84,19 @@ checks.push("Cancellation with an advance: with customer to credit balance; with
 
 // Account closure notice (correction C).
 const preview = { unresolvedOrders: 0, undeliveredSales: 2, pendingOrderBalance: "300000", balanceDue: "0", customerCredit: { total: "70000", customers: 1 }, refundDue: { total: "60000", sales: 1 }, requiresConfirmation: true };
-assert.deepEqual(parseClosurePreview({ success: true, preview }), preview);
-assert.deepEqual(parseClosurePreview({ success: false, error: "ACCOUNT_CLOSURE_REQUIRES_CONFIRMATION", preview }), preview, "the 409 carries the same figures");
+// An API before F2-3 sends no openingDebts: they read as zero.
+const noDebts = { ...preview, openingDebts: { total: "0", count: 0 } };
+assert.deepEqual(parseClosurePreview({ success: true, preview }), noDebts);
+assert.deepEqual(parseClosurePreview({ success: false, error: "ACCOUNT_CLOSURE_REQUIRES_CONFIRMATION", preview }), noDebts, "the 409 carries the same figures");
 assert.throws(() => parseClosurePreview({ preview: { ...preview, balanceDue: 0 } }));
-assert.deepEqual(closureNoticeRows(preview, formatPesos).map(r => [r.key, r.value]), [["pendingOrderBalance", formatPesos("300000")], ["customerCredit", formatPesos("70000")], ["refundDue", formatPesos("60000")], ["undeliveredSales", "2"]]);
-assert.equal(closureNoticeRows(preview, formatPesos)[1].label, "Saldos a favor de 1 cliente");
+assert.deepEqual(closureNoticeRows(noDebts, formatPesos).map(r => [r.key, r.value]), [["pendingOrderBalance", formatPesos("300000")], ["customerCredit", formatPesos("70000")], ["refundDue", formatPesos("60000")], ["undeliveredSales", "2"]]);
+assert.equal(closureNoticeRows(noDebts, formatPesos)[1].label, "Saldos a favor de 1 cliente");
+// F2-3: open opening debts are listed after what delivered sales owe.
+const withDebts = parseClosurePreview({ preview: { ...preview, openingDebts: { total: "45000", count: 1 } } });
+assert.deepEqual(closureNoticeRows(withDebts, formatPesos).slice(0, 2).map(r => [r.key, r.label, r.value]),
+  [["openingDebts", "Deudas iniciales por cobrar (1 deuda)", formatPesos("45000")], ["pendingOrderBalance", "Por cobrar de ventas confirmadas", formatPesos("300000")]]);
+for (const bad of [{ total: 45000, count: 1 }, { total: "45000" }, { total: "-1", count: 1 }, null]) assert.throws(() => parseClosurePreview({ preview: { ...preview, openingDebts: bad } }));
+checks.push("Closure notice (F2-3): open opening debts listed when present; an older API without them reads as zero");
 checks.push("Closure notice: preview and 409 parsed alike; only open figures listed (owed, pending, credit balances, money to refund, undelivered sales)");
 
 // «Anular y reemplazar» (F2a-4): a method other than the voided one is preselected; the same method blocks «Confirmar».

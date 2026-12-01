@@ -116,7 +116,7 @@ export default function HomePage() {
         <FirstSteps setup={data.setup} />
         <SummaryCards data={data} />
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] xl:items-start">
-          <AttentionCard attention={data.attention} ordersHref={ordersHref} scheduled={data.modules.scheduledExpenses === true} />
+          <AttentionCard attention={data.attention} ordersHref={ordersHref} scheduled={data.modules.scheduledExpenses === true} receivables={data.receivables} />
           <SalesChart series={seriesForRange} days={days} loading={loading} onDays={setDays} />
         </div>
         <RecentSales recent={data.recent} today={data.today.date} />

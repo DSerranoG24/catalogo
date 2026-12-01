@@ -156,6 +156,33 @@ try {
     await viewport(1440);
     checks.push("Figure grid: three cards in one row at 1440 and 1024 px, 2+1 at 768 px, stacked at 375 px; two cards side by side from 768 px");
 
+    // F2-3: «Te deben» with the Cartera block; no link while the Cartera page does not exist; «n cuentas vencidas» without a button.
+    const cartera = { debtTotal: "1100000", debtCustomers: 6, overdueTotal: "680000", overdueCount: 3, pendingOrderBalance: "0", creditTotal: "100000" };
+    scenario = days => summary(days, base => ({ ...base, modules: { expenses: true, receivables: true }, receivables: cartera,
+      month: { ...base.month, expensesTotal: "980000", previousMonth: { ...base.month.previousMonth, expensesTotal: "980000" } } }));
+    await open(); await waitText("Te deben"); await waitText("3 cuentas vencidas");
+    const figures = await evaluate(`[...document.querySelectorAll('section[aria-labelledby="figures-title"] h3')].map(h=>h.textContent)`);
+    assert.deepEqual(figures, ["Ventas hoy", "Utilidad del mes", "Te deben", "Gastos del mes"], "the design's order");
+    const owed = norm(await evaluate(`document.querySelector('[data-figure="Te deben"]').closest('article').innerText`));
+    assert.ok(owed.includes("$ 1,1 M") && owed.includes("Vencido: $ 680.000") && owed.includes("6 clientes te deben"), owed);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-receivables-overdue]')).color`), "rgb(180, 35, 24)", "overdue in red");
+    assert.equal(await evaluate(`document.querySelector('[data-figure="Te deben"]').closest('article').querySelectorAll('a').length`), 0, "the card does not link anywhere");
+    assert.equal(await evaluate(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] li')].find(li=>li.innerText.includes('cuentas vencidas')).querySelectorAll('a').length`), 0, "the row has no button");
+    for (const [width, expected] of [[1440, [4, 4, 4, 4]], [1024, [4, 4, 4, 4]], [768, [2, 2, 2, 2]], [375, [1, 1, 1, 1]]]) {
+      await viewport(width); assert.deepEqual(await cardRows(), expected, `four cards at ${width}px`);
+      assert.ok(await evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), `no overflow with four cards at ${width}px`);
+      if (width === 1440 || width === 375) await shot(`inicio-f23-${width}`);
+    }
+    await viewport(1440);
+    scenario = days => summary(days, base => ({ ...base, modules: { expenses: false, receivables: true }, receivables: { ...cartera, debtTotal: "250000", debtCustomers: 1, overdueTotal: "0", overdueCount: 0 } }));
+    await open(); await waitText("Te deben"); await waitText("Nada vencido");
+    assert.ok(!norm(await text()).includes("cuenta vencida"), "zero overdue accounts: no row");
+    await shot("inicio-f23-sin-vencido-1440");
+    scenario = days => summary(days);
+    await open(); await waitText("Utilidad del mes"); await gone("Te deben");
+    assert.ok(!norm(await text()).includes("cuentas vencidas"));
+    checks.push("F2-3: «Te deben» between Utilidad and Gastos ($ 1,1 M, «Vencido: $ 680.000» in red, «6 clientes te deben»), no link; «3 cuentas vencidas» without a button; four cards in one row at 1440/1024, 2×2 at 768, stacked at 375; nothing overdue → «Nada vencido» and no row; without the block (older API) the card and row are hidden");
+
     // Zero attention rows, negative profit, no previous data.
     scenario = days => summary(days, base => ({ ...base, attention: { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0 },
       month: { ...base.month, salesWithoutCostCount: 0, estimatedProfit: "-5000", previousMonth: { salesTotal: "0", expensesTotal: null, estimatedProfit: "0" } } }));

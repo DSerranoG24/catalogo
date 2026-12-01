@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowDown, ArrowUp, BarChart3, ShoppingCart, Wallet } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, ShieldAlert, ShoppingCart, Wallet } from "lucide-react";
 import { compare, formatCopCompact, isNegative, plural, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
 import { isEnabled } from "@/lib/panel-navigation";
 
@@ -11,7 +11,10 @@ const TINTS = {
   blue: { card: "border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]", icon: "text-[var(--vy-blue-600)]", line: "#0450E5" },
   green: { card: "border-[#CDEBD8] bg-[linear-gradient(135deg,#F2FBF5,#E2F4E9)]", icon: "text-[#15803D]", line: "#15803D" },
   violet: { card: "border-[#E1DAFE] bg-[linear-gradient(135deg,#F7F5FF,#EDE8FF)]", icon: "text-[#6D28D9]", line: "#6D28D9" },
+  orange: { card: "border-[#FAD9BF] bg-[linear-gradient(135deg,#FFF7F0,#FFEBDC)]", icon: "text-[#EA580C]", line: "#EA580C" },
 } as const;
+// Static class names (Tailwind only keeps literal classes): one row of cards from lg.
+const LG_COLUMNS: Record<number, string> = { 2: "", 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
 
 /** Change line: «+12% vs ayer», «Igual que ayer» or «Sin datos del periodo anterior». */
 function Change({ current, previous, against, equal }: { current: string; previous: string; against: string; equal: string }) {
@@ -25,14 +28,14 @@ function Change({ current, previous, against, equal }: { current: string; previo
 }
 
 /** Decorative trend line from the daily series; the chart section carries the accessible data. */
-export function Sparkline({ values, color }: { values: string[]; color: string }) {
+export function Sparkline({ values, color, width = "w-28" }: { values: string[]; color: string; width?: string }) {
   if (values.length < 2) return null;
   const numbers = values.map(v => BigInt(v));
   const min = numbers.reduce((a, b) => b < a ? b : a), max = numbers.reduce((a, b) => b > a ? b : a), span = max - min;
   // Geometry only: positions are scaled with BigInt into 0..1000 before becoming pixels.
   const y = (v: bigint) => span === ZERO ? 20 : 38 - Number(((v - min) * THOUSAND) / span) * 0.034;
   const points = numbers.map((v, i) => `${(i * 100) / (numbers.length - 1)},${y(v).toFixed(1)}`).join(" ");
-  return <svg aria-hidden="true" focusable="false" viewBox="0 0 100 40" preserveAspectRatio="none" className="h-12 w-28 shrink-0 self-end">
+  return <svg aria-hidden="true" focusable="false" viewBox="0 0 100 40" preserveAspectRatio="none" className={`h-12 ${width} shrink-0 self-end`}>
     <polyline points={points} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
   </svg>;
 }
@@ -44,24 +47,27 @@ function Card({ tint, icon, title, value, children, spark }: { tint: keyof typeo
       <span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center rounded-full bg-white shadow-sm ${tone.icon}`}>{icon}</span>
       <h3 className="font-medium text-[var(--vy-text)]">{title}</h3>
     </div>
+    {/* The figure takes the whole width (four cards in a row leave ~220 px); the trend line sits beside the notes. */}
+    <p className={`break-words text-3xl font-bold tracking-tight ${isNegative(value) ? "text-[#B42318]" : "text-[var(--vy-text)]"}`} data-figure={title}>{formatCopCompact(value)}</p>
     <div className="flex flex-1 items-end justify-between gap-3">
-      <div className="min-w-0 space-y-1 self-start">
-        <p className={`break-words text-3xl font-bold tracking-tight ${isNegative(value) ? "text-[#B42318]" : "text-[var(--vy-text)]"}`} data-figure={title}>{formatCopCompact(value)}</p>
-        {children}
-      </div>
-      {spark && <Sparkline values={spark} color={tone.line} />}
+      <div className="min-w-0 space-y-1 self-start">{children}</div>
+      {spark && <Sparkline values={spark} color={tone.line} width="w-20" />}
     </div>
   </article>;
 }
 
-/** Figure cards. «Te deben» is not shown: Cartera does not exist. Gastos only with its module. */
+/**
+ * Figure cards. Gastos only with its module. «Te deben» (F2-3) only when the summary brings the Cartera block; it does
+ * not link anywhere while the Cartera page does not exist (F2-4).
+ */
 export default function SummaryCards({ data }: { data: DashboardSummary }) {
   const expenses = data.modules.expenses && isEnabled("gastos") && data.month.expensesTotal !== null;
-  const { month } = data;
+  const { month, receivables } = data;
+  const cards = 2 + (expenses ? 1 : 0) + (receivables ? 1 : 0);
   return <section aria-labelledby="figures-title">
     <h2 id="figures-title" className="sr-only">Cifras</h2>
     {/* Columns follow the visible cards: one on mobile, two on tablet, all of them in one row from lg. */}
-    <div data-figure-cards={expenses ? 3 : 2} className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${expenses ? "lg:grid-cols-3" : ""}`}>
+    <div data-figure-cards={cards} className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${LG_COLUMNS[cards]}`}>
       <Card tint="blue" icon={<ShoppingCart className="size-5" />} title="Ventas hoy" value={data.today.salesTotal} spark={data.salesSeries.map(p => p.total)}>
         <Change current={data.today.salesTotal} previous={data.today.yesterdaySalesTotal} against="vs ayer" equal="Igual que ayer" />
       </Card>
@@ -73,6 +79,12 @@ export default function SummaryCards({ data }: { data: DashboardSummary }) {
           {plural(month.salesWithoutCostCount, "venta sin costo", "ventas sin costo")}: revisa el costo en Inventario
         </Link>}
       </Card>
+      {receivables && <Card tint="orange" icon={<ShieldAlert className="size-5" />} title="Te deben" value={receivables.debtTotal}>
+        {BigInt(receivables.overdueTotal) > ZERO
+          ? <p data-receivables-overdue className="text-sm font-semibold text-[#B42318]">Vencido: {formatCopCompact(receivables.overdueTotal)}</p>
+          : <p data-receivables-overdue className="text-sm text-[var(--vy-text-muted)]">Nada vencido</p>}
+        <p className="text-xs text-[var(--vy-text-muted)]">{receivables.debtCustomers === 0 ? "Ningún cliente te debe" : `${plural(receivables.debtCustomers, "cliente te debe", "clientes te deben")}`}</p>
+      </Card>}
       {expenses && month.expensesTotal !== null && month.previousMonth.expensesTotal !== null && <Card tint="violet" icon={<Wallet className="size-5" />} title="Gastos del mes" value={month.expensesTotal}>
         <Change current={month.expensesTotal} previous={month.previousMonth.expensesTotal} against="vs mes anterior" equal="Igual que el mes anterior" />
       </Card>}

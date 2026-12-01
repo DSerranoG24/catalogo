@@ -67,4 +67,13 @@ const broken = [
 for (const value of broken) assert.throws(() => parseDashboardSummary(value, 7), /no es válida/, JSON.stringify(value)?.slice(0, 80));
 assert.throws(() => parseDashboardSummary(valid(), 30), /no es válida/, "series length must match the requested range");
 
-console.log("PASS dashboard UI: BigInt formatting and abbreviations, comparisons, Bogotá times, strict summary validation");
+// F2-3: Cartera block, optional. Without it (API before F2-3) the screen gets null and hides «Te deben».
+const block = { debtTotal: "12345678901234567", debtCustomers: 6, overdueTotal: "680000", overdueCount: 3, pendingOrderBalance: "0", creditTotal: "100000" };
+assert.equal(parseDashboardSummary(valid(), 7).receivables, null, "no block: null");
+assert.deepEqual(parseDashboardSummary(valid({ modules: { expenses: false, receivables: true }, receivables: block }), 7).receivables, block);
+assert.equal(parseDashboardSummary(valid({ modules: { expenses: false, receivables: false }, receivables: block }), 7).receivables, null, "module off: hidden");
+for (const bad of [{ ...block, debtTotal: 1 }, { ...block, overdueTotal: "-1" }, { ...block, overdueCount: -1 }, { ...block, debtCustomers: undefined }, "x"])
+  assert.throws(() => parseDashboardSummary(valid({ modules: { expenses: false, receivables: true }, receivables: bad }), 7), /no es válida/, JSON.stringify(bad));
+assert.throws(() => parseDashboardSummary(valid({ modules: { expenses: false, receivables: "yes" } }), 7), /no es válida/);
+
+console.log("PASS dashboard UI: BigInt formatting and abbreviations, comparisons, Bogotá times, strict summary validation, optional Cartera block");

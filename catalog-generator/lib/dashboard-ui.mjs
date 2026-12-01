@@ -34,7 +34,12 @@ export function parseDashboardSummary(value, days) {
   if (!Array.isArray(recent) || recent.length > 5 || !recent.every(r => object(r) && r.kind === "SALE" && typeof r.id === "string" && STATUSES.includes(r.status)
     && money(r.total) && instant(r.at) && (r.customerName === null || typeof r.customerName === "string"))) fail();
   if (!object(setup) || !["hasInventoryItems", "hasPublishedCatalog", "hasSales"].every(k => typeof setup[k] === "boolean")) fail();
-  return value;
+  // F2-3: Cartera block, optional. An API without it (older) or with the module off hides «Te deben» and its row.
+  if (modules.receivables !== undefined && typeof modules.receivables !== "boolean") fail();
+  const block = value.receivables;
+  if (block !== undefined && (!object(block) || !["debtTotal", "overdueTotal", "pendingOrderBalance", "creditTotal"].every(k => money(block[k]) && !block[k].startsWith("-"))
+    || !count(block.debtCustomers) || !count(block.overdueCount))) fail();
+  return { ...value, receivables: block !== undefined && modules.receivables !== false ? block : null };
 }
 
 const group = digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");

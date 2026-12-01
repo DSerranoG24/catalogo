@@ -11,8 +11,11 @@ export type DashboardSummary = {
   salesSeries: { date: string; total: string }[];
   recent: RecentSale[];
   setup: { hasInventoryItems: boolean; hasPublishedCatalog: boolean; hasSales: boolean };
-  modules: { expenses: boolean; scheduledExpenses?: boolean };
+  modules: { expenses: boolean; scheduledExpenses?: boolean; receivables?: boolean };
+  /** F2-3 Cartera figures; null when the API does not send them (older API or module off). */
+  receivables: DashboardReceivables | null;
 };
+export type DashboardReceivables = { debtTotal: string; debtCustomers: number; overdueTotal: string; overdueCount: number; pendingOrderBalance: string; creditTotal: string };
 export function parseDashboardSummary(value: unknown, days: DashboardDays): DashboardSummary;
 export function formatCopCompact(value: string | bigint): string;
 export function formatAxis(value: string | bigint): string;

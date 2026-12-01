@@ -9,10 +9,12 @@ export function parseClosurePreview(value) {
   const ok = object(p) && count(p.unresolvedOrders) && count(p.undeliveredSales) && money(p.pendingOrderBalance) && money(p.balanceDue)
     && object(p.customerCredit) && money(p.customerCredit.total) && count(p.customerCredit.customers)
     && object(p.refundDue) && money(p.refundDue.total) && count(p.refundDue.sales) && typeof p.requiresConfirmation === "boolean";
-  if (!ok) throw new Error("No se pudo leer el resumen del cierre.");
+  // F2-3: open opening debts, optional (an older API does not send them).
+  const debts = p?.openingDebts;
+  if (!ok || (debts !== undefined && !(object(debts) && money(debts.total) && count(debts.count)))) throw new Error("No se pudo leer el resumen del cierre.");
   return { unresolvedOrders: p.unresolvedOrders, undeliveredSales: p.undeliveredSales, pendingOrderBalance: p.pendingOrderBalance, balanceDue: p.balanceDue,
     customerCredit: { total: p.customerCredit.total, customers: p.customerCredit.customers }, refundDue: { total: p.refundDue.total, sales: p.refundDue.sales },
-    requiresConfirmation: p.requiresConfirmation };
+    openingDebts: debts ? { total: debts.total, count: debts.count } : { total: "0", count: 0 }, requiresConfirmation: p.requiresConfirmation };
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -20,6 +22,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export function closureNoticeRows(preview, format) {
   const rows = [];
   if (preview.balanceDue !== "0") rows.push({ key: "balanceDue", label: "Lo que te deben (ventas entregadas)", value: format(preview.balanceDue) });
+  if (preview.openingDebts.total !== "0") rows.push({ key: "openingDebts", label: `Deudas iniciales por cobrar (${plural(preview.openingDebts.count, "deuda", "deudas")})`, value: format(preview.openingDebts.total) });
   if (preview.pendingOrderBalance !== "0") rows.push({ key: "pendingOrderBalance", label: "Por cobrar de ventas confirmadas", value: format(preview.pendingOrderBalance) });
   if (preview.customerCredit.total !== "0") rows.push({ key: "customerCredit", label: `Saldos a favor de ${plural(preview.customerCredit.customers, "cliente", "clientes")}`, value: format(preview.customerCredit.total) });
   if (preview.refundDue.total !== "0") rows.push({ key: "refundDue", label: `Dinero por devolver (${plural(preview.refundDue.sales, "venta", "ventas")} sin cliente)`, value: format(preview.refundDue.total) });
