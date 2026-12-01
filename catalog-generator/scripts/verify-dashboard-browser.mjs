@@ -166,8 +166,10 @@ try {
     const owed = norm(await evaluate(`document.querySelector('[data-figure="Te deben"]').closest('article').innerText`));
     assert.ok(owed.includes("$ 1,1 M") && owed.includes("Vencido: $ 680.000") && owed.includes("6 clientes te deben"), owed);
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-receivables-overdue]')).color`), "rgb(180, 35, 24)", "overdue in red");
-    assert.equal(await evaluate(`document.querySelector('[data-figure="Te deben"]').closest('article').querySelectorAll('a').length`), 0, "the card does not link anywhere");
-    assert.equal(await evaluate(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] li')].find(li=>li.innerText.includes('cuentas vencidas')).querySelectorAll('a').length`), 0, "the row has no button");
+    // F2-4b: the card opens Cartera; the row's «Cobrar» opens Cartera filtered by overdue.
+    assert.deepEqual(await evaluate(`[...document.querySelector('[data-figure="Te deben"]').closest('article').querySelectorAll('a')].map(a=>a.getAttribute('href'))`), ["/dashboard/cartera"], "the card links to Cartera");
+    assert.deepEqual(await evaluate(`[...[...document.querySelectorAll('section[aria-labelledby="attention-title"] li')].find(li=>li.innerText.includes('cuentas vencidas')).querySelectorAll('a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`),
+      [["Cobrar", "/dashboard/cartera?filtro=vencidos"]], "the row's «Cobrar» opens the overdue customers");
     for (const [width, expected] of [[1440, [4, 4, 4, 4]], [1024, [4, 4, 4, 4]], [768, [2, 2, 2, 2]], [375, [1, 1, 1, 1]]]) {
       await viewport(width); assert.deepEqual(await cardRows(), expected, `four cards at ${width}px`);
       assert.ok(await evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), `no overflow with four cards at ${width}px`);
@@ -181,7 +183,7 @@ try {
     scenario = days => summary(days);
     await open(); await waitText("Utilidad del mes"); await gone("Te deben");
     assert.ok(!norm(await text()).includes("cuentas vencidas"));
-    checks.push("F2-3: «Te deben» between Utilidad and Gastos ($ 1,1 M, «Vencido: $ 680.000» in red, «6 clientes te deben»), no link; «3 cuentas vencidas» without a button; four cards in one row at 1440/1024, 2×2 at 768, stacked at 375; nothing overdue → «Nada vencido» and no row; without the block (older API) the card and row are hidden");
+    checks.push("F2-3/F2-4b: «Te deben» between Utilidad and Gastos ($ 1,1 M, «Vencido: $ 680.000» in red, «6 clientes te deben»), linking to Cartera; «3 cuentas vencidas» with «Cobrar» → Cartera?filtro=vencidos; four cards in one row at 1440/1024, 2×2 at 768, stacked at 375; nothing overdue → «Nada vencido» and no row; without the block (older API) the card and row are hidden");
 
     // Zero attention rows, negative profit, no previous data.
     scenario = days => summary(days, base => ({ ...base, attention: { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0 },

@@ -74,19 +74,19 @@ try {
     await evaluate(`localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'fixture',email:'fixture@example.invalid',name:'Daniel Serrano'}}));window.dispatchEvent(new Event('catalogo-session-change'))`);
     await poll(() => evaluate(`document.querySelector('h1')?.textContent==='Hola, Daniel'`));
     const labels = await evaluate(`[...${visibleNav}.querySelectorAll('a')].map(a=>a.textContent.trim())`);
-    assert.deepEqual(labels, ["Inicio", "Vender", "Inventario", "Catálogo", "Gastos", "Ajustes"]);
+    assert.deepEqual(labels, ["Inicio", "Vender", "Inventario", "Catálogo", "Gastos", "Cartera", "Ajustes"]);
     const sidebar = await evaluate(`${visibleNav}.closest('aside').innerText`);
-    for (const absent of ["Servicio técnico", "Cartera", "Reportes"]) assert.ok(!sidebar.includes(absent), `${absent} must not be shown`);
+    for (const absent of ["Servicio técnico", "Reportes"]) assert.ok(!sidebar.includes(absent), `${absent} must not be shown`);
     for (const group of ["Día a día", "Productos", "Dinero", "Análisis"]) assert.ok(sidebar.includes(group), group);
     assert.ok(sidebar.includes("Hagamos crecer tu negocio") && sidebar.includes("Con Vitrinaya, es más fácil"));
-    assert.equal(await evaluate(`${visibleNav}.closest('aside').querySelectorAll('a,button,[tabindex]').length`), 7, "decorative card is not focusable (logo + 6 entries)");
+    assert.equal(await evaluate(`${visibleNav}.closest('aside').querySelectorAll('a,button,[tabindex]').length`), 8, "decorative card is not focusable (logo + 7 entries, Cartera since F2-4b)");
     assert.equal(await evaluate(`[...document.querySelectorAll('header a')].filter(a=>a.textContent.includes('Nueva venta')&&a.getClientRects().length).length`), 0, "Inicio has its own «Nueva venta»");
     assert.equal(await evaluate(`[...document.querySelectorAll('main a')].find(a=>a.textContent.includes('Nueva venta'))?.getAttribute('href')`), "/dashboard/ventas");
     const quick = await evaluate(`[...document.querySelectorAll('section[aria-labelledby="quick-actions"] a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`);
     assert.deepEqual(quick, [["Registrar gasto", "/dashboard/gastos"], ["Agregar producto", "/dashboard/inventario"]], "«Registrar gasto» with the Gastos module");
     await waitText("Ventas hoy"); await waitText("Primeros pasos");
     await shot("panel-1440");
-    checks.push(`Inicio: «Hola, Daniel», «${expectedDate}», Nueva venta, quick actions and the summary; menu Inicio/Vender/Inventario/Catálogo/Gastos/Ajustes in four groups, no Servicio técnico/Cartera/Reportes`);
+    checks.push(`Inicio: «Hola, Daniel», «${expectedDate}», Nueva venta, quick actions and the summary; menu Inicio/Vender/Inventario/Catálogo/Gastos/Cartera/Ajustes in four groups (Cartera in Dinero, F2-4b), no Servicio técnico/Reportes`);
 
     // Contrast on the navy menu.
     const contrast = await evaluate(`(()=>{
@@ -149,7 +149,7 @@ try {
     await evaluate(`location.assign('/dashboard')`); await poll(async () => (await pathname()) === "/dashboard");
     await waitText("Hola");
     assert.equal(await evaluate(`[...document.querySelectorAll('aside')].some(a=>a.getClientRects().length)`), false, "no side menu on mobile");
-    assert.deepEqual(await evaluate(`[...${visibleNav}.querySelectorAll('a,button')].map(e=>e.textContent.trim())`), ["Inicio", "Vender", "Inventario", "Más"]);
+    assert.deepEqual(await evaluate(`[...${visibleNav}.querySelectorAll('a,button')].map(e=>e.textContent.trim())`), ["Inicio", "Vender", "Inventario", "Cartera", "Más"]);
     assert.equal(await evaluate(`getComputedStyle(${visibleNav}).position`), "fixed");
     assert.ok(await evaluate(`(()=>{const pad=parseFloat(getComputedStyle(document.querySelector('#contenido').parentElement).paddingBottom);return pad>=${visibleNav}.getBoundingClientRect().height-1})()`), "content is padded above the bottom bar");
     await shot("panel-375");
@@ -165,7 +165,7 @@ try {
     await evaluate(`[...document.querySelectorAll('[role="dialog"] a')].find(a=>a.textContent.trim()==='Catálogo').click()`);
     await poll(async () => (await pathname()) === "/dashboard/catalogos");
     await poll(() => evaluate(`!document.querySelector('[role="dialog"]')`));
-    checks.push("Mobile: no side menu, fixed bottom bar Inicio/Vender/Inventario/Más with content padding; «Más» sheet with Catálogo, Gastos, Ajustes and Cerrar sesión, Escape returns focus, links navigate and close");
+    checks.push("Mobile: no side menu, fixed bottom bar Inicio/Vender/Inventario/Cartera/Más with content padding; «Más» sheet with Catálogo, Gastos, Ajustes and Cerrar sesión, Escape returns focus, links navigate and close");
 
     // Layout: no overflow and touch targets ≥ 44 px on every page and width.
     for (const width of [375, 768, 1024, 1440]) {
