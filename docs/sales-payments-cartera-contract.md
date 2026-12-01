@@ -413,7 +413,7 @@ Las lecturas (`GET`) no escriben y se calculan en una transacción `READ ONLY`.
 | **F2-1 Esquema de cartera** (hecho, [sección 19](#19-esquema-f2-1-implementado)) | `customer_receipts`; valor `RECEIPT_ALLOCATION` y `receiptId`; `customer_opening_debts`, con `saleId` nulo y `openingDebtId` en el libro (CHECK de un documento); `receivable_due_date_changes`; `customers."creditLimit"`; invariantes nuevas en los triggers diferidos. | **Sí** |
 | **F2-2 API de cartera** (hecho, [sección 20](#20-api-de-cartera-f2-2-implementada)) | Abonos por vencimiento o al documento elegido, anulación, cruce manual del saldo a favor, deudas iniciales (crear, anular, cambiar vencimiento), cambio de vencimiento de ventas, listados, cupo y **activación del fiado**. | No |
 | **F2-3 Cifras e integración** (hecho, [sección 21](#21-cartera-en-inicio-y-en-el-cierre-de-cuenta-f2-3)) | Bloque `receivables` en `summary` y filas de atención; deuda en la vista previa del cierre. | No |
-| **F2-4 Interfaz de Cartera** (F2-4a, fiado en Vender y en el detalle: hecho, [sección 22](#22-fiado-en-vender-y-en-el-detalle-de-la-venta-f2-4a)) | Página Cartera (menú «Dinero»), ficha de cartera del cliente con «Abonar», «Abonar el total», «Cruzar saldo a favor» y «Deuda inicial»; tarjeta «Te deben»; aviso de cupo en Vender. | No |
+| **F2-4 Interfaz de Cartera** (F2-4a, fiado en Vender y en el detalle: hecho, [sección 22](#22-fiado-en-vender-y-en-el-detalle-de-la-venta-f2-4a); F2-4b, página Cartera: hecho, [sección 23](#23-página-cartera-y-cuenta-del-cliente-f2-4b)) | Página Cartera (menú «Dinero»), ficha de cartera del cliente con «Abonar», «Abonar el total», «Cruzar saldo a favor» y «Deuda inicial»; tarjeta «Te deben»; aviso de cupo en Vender. | No |
 | **F2-5 Despliegue** | Runbook y `estado.md`. | Requiere F2-1 aplicada |
 
 **Nota para F2-1:** PostgreSQL no deja usar un valor de enum añadido con `ALTER TYPE … ADD VALUE` en la misma transacción que lo crea. `RECEIPT_ALLOCATION` debe añadirse en una migración propia, o los CHECK y triggers que lo nombren deben comparar con `kind::text`.
@@ -874,3 +874,65 @@ Implementado el 01/12/2026 en la rama `f2-4a`, sobre `main` en `b2286ae` (F2-3 p
   - en el detalle: cobrar el resto vinculando un cliente, cambiar el vencimiento y cambiar el plazo;
   - Historial con «Vencido».
 - `test:sell-browser`: la lectura de `/receivables/settings` (404, fiado apagado) pasa a estar prevista.
+
+## 23. Página Cartera y cuenta del cliente (F2-4b)
+
+Implementada el 01/12/2026 en la rama `f2-4b`, sobre `main` en `851294d` (F2-4a publicada). **Solo frontend:** sin cambios de API, esquema ni migración. Usa las rutas de la sección 20. Diseño: [R8](diseno/README.md#r8--cartera-dashboardcartera-f2-4b).
+
+### 23.1 Qué hace
+
+| Parte | Comportamiento | API |
+| --- | --- | --- |
+| Menú | «Cartera» en Dinero y en la barra inferior móvil, que ahora tiene una columna por entrada. | — |
+| Cifras | Por cobrar (n clientes), Vencido en rojo (n clientes), Cobrado este mes en verde (n abonos) y Saldo a favor (n clientes). | `GET /receivables/summary` |
+| Lista | Filtros (Todos, Vencidos · n, Vencen pronto, Al día, Saldo a favor) y búsqueda por nombre o teléfono. Vencidos primero, paginada. Cada cliente con la antigüedad de su deuda más antigua, el saldo, el estado, «Supera cupo», «Abono» y WhatsApp. | `GET /receivables` |
+| Cuenta del cliente | Saldo grande, cupo con barra, deudas abiertas, extracto con saldo acumulado (fiado suma en rojo, abono resta en verde), saldo a favor y abonos. | `GET /customers/:id/receivables` |
+| Registrar abono | Monto, medio, fecha (hoy por defecto, nunca futura), efectivo recibido opcional y documento («Aplicar a la más antigua» o «Elegir venta o deuda»). «Abonar el total» envía `expectedDebt`. Ante `RECEIPT_EXCEEDS_DEBT`: «El abono supera lo que debe ($X)» con «Abonar el total · $X». Después, «Enviar comprobante por WhatsApp». | `POST /customers/:id/receipts` |
+| Anular abono | Con motivo; queda tachado. | `…/receipts/:id/void` |
+| Cruzar saldo a favor | Propone lo menor entre el saldo a favor y la deuda; envía `expectedCredit`. | `…/credit/apply` |
+| Deuda inicial | Crear (monto, vencimiento, nota), cambiar el vencimiento (motivo y `expectedVersion`) y anular con motivo. | `…/opening-debts`, `…/void`, `…/due-date` |
+| Cupo | «Editar cupo»; vacío = sin cupo. | `PATCH /customers/:id` |
+| Plazo del negocio | «Plazo de fiado: N días · Cambiar», con `expectedVersion`. | `PUT /receivables/settings` |
+| WhatsApp | Manual: `wa.me` con el saldo y la fecha más próxima, o el comprobante del abono. Sin celular colombiano válido, no hay botón. | — |
+| Inicio | «Te deben» lleva a Cartera; «n cuentas vencidas · Cobrar» lleva a Cartera filtrada por vencidos. | — |
+| Detalle de la venta | En una venta entregada fiada (con seguimiento, cliente y saldo), «Abonar» sustituye a «Registrar pago» y abre el abono de Cartera con esa venta elegida (`?cliente=…&abonar=<venta>`). El nombre del cliente abre su cuenta en Cartera. | — |
+
+Las acciones con dinero usan `useSafeCommand`: una `operationId` por intención, la misma en «Reintentar» y un `requestId` nuevo en cada envío. El cupo y el plazo no mueven dinero y sus cuerpos son estrictos, así que van sin claves.
+
+### 23.2 Un pago de venta en una venta entregada y fiada (comprobado en el código)
+
+`POST /sales/:id/payments` (`sale-money.service.ts`, `advance`) **lo acepta**:
+- en una venta `DELIVERED` con saldo mayor que 0 registra un `PAYMENT` (o un `CREDIT_USE`) en el libro de la venta, nunca por encima del saldo;
+- no crea un abono (`customer_receipts`) ni pasa por el reparto «más antigua primero»;
+- reduce la deuda igual, pero no cuenta en «Cobrado este mes» ni sale como abono anulable en Cartera; en el extracto aparece como «Pago en la venta»;
+- la regla venía de F2a-3c, para reparar saldos que dejó una anulación simple.
+
+Por eso la interfaz deja una sola forma de cobrar una deuda: en una venta fiada, «Abonar» (Cartera). «Registrar pago» queda para una venta entregada **sin cliente** con saldo (el caso de F2a) y para los anticipos de una venta confirmada. La API no cambió: un cliente que llame a la ruta directamente todavía puede registrar ese pago. Restringirlo sería un cambio de API para otra fase.
+
+### 23.3 Diferencias con la maqueta
+
+| Maqueta | Implementado | Por qué |
+| --- | --- | --- |
+| Pestaña «Debo» | Oculta; solo «Me deben» | Proveedores es F2c. |
+| «Recordar por WhatsApp» | Abre `wa.me` con el mensaje escrito; el dueño lo envía | Los recordatorios programados son de F3. |
+| Minigráficas y «↑ 18 %» en las cifras | Sin minigráfica ni variación | La API no da series ni el mes anterior de Cartera. |
+| «Vencido · hasta 45 días» en la cifra | «n clientes» | El resumen no trae los días de la deuda más antigua. |
+| Contadores en todos los chips | Solo «Vencidos · n» | El resumen solo trae el número de clientes vencidos. |
+| Insignia «Deuda inicial» en la fila | No | La lista no trae el tipo de los documentos; se ve en la cuenta del cliente. |
+| «Venta 0118 · fiado el 20 oct» | «n deudas · la más antigua venció el dd/mm/aaaa» | Mismo dato, la antigüedad, con fechas en dd/mm/aaaa. |
+| Icono de WhatsApp | Burbuja de mensaje (lucide) | No hay logotipos de marca en el sistema de iconos. |
+| Pie «Tu negocio está seguro…» | No | No forma parte de la página. |
+
+### 23.4 Interpretaciones
+
+1. **«Registrar abono» de la cabecera** abre el abono del cliente abierto. Sin cliente, pide elegirlo en la lista y lleva el foco al buscador.
+2. **El documento elegido** puede ser una venta o una deuda inicial («Elegir venta o deuda»).
+3. **«Abonar el total»** está también antes de enviar, no solo tras el 409, y siempre envía `expectedDebt`.
+4. **WhatsApp:** solo celulares colombianos (10 dígitos que empiezan por 3, con o sin 57). Los fijos y los números incompletos no tienen botón.
+5. **«Cobrar» en Inicio.** La fila «n cuentas vencidas» lleva el texto de acción «Cobrar», como en la maqueta de Inicio.
+6. **La cuenta de un cliente archivado** no permite crear deudas iniciales (regla de la API). Sí permite abonar, cruzar y cambiar vencimientos.
+
+### 23.5 Pendiente
+
+- Anular un cruce de saldo a favor hecho sobre una deuda inicial: no tiene ruta.
+- «Debo» (F2c), los recordatorios programados (F3), exportar y la página de Ajustes, adonde irá el plazo del negocio.

@@ -64,9 +64,11 @@ Referencia visual: `inicio-escritorio.png`, la maqueta de Inicio. Pendiente de c
 | Inventario | Productos | `/dashboard/inventario` | Sí | Sí |
 | Catálogo | Productos | `/dashboard/catalogos` | Sí | No (va en «Más») |
 | Gastos | Dinero | `/dashboard/gastos` | Sí (F1a y F1b) | No (va en «Más») |
+| Cartera | Dinero | `/dashboard/cartera` | Sí (F2-4b) | Sí |
 | Ajustes | Análisis | `/dashboard/cuenta` | Sí | No (va en «Más») |
 
-- Servicio técnico, Cartera y Reportes no tienen ruta y no figuran en la configuración.
+- Servicio técnico y Reportes no tienen ruta y no figuran en la configuración.
+- La barra móvil tiene una columna por entrada más «Más» (con Cartera: Inicio, Vender, Inventario, Cartera y Más), siempre en una sola fila.
 - Los grupos sin entradas habilitadas no se muestran.
 - Apagar un módulo es cambiar `enabled`, sin tocar el layout.
 - Inicio solo está activo en `/dashboard`; el resto también en sus subrutas.
@@ -104,8 +106,8 @@ Las cifras vienen de `GET /api/dashboard/summary` ([contrato y definiciones](../
 | Ventas hoy (azul) | Siempre | `today`; comparación con ayer y minigráfica de `salesSeries`. |
 | Utilidad del mes (verde) | Siempre | `month.estimatedProfit` frente al mes anterior. Con `salesWithoutCostCount` > 0, enlace «n ventas sin costo» a Inventario. |
 | Gastos del mes (violeta) | `modules.expenses` **y** la entrada Gastos habilitada en `panel-navigation` | Visible con F1a: total de gastos confirmados del mes frente al mes anterior. La utilidad ya los resta. |
-| Te deben (naranja, F2-3) | Con el bloque `receivables` del resumen; una API sin él la oculta | `receivables.debtTotal`; debajo «Vencido: $X» en rojo si es mayor que 0 (si no, «Nada vencido») y «n clientes te deben». Va entre Utilidad y Gastos, como en `inicio-escritorio.png`. Sin minigráfica (no hay serie) y sin enlace hasta que exista la página Cartera (F2-4). Con cuatro tarjetas: una fila desde 1024 px, 2×2 a 768 px y apiladas a 375 px. |
-| Requiere tu atención | Siempre | Filas de pagos vencidos («n pagos vencidos») y por vencer en 7 días («n pagos vencen esta semana»), ambas con «Ver» → Gastos, solo con `modules.scheduledExpenses` y la entrada Gastos habilitada (F1b). Primero «n cuentas vencidas» (F2-3, `receivables.overdueCount`), sin botón mientras no exista la página Cartera. Después, stock bajo y agotados (→ Inventario) y pedidos nuevos («Revisar»: al único catálogo, o a la lista si hay varios). Las filas en 0 se ocultan; si todas son 0, «Todo en orden». Los equipos no existen. «Ver todos» no se implementa. |
+| Te deben (naranja, F2-3) | Con el bloque `receivables` del resumen; una API sin él la oculta | `receivables.debtTotal`; debajo «Vencido: $X» en rojo si es mayor que 0 (si no, «Nada vencido») y «n clientes te deben». Va entre Utilidad y Gastos, como en `inicio-escritorio.png`. Sin minigráfica (no hay serie). Desde F2-4b toda la tarjeta lleva a Cartera. Con cuatro tarjetas: una fila desde 1024 px, 2×2 a 768 px y apiladas a 375 px. |
+| Requiere tu atención | Siempre | Filas de pagos vencidos («n pagos vencidos») y por vencer en 7 días («n pagos vencen esta semana»), ambas con «Ver» → Gastos, solo con `modules.scheduledExpenses` y la entrada Gastos habilitada (F1b). Primero «n cuentas vencidas» (F2-3, `receivables.overdueCount`) con «Cobrar» → Cartera filtrada por vencidos (F2-4b). Después, stock bajo y agotados (→ Inventario) y pedidos nuevos («Revisar»: al único catálogo, o a la lista si hay varios). Las filas en 0 se ocultan; si todas son 0, «Todo en orden». Los equipos no existen. «Ver todos» no se implementa. |
 | Ventas de la semana | Siempre | `salesSeries`. Selector de 7/30/90 días que vuelve a pedir el resumen con `?days=`. Etiquetas por barra solo con 7 días; el valor de cada día aparece al pasar el cursor o con las flechas; hay una tabla oculta como alternativa. |
 | Últimos movimientos | Siempre | `recent` (hasta 5), con insignia de estado, cliente o «Sin cliente», hora o fecha y total. Desde F2a-3b cada fila abre su venta en Historial (`/dashboard/ventas/historial?venta=<id>`); la cabecera lleva «Ver ventas» a la lista. |
 | Pie | Siempre | «Conectado» o «Sin conexión» según la última petición, y «Última actualización» con la hora de `generatedAt` en Bogotá. |
@@ -328,9 +330,37 @@ Cada acción conserva su `operationId`: «Reintentar» reenvía la misma operaci
 - `npm.cmd run test:sale-detail-browser` (`DETAIL_SCREENSHOTS=<carpeta>` guarda capturas a 375, 1132 y 1440 px; desde F2a-3c también «Anular y reemplazar», la reparación de saldos, la conversión de un pedido a 375 y 1440 px y «No encontramos esa venta»): anticipo → cobrar el resto y entregar, reintento sin duplicar, pago mayor que el saldo, anular con motivo, cancelar con y sin cliente, devolver dinero, devolución, `LEGACY`, filtros, enlace directo, hoja móvil, 320–1440 px sin desbordes con formularios abiertos, sin verde antiguo y el aviso de cierre (también tras un 409).
 - `test:sales-browser` (ventas `LEGACY`: entregar, cancelar, devoluciones, conflictos) y `test:customer-sales-browser` (filtro de cliente) adaptadas a la pantalla nueva.
 
-## R8 · Cartera (maqueta, F2)
+## R8 · Cartera (`/dashboard/cartera`, F2-4b)
 
-Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). **Todavía no se implementa**: Cartera es F2 (`CREDIT_SALES_ENABLED` sigue en `false`) y su contrato es [el de pagos y cartera](../sales-payments-cartera-contract.md#f2-2-cartera).
+Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). Contrato: [sección 23](../sales-payments-cartera-contract.md#23-página-cartera-y-cuenta-del-cliente-f2-4b). Código: `components/cartera/CarteraPanel.tsx` (página), `components/cartera/CustomerPanel.tsx` (cuenta del cliente) y `lib/cartera-ui.mjs` (reglas puras).
 
-La maqueta muestra la página Cartera del menú «Dinero»: tarjetas «Por cobrar», «Vencido», «Cobrado este mes» y «Saldo a favor»; chips «Vencidos», «Vencen pronto», «Al día» y «Saldo a favor» con buscador; la lista «Clientes que te deben» (deuda inicial, «Supera cupo», «Abono» y WhatsApp); y, a la derecha, la ficha del cliente con su cupo, el extracto y «Registrar abono» / «Recordar por WhatsApp». Al implementarla habrá que contrastarla con el contrato: la pestaña «Debo» (cuentas por pagar) y los recordatorios por WhatsApp (F3) no forman parte de F2.
+**Página:**
+- Cabecera con icono verde, «Cartera · Fiados, abonos y deudas», la pestaña «Me deben» y «Registrar abono» (abre el abono del cliente abierto; sin cliente, pide elegirlo en la lista).
+- Debajo, «Plazo de fiado: N días · Cambiar» (`PUT /receivables/settings`). Irá a Ajustes cuando exista.
+- Cuatro cifras de `GET /receivables/summary`:
+  - Por cobrar, azul, con «n clientes te deben»;
+  - Vencido, rojo, con «n clientes»;
+  - Cobrado este mes, verde, con «n abonos»;
+  - Saldo a favor, violeta, con «n clientes».
+- Chips Todos, Vencidos · n, Vencen pronto, Al día y Saldo a favor, y el buscador por nombre o teléfono. El filtro queda en el enlace (`?filtro=vencidos`).
+- «Clientes que te deben», vencidos primero, 25 por página con «Ver más clientes». Cada fila lleva:
+  - iniciales con el color del estado, nombre y «Supera cupo» si aplica;
+  - la antigüedad («2 deudas · la más antigua venció el dd/mm/aaaa»), el saldo y el estado (Vencido · n días, Vence en n días, Vence hoy, Al día);
+  - «Abono» y WhatsApp.
+- La cuenta del cliente va a la derecha (panel lateral) o, en móvil, en una hoja inferior. Su enlace es `?cliente=<id>`.
 
+**Cuenta del cliente:**
+- Estado («Vencido hace n días», «Vence en n días», «Al día»), «Te debe» en grande y el cupo con su barra («84 % usado», en rojo si lo supera) y «Editar cupo».
+- Acciones: «Registrar abono», «Recordar por WhatsApp», «Cruzar saldo a favor» (si tiene saldo y deuda) y «Deuda inicial».
+- Deudas abiertas: «Ver venta», o «Cambiar vencimiento» y «Anular» en una deuda inicial.
+- Extracto, del más reciente al más antiguo: lo que suma en rojo con «+», lo que resta en verde con «−», cada fila con su saldo, y al final «Saldo».
+- Abonos, con «Anular».
+
+**WhatsApp:** abre `wa.me` con un mensaje escrito para que el dueño lo envíe; nada se envía solo.
+- El recordatorio lleva el saldo y la fecha más próxima, o la más antigua si algo está vencido.
+- Tras un abono aparece «Enviar comprobante por WhatsApp», con el monto y el nuevo saldo.
+- Solo con un celular colombiano válido: si no, el botón no aparece.
+
+**Ocultos hasta su fase:** «Debo» (F2c), «Próximo recordatorio» y los recordatorios automáticos (F3), y la minigráfica y la variación % de las cifras.
+
+**Pruebas:** `scripts/verify-cartera-ui.mjs` (en `npm test`) y `npm.cmd run test:cartera-browser` (`CARTERA_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
