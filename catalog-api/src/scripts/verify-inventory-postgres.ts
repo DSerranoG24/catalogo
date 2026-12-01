@@ -65,14 +65,17 @@ async function main() {
     assert.equal(result.status, 0, "MIGRATION_DEPLOY_FAILED");
   }
   stage = "BASELINE_MIGRATIONS"; deploy(); pass(stage);
-  const owner = await database.user.create({ data: { email: `inventory_${randomUUID()}@example.invalid` } });
-  const other = await database.user.create({ data: { email: `inventory_${randomUUID()}@example.invalid` } });
-  const catalog = await database.catalog.create({ data: { userId: owner.id, name: "Existing test catalog", slug: "existing" } });
-  const product = await database.product.create({ data: { catalogId: catalog.id, name: "Existing test product", slug: "existing", price: 100, stock: 7 } });
+  // The data that exists before the inventory migration is written with explicit SQL in the columns of THAT schema:
+  // the current Prisma client names columns added by later migrations (P2022), like the sales rehearsal.
+  const owner = { id: randomUUID() }, other = { id: randomUUID() }, catalog = { id: randomUUID() }, product = { id: randomUUID() };
+  for (const user of [owner, other]) await database.$executeRaw`INSERT INTO users (id, email, "updatedAt") VALUES (${user.id}, ${`inventory_${randomUUID()}@example.invalid`}, now())`;
+  await database.$executeRaw`INSERT INTO catalogs (id, "userId", name, slug, "publicId", "updatedAt") VALUES (${catalog.id}, ${owner.id}, 'Existing test catalog', 'existing', ${randomUUID()}, now())`;
+  await database.$executeRaw`INSERT INTO products (id, "catalogId", name, slug, price, stock, "updatedAt") VALUES (${product.id}, ${catalog.id}, 'Existing test product', 'existing', 100, 7, now())`;
   stage = "INVENTORY_MIGRATION_OVER_EXISTING_DATA";
   await cp(path.join(migrationRoot, migrationNames[0]), path.join(folder, "migrations", migrationNames[0]), { recursive: true });
   deploy();
-  assert.equal((await database.product.findUniqueOrThrow({ where: { id: product.id } })).stock, 7); pass(stage);
+  const [kept] = await database.$queryRaw<{ stock: number }[]>`SELECT stock FROM products WHERE id = ${product.id}`;
+  assert.equal(kept?.stock, 7); pass(stage);
   // The repository now requires the batch audit/version columns. The separate batch
   // rehearsal tests migration backfill over legacy inventory rows before loading it.
   for (const name of names.slice(inventoryStart + 1)) await cp(path.join(migrationRoot, name), path.join(folder, "migrations", name), { recursive: true });
