@@ -17,6 +17,7 @@
     "test:sales-browser": "node scripts/verify-sales-browser.mjs",
     "test:sell-browser": "node scripts/verify-sell-browser.mjs",
     "test:sale-detail-browser": "node scripts/verify-sale-detail-browser.mjs",
+    "test:fiado-browser": "node scripts/verify-fiado-browser.mjs",
     "test:expenses-browser": "node scripts/verify-expenses-browser.mjs",
     "test:login-browser": "node scripts/verify-login-browser.mjs",
     "test:panel-browser": "node scripts/verify-panel-navigation-browser.mjs",

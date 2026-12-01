@@ -95,6 +95,8 @@ function mutate(method, url, body) {
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { emailVerifiedAt: now(), hasLocalPassword: true } };
+  // F2-4a: an API without fiado has no receivables settings; Vender then never offers «Fiado» (see verify-fiado-browser).
+  if (p === "/api/receivables/settings") throw new Fail(404, "NOT_FOUND");
   if (failReadsAfterConfirm && (p === "/api/inventory/items" || p === "/api/dashboard/summary")) throw new Fail(500, "SERVER_ERROR");
   if (p === "/api/inventory/items") {
     const term = (q.get("q") ?? "").toLowerCase();

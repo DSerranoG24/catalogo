@@ -16,7 +16,7 @@ assert.equal(formatPesos("139000"), "$ 139.000");
 checks.push("Amounts: thousands separators in and out; empty, commas, signs and amounts above 1e12 are rejected");
 
 // Falta / Completo / Sobran against the server total.
-assert.deepEqual(paymentStatus("139000", []), { total: 139000n, paid: 0n, remaining: 139000n, excess: 0n, complete: false });
+assert.deepEqual(paymentStatus("139000", []), { total: 139000n, paid: 0n, remaining: 139000n, excess: 0n, complete: false, fiado: 0n });
 assert.equal(paymentStatus("139000", [row("CASH", "100.000"), row("NEQUI", "39.000")]).complete, true);
 assert.deepEqual(paymentStatus("139000", [row("CASH", "140.000")]).excess, 1000n);
 assert.equal(paymentStatus("0", []).complete, true, "a zero-total sale needs no payment");
@@ -104,5 +104,49 @@ assert.deepEqual(applySoldLines([{ id: "a", stock: 2 }, { id: "b", stock: 40 }, 
   .map(i => [i.id, i.stock]), [["a", 0], ["b", 39], ["c", 5]]);
 assert.equal(applySoldLines([{ id: "a", stock: 1 }], [{ inventoryItemId: "a", quantity: 3 }])[0].stock, 0);
 checks.push("Sold lines applied to the cards at once: stock minus what was sold, never negative; other items untouched");
+
+// F2-4a: Fiado, a row that is no payment. At delivery it is creditAmount; without delivery it is not sent.
+{
+  const fiadoButton = METHOD_BUTTONS.find(b => b.id === "FIADO");
+  assert.deepEqual(METHOD_BUTTONS.map(b => b.id), ["CASH", "TRANSFER", "CARD", "FIADO", "CREDIT"], "the design's order, then Saldo a favor");
+  let rows = addPaymentRow([], METHOD_BUTTONS[0], "139000", null, "a");
+  rows = [{ ...rows[0], amount: "39.000" }];
+  rows = addPaymentRow(rows, fiadoButton, "139000", null, "b");
+  assert.deepEqual(rows.map(r => [r.method, r.amount]), [["CASH", "39.000"], ["FIADO", "100.000"]], "Fiado proposes what is missing");
+  assert.equal(addPaymentRow(rows, fiadoButton, "139000", null, "c").length, 2, "one Fiado row only");
+  const status = paymentStatus("139000", rows);
+  assert.deepEqual([status.complete, status.fiado, status.paid], [true, 100000n, 139000n]);
+  let check = validatePayments("139000", rows, null, { fiadoEnabled: true, hasCustomer: false });
+  assert.deepEqual([check.needsCustomer, check.canDeliver, check.canConfirmLater], [true, false, false], "fiado needs a customer");
+  check = validatePayments("139000", rows, null, { fiadoEnabled: true, hasCustomer: true });
+  assert.deepEqual([check.needsCustomer, check.canDeliver, check.canConfirmLater], [false, true, true]);
+  assert.deepEqual(paymentsBody(rows), { payments: [{ method: "CASH", amount: "39000" }], creditAmount: "100000" }, "delivery: creditAmount");
+  assert.deepEqual(paymentsBody(rows, { deliver: false }), { payments: [{ method: "CASH", amount: "39000" }] }, "confirm later: the part on credit is what the order still owes");
+  const partial = validatePayments("139000", [rows[0]], null, { fiadoEnabled: true, hasCustomer: true });
+  assert.match(partial.deliverBlockedReason, /fía el resto/);
+  assert.match(validatePayments("139000", [rows[0]], null).deliverBlockedReason, /Por ahora la venta se entrega pagada por completo/, "without fiado, the old text");
+  checks.push("Fiado: fourth button of the design, one row with what is missing, a customer required, creditAmount only at delivery, «fía el resto» when fiado is on");
+}
+{
+  const { bogotaToday, addDays, formatDay, dayOf, parseReceivableSettings, parseTerm, dueDateFor, creditLimitNotice, fiadoOf, dueDateError } = await import("../lib/fiado-ui.mjs");
+  assert.equal(bogotaToday(new Date("2026-12-01T04:59:00Z")), "2026-11-30", "23:59 in Bogotá is still the 30th");
+  assert.equal(addDays("2026-12-31", 30), "2027-01-30"); assert.equal(dueDateFor(30, "2026-12-01"), "2026-12-31");
+  assert.equal(formatDay("2026-12-31T00:00:00.000Z"), "31/12/2026"); assert.equal(formatDay("2026-02-30"), null); assert.equal(dayOf(null), null);
+  assert.deepEqual(parseReceivableSettings({ result: { defaultTermDays: 30, version: 0 } }), { defaultTermDays: 30 });
+  for (const bad of [{}, { result: { defaultTermDays: 366 } }, { result: { defaultTermDays: "30" } }]) assert.throws(() => parseReceivableSettings(bad));
+  assert.deepEqual(["0", "30", "365", "366", "-1", "1.5", "", "abc"].map(parseTerm), [0, 30, 365, null, null, null, null, null]);
+  assert.deepEqual(creditLimitNotice({ error: "CREDIT_LIMIT_EXCEEDED", creditLimit: "500000", currentBalance: "450000", resultingBalance: "550000" }), { creditLimit: "500000", currentBalance: "450000", resultingBalance: "550000" });
+  assert.equal(creditLimitNotice({ creditLimit: 500000 }), null, "numbers or missing figures: no figures shown");
+  const tracked = balance => ({ mode: "TRACKED", balance });
+  const sale = (patch = {}) => ({ status: "DELIVERED", customerId: "c", paymentDueDate: "2026-12-10T00:00:00.000Z", ...patch });
+  assert.deepEqual(fiadoOf(sale(), tracked("50000"), "2026-12-10"), { balance: "50000", dueDate: "2026-12-10", overdue: false }, "the due day is not overdue");
+  assert.equal(fiadoOf(sale(), tracked("50000"), "2026-12-11").overdue, true);
+  assert.equal(fiadoOf(sale(), tracked("0"), "2026-12-11"), null, "paid: no fiado");
+  assert.equal(fiadoOf(sale({ status: "CONFIRMED" }), tracked("50000")), null, "not delivered: pending order, not fiado");
+  assert.equal(fiadoOf(sale({ customerId: null }), tracked("50000")), null, "no customer: not a customer debt");
+  assert.equal(fiadoOf(sale(), { mode: "LEGACY" }), null);
+  assert.deepEqual([dueDateError("2026-12-10", "2026-12-10"), dueDateError("2026-13-01", null), dueDateError("2027-01-05", "2026-12-10")], ["Elige una fecha distinta a la actual.", "Elige una fecha válida.", null]);
+  checks.push("Fiado dates and figures: Bogotá day, dd/mm/aaaa, term 0–365, due date = today + term, limit figures only when valid, fiado only on delivered sales with a customer and a balance, overdue the day after");
+}
 
 console.log(JSON.stringify({ success: true, checks }, null, 2));
