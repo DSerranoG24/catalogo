@@ -33,7 +33,8 @@ Código:
   "salesSeries": [{ "date": "2026-11-19", "total": "0" }],
   "recent": [{ "kind": "SALE", "id": "…", "status": "DELIVERED", "total": "100000", "at": "…", "customerName": null }],
   "setup": { "hasInventoryItems": false, "hasPublishedCatalog": false, "hasSales": false },
-  "modules": { "expenses": true, "scheduledExpenses": true }
+  "receivables": { "debtTotal": "0", "debtCustomers": 0, "overdueTotal": "0", "overdueCount": 0, "pendingOrderBalance": "0", "creditTotal": "0" },
+  "modules": { "expenses": true, "scheduledExpenses": true, "receivables": true }
 }
 ```
 
@@ -73,6 +74,15 @@ Código:
 - `setup.hasPublishedCatalog`: catálogo activo, no archivado y con al menos un producto activo, la misma regla que las métricas de admin.
 - `setup.hasSales`: alguna venta con confirmación en cualquier estado.
 
+**Cartera (F2-3, bloque opcional `receivables`)**
+- Son las cifras de `GET /api/receivables/summary`, con la misma función (`readReceivablesSummary`, `catalog-api/src/services/receivables.service.ts`) y la misma consulta (`summarySql`), dentro de la misma transacción del resumen.
+- El día es el de Bogotá según el reloj de la base (`CURRENT_TIMESTAMP`).
+- `debtTotal` («Te deben») y `debtCustomers`: saldo de las ventas `TRACKED` entregadas con cliente y de las deudas iniciales activas; las ventas `LEGACY` nunca entran.
+- `overdueTotal` y `overdueCount`: lo vencido (vencimiento anterior a hoy) y cuántos clientes («cuentas») tienen algo vencido.
+- `pendingOrderBalance` (pedidos por cobrar) y `creditTotal` (saldo a favor) van aparte y no suman en «Te deben».
+- Viene con `modules.receivables: true`. Un cliente debe funcionar sin el bloque: una API anterior no lo envía.
+- Importes como cadena. Nunca suman en ventas ni en utilidad.
+
 ## Consultas por petición
 
 Número fijo de sentencias, todas en una transacción `READ ONLY` con aislamiento `RepeatableRead`, de modo que todas las cifras salen de la misma instantánea:
@@ -81,6 +91,7 @@ Número fijo de sentencias, todas en una transacción `READ ONLY` con aislamient
 3. `SELECT CURRENT_TIMESTAMP`, el reloj de la base, que también da `generatedAt`.
 4. El resumen: una sola consulta SQL con CTE que agrega en PostgreSQL y devuelve `jsonb`, con los importes como `numeric::text`.
 5. Con el módulo de gastos activo (hoy lo está), una consulta más sobre `expenses`.
+6. Con el módulo de cartera activo (F2-3), el resumen de Cartera (`summarySql`), en la misma instantánea.
 
 No hay N+1. Todas las tablas propias se filtran por el dueño como parámetro (8 apariciones en el resumen y 1 en gastos).
 

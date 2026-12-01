@@ -1,6 +1,6 @@
 # Contrato de Pagos de la venta (F2a) y Cartera por cobrar (F2)
 
-**Estado:** aprobado por el dueño el 26/11/2026. F2a-1 (esquema), F2a-2a (bloqueo único) y F2a-2b (API de pagos, [sección 17](#17-api-f2a-2b-implementada)) están implementados; las reglas de F2a-3c (pagos obligatorios, conversión sin entrega y «anular y reemplazar») están en la [sección 18](#18-reglas-de-f2a-3c-decisiones-del-27112026). El esquema de cartera F2-1 está implementado, ensayado en local y aplicado en producción el 30/11/2026 ([sección 19](#19-esquema-f2-1-implementado)). La API de cartera F2-2 está implementada y ensayada en local, sin migración ni publicar (rama `f2-2`, [sección 20](#20-api-de-cartera-f2-2-implementada)), con dos decisiones del dueño del 01/12/2026 que cambian la decisión 5 y la forma de pedir el fiado. Incluye sus decisiones ([sección 14](#14-decisiones-del-dueño)) y las correcciones del planificador A a E ([sección 15](#15-correcciones-del-planificador)), que prevalecen sobre cualquier texto anterior. El esquema de F2a-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 16](#16-esquema-f2a-1-implementado)). Este documento no autoriza despliegues.
+**Estado:** aprobado por el dueño el 26/11/2026. F2a-1 (esquema), F2a-2a (bloqueo único) y F2a-2b (API de pagos, [sección 17](#17-api-f2a-2b-implementada)) están implementados; las reglas de F2a-3c (pagos obligatorios, conversión sin entrega y «anular y reemplazar») están en la [sección 18](#18-reglas-de-f2a-3c-decisiones-del-27112026). El esquema de cartera F2-1 está implementado, ensayado en local y aplicado en producción el 30/11/2026 ([sección 19](#19-esquema-f2-1-implementado)). La API de cartera F2-2 está publicada en `main` (`058933b`, [sección 20](#20-api-de-cartera-f2-2-implementada)), sin migración, con dos decisiones del dueño del 01/12/2026 que cambian la decisión 5 y la forma de pedir el fiado. Incluye sus decisiones ([sección 14](#14-decisiones-del-dueño)) y las correcciones del planificador A a E ([sección 15](#15-correcciones-del-planificador)), que prevalecen sobre cualquier texto anterior. El esquema de F2a-1 está implementado y ensayado en local, **sin aplicar en producción** ([sección 16](#16-esquema-f2a-1-implementado)). Este documento no autoriza despliegues.
 
 Se apoya en el código desplegado de Ventas ([contrato v2.1](sales-contract.md)), Clientes ([historial](customer-sales-history.md)), Inicio ([resumen](dashboard-summary.md)) y el cierre de cuenta (`catalog-api/src/services/account-closure.service.ts`). Sigue el formato de [Gastos F1b](expenses-f1b-contract.md). Si el código y este documento chocan, manda el código: los choques encontrados y cómo se resolvieron están en la [sección 13](#13-choques-con-el-código-y-cómo-se-resuelven).
 
@@ -412,7 +412,7 @@ Las lecturas (`GET`) no escriben y se calculan en una transacción `READ ONLY`.
 | **F2a-4 Pruebas y despliegue** | Ensayos PostgreSQL y de navegador, runbook de F2a-2/3 y `estado.md`. | Requiere F2a-1 aplicada |
 | **F2-1 Esquema de cartera** (hecho, [sección 19](#19-esquema-f2-1-implementado)) | `customer_receipts`; valor `RECEIPT_ALLOCATION` y `receiptId`; `customer_opening_debts`, con `saleId` nulo y `openingDebtId` en el libro (CHECK de un documento); `receivable_due_date_changes`; `customers."creditLimit"`; invariantes nuevas en los triggers diferidos. | **Sí** |
 | **F2-2 API de cartera** (hecho, [sección 20](#20-api-de-cartera-f2-2-implementada)) | Abonos por vencimiento o al documento elegido, anulación, cruce manual del saldo a favor, deudas iniciales (crear, anular, cambiar vencimiento), cambio de vencimiento de ventas, listados, cupo y **activación del fiado**. | No |
-| **F2-3 Cifras e integración** | Bloque `receivables` en `summary` y filas de atención; deuda en la vista previa del cierre. | No |
+| **F2-3 Cifras e integración** (hecho, [sección 21](#21-cartera-en-inicio-y-en-el-cierre-de-cuenta-f2-3)) | Bloque `receivables` en `summary` y filas de atención; deuda en la vista previa del cierre. | No |
 | **F2-4 Interfaz de Cartera** | Página Cartera (menú «Dinero»), ficha de cartera del cliente con «Abonar», «Abonar el total», «Cruzar saldo a favor» y «Deuda inicial»; tarjeta «Te deben»; aviso de cupo en Vender. | No |
 | **F2-5 Despliegue** | Runbook y `estado.md`. | Requiere F2-1 aplicada |
 
@@ -779,7 +779,7 @@ Los saldos se derivan del libro en cada lectura (sección 2). Si una cuenta crec
   - `creditLimit` aparece en clientes y ventas. Los lectores del frontend copian campos conocidos e ignoran los demás (`customer-sales.mjs`, `order-customer-review.mjs`);
   - un detalle de venta con `RECEIPT_ALLOCATION` ya era válido (`sale-detail-ui.mjs`).
 - **Frontend publicado con la API anterior:** sin cambios, porque esta fase no toca el frontend.
-- **Vista previa del cierre:** ya cuenta las ventas entregadas con saldo, pero no las deudas iniciales. Eso queda para F2-3 (fases).
+- **Vista previa del cierre:** ya cuenta las ventas entregadas con saldo; las deudas iniciales se añaden en F2-3 ([sección 21](#21-cartera-en-inicio-y-en-el-cierre-de-cuenta-f2-3)).
 
 ### 20.7 Lo que queda
 
@@ -796,3 +796,34 @@ Los saldos se derivan del libro en cada lectura (sección 2). Si una cuenta crec
 - **Fuera de esta fase:**
   - anular un cruce de saldo a favor sobre una deuda inicial: no hay ruta, y en ventas entregadas aplica «anular y reemplazar» de F2a-3c;
   - `generate-openapi.ts` no se actualizó, porque regenerar borra contenido escrito a mano: `openapi.json` se editó a mano.
+
+## 21. Cartera en Inicio y en el cierre de cuenta (F2-3)
+
+Implementada el 01/12/2026 en la rama `f2-3`, sobre `main` en `058933b` (F2-2 publicada). **Sin migración ni cambios de esquema.** Ensayo: `npm.cmd run test:dashboard-receivables-postgres`.
+
+### 21.1 API
+
+- **`GET /dashboard/summary`** gana el bloque opcional `receivables` y `modules.receivables` ([resumen de Inicio](dashboard-summary.md)):
+  - `debtTotal` y `debtCustomers`: «Te deben» y cuántos clientes deben;
+  - `overdueTotal` y `overdueCount`: lo vencido y cuántas cuentas (clientes) tienen algo vencido;
+  - `pendingOrderBalance` y `creditTotal`: aparte.
+- **Sin lógica duplicada:** `readReceivablesSummary(tx, ownerId, today)` en `receivables.service.ts` ejecuta el `summarySql` de F2-2. La usan `GET /receivables/summary` y el resumen de Inicio, este dentro de su misma transacción `READ ONLY` y con el día de Bogotá del reloj de la base. El ensayo comprueba que las dos respuestas coinciden.
+- **`GET /auth/close/preview`** gana `openingDebts: { total, count }`: las deudas iniciales activas con saldo, calculadas con el mismo SQL de documentos de F2-2 (`openOpeningDebts`). Una deuda inicial abierta también exige `confirmOpenBalances` al cerrar. Los saldos a favor ya contaban (`customerCredit`), incluido el que deja una deuda inicial anulada.
+- La API no exige nada nuevo al frontend.
+
+**Diferencia con 7.3:** de `refundDueTotal` y `refundDueCount`, el resumen de Inicio no los incluye: el dinero por devolver sigue en la vista previa del cierre y en el detalle de cada venta.
+
+### 21.2 Interfaz
+
+- **Tarjeta «Te deben»:**
+  - naranja, como en la maqueta de Inicio, y entre Utilidad y Gastos;
+  - debajo del monto, «Vencido: $X» en rojo si es mayor que 0 (si no, «Nada vencido») y «n clientes te deben»;
+  - sin minigráfica ni enlace mientras no exista la página Cartera.
+- **«Requiere tu atención»:** fila «n cuentas vencidas», primera y sin botón.
+- **Sin el bloque** (API anterior o módulo apagado): la tarjeta y la fila se ocultan.
+- **Aviso de cierre:** fila «Deudas iniciales por cobrar (n deudas)». Una API anterior sin `openingDebts` se lee como cero.
+- **Con cuatro tarjetas:** una fila desde 1024 px, 2×2 a 768 px y apiladas a 375 px. El monto ocupa todo el ancho de la tarjeta y la minigráfica de «Ventas hoy» se reduce a 80 px, para que «$ 845.000» y «+12% vs ayer» no se partan.
+
+### 21.3 Lo que queda para F2-4
+
+La página Cartera, a la que enlazarán la tarjeta y la fila; la ficha del cliente; el fiado en Vender.
