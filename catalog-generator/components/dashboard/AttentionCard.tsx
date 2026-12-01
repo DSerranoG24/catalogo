@@ -6,15 +6,16 @@ import { isEnabled } from "@/lib/panel-navigation";
 
 type Row = { key: string; icon: ReactNode; text: string; href?: string; action?: string };
 /**
- * Rows only for modules that exist; zero rows are hidden. «n cuentas vencidas» (F2-3) comes with the Cartera block and has
- * no button while the Cartera page does not exist. Equipos are not shown (no module).
+ * Rows only for modules that exist; zero rows are hidden. «n cuentas vencidas» (F2-3) comes with the Cartera block and,
+ * since F2-4b, «Cobrar» opens Cartera filtered by overdue. Equipos are not shown (no module).
  */
 export default function AttentionCard({ attention, ordersHref, scheduled = false, receivables = null }: { attention: DashboardSummary["attention"]; ordersHref: string; scheduled?: boolean; receivables?: DashboardReceivables | null }) {
   const payments = scheduled && isEnabled("gastos");
   const dueSoon = payments ? attention.scheduledDueSoonCount ?? 0 : 0, overdue = payments ? attention.scheduledOverdueCount ?? 0 : 0;
   const accounts = receivables?.overdueCount ?? 0;
   const rows = ([
-    accounts > 0 && { key: "receivables", icon: <CalendarX2 className="size-6 text-[#B42318]" />, text: plural(accounts, "cuenta vencida", "cuentas vencidas") },
+    accounts > 0 && { key: "receivables", icon: <CalendarX2 className="size-6 text-[#B42318]" />, text: plural(accounts, "cuenta vencida", "cuentas vencidas"),
+      ...(isEnabled("cartera") ? { href: "/dashboard/cartera?filtro=vencidos", action: "Cobrar" } : {}) },
     overdue > 0 && { key: "overdue", icon: <AlertOctagon className="size-6 text-[#B42318]" />, text: plural(overdue, "pago vencido", "pagos vencidos"), href: "/dashboard/gastos", action: "Ver" },
     dueSoon > 0 && { key: "due", icon: <CalendarClock className="size-6 text-[#C2410C]" />, text: dueSoon === 1 ? "1 pago vence esta semana" : `${dueSoon} pagos vencen esta semana`, href: "/dashboard/gastos", action: "Ver" },
     isEnabled("inventario") && attention.lowStockCount > 0 && { key: "low", icon: <AlertTriangle className="size-6 text-[#B45309]" />, text: plural(attention.lowStockCount, "producto con stock bajo", "productos con stock bajo"), href: "/dashboard/inventario", action: "Ver" },

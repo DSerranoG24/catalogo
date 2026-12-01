@@ -247,7 +247,9 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
           <StatusPill status={status} />
           {tracked?.stage && <span data-payment-stage={tracked.stage} className="text-sm font-semibold text-[var(--vy-text-muted)]">{STAGE_LABELS[tracked.stage]}</span>}
         </div>
-        <p className="break-words text-sm text-[var(--vy-text-muted)]">{buyer ?? "Sin cliente"} · {formatDate(sale.createdAt) ?? "Sin fecha"}</p>
+        <p className="break-words text-sm text-[var(--vy-text-muted)]">{fiado && sale.customerId
+          ? <Link href={`/dashboard/cartera?cliente=${sale.customerId}`} data-cartera-customer-link className={`font-semibold text-[var(--vy-blue-600)] underline underline-offset-2 ${focus}`}>{buyer ?? "Cliente"}</Link>
+          : buyer ?? "Sin cliente"} · {formatDate(sale.createdAt) ?? "Sin fecha"}</p>
       </div>
       {!inSheet && <button type="button" onClick={onClose} aria-label="Cerrar detalle" className={`grid size-11 shrink-0 place-items-center rounded-xl hover:bg-[var(--vy-surface-soft)] ${focus}`}><X aria-hidden="true" className="size-5" /></button>}
     </div>
@@ -441,6 +443,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
       {actions.deliver && <button type="button" disabled={busy} onClick={() => setMode("deliver")} className={primary}><PackageCheck aria-hidden="true" className="size-5" />Entregar</button>}
       <div className="grid gap-2 sm:grid-cols-2">
         {actions.registerPayment && <button type="button" disabled={busy} onClick={() => setMode("pay")} className={secondary}><Wallet aria-hidden="true" className="size-4" />Registrar pago</button>}
+        {actions.collectInCartera && sale.customerId && <Link href={`/dashboard/cartera?cliente=${sale.customerId}&abonar=${sale.id}`} data-collect-in-cartera className={secondary}><Wallet aria-hidden="true" className="size-4" />Abonar</Link>}
         {actions.registerReturn && <button type="button" disabled={busy} onClick={() => setMode("return")} className={secondary}><RotateCcw aria-hidden="true" className="size-4" />Registrar devolución</button>}
         {actions.refundMoney && <button type="button" disabled={busy} onClick={() => setMode("refund")} className={secondary}><Undo2 aria-hidden="true" className="size-4" />Devolver dinero</button>}
         {actions.refundCredit && <button type="button" disabled={busy} onClick={() => setMode("credit")} className={secondary}><Undo2 aria-hidden="true" className="size-4" />Devolver saldo a favor</button>}
@@ -449,7 +452,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         {actions.cancel && <button type="button" disabled={busy} onClick={() => setMode("cancel")} className={`${secondary} text-[#B42318]`}><Ban aria-hidden="true" className="size-4" />Cancelar venta</button>}
       </div>
       {actions.continueDraft && <Link href={`/dashboard/ventas?borrador=${sale.id}`} className={primary}><CircleCheck aria-hidden="true" className="size-5" />Continuar en Vender</Link>}
-      {!actions.chargeAndDeliver && !actions.deliver && !actions.registerPayment && !actions.registerReturn && !actions.refundMoney && !actions.refundCredit && !actions.cancel && !actions.continueDraft && actions.voidable.length === 0 && actions.replaceable.length === 0 && !fiado
+      {!actions.chargeAndDeliver && !actions.deliver && !actions.registerPayment && !actions.collectInCartera && !actions.registerReturn && !actions.refundMoney && !actions.refundCredit && !actions.cancel && !actions.continueDraft && actions.voidable.length === 0 && actions.replaceable.length === 0 && !fiado
         && <p className="text-sm text-[var(--vy-text-muted)]">Esta venta ya no tiene acciones pendientes.</p>}
     </div>}
   </section>;

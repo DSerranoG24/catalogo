@@ -15,7 +15,8 @@ export default function MobileNav({ pathname, signingOut, onSignOut }: { pathnam
   const item = "flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--vy-blue-600)]";
   return (
     <nav aria-label="Principal" className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--vy-border)] bg-white/95 backdrop-blur lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
-      <ul className="mx-auto grid max-w-xl grid-cols-4 px-2">
+      {/* One column per entry plus «Más» (Cartera joined the bar in F2-4b): the bar always stays a single row. */}
+      <ul className="mx-auto grid max-w-xl px-2" style={{ gridTemplateColumns: `repeat(${bar.length + 1}, minmax(0, 1fr))` }}>
         {bar.map(entry => {
           const active = isActive(entry, pathname), Icon = entry.icon;
           return <li key={entry.id}><Link href={entry.href} aria-current={active ? "page" : undefined} className={`${item} ${active ? "text-[var(--vy-blue-600)]" : "text-[var(--vy-text-muted)]"}`}>

@@ -1,8 +1,8 @@
-import { CircleDollarSign, Home, Package, ShoppingCart, SlidersHorizontal, Tag, type LucideIcon } from "lucide-react";
+import { CircleDollarSign, CreditCard, Home, Package, ShoppingCart, SlidersHorizontal, Tag, type LucideIcon } from "lucide-react";
 
 export type PanelGroup = "Día a día" | "Productos" | "Dinero" | "Análisis";
 export type PanelEntry = {
-  id: "inicio" | "vender" | "inventario" | "catalogo" | "gastos" | "ajustes";
+  id: "inicio" | "vender" | "inventario" | "catalogo" | "gastos" | "cartera" | "ajustes";
   label: string;
   href: string;
   icon: LucideIcon;
@@ -23,10 +23,12 @@ export const PANEL_NAVIGATION: PanelEntry[] = [
   { id: "catalogo", label: "Catálogo", href: "/dashboard/catalogos", icon: Tag, group: "Productos", enabled: true, mobileBar: false },
   // Gastos F1a (categories and one-off expenses).
   { id: "gastos", label: "Gastos", href: "/dashboard/gastos", icon: CircleDollarSign, group: "Dinero", enabled: true, mobileBar: false },
+  // Cartera F2-4b (what customers owe): in Dinero and, on mobile, in the bottom bar.
+  { id: "cartera", label: "Cartera", href: "/dashboard/cartera", icon: CreditCard, group: "Dinero", enabled: true, mobileBar: true },
   // Ajustes points to the existing account page for now.
   { id: "ajustes", label: "Ajustes", href: "/dashboard/cuenta", icon: SlidersHorizontal, group: "Análisis", enabled: true, mobileBar: false },
 ];
-// Servicio técnico, Cartera and Reportes have no route yet and are deliberately absent.
+// Servicio técnico and Reportes have no route yet and are deliberately absent.
 
 export const enabledEntries = () => PANEL_NAVIGATION.filter(entry => entry.enabled);
 export const isEnabled = (id: PanelEntry["id"]) => PANEL_NAVIGATION.some(entry => entry.id === id && entry.enabled);

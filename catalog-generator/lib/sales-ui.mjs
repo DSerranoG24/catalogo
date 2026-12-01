@@ -189,6 +189,14 @@ const ERRORS = {
   CREDIT_NOT_ENABLED: { title: "El fiado no está disponible", detail: "Cobra el total o confirma la venta para entregar después.", action: null },
   DUE_DATE_UNCHANGED: { title: "Esa ya es la fecha de vencimiento", detail: "Elige otra fecha para cambiarla.", action: null },
   RECEIVABLES_UNAVAILABLE: { title: "No se pudo completar la operación", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },
+  // Cartera (F2-2 API, F2-4b page). RECEIPT_EXCEEDS_DEBT is normally shown with «Abonar el total».
+  RECEIPT_EXCEEDS_DEBT: { title: "El abono supera lo que debe", detail: "Revisa el monto o abona el total de la deuda.", action: null },
+  NO_OPEN_DEBT: { title: "No hay deuda pendiente", detail: "Ese documento ya está pagado o anulado. Recarga la cuenta del cliente.", action: "reload" },
+  BALANCE_CHANGED: { title: "El saldo cambió", detail: "Otra operación cambió el saldo mientras registrabas. Recarga y revisa las cifras.", action: "reload" },
+  RECEIPT_NOT_FOUND: { title: "Abono no encontrado", detail: "Recarga la cuenta del cliente.", action: "reload" },
+  OPENING_DEBT_NOT_FOUND: { title: "Deuda inicial no encontrada", detail: "Recarga la cuenta del cliente.", action: "reload" },
+  OPENING_DEBT_ALREADY_VOIDED: { title: "Esa deuda inicial ya está anulada", detail: "Recarga la cuenta del cliente.", action: "reload" },
+  INVALID_RECEIVABLES_QUERY: { title: "No se pudo filtrar la lista", detail: "Quita los filtros y vuelve a intentarlo.", action: null },
   // F2a-3c rules.
   VOID_REQUIRES_REPLACEMENT: { title: "En una venta entregada, anula y registra el pago correcto", detail: "Usa «Anular y reemplazar»: la venta entregada no puede quedar con saldo.", action: "reload" },
   REPLACEMENT_AMOUNT_MISMATCH: { title: "El pago correcto debe ser por el mismo monto", detail: "Recarga la venta: el pago que reemplaza es por el mismo monto que el anulado.", action: "reload" },

@@ -40,12 +40,13 @@ export function Sparkline({ values, color, width = "w-28" }: { values: string[];
   </svg>;
 }
 
-function Card({ tint, icon, title, value, children, spark }: { tint: keyof typeof TINTS; icon: ReactNode; title: string; value: string; children: ReactNode; spark?: string[] }) {
+/** With `href` the whole card is a link (stretched from its title, F2-4b «Te deben» → Cartera); inner links stay above it. */
+function Card({ tint, icon, title, value, children, spark, href }: { tint: keyof typeof TINTS; icon: ReactNode; title: string; value: string; children: ReactNode; spark?: string[]; href?: string }) {
   const tone = TINTS[tint];
-  return <article className={`flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] ${tone.card}`}>
+  return <article className={`relative flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] ${tone.card} ${href ? "transition hover:shadow-[0_16px_34px_-22px_rgba(1,28,79,0.55)] focus-within:ring-2 focus-within:ring-[var(--vy-blue-600)]" : ""}`}>
     <div className="flex items-center gap-3">
       <span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center rounded-full bg-white shadow-sm ${tone.icon}`}>{icon}</span>
-      <h3 className="font-medium text-[var(--vy-text)]">{title}</h3>
+      <h3 className="font-medium text-[var(--vy-text)]">{href ? <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-2xl after:content-['']">{title}</Link> : title}</h3>
     </div>
     {/* The figure takes the whole width (four cards in a row leave ~220 px); the trend line sits beside the notes. */}
     <p className={`break-words text-3xl font-bold tracking-tight ${isNegative(value) ? "text-[#B42318]" : "text-[var(--vy-text)]"}`} data-figure={title}>{formatCopCompact(value)}</p>
@@ -57,8 +58,8 @@ function Card({ tint, icon, title, value, children, spark }: { tint: keyof typeo
 }
 
 /**
- * Figure cards. Gastos only with its module. «Te deben» (F2-3) only when the summary brings the Cartera block; it does
- * not link anywhere while the Cartera page does not exist (F2-4).
+ * Figure cards. Gastos only with its module. «Te deben» (F2-3) only when the summary brings the Cartera block; since
+ * F2-4b it opens Cartera.
  */
 export default function SummaryCards({ data }: { data: DashboardSummary }) {
   const expenses = data.modules.expenses && isEnabled("gastos") && data.month.expensesTotal !== null;
@@ -79,7 +80,7 @@ export default function SummaryCards({ data }: { data: DashboardSummary }) {
           {plural(month.salesWithoutCostCount, "venta sin costo", "ventas sin costo")}: revisa el costo en Inventario
         </Link>}
       </Card>
-      {receivables && <Card tint="orange" icon={<ShieldAlert className="size-5" />} title="Te deben" value={receivables.debtTotal}>
+      {receivables && <Card tint="orange" icon={<ShieldAlert className="size-5" />} title="Te deben" value={receivables.debtTotal} href={isEnabled("cartera") ? "/dashboard/cartera" : undefined}>
         {BigInt(receivables.overdueTotal) > ZERO
           ? <p data-receivables-overdue className="text-sm font-semibold text-[#B42318]">Vencido: {formatCopCompact(receivables.overdueTotal)}</p>
           : <p data-receivables-overdue className="text-sm text-[var(--vy-text-muted)]">Nada vencido</p>}

@@ -72,7 +72,8 @@ export function apiStatusOf(filter) { return filter === "PARTIALLY_RETURNED" ? "
 /**
  * What the detail offers for this sale (only operations of the F2a-2b API; the server checks them again):
  * - CONFIRMED with a balance: «Cobrar y entregar» (deliver with the payments) and «Registrar pago» (advance);
- * - DELIVERED with a balance (left by a plain void before F2a-3c): only «Registrar pago», up to the balance;
+ * - DELIVERED with a balance and no customer (left by a plain void before F2a-3c): only «Registrar pago», up to the balance;
+ * - DELIVERED with a balance and a customer (on credit, F2-4b): «Abonar» in Cartera, the one way to collect a debt;
  * - CONFIRMED paid, or a LEGACY CONFIRMED sale: «Entregar»; any CONFIRMED: «Cancelar venta»;
  * - DELIVERED with units still out: «Registrar devolución»;
  * - money «por devolver» on a sale without customer: «Devolver dinero»; customer credit: «Devolver saldo a favor»;
@@ -87,7 +88,8 @@ export function detailActions(sale, payments = salePayments(sale)) {
   return {
     continueDraft: status === "DRAFT",
     chargeAndDeliver: status === "CONFIRMED" && tracked && balance > 0n,
-    registerPayment: (status === "CONFIRMED" || status === "DELIVERED") && tracked && balance > 0n,
+    registerPayment: (status === "CONFIRMED" || (status === "DELIVERED" && !sale.customerId)) && tracked && balance > 0n,
+    collectInCartera: status === "DELIVERED" && tracked && Boolean(sale.customerId) && balance > 0n,
     deliver: status === "CONFIRMED" && (!tracked || balance === 0n),
     cancel: status === "CONFIRMED",
     registerReturn: status === "DELIVERED" && hasPendingUnits(sale),
