@@ -1,5 +1,7 @@
 # Inventario v2 — diagnóstico I-0
 
+> Las decisiones finales están en `docs/inventory-v2-contract.md`; donde difieran, manda el contrato (hoja, ofertas, sobrescrituras).
+
 Fecha: 30/11/2026. Rama `i-0`, sobre `main` en `d1c8a3b`. Contrasta el [borrador del contrato](inventario-v2-contrato.md) con el código real y propone cómo migrar sin romper nada. **Solo documentación:** no cambia código, esquema ni datos, y no consulta producción.
 
 **Decisiones del dueño del 30/11/2026 que este diagnóstico ya asume** (todavía no están escritas en el borrador):
