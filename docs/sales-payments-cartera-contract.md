@@ -936,3 +936,5 @@ Por eso la interfaz deja una sola forma de cobrar una deuda: en una venta fiada,
 
 - Anular un cruce de saldo a favor hecho sobre una deuda inicial: no tiene ruta.
 - «Debo» (F2c), los recordatorios programados (F3), exportar y la página de Ajustes, adonde irá el plazo del negocio.
+
+**F2-4c (02/12/2026, rama `f2-4c`, solo frontend, misma API):** una búsqueda sin resultados en Cartera (filtro «Todos») ofrece «Otros clientes» (`GET /customers?status=active&q=`) y, sin coincidencias, «Crear cliente» (`POST /customers`), para abrir su cuenta en $ 0 y definir el cupo o registrar una deuda inicial; «Registrar abono» sigue solo para clientes con deuda (con $ 0 avisa «no te debe nada»); la fila de la lista ya no monta el nombre sobre el monto con el panel abierto (consulta de contenedor, nombre en dos líneas como máximo), y Inicio gana la acción rápida «Registrar abono» (`/dashboard/cartera?abonar=elegir`, solo con Cartera en el menú y el bloque `receivables` del resumen).

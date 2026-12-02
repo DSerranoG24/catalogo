@@ -224,6 +224,15 @@ Cartera F2-4b, página Cartera y cuenta del cliente (01/12/2026, publicada en `m
   - navegador: `test:cartera-browser` (nuevo, 16 comprobaciones), `test:sell-browser`, `test:sale-detail-browser`, `test:dashboard-browser` y `test:fiado-browser`, correctos;
   - también `test:panel-browser`, con el menú, la barra móvil y el número de entradas actualizados.
 
+Cartera F2-4c, correcciones de la prueba en producción (02/12/2026, rama `f2-4c` sobre `main` en `01ce1ec`, sin merge ni push; [contrato, sección 23](sales-payments-cartera-contract.md#23-página-cartera-y-cuenta-del-cliente-f2-4b)):
+- **Solo frontend.** Sin cambios de API, esquema ni migración; usa `GET /customers` y `POST /customers`, que ya existían.
+  - Clientes sin deuda: una búsqueda sin resultados en Cartera ofrece «Otros clientes» y «Crear cliente»; su cuenta abre en $ 0 para definir el cupo o registrar una deuda inicial. «Registrar abono» sigue solo para clientes con deuda.
+  - La fila de la lista ya no monta el nombre sobre el monto con el panel abierto (fallaba a 1024–1279 px; la prueba nueva lo reproduce con la fila anterior).
+  - Acción rápida «Registrar abono» en Inicio, solo con Cartera disponible.
+- **Comprobaciones del frontend:**
+  - lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos;
+  - navegador: `test:cartera-browser` (20 comprobaciones, con cliente sin deuda, alta desde Cartera, fila a 1024/1164/1280/1440 px con y sin panel y a 375 px, y la acción de Inicio), `test:dashboard-browser` (acción rápida con y sin módulo), `test:sell-browser`, `test:sale-detail-browser` y `test:fiado-browser`, correctos.
+
 Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2`, sin merge ni push; migración **no aplicada**; [contrato, sección 9](inventory-v2-contract.md#9-fases-cada-una-desplegable-con-api-y-frontend-publicados-a-la-vez); [runbook](despliegue-i-1.md)):
 - **Paso 0** (commit aparte, `9e712db`): `test:inventory-postgres` crea sus datos previos con SQL explícito y vuelve a pasar.
 - **Migración** `20261201100000_inventory_v2_base` (44.ª): referencias `inventory_products` (una por artículo, mismo id y nombre, `QUANTITY`, activas), categorías del dueño `inventory_categories` (vacías), y en `inventory_items` `productId` (obligatorio tras el relleno), tres pares de atributos, condición (`NEW`), código de barras único por dueño, garantía en días (0) y clave de búsqueda. FKs compuestas por dueño, CHECK y triggers que crean la referencia de un artículo dado de alta sin ella y mantienen la clave al cambiar nombre, SKU, código de barras, atributos, nombre o marca de la referencia y compatibilidades (modelos, alias, conjuntos y estado). Solo reescribe filas en el relleno.
@@ -257,7 +266,7 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
 - **Validación con PostgreSQL real** de ventas, clientes y compatibilidades, con volumen representativo y EXPLAIN.
 - **OpenAPI:** `catalog-api/openapi.json` está desfasado respecto al generador en campos de cotización (`nit`, `quotationTerms`).
 - **Pruebas de la API y `.env`:** resuelto en T-1 (en `main`, `fc4348e`). Falta que el dueño compruebe a qué base apuntaba `catalog-api/.env`: hasta T-1, las 6 pruebas de movimientos de `inventory.test.ts` ejecutaban `pg_advisory_xact_lock` (sin leer ni escribir filas) contra esa `DATABASE_URL`. `prisma.config.ts` sigue importando `dotenv/config`: cualquier comando de Prisma lanzado dentro de `catalog-api` carga `.env`.
-- **Cartera:** F2-2, F2-3, F2-4a y F2-4b en `main` (`4ac6ff2`). Ninguna lleva migración. Pendiente: anular un cruce de saldo a favor sobre una deuda inicial (sin ruta), «Debo» (F2c) y recordatorios (F3).
+- **Cartera:** F2-2, F2-3, F2-4a y F2-4b en `main` (`4ac6ff2`); F2-4c en la rama `f2-4c`, sin publicar. Ninguna lleva migración. Pendiente: anular un cruce de saldo a favor sobre una deuda inicial (sin ruta), «Debo» (F2c) y recordatorios (F3).
 - **Sin cambios desde el corte anterior:** revisión jurídica de retención y anonimización, sitemap, auditoría WCAG, revocación de JWT, CSP, observabilidad, CI y staging.
 
 Reglas de trabajo: [Agents.md](../Agents.md). Decisiones: [decisiones](decisiones.md).

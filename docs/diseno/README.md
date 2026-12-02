@@ -101,7 +101,7 @@ Las cifras vienen de `GET /api/dashboard/summary` ([contrato y definiciones](../
 | Bloque | Se muestra cuando | Depende de |
 | --- | --- | --- |
 | Saludo, fecha larga (Bogotá) y «Nueva venta» | Siempre | Sesión. La cabecera oculta su propio «Nueva venta» en Inicio. |
-| Acciones rápidas | Siempre | «Agregar producto» → Inventario; «Registrar gasto» solo con la entrada Gastos habilitada. |
+| Acciones rápidas | Siempre | En el orden de la maqueta: «Registrar gasto» solo con la entrada Gastos habilitada; «Registrar abono» (F2-4c) → Cartera (`?abonar=elegir`: pide elegir al cliente y pone el foco en el buscador), solo con la entrada Cartera habilitada y el bloque `receivables` del resumen; «Agregar producto» → Inventario. |
 | Primeros pasos | Si falta alguna tarea de `setup` | Inventario, catálogo publicado y primera venta, cada una con su enlace y su estado «Hecho» o «Pendiente». |
 | Ventas hoy (azul) | Siempre | `today`; comparación con ayer y minigráfica de `salesSeries`. |
 | Utilidad del mes (verde) | Siempre | `month.estimatedProfit` frente al mes anterior. Con `salesWithoutCostCount` > 0, enlace «n ventas sin costo» a Inventario. |
@@ -348,6 +348,8 @@ Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). Contrato
   - la antigüedad («2 deudas · la más antigua venció el dd/mm/aaaa»), el saldo y el estado (Vencido · n días, Vence en n días, Vence hoy, Al día);
   - «Abono» y WhatsApp.
 - La cuenta del cliente va a la derecha (panel lateral) o, en móvil, en una hoja inferior. Su enlace es `?cliente=<id>`.
+- **Fila en una lista angosta (F2-4c):** la fila cambia por el ancho de la lista (consulta de contenedor `@2xl`), no de la ventana. Con menos de 42 rem (por ejemplo, a 1024–1279 px con el panel abierto) pasa a dos líneas: iniciales y nombre arriba (nombre en dos líneas como máximo, con «…»), y debajo, a la derecha, «monto + estado» y «Abono + WhatsApp», que bajan por grupos.
+- **Clientes sin deuda (F2-4c):** si la búsqueda no encuentra a nadie con saldo (filtro «Todos»), debajo aparece «Otros clientes» con los clientes activos que coinciden, en $ 0. Sin ninguno, «Crear cliente» (nombre y teléfono; el nombre parte de la búsqueda, o el teléfono si se buscó un número). Con otro filtro, «Buscar en todos».
 
 **Cuenta del cliente:**
 - Estado («Vencido hace n días», «Vence en n días», «Al día»), «Te debe» en grande y el cupo con su barra («84 % usado», en rojo si lo supera) y «Editar cupo».
@@ -363,4 +365,4 @@ Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). Contrato
 
 **Ocultos hasta su fase:** «Debo» (F2c), «Próximo recordatorio» y los recordatorios automáticos (F3), y la minigráfica y la variación % de las cifras.
 
-**Pruebas:** `scripts/verify-cartera-ui.mjs` (en `npm test`) y `npm.cmd run test:cartera-browser` (`CARTERA_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
+**Pruebas:** `scripts/verify-cartera-ui.mjs` (en `npm test`) y `npm.cmd run test:cartera-browser` (`CARTERA_SCREENSHOTS=<carpeta>` guarda capturas a 1440, 1164 y 375 px). Desde F2-4c la prueba mide que nombre, monto y estado no se solapen a 1024, 1164, 1280 y 1440 px, con y sin panel, y a 375 px.
