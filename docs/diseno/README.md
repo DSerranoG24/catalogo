@@ -369,6 +369,22 @@ Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). Contrato
 
 **Cifras sin partirse (F2-4c):** el monto nunca pasa a dos líneas. Se muestra completo si cabe; si no, completo un tamaño menor; y si tampoco cabe, en la forma corta de Inicio («$ 1,9 M», `formatCopCompact`), con el monto completo para lectores de pantalla y en la información sobre herramientas (`components/cartera/FitAmount.tsx`).
 
-## R5 · Inventario v2 (maqueta)
+## R5 · Inventario v2 (`/dashboard/inventario`, I-3)
 
-[`inventario.png`](inventario.png) es la referencia visual de I-3, la interfaz nueva de Inventario ([contrato de Inventario v2, sección 9](../inventory-v2-contract.md#9-fases-cada-una-desplegable-con-api-y-frontend-publicados-a-la-vez)).
+Referencia visual: [`inventario.png`](inventario.png). Contrato: [sección 9.3](../inventory-v2-contract.md#93-i-3-implementada-pantalla-de-inventario). Código: `components/inventory-v2/` y `lib/inventory-v2-ui.mjs`.
+
+**Página** (tema `.vy-theme`):
+- Cabecera con icono azul, «Inventario · Tus productos, precios y existencias», «Importar / Exportar» (→ `/dashboard/inventario/lotes`) y «Agregar producto».
+- Tres cifras de `GET /inventory/summary`: Productos (azul, «n variantes»), Valor a costo (verde, «Precio de venta: $X»; el monto nunca se parte, `FitAmount`) y Stock bajo (naranja, «n agotados»). Averiados, oculta hasta I-4. Si la ruta falla, la sección se oculta.
+- Búsqueda: «Busca por modelo («13 pro»), nombre, diseño o código», con «Escanear» (pone el foco; el lector escribe y pulsa Enter). Selector de categoría y botón «Categorías».
+- Chips: Todos, Stock bajo · n, Agotados · n, Sin precio, Usados. Celulares, Accesorios, Servicios y Averiados, ocultos hasta sus fases.
+- Lista agrupada por referencia: casilla (para agrupar), foto, nombre, tipo, categoría · marca, variantes en chips «diseño · precio · stock» (borde naranja si está baja, rojo si está agotada; hasta 6 y «+n»), rango de precio y margen en verde, unidades con barra frente al mínimo, estado. Con la lista a 48 rem o más, cuatro columnas; más angosta (ficha abierta), dos líneas.
+- Con productos marcados, una barra flotante «n productos seleccionados · Agrupar en una referencia».
+
+**Ficha** (a la derecha; hoja inferior en móvil): foto, nombre, tipo y categoría, garantía de la variante; pestañas Variantes, Existencias, Ficha y Movimientos (flechas, Inicio y Fin); «Publicar en la tienda» al pie.
+
+**Móvil (375 px):** tarjetas por referencia; − / + en los productos de una variante, con confirmación «n → n±1» y motivo «Conteo rápido».
+
+**`/dashboard/inventario/hoja`:** aviso «La hoja de cálculo ya no se edita aquí» con enlace a Importar / Exportar.
+
+**Pruebas:** `scripts/verify-inventory-v2-ui.mjs` (en `npm test`) y `npm.cmd run test:inventory-browser` (`INVENTORY_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).

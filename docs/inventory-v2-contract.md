@@ -197,7 +197,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | I-0 | Diagnóstico | Hecho 2026-11-30 (`a5b9638`, rama `i-0`; tras el rebase sobre `main`, `b32cdc9`) |
 | I-1 | Esquema aditivo: referencias 1:1 + trigger, categorías del dueño, tipo, condición, atributos, código de barras, garantía en días por variante, clave de búsqueda (sin columnas de oferta); relleno sin cambiar comportamiento. Antes: arreglar `test:inventory-postgres` (datos previos con SQL explícito) | **Implementada 2026-12-01** en la rama `i-1` (sin publicar; migración `20261201100000_inventory_v2_base` no aplicada; [runbook](despliegue-i-1.md)). Ver 9.1 |
 | I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1. **Implementada 2026-12-02** en la rama `i-2`, sin migración (sección 9.2) |
-| I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5 |
+| I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5. **Implementada 2026-12-02** en la rama `i-3` (sección 9.3) |
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2 |
 | I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada |
 | I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
@@ -289,6 +289,69 @@ Plan de «13pro»: `Seq Scan on inventory_items` filtrado por dueño y `searchKe
 - **Sin migración:** usa el esquema de I-1. La API se publica sola.
 - **API nueva con el frontend publicado:** las rutas de inventario, lotes, hoja, compatibilidades, publicación y Vender no cambian. `GET /inventory/items` añade `imageUrl` y `parsePosItems` copia solo los campos que conoce. El historial de compatibilidades acepta cualquier `eventType`.
 - **Frontend publicado con la API anterior:** sin cambios, porque esta fase no toca el frontend.
+
+### 9.3 I-3 implementada (pantalla de Inventario)
+
+Implementada el 02/12/2026 en la rama `i-3`, sobre `main` en `82c0efa` (I-2 publicada). **Sin migración.** Una ruta de API nueva, de solo lectura: `GET /inventory/summary`. Diseño: [R5](diseno/README.md#r5--inventario-v2-dashboardinventario-i-3) y la maqueta [`inventario.png`](diseno/inventario.png).
+
+Código: `catalog-generator/components/inventory-v2/` (`InventoryPage.tsx`, `ProductPanel.tsx`, `dialogs.tsx`, `shared.tsx`) y `lib/inventory-v2-ui.mjs`. En la API, `summary` en `inventory-v2.repository.ts` y su ruta.
+
+#### Qué hace
+
+| Parte | Comportamiento | API |
+| --- | --- | --- |
+| Cabecera | «Inventario · Tus productos, precios y existencias», «Importar / Exportar» (lleva a los lotes INV1 y la exportación de `/dashboard/inventario/lotes`) y «Agregar producto». | — |
+| Cifras | Productos (n variantes), Valor a costo (con el precio de venta y las variantes sin costo), Stock bajo (n agotados). Si la ruta no responde, la sección se oculta. | `GET /inventory/summary` (nueva) |
+| Búsqueda | Una caja: «Busca por modelo («13 pro»), nombre, diseño o código». Al escribir filtra la lista; Enter (lo que envía el lector de código de barras) busca la coincidencia exacta y abre la ficha en esa variante. | `GET /products?q=`, `GET /search` |
+| Filtros | Categoría (con «Sin categoría»), chips Todos, Stock bajo · n, Agotados · n, Sin precio y Usados. | `GET /products` |
+| Lista | Una fila por referencia: casilla para agrupar, foto, nombre, tipo, categoría y marca; variantes en chips «diseño · precio · stock» (naranja baja, roja agotada); rango de precio y margen; unidades con barra frente al mínimo; estado. 24 por página. | `GET /products` |
+| Ficha | Panel lateral (hoja inferior en móvil), enlace `?producto=<id>&variante=<id>`. Pestañas con flechas del teclado: **Variantes** (tabla, «Agregar variante», selección y «Cambiar precio»), **Existencias** (−/+, entrada, salida o ajuste y los 5 últimos movimientos), **Ficha** (producto, variante con precio y costo, fotos, compatibilidades con el bloque actual, archivar) y **Movimientos** (historial paginado). «Publicar en la tienda» abre el flujo de publicación actual sin cambios. | `GET/PATCH /products/:id`, `POST /products/:id/variants`, `PATCH /variants/:id`, `POST /products/:id/archive`, rutas publicadas de movimientos, imágenes, compatibilidades y publicación |
+| Cambiar precio | Precio fijo, pesos o porcentaje, con vista previa antes de confirmar. Un conflicto de versión no aplica nada y ofrece «Recargar». | `POST /prices` |
+| Agrupar | Con dos o más productos marcados: qué producto se queda, nombre, atributo y valor por variante. Muestra las compatibilidades que no se copiaron. | `PATCH /products/:id`, `POST /products/:id/group`, `PATCH /variants/:id`, `GET /device-models/:id` |
+| Categorías | Diálogo: crear, renombrar, subir y bajar, eliminar (la que tiene productos no se elimina). | rutas de categorías |
+| Móvil | Tarjetas por referencia; en un producto de una variante, − / + abren una confirmación con «Conteo rápido» ya escrito, editable y obligatorio. | movimientos |
+| Hoja | «Editar en hoja de cálculo» sale del menú y de la pantalla. `/dashboard/inventario/hoja` muestra un aviso con enlace a Importar / Exportar. La tabla `inventory_workbooks` no se toca. | — |
+
+Las operaciones usan `useSafeCommand`: una `operationId` por intención, la misma en «Reintentar», y un `requestId` nuevo en cada envío. Los movimientos usan la ruta publicada, cuya clave se llama `key`: `useSafeCommand` ganó `keyField`. Ningún código de error aparece en crudo (`inventoryFailure`).
+
+#### Diferencias con la maqueta
+
+| Maqueta | Implementado | Por qué |
+| --- | --- | --- |
+| Tarjeta Averiados, chips Averiados, Celulares, Accesorios y Servicios, «Existencias por estado», «Marcar averiado», «Reparar · Proveedor», «Dar de baja» | Ocultos | Cubos en I-4; tipos UNIT y SERVICE en I-5 e I-7. |
+| «Busca por modelo…, código o IMEI» | Sin IMEI | Las unidades con IMEI llegan en I-5. |
+| «compatible con iPhone 13 Pro» y «2 averiados» en la fila | En la ficha | La lista de la API no trae compatibilidades (sin rutas nuevas en I-3); los averiados son de I-4. |
+| «132 variantes · 6 servicios» | «n variantes» | No hay servicios todavía. |
+| «$ 18,4 M» | Completo si cabe; si no, la forma corta | Regla de importes de F2-4c (`FitAmount`). |
+| «Guardar cambios» al pie de la ficha | «Guardar producto» y «Guardar variante» en la pestaña Ficha | Cada bloque tiene su versión (`version`, `dataVersion`, términos). |
+| Tabla de cuatro columnas junto a la ficha | Con la ficha abierta, la fila pasa a dos líneas | La columna no da para cuatro columnas a 1440 px con la ficha de 30 rem. |
+| Filtro «Categoría: Todas» | Selector y botón «Categorías» | Las categorías se crean y ordenan desde su diálogo. |
+
+#### Interpretaciones
+
+1. **Búsqueda única.** La lista se filtra con `GET /products?q=`, que usa la misma clave que `/search` y admite filtros y páginas. `/search` se usa al pulsar Enter, para la coincidencia exacta del lector (SKU o código de barras).
+2. **Margen** = (precio − costo) / precio, en porcentaje entero hacia abajo, por variante; la fila muestra el rango. Se calcula en el navegador con el precio y el costo del servidor (no es un importe). Los totales sí vienen del servidor.
+3. **Barra de existencias:** el mínimo total queda en la mitad de la barra; naranja en o bajo el mínimo y roja en 0.
+4. **Estado de la referencia:** Archivado, Agotado (todas sus variantes en 0), Stock bajo (alguna baja o agotada), Sin precio, Disponible.
+5. **Vista previa del precio masivo:** con la regla del servidor (pesos enteros, mitad hacia arriba); lo que queda es lo que responde el servidor.
+6. **Agrupar:** se propone conservar el producto con más variantes. Son tres pasos (renombrar, agrupar, atributos de las variantes que se quedan), cada uno con su `operationId`; «Reintentar» sigue desde el pendiente. Un valor vacío conserva el nombre de la variante.
+7. **− / + rápido:** una entrada o salida de 1 unidad (no un ajuste), con motivo «Conteo rápido». En productos con varias variantes, desde Existencias.
+8. **Fotos:** subir usa la ruta publicada de imágenes (sin clave de idempotencia, como hoy); «Usar como foto del producto» es un `PATCH` con versión.
+9. **Archivar** está en la pestaña Ficha; con existencias, el servidor lo rechaza y la ficha lo dice.
+10. **La hoja:** se retiraron sus componentes (`FreeWorkbook`, `WorkbookReading`) y la ficha anterior (`InventoryDetails`), sin consumidores. Las dependencias de Univer siguen en `package.json`: quitarlas es un cambio de dependencias aparte.
+
+#### Pruebas
+
+- `scripts/verify-inventory-v2-ui.mjs` (en `npm test`): reglas y validadores.
+- `npm.cmd run test:inventory-browser`, reescrita para I-3 (14 bloques) contra una API simulada con las reglas de I-2.
+- `test:compatibilities-browser` abre el bloque desde la pestaña Ficha.
+- API: pruebas unitarias de `GET /inventory/summary` (ruta y repositorio con dobles estrictos) y la etapa `SUMMARY` de `test:inventory-v2-api-postgres`.
+
+#### Despliegue y compatibilidad
+
+- **Sin migración.** Un push publica la API (con `GET /inventory/summary`) y el frontend a la vez.
+- **Frontend nuevo con la API anterior** (sin la ruta de cifras): las cifras se ocultan; el resto usa rutas de I-2, ya publicadas.
+- **Frontend anterior con la API nueva:** la ruta nueva no se usa; nada cambia.
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 
