@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Box, Download, Layers, Minus, Plus, ScanLine, Search, Settings2, TrendingUp } from "lucide-react";
+import { AlertTriangle, Box, Download, Layers, Minus, Plus, ScanLine, Search, Settings2, TrendingUp, Wrench } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import FitAmount from "@/components/common/FitAmount";
@@ -14,13 +14,13 @@ import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
 import { Notice, Pill, Thumb, focus, primary, secondary } from "./shared";
 
-type Chip = "all" | "lowStock" | "outOfStock" | "noPrice" | "used";
-// Celulares, Accesorios y Servicios (kinds UNIT and SERVICE) and Averiados (I-4) are hidden until their phases.
+type Chip = "all" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used";
+// Celulares, Accesorios y Servicios (kinds UNIT and SERVICE) are hidden until their phases. Averiados since I-4.
 const CHIPS: { id: Chip; text: string; tone: string }[] = [
   { id: "all", text: "Todos", tone: "text-[var(--vy-text)]" }, { id: "lowStock", text: "Stock bajo", tone: "text-[#B93815]" }, { id: "outOfStock", text: "Agotados", tone: "text-[#B42318]" },
-  { id: "noPrice", text: "Sin precio", tone: "text-[var(--vy-text)]" }, { id: "used", text: "Usados", tone: "text-[#5925DC]" },
+  { id: "damaged", text: "Averiados", tone: "text-[#B42318]" }, { id: "noPrice", text: "Sin precio", tone: "text-[var(--vy-text)]" }, { id: "used", text: "Usados", tone: "text-[#5925DC]" },
 ];
-const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
+const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
 const CHIP_TONES = { ok: "border-[var(--vy-border)] bg-white", low: "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]", out: "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" } as const;
 const BAR = { ok: "bg-[var(--vy-blue-600)]", low: "bg-[#F79009]", out: "bg-[#B42318]" } as const;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -124,7 +124,7 @@ export default function InventoryPage() {
     </div>
     <p role="status" data-inventory-notice className="text-sm font-medium text-[var(--vy-blue-700)] empty:hidden">{notice}</p>
 
-    {summary !== "unavailable" && <section aria-labelledby="inventory-figures" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    {summary !== "unavailable" && <section aria-labelledby="inventory-figures" className={`grid grid-cols-1 gap-4 ${summary?.buckets ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
       <h2 id="inventory-figures" className="sr-only">Cifras del inventario</h2>
       {summary ? <>
         <Figure tint="border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]" icon={<Box className="size-5 text-[var(--vy-blue-600)]" />} title="Productos"
@@ -134,7 +134,12 @@ export default function InventoryPage() {
           <FitAmount value={summary.valueAtCost} figure="Valor a costo" className="text-[#067647]" /></Figure>
         <Figure tint="border-[#F9DBAF] bg-[linear-gradient(135deg,#FFF8F0,#FFEBD5)]" icon={<AlertTriangle className="size-5 text-[#B93815]" />} title="Stock bajo"
           sub={<span className="text-[#B93815]">{plural(summary.outOfStock, "agotado", "agotados")}</span>}><p data-figure-value className="text-3xl font-bold tracking-tight text-[#B93815]">{summary.lowStock}</p></Figure>
-      </> : [0, 1, 2].map(i => <div key={i} aria-hidden="true" className="h-40 animate-pulse rounded-2xl bg-[#E6EEFF]" />)}
+        {/* I-4: hidden with an API before the buckets. */}
+        {summary.buckets && <Figure tint="border-[#FECDCA] bg-[linear-gradient(135deg,#FFF5F4,#FEE4E2)]" icon={<Wrench className="size-5 text-[#B42318]" />} title="Averiados"
+          sub={<span className="text-[#B42318]">{shortPesos(summary.buckets.damagedValueAtCost)} a costo{summary.buckets.atSupplierUnits ? ` · ${summary.buckets.atSupplierUnits} en proveedor` : ""}
+            <span data-losses className="block font-medium text-[#7A271A]">Pérdidas del mes: {shortPesos(summary.buckets.lossesThisMonth)}{summary.buckets.writeOffsWithoutCostThisMonth ? ` · ${plural(summary.buckets.writeOffsWithoutCostThisMonth, "baja sin costo", "bajas sin costo")}` : ""}</span></span>}>
+          <p data-figure-value className="text-3xl font-bold tracking-tight text-[#B42318]">{summary.buckets.damagedUnits}</p></Figure>}
+      </> : [0, 1, 2, 3].map(i => <div key={i} aria-hidden="true" className="h-40 animate-pulse rounded-2xl bg-[#E6EEFF]" />)}
     </section>}
 
     <div className="flex flex-wrap items-center gap-3">
@@ -153,7 +158,8 @@ export default function InventoryPage() {
     </div>
     <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar productos">
       {CHIPS.map(item => { const figures = summary && summary !== "unavailable" ? summary : null;
-        const active = item.id === chip, count = figures && item.id === "lowStock" ? figures.lowStock : figures && item.id === "outOfStock" ? figures.outOfStock : null;
+        const active = item.id === chip, count = figures && item.id === "lowStock" ? figures.lowStock : figures && item.id === "outOfStock" ? figures.outOfStock : figures && item.id === "damaged" ? figures.buckets?.damagedUnits ?? null : null;
+        if (item.id === "damaged" && !figures?.buckets) return null;
         return <button key={item.id} type="button" aria-pressed={active} data-chip={item.id} onClick={() => { setChip(item.id); setPage(1); }}
           className={`min-h-11 rounded-2xl border px-4 text-sm font-semibold ${active ? "border-[var(--vy-blue-600)] bg-[var(--vy-blue-600)] text-white" : `border-[var(--vy-border)] bg-white ${item.tone} hover:border-[var(--vy-blue-600)]`} ${focus}`}>
           {item.text}{count ? ` · ${count}` : ""}</button>; })}
@@ -190,6 +196,7 @@ export default function InventoryPage() {
               <p><strong className="text-lg">{bar.stock}</strong> <span className="text-sm text-[var(--vy-text-muted)]">disp.</span></p>
               <div aria-hidden="true" className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-[#E6EEFF]"><div className={`h-full rounded-full ${BAR[bar.tone]}`} style={{ width: `${bar.width}%` }} /></div>
               {bar.minimum > 0 && <p className="text-xs text-[var(--vy-text-muted)]">Mínimo {bar.minimum}</p>}
+              {(product.summary.damagedStock > 0 || product.summary.atSupplierStock > 0) && <p data-row-damaged className="text-xs font-semibold text-[#B42318]">{[product.summary.damagedStock ? plural(product.summary.damagedStock, "averiado", "averiados") : "", product.summary.atSupplierStock ? `${product.summary.atSupplierStock} en proveedor` : ""].filter(Boolean).join(" · ")}</p>}
             </div>
             <div className="col-start-2 flex flex-wrap items-center gap-2 @3xl:col-start-auto"><Pill tone={status.tone}>{status.label}</Pill>
               <span className="text-xs text-[var(--vy-text-muted)]">{plural(product.variants.length, "variante", "variantes")}</span>

@@ -438,6 +438,7 @@ try {
     await press("Registrar devolución");
     await waitFor(`document.querySelector('#return-reason')`, "formulario de devolución");
     assert.equal(await evaluate(`Boolean(${panel}.querySelector('input[name="return-refund"]'))`), true, "without customer: refund now or later");
+    assert.ok((await evaluate(`${panel}.innerText`)).includes("lo dañado pasa a averiados"), "I-4: the return says damaged units go to the damaged bucket");
     await evaluate(`(()=>{const i=document.querySelector('[aria-label="Revendibles de Parlante"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'1');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await typeIn("#return-reason", "No funcionaba");
     await click(inPanel("[data-detail-return]"), "Registrar devolución");

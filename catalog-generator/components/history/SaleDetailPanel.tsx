@@ -375,7 +375,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     </>)}
 
     {mode === "return" && form("Registrar devolución", <>
-      <p className="text-sm text-[var(--vy-text-muted)]">Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado queda registrado.</p>
+      <p className="text-sm text-[var(--vy-text-muted)]">Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado pasa a averiados.</p>
       {sale.lines.filter(line => balances.get(line.id)!.pending > 0).map(line => {
         const row = returnRows[line.id] ?? { resellable: "0", damaged: "0" }, pending = balances.get(line.id)!.pending;
         const set = (patch: Partial<typeof row>) => { setReturnRows(current => ({ ...current, [line.id]: { ...row, ...patch } })); setFormError([]); };

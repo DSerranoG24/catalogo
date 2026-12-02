@@ -5,8 +5,9 @@ import { ArrowDown, ArrowUp, Layers, Minus, Plus, Tag, Trash2 } from "lucide-rea
 import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import { parseAmountText, formatPesos } from "@/lib/pos-ui.mjs";
-import { CONDITIONS, parseCategories, previewPrice, priceChange, variantLabel, writeResult, type Category, type Condition, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
-import { field, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
+import { BUCKETS, BUCKET_ACTIONS, CONDITIONS, bucketAvailable, lossPreview, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
+  type BucketAction, type Category, type Condition, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { field, focus, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
 
 const money = (text: string) => { const value = parseAmountText(text); return value === null ? null : value.toString(); };
 const errorsView = (errors: string[]) => errors.length ? <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul> : null;
@@ -147,6 +148,49 @@ export function QuickAdjustDialog({ variant, direction, onClose, onDone }: { var
       {command.failureView}
       <button type="button" data-quick-confirm disabled={Boolean(command.busy) || next < 0} onClick={confirm} className={`${primary} w-full`}>{direction === "IN" ? <Plus aria-hidden="true" className="size-5" /> : <Minus aria-hidden="true" className="size-5" />}Confirmar</button>
     </div>
+  </Sheet>;
+}
+
+// ---- I-4: averiados (contract section 4) ----
+/**
+ * One action on the buckets of a QUANTITY variant: quantity, reason (3 to 300, required) and, to or from the supplier, its name and
+ * a note. A write-off shows its loss before confirming (the reference cost × quantity, or «baja sin costo»). Mounted with a key per
+ * opening.
+ */
+export function BucketActionDialog({ variant, action, onClose, onDone }: { variant: Variant; action: BucketAction; onClose: () => void; onDone: (message: string) => void }) {
+  const rule = BUCKET_ACTIONS[action], available = bucketAvailable(variant, action);
+  const [quantity, setQuantity] = useState(String(Math.min(1, available))), [reason, setReason] = useState(""), [supplier, setSupplier] = useState(""), [note, setNote] = useState(""), [errors, setErrors] = useState<string[]>([]);
+  const command = useInventoryCommand();
+  const amount = /^\d{1,9}$/.test(quantity.trim()) ? Number(quantity.trim()) : NaN;
+  const loss = rule.to === null ? lossPreview(variant.cost, amount) : null;
+  function confirm() {
+    const problems: string[] = [];
+    if (!Number.isSafeInteger(amount) || amount < 1) problems.push("Escribe una cantidad de 1 o más.");
+    else if (amount > available) problems.push(`Solo hay ${available} ${available === 1 ? "unidad" : "unidades"} en «${BUCKETS[rule.from]}».`);
+    if (reason.trim().length < 3) problems.push("El motivo es obligatorio (3 a 300 caracteres).");
+    setErrors(problems);
+    if (problems.length) return;
+    void command.send({ action: `bucket:${action}`, resourceId: variant.id, path: `/inventory/variants/${variant.id}/buckets`, label: "Guardando…",
+      body: { action, quantity: amount, reason: reason.trim(), ...(rule.supplier ? { supplierName: supplier.trim() || null, supplierNote: note.trim() || null } : {}) } },
+      reply => { const result = writeResult(reply) as { loss: { total: string } | null }; onDone(`${rule.done}: ${amount} ${amount === 1 ? "unidad" : "unidades"}${result.loss ? ` · pérdida ${formatPesos(result.loss.total)}` : ""}.`); });
+  }
+  return <Sheet open onOpenChange={value => { if (!value) onClose(); }} title={rule.label} description={`${variant.name} · ${BUCKETS[rule.from]}: ${available}`}>
+    <form data-bucket-action={action} onSubmit={event => { event.preventDefault(); confirm(); }} className="space-y-4">
+      <p className="text-sm font-semibold text-[var(--vy-text-muted)]">{rule.to ? `${BUCKETS[rule.from]} → ${BUCKETS[rule.to]}` : `Sale de «${BUCKETS[rule.from]}» como baja: no vuelve al inventario.`}</p>
+      <label htmlFor="bucket-quantity" className={label}>Cantidad<input id="bucket-quantity" inputMode="numeric" maxLength={9} value={quantity} onChange={e => { setQuantity(e.target.value); setErrors([]); }} className={field} /></label>
+      <label htmlFor="bucket-reason" className={label}>Motivo (obligatorio)<input id="bucket-reason" maxLength={300} value={reason} onChange={e => { setReason(e.target.value); setErrors([]); }}
+        placeholder={action === "DAMAGE" ? "Se cayó en vitrina" : action === "WRITE_OFF" ? "Pantalla rota, no tiene arreglo" : "Garantía del proveedor"} className={field} /></label>
+      {rule.supplier && <div className="grid gap-3 sm:grid-cols-2">
+        <label htmlFor="bucket-supplier" className={label}>Proveedor (opcional)<input id="bucket-supplier" maxLength={120} value={supplier} onChange={e => setSupplier(e.target.value)} className={field} /></label>
+        <label htmlFor="bucket-note" className={label}>Nota (opcional)<input id="bucket-note" maxLength={300} value={note} onChange={e => setNote(e.target.value)} placeholder="Guía de envío" className={field} /></label>
+      </div>}
+      {rule.to === null && <p data-loss-preview className={`rounded-2xl px-4 py-3 text-sm font-semibold ${loss ? "bg-[#FEF3F2] text-[#B42318]" : "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]"}`}>
+        {loss ? `Pérdida: ${formatPesos(loss)} (${formatPesos(variant.cost!)} de costo por unidad)` : variant.cost === null ? "Sin costo de referencia: se registra como baja sin costo." : "Escribe la cantidad para ver la pérdida."}</p>}
+      {errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
+      {command.failureView}
+      <button type="submit" data-bucket-confirm disabled={Boolean(command.busy) || available < 1} className={`${rule.to === null ? `inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#B42318] px-5 font-semibold text-white hover:bg-[#912018] disabled:bg-[#A9B5CC] ${focus}` : primary} w-full`}>
+        {rule.to === null ? `Dar de baja${loss ? ` · ${formatPesos(loss)}` : ""}` : `Confirmar · ${rule.label.toLowerCase()}`}</button>
+    </form>
   </Sheet>;
 }
 

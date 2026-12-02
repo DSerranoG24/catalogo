@@ -71,3 +71,26 @@ assert.match(failure(409, undefined).title, /no cabe/);
 assert.equal(failure(500, undefined).action, "retry");
 assert.equal(inventoryFailure(new Error("offline")).action, "retry", "a lost reply asks to retry the same operation");
 console.log("PASS failures in Spanish, never the raw code");
+
+// I-4: buckets.
+const { bucketAvailable, lossPreview, movementLines, parseMovements: movementsOf, parseProductPage: pageOf, parseInventorySummary: summaryOf } = ui;
+const withBuckets = { ...variant(), damagedStock: 2, atSupplierStock: 1 };
+assert.deepEqual([bucketAvailable(withBuckets, "DAMAGE"), bucketAvailable(withBuckets, "WRITE_OFF"), bucketAvailable(withBuckets, "RETURN_FROM_SUPPLIER")], [12, 2, 1]);
+assert.equal(lossPreview("12000", 2), "24000"); assert.equal(lossPreview(null, 2), null); assert.equal(lossPreview("12000", 0), null);
+const old = pageOf({ result: { products: [forro], page: 1, hasMore: false } }).products[0];
+assert.deepEqual([old.variants[0].damagedStock, old.summary.damagedStock], [0, 0], "an API before I-4: buckets read as 0");
+assert.equal(summaryOf({ result: { products: 1, variants: 1, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0 } }).buckets, null, "no figures: the card stays hidden");
+assert.deepEqual(summaryOf({ result: { products: 1, variants: 1, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0,
+  damagedUnits: 4, damagedValueAtCost: "96000", atSupplierUnits: 1, lossesThisMonth: "36000", writeOffsThisMonth: 3, writeOffsWithoutCostThisMonth: 1 } }).buckets.damagedUnits, 4);
+const at = "2026-12-02T15:00:00.000Z";
+const history = movementsOf({ result: { total: 5, movements: [
+  { id: "a", type: "TRANSFER", bucket: "AVAILABLE", transferId: "t1", quantity: 3, previousStock: 10, resultingStock: 7, reason: "Golpe", createdAt: at },
+  { id: "b", type: "TRANSFER", bucket: "DAMAGED", transferId: "t1", quantity: 3, previousStock: 0, resultingStock: 3, reason: "Golpe", createdAt: at },
+  { id: "c", type: "OUT", bucket: "DAMAGED", transferId: null, lossTotal: "24000", quantity: 2, previousStock: 3, resultingStock: 1, reason: "Pantalla rota", createdAt: at },
+  { id: "d", type: "OUT", bucket: "AT_SUPPLIER", lossTotal: null, quantity: 1, previousStock: 1, resultingStock: 0, reason: "No respondió", createdAt: at },
+  { id: "e", type: "IN", bucket: "DAMAGED", saleMovementRole: "SALE_RETURN_DAMAGED", quantity: 1, previousStock: 1, resultingStock: 2, reason: "Devolución", createdAt: at },
+] } }).movements;
+assert.deepEqual(movementLines(history).map(line => [line.title, line.detail.replace(/ /g, " "), line.loss, Boolean(line.writeOffWithoutCost)]), [
+  ["Marcado como averiado", "Disponible → Averiado", null, false], ["Dado de baja", "Averiado · 3 → 1", "24000", false], ["Baja (proveedor)", "En proveedor · 1 → 0", null, true], ["Devolución dañada", "Averiado · 1 → 2", null, false]]);
+assert.throws(() => movementsOf({ result: { total: 1, movements: [{ id: "x", type: "TRANSFER", bucket: "BROKEN", quantity: 1, previousStock: 0, resultingStock: 1, reason: "x", createdAt: at }] } }));
+console.log("PASS buckets: available per action, loss preview, older APIs, history with transfers and write-offs");

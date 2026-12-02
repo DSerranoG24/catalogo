@@ -7,9 +7,9 @@ import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
 import InventoryPublicationPanel from "@/components/inventory/InventoryPublicationPanel";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
-import { CONDITIONS, KINDS, MOVEMENT_LABELS, inventoryFailure, parseMovements, parseProductDetail, stockTone, variantLabel,
-  type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
-import { BulkPriceDialog, QuickAdjustDialog, VariantFields, emptyVariant, variantBody, type VariantDraft } from "./dialogs";
+import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel,
+  type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog, VariantFields, emptyVariant, variantBody, type VariantDraft } from "./dialogs";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 
 const TABS = [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Existencias" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }] as const;
@@ -29,20 +29,22 @@ function MovementList({ itemId, revision, limit }: { itemId: string; revision: n
     return () => { active = false; };
   }, [itemId, page, key]);
   const current = state?.key === key ? state : null;
-  const rows = limit ? current?.rows.slice(0, limit) ?? [] : current?.rows ?? [];
+  const lines = movementLines(current?.rows ?? []);
+  const rows = limit ? lines.slice(0, limit) : lines;
   return <div className="space-y-2">
     {!current && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando movimientos…</p>}
     {current?.error && <p role="alert" className="text-sm text-[#B42318]">{current.error}</p>}
     {current && !current.error && rows.length === 0 && <p className="text-sm text-[var(--vy-text-muted)]">Aún no hay movimientos.</p>}
-    {rows.length > 0 && <ol data-movements className="divide-y divide-[var(--vy-border)] rounded-2xl border border-[var(--vy-border)] bg-white">{rows.map(row => {
-      const delta = row.resultingStock - row.previousStock;
-      return <li key={row.id} className="flex items-start justify-between gap-3 p-3 text-sm">
-        <span className="min-w-0"><span className="block font-semibold">{MOVEMENT_LABELS[row.type]}{row.type === "ADJUSTMENT" ? ` · conteo ${row.quantity}` : ""}</span>
-          <span className="block break-words text-[var(--vy-text-muted)]">{row.reason}</span>
+    {rows.length > 0 && <ol data-movements className="divide-y divide-[var(--vy-border)] rounded-2xl border border-[var(--vy-border)] bg-white">{rows.map(row =>
+      <li key={row.id} className="flex items-start justify-between gap-3 p-3 text-sm">
+        <span className="min-w-0"><span className="block font-semibold">{row.title}</span>
+          <span className="block break-words text-[var(--vy-text-muted)]">{row.reason}{row.supplierName ? ` · ${row.supplierName}` : ""}</span>
+          {row.loss && <span className="block font-semibold text-[#B42318]">Pérdida {formatPesos(row.loss)}</span>}
+          {row.writeOffWithoutCost && <span className="block text-[var(--vy-text-muted)]">Baja sin costo</span>}
           <time className="block text-xs text-[var(--vy-text-muted)]" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" })}</time></span>
-        <span className="shrink-0 text-right"><span className={`block font-bold ${delta >= 0 ? "text-[#067647]" : "text-[#B42318]"}`}>{delta >= 0 ? "+" : "−"}{Math.abs(delta)}</span>
-          <span className="block text-xs text-[var(--vy-text-muted)]">{row.previousStock} → {row.resultingStock}</span></span>
-      </li>; })}</ol>}
+        <span className="shrink-0 text-right"><span className={`block font-bold ${row.sign === "in" ? "text-[#067647]" : row.sign === "out" ? "text-[#B42318]" : "text-[var(--vy-blue-700)]"}`}>{row.sign === "in" ? "+" : row.sign === "out" ? "−" : ""}{row.delta}</span>
+          <span className="block text-xs text-[var(--vy-text-muted)]">{row.detail}</span></span>
+      </li>)}</ol>}
     {!limit && current && current.total > 24 && <div className="flex items-center gap-2">
       <button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)} className={secondary}>Anteriores</button>
       <span className="text-sm">Página {page}</span>
@@ -66,6 +68,7 @@ export default function ProductPanel({ productId, variantId, categories, onClose
   const [adding, setAdding] = useState(false), [draft, setDraft] = useState<VariantDraft>(emptyVariant), [errors, setErrors] = useState<string[]>([]);
   const [bulk, setBulk] = useState(false), [publish, setPublish] = useState(false);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
+  const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
   const [movement, setMovement] = useState({ type: "IN", quantity: "1", reason: "" });
   const reload = useCallback(() => setRevision(value => value + 1), []);
   const command = useInventoryCommand(reload);
@@ -169,6 +172,17 @@ export default function ProductPanel({ productId, variantId, categories, onClose
           <button type="button" data-quick="IN" aria-label={`Sumar una unidad a ${variant.name}`} onClick={() => setQuick({ variant, direction: "IN", nonce: Date.now() })} className={`${secondary} size-12 p-0`}><Plus aria-hidden="true" className="size-5" /></button>
         </div>
       </div>
+      <section aria-labelledby="buckets-title" data-buckets className="space-y-3">
+        <h3 id="buckets-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Existencias por estado</h3>
+        <div className="grid grid-cols-3 gap-2">
+          {([["Disponibles", variant.stock, "bg-[#ECFDF3] text-[#067647]"], ["Averiados", variant.damagedStock, "bg-[#FEF3F2] text-[#B42318]"], ["En proveedor", variant.atSupplierStock, "bg-[#F4F3FF] text-[#5925DC]"]] as const)
+            .map(([name, value, tone]) => <div key={name} data-bucket={name} className={`min-w-0 rounded-2xl p-3 ${tone}`}><p className="text-2xl font-bold">{value}</p><p className="break-words text-xs font-semibold sm:text-sm">{name}</p></div>)}
+        </div>
+        {product.kind === "QUANTITY" && !archived && <div className="grid grid-cols-2 gap-2">
+          {(Object.keys(BUCKET_ACTIONS) as BucketAction[]).map(action => <button key={action} type="button" data-bucket-open={action} disabled={bucketAvailable(variant, action) < 1}
+            onClick={() => setBucket({ variant, action, nonce: Date.now() })} className={`${secondary} min-h-11 text-sm ${action === "WRITE_OFF" || action === "SUPPLIER_WRITE_OFF" || action === "DAMAGE" ? "text-[#B42318]" : ""}`}>{BUCKET_ACTIONS[action].label}</button>)}
+        </div>}
+      </section>
       <form data-movement-form onSubmit={event => { event.preventDefault(); saveMovement(); }} className="grid gap-3 sm:grid-cols-2">
         <label htmlFor="movement-type" className={label}>Tipo<select id="movement-type" value={movement.type} onChange={e => setMovement(current => ({ ...current, type: e.target.value }))} className={panelSelect}>
           <option value="IN">Entrada</option><option value="OUT">Salida</option><option value="ADJUSTMENT">Ajuste (conteo)</option></select></label>
@@ -208,6 +222,7 @@ export default function ProductPanel({ productId, variantId, categories, onClose
     <Sheet open={publish} onOpenChange={setPublish} title="Publicar en la tienda" description={variant ? variant.name : undefined}>
       {publish && variant && <InventoryPublicationPanel item={{ id: variant.id, name: variant.name, sku: variant.sku, stock: variant.stock, commercialTerms: variant.price ? { unitSalePrice: variant.price } : null }} />}
     </Sheet>
+    {bucket && <BucketActionDialog key={`${bucket.variant.id}:${bucket.action}:${bucket.nonce}`} variant={bucket.variant} action={bucket.action} onClose={() => setBucket(null)} onDone={text => { setBucket(null); changed(text); }} />}
     {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}
   </section>;
 }

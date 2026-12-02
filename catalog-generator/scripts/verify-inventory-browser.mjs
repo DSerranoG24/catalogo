@@ -19,12 +19,12 @@ const FROM = "ÁÀÂÄÃÉÈÊËÍÌÎÏÓÒÔÖÕÚÙÛÜÑÇáàâäãéèêë
 const normalize = value => [...String(value ?? "")].map(c => { const i = FROM.indexOf(c); return i < 0 ? c : TO[i]; }).join("").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 // ---- Simulated data ----
-const categories = [], products = [], items = [], movements = [], receipts = new Map(), compat = [];
+const categories = [], products = [], items = [], movements = [], receipts = new Map(), compat = [], writeOffs = [];
 const models = [{ id: randomUUID(), name: "iPhone 13 Pro", alias: "iphone13pro" }, { id: randomUUID(), name: "iPhone 14", alias: "iphone14" }];
 const product = (name, extra = {}) => { const p = { id: randomUUID(), name, kind: "QUANTITY", status: "ACTIVE", archivedAt: null, version: 1, brand: null, description: null, categoryId: null, primaryImageId: null, createdAt: now(), ...extra }; products.push(p); return p; };
 const item = (p, sku, { attributes = [], price = null, cost = null, stock = 0, minimumStock = 0, condition = "NEW", barcode = null, name } = {}) => {
   const v = { id: randomUUID(), productId: p.id, name: name ?? (attributes.length ? `${p.name} · ${attributes.map(a => a.value).join(" · ")}` : p.name), sku: sku.toUpperCase(), barcode, attributes, condition, warrantyDays: 0,
-    stock, minimumStock, dataVersion: 1, stockVersion: 1, price, cost, termsVersion: price === null ? null : 1, createdAt: now(), sequence: ++sequence };
+    stock, damagedStock: 0, atSupplierStock: 0, minimumStock, dataVersion: 1, stockVersion: 1, price, cost, termsVersion: price === null ? null : 1, createdAt: now(), sequence: ++sequence };
   items.push(v); return v;
 };
 const forro = product("Forro iPhone 13 Pro", { brand: "Genérico" });
@@ -47,12 +47,12 @@ const keyOf = v => { const p = products.find(x => x.id === v.productId); return 
 const matches = (v, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const key = keyOf(v); return key.includes(compact) || (words.length > 1 && words.every(w => key.includes(w))); };
 const view = p => {
   const variants = variantsOf(p).map(v => ({ id: v.id, productId: v.productId, name: v.name, sku: v.sku, barcode: v.barcode, attributes: v.attributes, condition: v.condition, warrantyDays: v.warrantyDays,
-    stock: v.stock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: null }));
+    stock: v.stock, damagedStock: v.damagedStock, atSupplierStock: v.atSupplierStock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: null }));
   const prices = variants.map(v => v.price).filter(Boolean).map(BigInt).sort((a, b) => (a < b ? -1 : 1));
   const category = categories.find(c => c.id === p.categoryId);
   return { id: p.id, name: p.name, kind: p.kind, status: p.status, archivedAt: p.archivedAt, version: p.version, brand: p.brand, description: p.description,
     category: category ? { id: category.id, name: category.name } : null, primaryImage: null,
-    summary: { variantCount: variants.length, stock: variants.reduce((t, v) => t + v.stock, 0), minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(v => !v.price).length }, variants };
+    summary: { variantCount: variants.length, stock: variants.reduce((t, v) => t + v.stock, 0), damagedStock: variants.reduce((t, v) => t + v.damagedStock, 0), atSupplierStock: variants.reduce((t, v) => t + v.atSupplierStock, 0), minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(v => !v.price).length }, variants };
 };
 const categoryView = c => ({ id: c.id, name: c.name, icon: null, position: c.position, version: c.version, productCount: products.filter(p => p.categoryId === c.id).length });
 const writeOnce = (body, work) => {
@@ -160,6 +160,22 @@ function mutate(method, url, body) {
       return { itemId: v.id, previousPrice: previous, price: v.price, termsVersion: v.termsVersion, changed }; });
     return { items: results, changed: results.filter(r => r.changed).length };
   });
+  // I-4: one action on the buckets (contract 4), with the rules of the API.
+  if ((m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/buckets$/)) && method === "POST") return writeOnce(body, () => {
+    const v = owned(m[1]), rules = { DAMAGE: ["stock", "damagedStock"], REPAIR: ["damagedStock", "stock"], SEND_TO_SUPPLIER: ["damagedStock", "atSupplierStock"], RETURN_FROM_SUPPLIER: ["atSupplierStock", "stock"], SUPPLIER_WRITE_OFF: ["atSupplierStock", null], WRITE_OFF: ["damagedStock", null] };
+    const bucketOf = { stock: "AVAILABLE", damagedStock: "DAMAGED", atSupplierStock: "AT_SUPPLIER" };
+    assert.ok(body.reason.trim().length >= 3 && Number.isInteger(body.quantity) && body.quantity > 0);
+    const [from, to] = rules[body.action];
+    if (v[from] < body.quantity) throw new Fail(409, "INSUFFICIENT_BUCKET_STOCK", { bucket: bucketOf[from], available: v[from] });
+    const transferId = to ? randomUUID() : null, created = [];
+    const loss = to ? null : v.cost ? (BigInt(v.cost) * BigInt(body.quantity)).toString() : null;
+    created.push({ id: randomUUID(), itemId: v.id, key: body.operationId, type: to ? "TRANSFER" : "OUT", bucket: bucketOf[from], transferId, lossTotal: loss, supplierName: body.supplierName ?? null, quantity: body.quantity, previousStock: v[from], resultingStock: v[from] - body.quantity, reason: body.reason, createdAt: now() });
+    v[from] -= body.quantity;
+    if (to) { created.push({ id: randomUUID(), itemId: v.id, key: `${body.operationId}:2`, type: "TRANSFER", bucket: bucketOf[to], transferId, lossTotal: null, supplierName: body.supplierName ?? null, quantity: body.quantity, previousStock: v[to], resultingStock: v[to] + body.quantity, reason: body.reason, createdAt: now() }); v[to] += body.quantity; }
+    movements.unshift(...created.reverse()); v.stockVersion++;
+    if (!to) writeOffs.push(loss);
+    return { variant: view(products.find(x => x.id === v.productId)).variants.find(x => x.id === v.id), movements: created, loss: loss ? { unitCost: v.cost, total: loss } : null, writeOffWithoutCost: !to && !loss };
+  });
   if ((m = p.match(/^\/api\/inventory\/items\/([^/]+)\/movements$/)) && method === "POST") {
     assert.deepEqual(Object.keys(body).sort(), ["key", "quantity", "reason", "type"], "the published movements route: strict body with key");
     const v = owned(m[1]);
@@ -167,7 +183,7 @@ function mutate(method, url, body) {
     if (prior) return { status: 200, body: { success: true, result: prior } };
     const next = body.type === "IN" ? v.stock + body.quantity : body.type === "OUT" ? v.stock - body.quantity : body.quantity;
     if (next < 0) return { status: 409, body: { message: "El movimiento excede las existencias o el límite permitido." } };
-    const row = { id: randomUUID(), itemId: v.id, key: body.key, type: body.type, quantity: body.quantity, previousStock: v.stock, resultingStock: next, reason: body.reason, createdAt: now() };
+    const row = { id: randomUUID(), itemId: v.id, key: body.key, type: body.type, bucket: "AVAILABLE", transferId: null, lossTotal: null, quantity: body.quantity, previousStock: v.stock, resultingStock: next, reason: body.reason, createdAt: now() };
     movements.unshift(row); v.stock = next; v.stockVersion++;
     return { status: 200, body: { success: true, result: row } };
   }
@@ -183,15 +199,18 @@ function read(url) {
     const active = visible().filter(x => x.status === "ACTIVE"), vs = items.filter(v => active.some(x => x.id === v.productId));
     return { result: { products: active.length, variants: vs.length, valueAtCost: vs.reduce((t, v) => t + (v.cost ? BigInt(v.cost) * BigInt(v.stock) : 0n), 0n).toString(),
       valueAtPrice: vs.reduce((t, v) => t + (v.price ? BigInt(v.price) * BigInt(v.stock) : 0n), 0n).toString(), withoutCost: vs.filter(v => v.stock > 0 && !v.cost).length,
-      withoutPrice: vs.filter(v => v.stock > 0 && !v.price).length, lowStock: vs.filter(v => v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock).length, outOfStock: vs.filter(v => v.stock === 0).length } };
+      withoutPrice: vs.filter(v => v.stock > 0 && !v.price).length,
+      damagedUnits: vs.reduce((t, v) => t + v.damagedStock, 0), damagedValueAtCost: vs.reduce((t, v) => t + (v.cost ? BigInt(v.cost) * BigInt(v.damagedStock) : 0n), 0n).toString(),
+      atSupplierUnits: vs.reduce((t, v) => t + v.atSupplierStock, 0), lossesThisMonth: writeOffs.reduce((t, x) => t + (x ? BigInt(x) : 0n), 0n).toString(),
+      writeOffsThisMonth: writeOffs.length, writeOffsWithoutCostThisMonth: writeOffs.filter(x => !x).length, lowStock: vs.filter(v => v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock).length, outOfStock: vs.filter(v => v.stock === 0).length } };
   }
   if (p === "/api/inventory/categories") return { result: { categories: [...categories].sort((a, b) => a.position - b.position).map(categoryView) } };
   if (p === "/api/inventory/products") {
-    if ([...q.keys()].some(k => !["q", "categoryId", "condition", "lowStock", "outOfStock", "noPrice", "compatibleModelId", "status", "page"].includes(k))) throw new Fail(400, "INVALID_INVENTORY_QUERY");
+    if ([...q.keys()].some(k => !["q", "categoryId", "condition", "lowStock", "outOfStock", "damaged", "noPrice", "compatibleModelId", "status", "page"].includes(k))) throw new Fail(400, "INVALID_INVENTORY_QUERY");
     const term = q.get("q") ?? "", page = Number(q.get("page") ?? 1);
     let rows = visible().filter(x => x.status === "ACTIVE").filter(x => {
       const vs = variantsOf(x).filter(v => (!term || matches(v, term)) && (!q.get("condition") || v.condition === q.get("condition")) && (!q.get("lowStock") || (v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock))
-        && (!q.get("outOfStock") || v.stock === 0) && (!q.get("noPrice") || !v.price));
+        && (!q.get("outOfStock") || v.stock === 0) && (!q.get("damaged") || v.damagedStock > 0) && (!q.get("noPrice") || !v.price));
       return vs.length && (!q.get("categoryId") || (q.get("categoryId") === "none" ? !x.categoryId : x.categoryId === q.get("categoryId")));
     }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     const slice = rows.slice((page - 1) * PAGE, page * PAGE);
@@ -265,13 +284,13 @@ try {
     await waitFor(`document.querySelector('[data-inventory-empty]')`, "inventario vacío");
     await waitText("Aún no tienes productos.");
     const header = await text();
-    for (const part of ["Inventario", "Tus productos, precios y existencias", "Importar / Exportar", "Agregar producto", "Productos", "Valor a costo", "Stock bajo"]) assert.ok(header.includes(part), part);
-    for (const absent of ["Averiados", "Editar en hoja de cálculo", "Celulares", "Servicios", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Stock bajo", "Agotados", "Sin precio", "Usados"]);
+    for (const part of ["Inventario", "Tus productos, precios y existencias", "Importar / Exportar", "Agregar producto", "Productos", "Valor a costo", "Stock bajo", "Averiados"]) assert.ok(header.includes(part), part);
+    for (const absent of ["Editar en hoja de cálculo", "Celulares", "Servicios", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Stock bajo", "Agotados", "Averiados", "Sin precio", "Usados"]);
     assert.equal(await evaluate(`document.querySelector('[data-import-export]').getAttribute('href')`), "/dashboard/inventario/lotes");
     assert.equal(await evaluate(`document.querySelector('#inventory-search').placeholder`), "Busca por modelo («13 pro»), nombre, diseño o código");
     assert.equal(await evaluate(`document.querySelector('aside nav[aria-label="Principal"] a[href="/dashboard/inventario"]')?.getAttribute('aria-current')`), "page");
-    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; three figures; chips Todos, Stock bajo, Agotados, Sin precio, Usados; Averiados, Celulares, Servicios and the spreadsheet link hidden");
+    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Stock bajo, Agotados, Averiados, Sin precio, Usados; Celulares, Servicios and the spreadsheet link hidden");
 
     // 2. Loaded list, grouped by reference, paginated.
     empty = false;
@@ -411,6 +430,63 @@ try {
     await waitFor(`${panel}.querySelector('#panel-movements [data-movements]')?.innerText.includes("Conteo de fin de mes")`, "historial");
     checks.push("Stock: «Entrada» 5 with the published route (key), its reply lost and «Reintentar» resending the same key (one movement); «Ajuste» to a count of 10; latest movements in Existencias and the history in Movimientos");
 
+    // 8b. I-4: damaged buckets in Existencias, the losses before confirming, the «Averiados» card and chip.
+    await tab("Existencias");
+    await setValue("#stock-variant", tr.id);
+    await waitFor(`${panel}.querySelector('[data-buckets]')`, "existencias por estado");
+    assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[data-bucket]')].map(b=>b.innerText.replace(/\\s+/g," "))`), ["10 Disponibles", "0 Averiados", "0 En proveedor"]);
+    assert.equal(await evaluate(`${inPanel('[data-bucket-open="WRITE_OFF"]')}.disabled`), true, "nothing damaged: no write-off");
+    await click(inPanel('[data-bucket-open="DAMAGE"]'), "Marcar averiado");
+    await waitFor(`${dialog}?.querySelector('[data-bucket-action="DAMAGE"]')`, "diálogo de averiado");
+    await setValue("#bucket-quantity", "3");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Confirmar");
+    await waitFor(`${dialog}.innerText.includes("El motivo es obligatorio")`, "motivo obligatorio");
+    await fill("#bucket-reason", "Se cayó en vitrina");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Confirmar");
+    await waitText("Marcado como averiado: 3 unidades.");
+    assert.deepEqual([tr.stock, tr.damagedStock], [7, 3]);
+    assert.deepEqual([last("/buckets").body.action, last("/buckets").body.quantity, last("/buckets").body.reason], ["DAMAGE", 3, "Se cayó en vitrina"]);
+    await waitFor(`[...${panel}.querySelectorAll('[data-bucket]')].map(b=>b.innerText.replace(/\\s+/g," ")).join()==="7 Disponibles,3 Averiados,0 En proveedor"`, "cubos actualizados");
+    await click(inPanel('[data-bucket-open="WRITE_OFF"]'), "Dar de baja");
+    await setValue("#bucket-quantity", "2"); await fill("#bucket-reason", "Pantalla rota, sin arreglo");
+    await waitFor(`${dialog}.querySelector('[data-loss-preview]')?.innerText.replace(/\\s+/g," ").includes("Pérdida: $ 24.000 ($ 12.000 de costo por unidad)")`, "pérdida antes de confirmar");
+    await shot("1440-baja");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Dar de baja");
+    await waitText("Dado de baja: 2 unidades · pérdida $ 24.000.");
+    await click(inPanel('[data-bucket-open="SEND_TO_SUPPLIER"]'), "Enviar al proveedor");
+    await setValue("#bucket-quantity", "1"); await fill("#bucket-reason", "Garantía del proveedor"); await fill("#bucket-supplier", "Distribuidora Andina");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Confirmar");
+    await waitText("Enviado al proveedor: 1 unidad.");
+    assert.equal(last("/buckets").body.supplierName, "Distribuidora Andina");
+    await click(inPanel('[data-bucket-open="DAMAGE"]'), "Marcar averiado");
+    await setValue("#bucket-quantity", "8"); await fill("#bucket-reason", "Demasiadas");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Confirmar");
+    await waitFor(`${dialog}.innerText.includes("Solo hay 7 unidades en «Disponible».")`, "saldo insuficiente local");
+    await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await waitFor(`!document.querySelector('[data-bucket-action]')`, "diálogo cerrado");
+    await waitFor(`${panel}.querySelector('[data-movements]')?.innerText.includes("Enviado al proveedor")&&${panel}.querySelector('[data-movements]').innerText.replace(/\\s+/g," ").includes("Pérdida $ 24.000")`, "historial con traslados y bajas");
+    await waitFor(`document.querySelector('[data-inventory-figure="Averiados"]')?.innerText.replace(/\\s+/g," ").includes("Pérdidas del mes: $ 24.000")`, "tarjeta Averiados");
+    const card = await evaluate(`document.querySelector('[data-inventory-figure="Averiados"]').innerText.replace(/\\s+/g," ")`);
+    assert.ok(card.includes("Averiados 0") && card.includes("1 en proveedor"), card);
+    await evaluate(`${panel}.querySelector('[data-buckets]').scrollIntoView({block:"start"})`);
+    await shot("1440-averiados-ficha");
+    await click(inPanel('[data-bucket-open="RETURN_FROM_SUPPLIER"]'), "Vuelve del proveedor");
+    await setValue("#bucket-quantity", "1"); await fill("#bucket-reason", "Lo cambiaron");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Confirmar");
+    await waitText("Volvió del proveedor: 1 unidad.");
+    await click(inPanel('[data-bucket-open="DAMAGE"]'), "Marcar averiado");
+    await setValue("#bucket-quantity", "1"); await fill("#bucket-reason", "Rayado");
+    await click(`${dialog}.querySelector('[data-bucket-confirm]')`, "Confirmar");
+    await waitText("Marcado como averiado: 1 unidad.");
+    await click(button("Cerrar la ficha del producto") + `??document.querySelector('[aria-label="Cerrar la ficha del producto"]')`, "Cerrar");
+    await click(`document.querySelector('[data-chip="damaged"]')`, "Averiados");
+    await waitRows(["Forro iPhone 13 Pro"]);
+    assert.ok((await evaluate(`document.querySelector('[data-product-row="${forro.id}"] [data-row-damaged]')?.textContent`)).includes("1 averiado"));
+    await click(`document.querySelector('[data-chip="all"]')`, "Todos");
+    await noRawCodes();
+    await openProduct("Forro iPhone 13 Pro");
+    checks.push("I-4 in Existencias: «Existencias por estado» (Disponibles, Averiados, En proveedor) with the six actions; «Marcar averiado» requires a reason; «Dar de baja» shows «Pérdida: $ 24.000» before confirming; «Enviar al proveedor» sends the supplier; an amount above the bucket is refused before sending; the history joins each transfer and shows the loss; the «Averiados» card (units, at supplier, losses of the month) and the «Averiados» chip with «n averiados» in the row");
+
     // 9. New reference and a new variant.
     await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
     await waitFor(`${dialog}?.querySelector('[data-new-product]')`, "diálogo nuevo");
@@ -494,6 +570,14 @@ try {
     await waitFor(`document.querySelector('[data-preview-row="${crg.id}"]')`, "vista previa móvil");
     await shot("375-precio-masivo");
     checks.push("Mobile 375 px: cards without overflow; + on a single-variant card asks to confirm «2 → 3» with «Conteo rápido» (editable, required) and sends IN 1; the ficha opens as a bottom sheet; the bulk price preview fits");
+
+    // 12b. The ficha with damaged units at 375 px.
+    await go(`/dashboard/inventario?producto=${forro.id}&variante=${tr.id}`);
+    await waitFor(`document.querySelector('[role="dialog"] [data-buckets]')`, "existencias por estado en móvil");
+    await noOverflow("375 px buckets");
+    await evaluate(`document.querySelector('[role="dialog"] [data-buckets]').scrollIntoView({block:"start"})`);
+    await shot("375-averiados-ficha");
+    checks.push("Mobile 375 px: «Existencias por estado» and its actions fit in the bottom sheet");
 
     // 13. The spreadsheet route shows a notice with a link to Importar / Exportar.
     await go("/dashboard/inventario/hoja");

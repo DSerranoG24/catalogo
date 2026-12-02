@@ -20,7 +20,9 @@ function parseVariant(raw) {
     || !int(raw.stock) || !int(raw.minimumStock) || !int(raw.dataVersion) || !int(raw.stockVersion) || !nullable(raw.price, digits) || !nullable(raw.cost, digits)
     || !nullable(raw.termsVersion, int) || !(raw.imageUrl === undefined || nullable(raw.imageUrl, text))) invalid("una variante");
   return { id: raw.id, productId: raw.productId, name: raw.name, sku: raw.sku, barcode: raw.barcode, attributes: raw.attributes.map(pair => ({ name: pair.name, value: pair.value })),
-    condition: raw.condition, warrantyDays: raw.warrantyDays, stock: raw.stock, minimumStock: raw.minimumStock, dataVersion: raw.dataVersion, stockVersion: raw.stockVersion,
+    condition: raw.condition, warrantyDays: raw.warrantyDays, stock: raw.stock, minimumStock: raw.minimumStock,
+    // I-4 buckets; an API before I-4 has none (0).
+    damagedStock: int(raw.damagedStock) ? raw.damagedStock : 0, atSupplierStock: int(raw.atSupplierStock) ? raw.atSupplierStock : 0, dataVersion: raw.dataVersion, stockVersion: raw.stockVersion,
     price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null };
 }
 export function parseProduct(raw) {
@@ -32,7 +34,8 @@ export function parseProduct(raw) {
   return { id: raw.id, name: raw.name, kind: raw.kind, status: raw.status, archivedAt: raw.archivedAt ?? null, version: raw.version, brand: raw.brand, description: raw.description,
     category: raw.category ? { id: raw.category.id, name: raw.category.name } : null,
     primaryImage: raw.primaryImage ? { id: raw.primaryImage.id, imageUrl: text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null } : null,
-    summary: { variantCount: summary.variantCount, stock: summary.stock, minPrice: summary.minPrice, maxPrice: summary.maxPrice, withoutPrice: summary.withoutPrice },
+    summary: { variantCount: summary.variantCount, stock: summary.stock, minPrice: summary.minPrice, maxPrice: summary.maxPrice, withoutPrice: summary.withoutPrice,
+      damagedStock: int(summary.damagedStock) ? summary.damagedStock : 0, atSupplierStock: int(summary.atSupplierStock) ? summary.atSupplierStock : 0 },
     variants: raw.variants.map(parseVariant) };
 }
 /** GET /inventory/products → { products, page, hasMore }. */
@@ -55,7 +58,11 @@ export function parseProductDetail(value) {
 export function parseInventorySummary(value) {
   const r = value?.result;
   if (!object(r) || ![r.products, r.variants, r.withoutCost, r.withoutPrice, r.lowStock, r.outOfStock].every(int) || !digits(r.valueAtCost) || !digits(r.valueAtPrice)) invalid("las cifras del inventario");
-  return { products: r.products, variants: r.variants, valueAtCost: r.valueAtCost, valueAtPrice: r.valueAtPrice, withoutCost: r.withoutCost, withoutPrice: r.withoutPrice, lowStock: r.lowStock, outOfStock: r.outOfStock };
+  // I-4: damaged, at the supplier and the month's losses. Null when the API is older (the card stays hidden).
+  const buckets = [r.damagedUnits, r.atSupplierUnits, r.writeOffsThisMonth, r.writeOffsWithoutCostThisMonth].every(int) && digits(r.damagedValueAtCost) && digits(r.lossesThisMonth)
+    ? { damagedUnits: r.damagedUnits, damagedValueAtCost: r.damagedValueAtCost, atSupplierUnits: r.atSupplierUnits, lossesThisMonth: r.lossesThisMonth, writeOffsThisMonth: r.writeOffsThisMonth,
+        writeOffsWithoutCostThisMonth: r.writeOffsWithoutCostThisMonth } : null;
+  return { products: r.products, variants: r.variants, valueAtCost: r.valueAtCost, valueAtPrice: r.valueAtPrice, withoutCost: r.withoutCost, withoutPrice: r.withoutPrice, lowStock: r.lowStock, outOfStock: r.outOfStock, buckets };
 }
 /** GET /inventory/categories. */
 export function parseCategories(value) {
@@ -166,15 +173,62 @@ export function previewPrice(current, change) {
   return next < 0n ? null : next.toString();
 }
 
-export const MOVEMENT_LABELS = { IN: "Entrada", OUT: "Salida", ADJUSTMENT: "Ajuste" };
-/** A movement of the published history (GET /inventory/items/:id/movements). */
+export const MOVEMENT_LABELS = { IN: "Entrada", OUT: "Salida", ADJUSTMENT: "Ajuste", TRANSFER: "Traslado" };
+export const BUCKETS = { AVAILABLE: "Disponible", DAMAGED: "Averiado", AT_SUPPLIER: "En proveedor" };
+/** A movement of the published history (GET /inventory/items/:id/movements); bucket and loss since I-4 (AVAILABLE before). */
 export function parseMovements(value) {
   const result = value?.result;
   if (!object(result) || !Array.isArray(result.movements) || !int(result.total)) invalid("los movimientos");
   return { total: result.total, movements: result.movements.map(row => {
-    if (!object(row) || !text(row.id) || !(row.type in MOVEMENT_LABELS) || !int(row.quantity) || !int(row.previousStock) || !int(row.resultingStock) || !text(row.reason) || !text(row.createdAt)) invalid("un movimiento");
-    return { id: row.id, type: row.type, quantity: row.quantity, previousStock: row.previousStock, resultingStock: row.resultingStock, reason: row.reason, createdAt: row.createdAt };
+    if (!object(row) || !text(row.id) || !(row.type in MOVEMENT_LABELS) || !int(row.quantity) || !int(row.previousStock) || !int(row.resultingStock) || !text(row.reason) || !text(row.createdAt)
+      || !(row.bucket === undefined || row.bucket in BUCKETS) || !(row.lossTotal === undefined || nullable(row.lossTotal, digits))) invalid("un movimiento");
+    return { id: row.id, type: row.type, quantity: row.quantity, previousStock: row.previousStock, resultingStock: row.resultingStock, reason: row.reason, createdAt: row.createdAt,
+      bucket: row.bucket ?? "AVAILABLE", transferId: text(row.transferId) ? row.transferId : null, lossTotal: row.lossTotal ?? null, supplierName: text(row.supplierName) ? row.supplierName : null,
+      saleMovementRole: text(row.saleMovementRole) ? row.saleMovementRole : null };
   }) };
+}
+
+/** The six actions of contract section 4 for QUANTITY: from which bucket, to which (null: a write-off), and their wording. */
+export const BUCKET_ACTIONS = {
+  DAMAGE: { from: "AVAILABLE", to: "DAMAGED", label: "Marcar averiado", done: "Marcado como averiado", supplier: false },
+  REPAIR: { from: "DAMAGED", to: "AVAILABLE", label: "Reparar", done: "Reparado", supplier: false },
+  SEND_TO_SUPPLIER: { from: "DAMAGED", to: "AT_SUPPLIER", label: "Enviar al proveedor", done: "Enviado al proveedor", supplier: true },
+  RETURN_FROM_SUPPLIER: { from: "AT_SUPPLIER", to: "AVAILABLE", label: "Vuelve del proveedor", done: "Volvió del proveedor", supplier: true },
+  SUPPLIER_WRITE_OFF: { from: "AT_SUPPLIER", to: null, label: "Proveedor no responde", done: "Baja (proveedor)", supplier: true },
+  WRITE_OFF: { from: "DAMAGED", to: null, label: "Dar de baja", done: "Dado de baja", supplier: false },
+};
+const COUNTER = { AVAILABLE: "stock", DAMAGED: "damagedStock", AT_SUPPLIER: "atSupplierStock" };
+/** How many units the action can move: what its origin bucket holds. */
+export function bucketAvailable(variant, action) { return variant[COUNTER[BUCKET_ACTIONS[action].from]]; }
+/** Loss shown before confirming a write-off: the reference cost × quantity, or null without a cost («baja sin costo»). */
+export function lossPreview(cost, quantity) {
+  return cost === null || !Number.isSafeInteger(quantity) || quantity < 1 ? null : (BigInt(cost) * BigInt(quantity)).toString();
+}
+/**
+ * History rows: the two rows of a transfer (same transferId) become one line «Disponible → Averiado»; a write-off shows its loss;
+ * a damaged sale return says so. Unpaired transfer rows (a page boundary) stay as they are.
+ */
+export function movementLines(movements) {
+  const lines = [], seen = new Set();
+  for (const row of movements) {
+    if (row.transferId && seen.has(row.transferId)) continue;
+    if (row.type === "TRANSFER" && row.transferId) {
+      const pair = movements.find(other => other !== row && other.transferId === row.transferId);
+      seen.add(row.transferId);
+      if (pair) {
+        const out = row.resultingStock < row.previousStock ? row : pair, into = out === row ? pair : row;
+        const action = Object.values(BUCKET_ACTIONS).find(rule => rule.from === out.bucket && rule.to === into.bucket);
+        lines.push({ id: row.id, title: action?.done ?? "Traslado", detail: `${BUCKETS[out.bucket]} → ${BUCKETS[into.bucket]}`, delta: row.quantity, sign: "move", reason: row.reason, createdAt: row.createdAt, loss: null, supplierName: out.supplierName ?? into.supplierName });
+        continue;
+      }
+    }
+    const delta = row.resultingStock - row.previousStock;
+    const writeOff = row.type === "OUT" && row.bucket !== "AVAILABLE";
+    const title = writeOff ? (row.bucket === "AT_SUPPLIER" ? "Baja (proveedor)" : "Dado de baja") : row.saleMovementRole === "SALE_RETURN_DAMAGED" ? "Devolución dañada" : row.type === "TRANSFER" ? "Traslado" : MOVEMENT_LABELS[row.type];
+    lines.push({ id: row.id, title: row.type === "ADJUSTMENT" ? `Ajuste · conteo ${row.quantity}` : title, detail: `${row.bucket === "AVAILABLE" ? "" : `${BUCKETS[row.bucket]} · `}${row.previousStock} → ${row.resultingStock}`,
+      delta: Math.abs(delta), sign: delta >= 0 ? "in" : "out", reason: row.reason, createdAt: row.createdAt, loss: writeOff ? row.lossTotal : null, writeOffWithoutCost: writeOff && row.lossTotal === null, supplierName: row.supplierName });
+  }
+  return lines;
 }
 
 const ERRORS = {
@@ -193,7 +247,9 @@ const ERRORS = {
   PRICE_REQUIRED: { title: "Algunas variantes no tienen precio", detail: "Un ajuste en pesos o en porcentaje necesita un precio. Usa un precio fijo o quítalas de la selección. No se aplicó ningún cambio.", action: null },
   PRICE_OUT_OF_RANGE: { title: "El ajuste deja algún precio por debajo de cero", detail: "Revisa el ajuste. No se aplicó ningún cambio.", action: null },
   PRODUCT_ARCHIVED: { title: "El producto está archivado", detail: "Ya no admite cambios.", action: "reload" },
-  PRODUCT_HAS_STOCK: { title: "El producto tiene existencias", detail: "Déjalas en cero antes de archivarlo.", action: null },
+  PRODUCT_HAS_STOCK: { title: "El producto tiene existencias", detail: "Déjalas en cero (disponibles, averiadas y en el proveedor) antes de archivarlo.", action: null },
+  INSUFFICIENT_BUCKET_STOCK: { title: "No hay suficientes unidades en ese estado", detail: "Otra persona o pestaña movió existencias. Recarga y revisa la cantidad.", action: "reload" },
+  BUCKET_LIMIT: { title: "La cantidad supera el límite permitido", detail: "Revisa la cantidad.", action: null },
   KIND_NOT_SUPPORTED: { title: "Ese tipo de producto todavía no admite variantes", detail: "Llegará en una fase próxima.", action: null },
   KIND_MISMATCH: { title: "Solo se agrupan productos del mismo tipo", detail: "Revisa la selección.", action: null },
   VARIANT_ALREADY_IN_PRODUCT: { title: "Alguna variante ya pertenece a ese producto", detail: "Quítala de la selección.", action: "reload" },
