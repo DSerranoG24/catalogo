@@ -15,7 +15,7 @@ import { FILTERS, filterFromParam, initials, oldestLine, paramOfFilter, parseLis
   type CarteraFilter, type ListRow, type Summary } from "@/lib/cartera-ui.mjs";
 import CustomerPanel from "./CustomerPanel";
 import OtherCustomers from "./OtherCustomers";
-import FitAmount from "./FitAmount";
+import FitAmount from "@/components/common/FitAmount";
 
 const TINTS = {
   blue: { card: "border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]", icon: "text-[var(--vy-blue-600)]", sub: "text-[var(--vy-blue-700)]" },

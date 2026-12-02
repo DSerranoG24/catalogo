@@ -1,0 +1,306 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Archive, Minus, Plus, Store, Tag, Upload, X } from "lucide-react";
+import { apiRequest } from "@/lib/api";
+import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
+import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
+import InventoryPublicationPanel from "@/components/inventory/InventoryPublicationPanel";
+import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
+import { CONDITIONS, KINDS, MOVEMENT_LABELS, inventoryFailure, parseMovements, parseProductDetail, stockTone, variantLabel,
+  type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { BulkPriceDialog, QuickAdjustDialog, VariantFields, emptyVariant, variantBody, type VariantDraft } from "./dialogs";
+import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
+
+const TABS = [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Existencias" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }] as const;
+type TabId = typeof TABS[number]["id"];
+const toneText = { ok: "text-[var(--vy-text)]", low: "text-[#B93815]", out: "text-[#B42318]" } as const;
+
+/** History of one variant (published route GET /inventory/items/:id/movements), paginated by 24; `limit` shows only the latest. */
+function MovementList({ itemId, revision, limit }: { itemId: string; revision: number; limit?: number }) {
+  const [page, setPage] = useState(1);
+  const key = `${itemId}:${page}:${revision}`;
+  const [state, setState] = useState<{ key: string; total: number; rows: Movement[]; error: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    apiRequest<unknown>(`/inventory/items/${itemId}/movements?page=${page}`).then(parseMovements).then(
+      value => { if (active) setState({ key, total: value.total, rows: value.movements, error: "" }); },
+      cause => { if (active) { const failure = inventoryFailure(cause); setState({ key, total: 0, rows: [], error: `${failure.title}. ${failure.detail}` }); } });
+    return () => { active = false; };
+  }, [itemId, page, key]);
+  const current = state?.key === key ? state : null;
+  const rows = limit ? current?.rows.slice(0, limit) ?? [] : current?.rows ?? [];
+  return <div className="space-y-2">
+    {!current && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando movimientos…</p>}
+    {current?.error && <p role="alert" className="text-sm text-[#B42318]">{current.error}</p>}
+    {current && !current.error && rows.length === 0 && <p className="text-sm text-[var(--vy-text-muted)]">Aún no hay movimientos.</p>}
+    {rows.length > 0 && <ol data-movements className="divide-y divide-[var(--vy-border)] rounded-2xl border border-[var(--vy-border)] bg-white">{rows.map(row => {
+      const delta = row.resultingStock - row.previousStock;
+      return <li key={row.id} className="flex items-start justify-between gap-3 p-3 text-sm">
+        <span className="min-w-0"><span className="block font-semibold">{MOVEMENT_LABELS[row.type]}{row.type === "ADJUSTMENT" ? ` · conteo ${row.quantity}` : ""}</span>
+          <span className="block break-words text-[var(--vy-text-muted)]">{row.reason}</span>
+          <time className="block text-xs text-[var(--vy-text-muted)]" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" })}</time></span>
+        <span className="shrink-0 text-right"><span className={`block font-bold ${delta >= 0 ? "text-[#067647]" : "text-[#B42318]"}`}>{delta >= 0 ? "+" : "−"}{Math.abs(delta)}</span>
+          <span className="block text-xs text-[var(--vy-text-muted)]">{row.previousStock} → {row.resultingStock}</span></span>
+      </li>; })}</ol>}
+    {!limit && current && current.total > 24 && <div className="flex items-center gap-2">
+      <button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)} className={secondary}>Anteriores</button>
+      <span className="text-sm">Página {page}</span>
+      <button type="button" disabled={page * 24 >= current.total} onClick={() => setPage(value => value + 1)} className={secondary}>Siguientes</button></div>}
+  </div>;
+}
+
+/**
+ * Ficha of one reference (I-3, design docs/diseno/inventario.png): tabs Variantes, Existencias, Ficha and Movimientos.
+ * Side panel on desktop, bottom sheet on mobile. Every write goes through useSafeCommand.
+ */
+export default function ProductPanel({ productId, variantId, categories, onClose, onChanged, inSheet = false }: {
+  productId: string; variantId: string | null; categories: Category[]; onClose: () => void; onChanged: (message?: string) => void; inSheet?: boolean;
+}) {
+  const [revision, setRevision] = useState(0);
+  const [state, setState] = useState<{ revision: number; product: Product | null; models: CompatibleModel[]; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
+  const [tab, setTab] = useState<TabId>(variantId ? "stock" : "variants");
+  const [currentId, setCurrentId] = useState<string | null>(variantId);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [message, setMessage] = useState("");
+  const [adding, setAdding] = useState(false), [draft, setDraft] = useState<VariantDraft>(emptyVariant), [errors, setErrors] = useState<string[]>([]);
+  const [bulk, setBulk] = useState(false), [publish, setPublish] = useState(false);
+  const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
+  const [movement, setMovement] = useState({ type: "IN", quantity: "1", reason: "" });
+  const reload = useCallback(() => setRevision(value => value + 1), []);
+  const command = useInventoryCommand(reload);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<unknown>(`/inventory/products/${productId}`).then(parseProductDetail).then(
+      value => { if (active) setState({ revision, product: value.product, models: value.compatibleModels, error: null }); },
+      cause => { if (active) setState(current => ({ revision, product: current?.product ?? null, models: current?.models ?? [], error: inventoryFailure(cause) })); });
+    return () => { active = false; };
+  }, [productId, revision]);
+  const product = state?.product ?? null;
+  const variant = product?.variants.find(row => row.id === currentId) ?? product?.variants[0] ?? null;
+
+  // Ficha forms, reset when the reference or the variant changes (key of the form).
+  const changed = (text?: string) => { if (text) setMessage(text); reload(); onChanged(); };
+  if (!product) return <section aria-label="Ficha del producto" className="space-y-3 p-1">
+    {state?.error ? <Notice title={state.error.title} detail={state.error.detail}><button type="button" onClick={reload} className={secondary}>Reintentar</button></Notice>
+      : <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando el producto…</p>}
+    <button type="button" onClick={onClose} className={secondary}>Cerrar</button>
+  </section>;
+
+  const selected = product.variants.filter(row => checked.has(row.id));
+  const archived = product.status === "ARCHIVED";
+  function onTabKey(event: KeyboardEvent, index: number) {
+    const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    const target = (next + TABS.length) % TABS.length;
+    setTab(TABS[target]!.id); tabs.current[target]?.focus();
+  }
+  function addVariant() {
+    const parsed = variantBody(draft); setErrors(parsed.errors);
+    if (!parsed.body) return;
+    void command.send({ action: "variantCreate", resourceId: product!.id, path: `/inventory/products/${product!.id}/variants`, label: "Agregando variante…", body: { variant: parsed.body } },
+      () => { setAdding(false); setDraft(emptyVariant()); changed("Variante agregada."); });
+  }
+  function saveMovement() {
+    if (!variant) return;
+    const quantity = Number(movement.quantity);
+    if (!/^\d{1,9}$/.test(movement.quantity.trim()) || (movement.type !== "ADJUSTMENT" && quantity < 1)) { setErrors([movement.type === "ADJUSTMENT" ? "Escribe el conteo final, 0 o más." : "Escribe una cantidad de 1 o más."]); return; }
+    if (movement.reason.trim().length < 3) { setErrors(["El motivo es obligatorio (3 a 300 caracteres)."]); return; }
+    setErrors([]);
+    void command.send({ action: "movement", resourceId: variant.id, path: `/inventory/items/${variant.id}/movements`, keyField: "key", withRequestId: false, label: "Guardando movimiento…",
+      body: { type: movement.type, quantity, reason: movement.reason.trim() } }, () => { setMovement({ type: movement.type, quantity: "1", reason: "" }); changed("Movimiento registrado."); });
+  }
+
+  return <section aria-labelledby="inventory-product-title" data-inventory-product={product.id} className="min-w-0 space-y-4">
+    <div className="flex items-start gap-3">
+      <Thumb url={variant?.imageUrl ?? product.primaryImage?.imageUrl ?? null} size="size-16" />
+      <div className="min-w-0 flex-1 space-y-1">
+        <h2 id="inventory-product-title" className="break-words text-xl font-bold">{product.name}</h2>
+        <p className="flex flex-wrap gap-1.5"><Pill tone="muted">{KINDS[product.kind]}</Pill>{product.category && <Pill tone="muted">{product.category.name}</Pill>}{archived && <Pill tone="out">Archivado</Pill>}</p>
+        {variant && <p className="text-sm text-[var(--vy-text-muted)]">Garantía: {variant.warrantyDays ? `${variant.warrantyDays} días` : "sin garantía"}</p>}
+      </div>
+      {!inSheet && <button type="button" onClick={onClose} aria-label="Cerrar la ficha del producto" className={`grid size-11 shrink-0 place-items-center rounded-xl hover:bg-[var(--vy-surface-soft)] ${focus}`}><X aria-hidden="true" className="size-5" /></button>}
+    </div>
+    <p role="status" data-panel-message className="text-sm font-semibold text-[#067647] empty:hidden">{message}</p>
+    {state?.revision !== revision && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Actualizando…</p>}
+    {command.failureView}
+    {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
+
+    <div role="tablist" aria-label="Secciones del producto" className="grid grid-cols-4 gap-1 rounded-2xl bg-[var(--vy-surface-soft)] p-1">
+      {TABS.map((item, index) => <button key={item.id} ref={element => { tabs.current[index] = element; }} type="button" role="tab" id={`tab-${item.id}`} aria-controls={`panel-${item.id}`} aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1}
+        onClick={() => setTab(item.id)} onKeyDown={event => onTabKey(event, index)} className={`min-h-11 rounded-xl px-0.5 text-xs font-semibold sm:px-1 sm:text-sm ${tab === item.id ? "bg-white text-[var(--vy-text)] shadow-sm" : "text-[var(--vy-text-muted)]"} ${focus}`}>{item.text}</button>)}
+    </div>
+
+    {tab === "variants" && <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">{product.variants.length} {product.variants.length === 1 ? "variante" : "variantes"}</h3>
+        {!archived && <button type="button" data-add-variant onClick={() => { setAdding(value => !value); setErrors([]); }} aria-expanded={adding} className={ghost}><Plus aria-hidden="true" className="size-4" />Agregar variante</button>}
+      </div>
+      {adding && <form data-variant-form onSubmit={event => { event.preventDefault(); addVariant(); }} className="space-y-3 rounded-2xl border border-[var(--vy-border)] bg-[var(--vy-surface-soft)] p-3">
+        <VariantFields id="add-variant" draft={draft} onChange={setDraft} />
+        {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
+        <button type="submit" data-submit-variant disabled={Boolean(command.busy)} className={`${primary} w-full`}>Agregar variante</button>
+      </form>}
+      <table className="w-full text-sm" aria-label="Variantes"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]">
+        <th className="w-10 py-2"><span className="sr-only">Seleccionar</span></th><th className="py-2 font-semibold">Diseño · código</th><th className="py-2 text-right font-semibold">Precio / costo</th><th className="py-2 pl-3 text-right font-semibold">Stock</th></tr></thead>
+        <tbody>{product.variants.map(row => <tr key={row.id} data-variant-row={row.id} aria-current={row.id === variant?.id ? "true" : undefined} className={`border-t border-[var(--vy-border)] ${row.id === variant?.id ? "bg-[#F5F8FF]" : ""}`}>
+          <td className="py-2"><input type="checkbox" aria-label={`Seleccionar ${variantLabel(row, product)}`} checked={checked.has(row.id)} disabled={archived}
+            onChange={event => setChecked(current => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} className="size-5" /></td>
+          <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span></button></td>
+          <td className="py-2 text-right"><span className="block font-semibold">{row.price ? formatPesos(row.price) : "Sin precio"}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.cost ? formatPesos(row.cost) : "—"}</span></td>
+          <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td></tr>)}</tbody></table>
+      {selected.length > 0 && <div data-selection-bar className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E8EFFE] p-3">
+        <span className="flex items-center gap-2 font-semibold text-[var(--vy-blue-700)]"><Tag aria-hidden="true" className="size-5" />{selected.length} {selected.length === 1 ? "seleccionada" : "seleccionadas"}</span>
+        <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Cambiar precio</button>
+      </div>}
+      {bulk && <BulkPriceDialog open onOpenChange={setBulk} product={product} variants={selected} onReload={reload} onDone={text => { setBulk(false); setChecked(new Set()); changed(text); }} />}
+    </div>}
+
+    {tab === "stock" && variant && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
+      {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
+        {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
+      <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#ECFDF3] p-4">
+        <div><p data-stock-now className={`text-4xl font-bold ${toneText[stockTone(variant)]}`}>{variant.stock}</p><p className="text-sm text-[var(--vy-text-muted)]">Disponibles · mínimo {variant.minimumStock}</p></div>
+        <div className="flex gap-2">
+          <button type="button" data-quick="OUT" aria-label={`Restar una unidad de ${variant.name}`} disabled={variant.stock <= 0} onClick={() => setQuick({ variant, direction: "OUT", nonce: Date.now() })} className={`${secondary} size-12 p-0`}><Minus aria-hidden="true" className="size-5" /></button>
+          <button type="button" data-quick="IN" aria-label={`Sumar una unidad a ${variant.name}`} onClick={() => setQuick({ variant, direction: "IN", nonce: Date.now() })} className={`${secondary} size-12 p-0`}><Plus aria-hidden="true" className="size-5" /></button>
+        </div>
+      </div>
+      <form data-movement-form onSubmit={event => { event.preventDefault(); saveMovement(); }} className="grid gap-3 sm:grid-cols-2">
+        <label htmlFor="movement-type" className={label}>Tipo<select id="movement-type" value={movement.type} onChange={e => setMovement(current => ({ ...current, type: e.target.value }))} className={panelSelect}>
+          <option value="IN">Entrada</option><option value="OUT">Salida</option><option value="ADJUSTMENT">Ajuste (conteo)</option></select></label>
+        <label htmlFor="movement-quantity" className={label}>{movement.type === "ADJUSTMENT" ? "Existencia contada" : "Cantidad"}<input id="movement-quantity" inputMode="numeric" maxLength={9} value={movement.quantity} onChange={e => setMovement(current => ({ ...current, quantity: e.target.value }))} className={field} /></label>
+        <label htmlFor="movement-reason" className={`${label} sm:col-span-2`}>Motivo (obligatorio)<input id="movement-reason" maxLength={300} value={movement.reason} onChange={e => setMovement(current => ({ ...current, reason: e.target.value }))} placeholder="Compra al proveedor" className={field} /></label>
+        {movement.type === "ADJUSTMENT" && <p className="text-sm text-[var(--vy-text-muted)] sm:col-span-2">El ajuste reemplaza las existencias por la cantidad contada.</p>}
+        {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318] sm:col-span-2">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
+        <button type="submit" data-submit-movement disabled={Boolean(command.busy)} className={`${primary} sm:col-span-2`}>Registrar {movement.type === "IN" ? "entrada" : movement.type === "OUT" ? "salida" : "ajuste"}</button>
+      </form>
+      <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Últimos movimientos</h3>
+      <MovementList key={variant.id} itemId={variant.id} revision={revision} limit={5} />
+    </div>}
+
+    {tab === "card" && variant && <div role="tabpanel" id="panel-card" aria-labelledby="tab-card" className="space-y-5">
+      <ReferenceForm key={`${product.id}:${product.version}`} product={product} categories={categories} command={command} onSaved={changed} />
+      <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.termsVersion}`} product={product} variant={variant} command={command} onSaved={changed} />
+      <Photos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
+      <section aria-labelledby="compatible-title" className="space-y-2">
+        <h3 id="compatible-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Compatible con</h3>
+        {state!.models.length ? <p className="flex flex-wrap gap-1.5">{state!.models.map(model => <span key={model.modelId} className="rounded-full bg-[#F4F3FF] px-3 py-1 text-sm font-semibold text-[#5925DC]">{model.name}</span>)}</p>
+          : <p className="text-sm text-[var(--vy-text-muted)]">Sin compatibilidades.</p>}
+        <details className="rounded-2xl border border-[var(--vy-border)] p-3 [&_section]:border-0 [&_section]:p-0"><summary className={`min-h-11 cursor-pointer py-2 font-semibold ${focus}`}>Compatibilidades de {variantLabel(variant, product)}</summary>
+          <InventoryCompatibilities key={`compatibility-${variant.id}`} itemId={variant.id} /></details>
+      </section>
+      {!archived && <button type="button" data-archive onClick={() => void command.send({ action: "archive", resourceId: product.id, path: `/inventory/products/${product.id}/archive`, label: "Archivando…", body: { expectedVersion: product.version } }, () => changed("Producto archivado."))}
+        className={`${secondary} w-full text-[#B42318]`}><Archive aria-hidden="true" className="size-4" />Archivar producto</button>}
+      {command.failure?.code === "PRODUCT_HAS_STOCK" && <p className="text-sm text-[#7A271A]">Tiene {String((command.failure.details as { stock?: number })?.stock ?? "")} unidades en existencia.</p>}
+    </div>}
+
+    {tab === "movements" && variant && <div role="tabpanel" id="panel-movements" aria-labelledby="tab-movements" className="space-y-3">
+      {product.variants.length > 1 && <label htmlFor="history-variant" className={label}>Variante<select id="history-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
+        {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
+      <MovementList key={variant.id} itemId={variant.id} revision={revision} />
+    </div>}
+
+    {variant && !archived && <button type="button" data-open-publish onClick={() => setPublish(true)} className={`${secondary} w-full`}><Store aria-hidden="true" className="size-4" />Publicar en la tienda</button>}
+    <Sheet open={publish} onOpenChange={setPublish} title="Publicar en la tienda" description={variant ? variant.name : undefined}>
+      {publish && variant && <InventoryPublicationPanel item={{ id: variant.id, name: variant.name, sku: variant.sku, stock: variant.stock, commercialTerms: variant.price ? { unitSalePrice: variant.price } : null }} />}
+    </Sheet>
+    {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}
+  </section>;
+}
+
+type Command = ReturnType<typeof useInventoryCommand>;
+function ReferenceForm({ product, categories, command, onSaved }: { product: Product; categories: Category[]; command: Command; onSaved: (text: string) => void }) {
+  const [name, setName] = useState(product.name), [categoryId, setCategoryId] = useState(product.category?.id ?? ""), [brand, setBrand] = useState(product.brand ?? ""), [description, setDescription] = useState(product.description ?? "");
+  const body: Record<string, unknown> = {};
+  if (name.trim() !== product.name) body.name = name.trim();
+  if ((categoryId || null) !== (product.category?.id ?? null)) body.categoryId = categoryId || null;
+  if ((brand.trim() || null) !== product.brand) body.brand = brand.trim() || null;
+  if ((description.trim() || null) !== product.description) body.description = description.trim() || null;
+  const archived = product.status === "ARCHIVED";
+  return <form data-reference-form onSubmit={event => { event.preventDefault(); if (!Object.keys(body).length || !name.trim()) return;
+    void command.send({ action: "productUpdate", resourceId: product.id, path: `/inventory/products/${product.id}`, method: "PATCH", label: "Guardando producto…", body: { expectedVersion: product.version, ...body } }, () => onSaved("Producto guardado.")); }}
+    className="space-y-3"><fieldset disabled={archived} className="grid gap-3 sm:grid-cols-2"><legend className="mb-2 text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Producto</legend>
+    <label htmlFor="card-name" className={`${label} sm:col-span-2`}>Nombre<input id="card-name" maxLength={160} value={name} onChange={e => setName(e.target.value)} className={field} /></label>
+    <label htmlFor="card-category" className={label}>Categoría<select id="card-category" value={categoryId} onChange={e => setCategoryId(e.target.value)} className={panelSelect}><option value="">Sin categoría</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+    <label htmlFor="card-brand" className={label}>Marca<input id="card-brand" maxLength={80} value={brand} onChange={e => setBrand(e.target.value)} className={field} /></label>
+    <label htmlFor="card-description" className={`${label} sm:col-span-2`}>Descripción<textarea id="card-description" rows={3} maxLength={2000} value={description} onChange={e => setDescription(e.target.value)} className={`${field} py-2`} /></label>
+    <button type="submit" data-save-reference disabled={Boolean(command.busy) || !Object.keys(body).length || !name.trim()} className={`${primary} sm:col-span-2`}>Guardar producto</button>
+  </fieldset></form>;
+}
+function VariantForm({ product, variant, command, onSaved }: { product: Product; variant: Variant; command: Command; onSaved: (text: string) => void }) {
+  const [sku, setSku] = useState(variant.sku), [barcode, setBarcode] = useState(variant.barcode ?? ""), [condition, setCondition] = useState<Condition>(variant.condition);
+  const [warranty, setWarranty] = useState(String(variant.warrantyDays)), [minimum, setMinimum] = useState(String(variant.minimumStock));
+  const [attrName, setAttrName] = useState(variant.attributes[0]?.name ?? "Diseño"), [attrValue, setAttrValue] = useState(variant.attributes[0]?.value ?? "");
+  const [price, setPrice] = useState(variant.price ? amountText(variant.price) : ""), [cost, setCost] = useState(variant.cost ? amountText(variant.cost) : ""), [errors, setErrors] = useState<string[]>([]);
+  function save() {
+    const problems: string[] = [], body: Record<string, unknown> = {};
+    if (!sku.trim()) problems.push("Escribe el SKU.");
+    if (barcode.trim() && !/^[!-~]{1,64}$/.test(barcode.trim())) problems.push("El código de barras va sin espacios, hasta 64 caracteres.");
+    if (!/^\d{1,4}$/.test(warranty.trim()) || Number(warranty) > 3650) problems.push("La garantía va de 0 a 3650 días.");
+    if (!/^\d{1,9}$/.test(minimum.trim())) problems.push("El mínimo es un número entero, 0 o más.");
+    if (attrValue.trim() && !attrName.trim()) problems.push("Escribe el nombre del atributo.");
+    const priceValue = price.trim() ? parseAmountText(price) : null, costValue = cost.trim() ? parseAmountText(cost) : null;
+    if (price.trim() && priceValue === null) problems.push("Escribe el precio en pesos.");
+    if (cost.trim() && (costValue === null || priceValue === null)) problems.push("El costo necesita un precio de venta.");
+    setErrors(problems);
+    if (problems.length) return;
+    if (sku.trim().toUpperCase() !== variant.sku) body.sku = sku.trim();
+    if ((barcode.trim() || null) !== variant.barcode) body.barcode = barcode.trim() || null;
+    if (condition !== variant.condition) body.condition = condition;
+    if (Number(warranty) !== variant.warrantyDays) body.warrantyDays = Number(warranty);
+    if (Number(minimum) !== variant.minimumStock) body.minimumStock = Number(minimum);
+    const attributes = attrValue.trim() ? [{ name: attrName.trim(), value: attrValue.trim() }, ...variant.attributes.slice(1)] : [];
+    if (JSON.stringify(attributes) !== JSON.stringify(variant.attributes)) body.attributes = attributes;
+    const nextPrice = priceValue?.toString() ?? null, nextCost = costValue?.toString() ?? null;
+    if (nextPrice !== null && (nextPrice !== variant.price || nextCost !== variant.cost)) body.terms = { expectedVersion: variant.termsVersion, price: nextPrice, cost: nextCost };
+    if (!Object.keys(body).length) { setErrors(["No hay cambios que guardar."]); return; }
+    void command.send({ action: "variantUpdate", resourceId: variant.id, path: `/inventory/variants/${variant.id}`, method: "PATCH", label: "Guardando variante…", body: { expectedDataVersion: variant.dataVersion, ...body } }, () => onSaved("Variante guardada."));
+  }
+  return <form data-variant-card onSubmit={event => { event.preventDefault(); save(); }} className="space-y-3">
+    <fieldset disabled={product.status === "ARCHIVED"} className="grid gap-3 sm:grid-cols-2"><legend className="mb-2 text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Variante · {variantLabel(variant, product)}</legend>
+      <label htmlFor="card-attr-name" className={label}>Atributo<input id="card-attr-name" maxLength={40} value={attrName} onChange={e => setAttrName(e.target.value)} className={field} /></label>
+      <label htmlFor="card-attr-value" className={label}>Valor<input id="card-attr-value" maxLength={80} value={attrValue} onChange={e => setAttrValue(e.target.value)} className={field} /></label>
+      <label htmlFor="card-sku" className={label}>SKU<input id="card-sku" maxLength={80} value={sku} onChange={e => setSku(e.target.value)} className={field} /></label>
+      <label htmlFor="card-barcode" className={label}>Código de barras<input id="card-barcode" maxLength={64} value={barcode} onChange={e => setBarcode(e.target.value)} className={field} /></label>
+      <label htmlFor="card-price" className={label}>Precio de venta<AmountInput id="card-price" value={price} onChange={setPrice} placeholder="0" /></label>
+      <label htmlFor="card-cost" className={label}>Costo<AmountInput id="card-cost" value={cost} onChange={setCost} placeholder="0" /></label>
+      <label htmlFor="card-condition" className={label}>Condición<select id="card-condition" value={condition} onChange={e => setCondition(e.target.value as Condition)} className={panelSelect}>{Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+      <label htmlFor="card-warranty" className={label}>Garantía (días)<input id="card-warranty" inputMode="numeric" maxLength={4} value={warranty} onChange={e => setWarranty(e.target.value)} className={field} /></label>
+      <label htmlFor="card-minimum" className={label}>Stock mínimo<input id="card-minimum" inputMode="numeric" maxLength={9} value={minimum} onChange={e => setMinimum(e.target.value)} className={field} /></label>
+      {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318] sm:col-span-2">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
+      <button type="submit" data-save-variant disabled={Boolean(command.busy)} className={`${primary} sm:col-span-2`}>Guardar variante</button>
+    </fieldset></form>;
+}
+/** Photos of the variant (published image routes) and the reference's main photo (PATCH primaryImageId). */
+function Photos({ product, variant, command, onSaved }: { product: Product; variant: Variant; command: Command; onSaved: (text: string) => void }) {
+  const [images, setImages] = useState<{ id: string; isPrimary: boolean }[] | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ result?: { id: string; isPrimary: boolean }[] }>(`/inventory/items/${variant.id}/images`).then(reply => { if (active) setImages(Array.isArray(reply.result) ? reply.result : []); }, () => { if (active) setImages([]); });
+    return () => { active = false; };
+  }, [variant.id, revision]);
+  const main = images?.find(image => image.isPrimary) ?? null;
+  async function upload(file: File) {
+    const body = new FormData(); body.append("image", file); body.append("isPrimary", "true");
+    setBusy(true); setError("");
+    try { await apiRequest(`/inventory/items/${variant.id}/images`, { method: "POST", body }); setRevision(value => value + 1); onSaved("Foto guardada."); }
+    catch (cause) { const failure = inventoryFailure(cause); setError(`${failure.title}. ${failure.detail}`); }
+    finally { setBusy(false); }
+  }
+  return <section aria-labelledby="photos-title" className="space-y-2">
+    <h3 id="photos-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Fotos</h3>
+    <div className="flex flex-wrap items-center gap-3">
+      <Thumb url={variant.imageUrl} size="size-20" alt={`Foto de ${variant.name}`} />
+      <div className="space-y-2">
+        <label className={`${secondary} cursor-pointer`}><Upload aria-hidden="true" className="size-4" />Subir foto<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} className="sr-only" onChange={e => { const file = e.target.files?.[0]; if (file) void upload(file); e.currentTarget.value = ""; }} /></label>
+        {main && product.primaryImage?.id !== main.id && product.status === "ACTIVE" && <button type="button" data-use-photo onClick={() => void command.send({ action: "productPhoto", resourceId: product.id, path: `/inventory/products/${product.id}`, method: "PATCH", label: "Guardando foto…", body: { expectedVersion: product.version, primaryImageId: main.id } }, () => onSaved("Foto del producto actualizada."))} className={`${ghost} block`}>Usar como foto del producto</button>}
+        {product.primaryImage?.id === main?.id && main && <p className="text-sm text-[var(--vy-text-muted)]">Es la foto del producto.</p>}
+      </div>
+    </div>
+    {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
+  </section>;
+}

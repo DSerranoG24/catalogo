@@ -1,265 +1,521 @@
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
-import http from "node:http";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
 
-const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const folder = await fs.mkdtemp(path.join(os.tmpdir(), "vitrinaya-inventory-browser-"));
-const uiPort = 4348, apiPort = 4349;
-const base = `http://localhost:${uiPort}`;
-let stage = "SETUP", app, ui, api, chrome, socket;
-const items = [], movements = [], posts = [], browserErrors = [];
-let loseReply = false, failList = false, expired = false;
-let detailMode = "NORMAL", holdSave = false, releaseSave;
-const edits = [];
-const passed = [];
-function pass(name) { passed.push(name); console.log(`PASS ${name}`); }
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function poll(work, timeout = 30000) {
-  const until = Date.now() + timeout;
-  while (Date.now() < until) { if (await work()) return; await wait(75); }
-  throw new Error(`TIMEOUT_${stage}`);
-}
-const pending = new Map(); let serial = 0;
-function command(method, params = {}) {
-  const id = ++serial;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP_TIMEOUT_${method}`)); }, 30000);
-    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ id, method, params }));
+// Inventario v2 (I-3, docs/inventory-v2-contract.md section 9.3): real Chromium and Next proxy against a simulated API with
+// the rules of the I-2 API (section 9.2) and the published movements route. Covers the empty and loaded list, the search by
+// model and by barcode reader (Enter), filters, the ficha and its tabs, a new reference and variant, grouping with a
+// compatibility conflict, the bulk price with its version conflict, categories, stock in and count, a lost reply, mobile
+// at 375 px and widths of 1024, 1280 and 1440 px. Optional screenshots: INVENTORY_SCREENSHOTS=<folder outside the repo>.
+const checks = [], mutations = [], unknown = [];
+const PAGE = 3; // the API pages by 24; a small page exercises «Siguiente»
+let empty = true, dropNext = null, summaryDown = false;
+class Fail extends Error { constructor(status, code, details = {}) { super(code); this.status = status; this.code = code; this.details = details; } }
+const now = () => new Date().toISOString();
+let sequence = 0; // creation order of the simulated rows (several share a millisecond)
+const FROM = "ÁÀÂÄÃÉÈÊËÍÌÎÏÓÒÔÖÕÚÙÛÜÑÇáàâäãéèêëíìîïóòôöõúùûüñç", TO = "AAAAAEEEEIIIIOOOOOUUUUNCaaaaaeeeeiiiiooooouuuunc";
+const normalize = value => [...String(value ?? "")].map(c => { const i = FROM.indexOf(c); return i < 0 ? c : TO[i]; }).join("").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+// ---- Simulated data ----
+const categories = [], products = [], items = [], movements = [], receipts = new Map(), compat = [];
+const models = [{ id: randomUUID(), name: "iPhone 13 Pro", alias: "iphone13pro" }, { id: randomUUID(), name: "iPhone 14", alias: "iphone14" }];
+const product = (name, extra = {}) => { const p = { id: randomUUID(), name, kind: "QUANTITY", status: "ACTIVE", archivedAt: null, version: 1, brand: null, description: null, categoryId: null, primaryImageId: null, createdAt: now(), ...extra }; products.push(p); return p; };
+const item = (p, sku, { attributes = [], price = null, cost = null, stock = 0, minimumStock = 0, condition = "NEW", barcode = null, name } = {}) => {
+  const v = { id: randomUUID(), productId: p.id, name: name ?? (attributes.length ? `${p.name} · ${attributes.map(a => a.value).join(" · ")}` : p.name), sku: sku.toUpperCase(), barcode, attributes, condition, warrantyDays: 0,
+    stock, minimumStock, dataVersion: 1, stockVersion: 1, price, cost, termsVersion: price === null ? null : 1, createdAt: now(), sequence: ++sequence };
+  items.push(v); return v;
+};
+const forro = product("Forro iPhone 13 Pro", { brand: "Genérico" });
+const d = value => [{ name: "Diseño", value }];
+const tr = item(forro, "FIP13P-TR", { attributes: d("Transparente"), price: "25000", cost: "12000", stock: 12, minimumStock: 3 });
+const mn = item(forro, "FIP13P-MN", { attributes: d("Mármol negro"), price: "35000", cost: "17000", stock: 2, minimumStock: 3, barcode: "7701234567890" });
+const sa = item(forro, "FIP13P-SA", { attributes: d("Silicona azul"), price: "30000", cost: "14500", stock: 0, minimumStock: 3 });
+item(forro, "FIP13P-MS", { attributes: d("MagSafe"), price: "45000", cost: "22000", stock: 6, minimumStock: 3 });
+const cargador = product("Cargador 20 W USB-C");
+const crg = item(cargador, "CRG-20W", { price: "45000", cost: "25000", stock: 2, minimumStock: 5 });
+const rojoP = product("Forro 13 Pro rojo"), verdeP = product("Forro 13 Pro verde"), usadoP = product("Samsung A54 usado");
+const rojo = item(rojoP, "LOOSE-RO", { price: "28000", cost: "13000", stock: 3 }), verde = item(verdeP, "LOOSE-VE", { stock: 1 });
+item(usadoP, "SAM-A54-U", { price: "1150000", cost: "900000", stock: 1, condition: "USED" });
+compat.push({ itemId: tr.id, modelId: models[0].id, status: "VERIFIED" }, { itemId: mn.id, modelId: models[0].id, status: "VERIFIED" }, { itemId: verde.id, modelId: models[1].id, status: "PENDING" }, { itemId: rojo.id, modelId: models[1].id, status: "REJECTED" });
+
+const visible = () => empty ? [] : products;
+const variantsOf = p => items.filter(v => v.productId === p.id).sort((a, b) => a.sequence - b.sequence);
+const keyOf = v => { const p = products.find(x => x.id === v.productId); return `|${[v.name, v.sku, v.barcode, ...v.attributes.map(a => a.value), p.name, p.brand,
+  ...compat.filter(c => c.itemId === v.id && ["PENDING", "VERIFIED"].includes(c.status)).flatMap(c => { const m = models.find(x => x.id === c.modelId); return [m.name, m.alias]; })].map(normalize).filter(Boolean).join("|")}|`; };
+const matches = (v, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const key = keyOf(v); return key.includes(compact) || (words.length > 1 && words.every(w => key.includes(w))); };
+const view = p => {
+  const variants = variantsOf(p).map(v => ({ id: v.id, productId: v.productId, name: v.name, sku: v.sku, barcode: v.barcode, attributes: v.attributes, condition: v.condition, warrantyDays: v.warrantyDays,
+    stock: v.stock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: null }));
+  const prices = variants.map(v => v.price).filter(Boolean).map(BigInt).sort((a, b) => (a < b ? -1 : 1));
+  const category = categories.find(c => c.id === p.categoryId);
+  return { id: p.id, name: p.name, kind: p.kind, status: p.status, archivedAt: p.archivedAt, version: p.version, brand: p.brand, description: p.description,
+    category: category ? { id: category.id, name: category.name } : null, primaryImage: null,
+    summary: { variantCount: variants.length, stock: variants.reduce((t, v) => t + v.stock, 0), minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(v => !v.price).length }, variants };
+};
+const categoryView = c => ({ id: c.id, name: c.name, icon: null, position: c.position, version: c.version, productCount: products.filter(p => p.categoryId === c.id).length });
+const writeOnce = (body, work) => {
+  const prior = receipts.get(body.operationId);
+  const hash = JSON.stringify(Object.fromEntries(Object.entries(body).filter(([k]) => k !== "requestId" && k !== "operationId")));
+  if (prior) { if (prior.hash !== hash) throw new Fail(409, "IDEMPOTENCY_CONFLICT"); return { status: 200, body: { result: { result: prior.result, idempotent: true } } }; }
+  const result = work(); receipts.set(body.operationId, { hash, result }); return { status: 200, body: { result: { result, idempotent: false } } };
+};
+const owned = id => { const v = items.find(x => x.id === id); if (!v) throw new Fail(404, "VARIANT_NOT_FOUND"); return v; };
+const ownedProduct = id => { const p = products.find(x => x.id === id); if (!p || empty) throw new Fail(404, "PRODUCT_NOT_FOUND"); return p; };
+const free = (sku, barcode, except) => {
+  if (items.some(v => v.sku === sku.toUpperCase() && v.id !== except)) throw new Fail(409, "SKU_TAKEN");
+  if (barcode && items.some(v => v.barcode === barcode && v.id !== except)) throw new Fail(409, "BARCODE_TAKEN");
+};
+const newVariant = (p, body) => { free(body.sku, body.barcode); return item(p, body.sku, { attributes: body.attributes ?? [], price: body.price ?? null, cost: body.cost ?? null, minimumStock: body.minimumStock ?? 0, condition: body.condition ?? "NEW", barcode: body.barcode ?? null }); };
+
+function mutate(method, url, body) {
+  const p = url.pathname;
+  let m;
+  if (method === "POST" && p === "/api/inventory/categories") return writeOnce(body, () => {
+    if (categories.some(c => c.name.trim().toLowerCase() === body.name.trim().toLowerCase())) throw new Fail(409, "CATEGORY_NAME_TAKEN");
+    const c = { id: randomUUID(), name: body.name, position: categories.length, version: 1 }; categories.push(c); return { category: categoryView(c) };
   });
+  if (method === "PUT" && p === "/api/inventory/categories/order") return writeOnce(body, () => {
+    if (body.ids.length !== categories.length) throw new Fail(409, "CATEGORY_LIST_CHANGED");
+    body.ids.forEach((id, index) => { const c = categories.find(x => x.id === id); if (c.position !== index) { c.position = index; c.version++; } });
+    categories.sort((a, b) => a.position - b.position); return { categories: categories.map(categoryView) };
+  });
+  if ((m = p.match(/^\/api\/inventory\/categories\/([^/]+)$/)) && method === "PATCH") return writeOnce(body, () => {
+    const c = categories.find(x => x.id === m[1]); if (c.version !== body.expectedVersion) throw new Fail(409, "VERSION_CONFLICT");
+    c.name = body.name; c.version++; return { category: categoryView(c) };
+  });
+  if ((m = p.match(/^\/api\/inventory\/categories\/([^/]+)\/delete$/)) && method === "POST") return writeOnce(body, () => {
+    const c = categories.find(x => x.id === m[1]); const count = products.filter(x => x.categoryId === c.id).length;
+    if (count) throw new Fail(409, "CATEGORY_IN_USE", { productCount: count });
+    categories.splice(categories.indexOf(c), 1); return { deleted: { id: c.id } };
+  });
+  if (method === "POST" && p === "/api/inventory/products") return writeOnce(body, () => {
+    assert.ok(!("kind" in body), "no kind in I-3");
+    if (body.categoryId && !categories.some(c => c.id === body.categoryId)) throw new Fail(404, "CATEGORY_NOT_FOUND");
+    free(body.variant.sku, body.variant.barcode);
+    const created = product(body.name, { brand: body.brand ?? null, categoryId: body.categoryId ?? null });
+    const v = newVariant(created, body.variant); return { product: view(created), variantId: v.id };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)$/)) && method === "PATCH") return writeOnce(body, () => {
+    const target = ownedProduct(m[1]); if (target.version !== body.expectedVersion) throw new Fail(409, "VERSION_CONFLICT");
+    for (const k of ["name", "brand", "description", "categoryId"]) if (k in body) target[k] = body[k];
+    if ("name" in body) for (const v of variantsOf(target)) if (v.attributes.length) { v.name = `${target.name} · ${v.attributes.map(a => a.value).join(" · ")}`; v.dataVersion++; }
+    target.version++; return { product: view(target) };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/variants$/)) && method === "POST") return writeOnce(body, () => {
+    const target = ownedProduct(m[1]); const v = newVariant(target, body.variant); target.version++; return { product: view(target), variantId: v.id };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/archive$/)) && method === "POST") return writeOnce(body, () => {
+    const target = ownedProduct(m[1]); const stock = variantsOf(target).reduce((t, v) => t + v.stock, 0);
+    if (stock > 0) throw new Fail(409, "PRODUCT_HAS_STOCK", { stock });
+    Object.assign(target, { status: "ARCHIVED", archivedAt: now(), version: target.version + 1 }); return { product: view(target) };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/group$/)) && method === "POST") return writeOnce(body, () => {
+    const target = ownedProduct(m[1]); if (target.version !== body.expectedVersion) throw new Fail(409, "VERSION_CONFLICT");
+    const archived = [];
+    for (const entry of body.variants) {
+      const v = owned(entry.itemId); if (v.dataVersion !== entry.expectedDataVersion) throw new Fail(409, "VERSION_CONFLICT", { itemIds: [v.id] });
+      const source = products.find(x => x.id === v.productId); v.productId = target.id;
+      if (entry.attributes) { v.attributes = entry.attributes; v.name = `${target.name} · ${entry.attributes.map(a => a.value).join(" · ")}`; v.dataVersion++; }
+      if (!variantsOf(source).length) { Object.assign(source, { status: "ARCHIVED", archivedAt: now() }); archived.push(source.id); }
+    }
+    target.version++;
+    const members = variantsOf(target), conflicts = [];
+    let copied = 0;
+    for (const modelId of new Set(compat.filter(c => members.some(v => v.id === c.itemId) && ["PENDING", "VERIFIED"].includes(c.status)).map(c => c.modelId))) {
+      const source = compat.find(c => c.modelId === modelId && members.some(v => v.id === c.itemId) && ["PENDING", "VERIFIED"].includes(c.status));
+      for (const v of members) {
+        const own = compat.find(c => c.itemId === v.id && c.modelId === modelId);
+        if (!own) { compat.push({ itemId: v.id, modelId, status: source.status }); copied++; }
+        else if (["REJECTED", "WITHDRAWN"].includes(own.status)) conflicts.push({ itemId: v.id, modelId, reason: own.status, sourceCompatibilityId: randomUUID() });
+      }
+    }
+    return { product: view(target), moved: body.variants.map(v => v.itemId), archivedProducts: archived, compatibilities: { copied, conflicts } };
+  });
+  if ((m = p.match(/^\/api\/inventory\/variants\/([^/]+)$/)) && method === "PATCH") return writeOnce(body, () => {
+    const v = owned(m[1]); if (v.dataVersion !== body.expectedDataVersion) throw new Fail(409, "VERSION_CONFLICT");
+    if (body.terms && body.terms.expectedVersion !== v.termsVersion) throw new Fail(409, "TERMS_VERSION_CONFLICT");
+    if (body.sku || body.barcode) free(body.sku ?? v.sku, body.barcode, v.id);
+    const p2 = products.find(x => x.id === v.productId);
+    for (const k of ["sku", "barcode", "condition", "minimumStock", "warrantyDays"]) if (k in body) v[k] = k === "sku" ? body.sku.toUpperCase() : body[k];
+    if ("attributes" in body) { v.attributes = body.attributes; v.name = body.attributes.length ? `${p2.name} · ${body.attributes.map(a => a.value).join(" · ")}` : p2.name; }
+    v.dataVersion++;
+    if (body.terms) { v.price = body.terms.price; v.cost = body.terms.cost; v.termsVersion = (v.termsVersion ?? 0) + 1; }
+    return { variant: view(p2).variants.find(x => x.id === v.id) };
+  });
+  if (method === "POST" && p === "/api/inventory/prices") return writeOnce(body, () => {
+    const list = body.items.map(entry => ({ entry, v: owned(entry.itemId) }));
+    const stale = list.filter(({ entry, v }) => v.termsVersion !== entry.expectedTermsVersion).map(({ v }) => v.id).sort();
+    if (stale.length) throw new Fail(409, "PRICE_VERSION_CONFLICT", { itemIds: stale });
+    const next = list.map(({ v }) => {
+      const current = v.price === null ? null : BigInt(v.price), c = body.change;
+      if (c.mode !== "SET" && current === null) throw new Fail(409, "PRICE_REQUIRED", { itemIds: [v.id] });
+      if (c.mode === "SET") return BigInt(c.price);
+      if (c.mode === "ADD") return current + BigInt(c.amount);
+      const [w, f = ""] = c.percent.replace(/^-/, "").split("."), bp = BigInt(`${w}${f.padEnd(2, "0")}`) * (c.percent.startsWith("-") ? -1n : 1n);
+      const s = current * (10000n + bp), q = s / 10000n; return s % 10000n * 2n >= 10000n ? q + 1n : q;
+    });
+    const results = list.map(({ v }, i) => { const previous = v.price, changed = previous !== next[i].toString(); if (changed) { v.price = next[i].toString(); v.termsVersion = (v.termsVersion ?? 0) + 1; }
+      return { itemId: v.id, previousPrice: previous, price: v.price, termsVersion: v.termsVersion, changed }; });
+    return { items: results, changed: results.filter(r => r.changed).length };
+  });
+  if ((m = p.match(/^\/api\/inventory\/items\/([^/]+)\/movements$/)) && method === "POST") {
+    assert.deepEqual(Object.keys(body).sort(), ["key", "quantity", "reason", "type"], "the published movements route: strict body with key");
+    const v = owned(m[1]);
+    const prior = movements.find(x => x.itemId === v.id && x.key === body.key);
+    if (prior) return { status: 200, body: { success: true, result: prior } };
+    const next = body.type === "IN" ? v.stock + body.quantity : body.type === "OUT" ? v.stock - body.quantity : body.quantity;
+    if (next < 0) return { status: 409, body: { message: "El movimiento excede las existencias o el límite permitido." } };
+    const row = { id: randomUUID(), itemId: v.id, key: body.key, type: body.type, quantity: body.quantity, previousStock: v.stock, resultingStock: next, reason: body.reason, createdAt: now() };
+    movements.unshift(row); v.stock = next; v.stockVersion++;
+    return { status: 200, body: { success: true, result: row } };
+  }
+  return null;
 }
-async function evaluate(expression) {
-  const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-  if (result.exceptionDetails) throw new Error("BROWSER_EVALUATION_FAILED");
-  return result.result.value;
+function read(url) {
+  const p = url.pathname, q = url.searchParams;
+  if (p === "/api/me") return { user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } };
+  if (p === "/api/catalogs") return { catalogs: [] };
+  if (p === "/api/inventory/summary") {
+    if (summaryDown) throw new Fail(404, "NOT_FOUND"); // an API published before I-3
+    if ([...q.keys()].length) throw new Fail(400, "INVALID_INVENTORY_QUERY");
+    const active = visible().filter(x => x.status === "ACTIVE"), vs = items.filter(v => active.some(x => x.id === v.productId));
+    return { result: { products: active.length, variants: vs.length, valueAtCost: vs.reduce((t, v) => t + (v.cost ? BigInt(v.cost) * BigInt(v.stock) : 0n), 0n).toString(),
+      valueAtPrice: vs.reduce((t, v) => t + (v.price ? BigInt(v.price) * BigInt(v.stock) : 0n), 0n).toString(), withoutCost: vs.filter(v => v.stock > 0 && !v.cost).length,
+      withoutPrice: vs.filter(v => v.stock > 0 && !v.price).length, lowStock: vs.filter(v => v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock).length, outOfStock: vs.filter(v => v.stock === 0).length } };
+  }
+  if (p === "/api/inventory/categories") return { result: { categories: [...categories].sort((a, b) => a.position - b.position).map(categoryView) } };
+  if (p === "/api/inventory/products") {
+    if ([...q.keys()].some(k => !["q", "categoryId", "condition", "lowStock", "outOfStock", "noPrice", "compatibleModelId", "status", "page"].includes(k))) throw new Fail(400, "INVALID_INVENTORY_QUERY");
+    const term = q.get("q") ?? "", page = Number(q.get("page") ?? 1);
+    let rows = visible().filter(x => x.status === "ACTIVE").filter(x => {
+      const vs = variantsOf(x).filter(v => (!term || matches(v, term)) && (!q.get("condition") || v.condition === q.get("condition")) && (!q.get("lowStock") || (v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock))
+        && (!q.get("outOfStock") || v.stock === 0) && (!q.get("noPrice") || !v.price));
+      return vs.length && (!q.get("categoryId") || (q.get("categoryId") === "none" ? !x.categoryId : x.categoryId === q.get("categoryId")));
+    }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const slice = rows.slice((page - 1) * PAGE, page * PAGE);
+    return { result: { products: slice.map(view), page, pageSize: PAGE, hasMore: rows.length > page * PAGE } };
+  }
+  let m = p.match(/^\/api\/inventory\/products\/([^/]+)$/);
+  if (m) { const x = ownedProduct(m[1]), members = variantsOf(x);
+    const active = compat.filter(c => members.some(v => v.id === c.itemId) && ["PENDING", "VERIFIED"].includes(c.status));
+    return { result: { product: view(x), compatibleModels: [...new Set(active.map(c => c.modelId))].map(id => ({ modelId: id, name: models.find(mm => mm.id === id).name, brand: "Apple", status: "VERIFIED", variantIds: active.filter(c => c.modelId === id).map(c => c.itemId) })) } }; }
+  if (p === "/api/inventory/search") {
+    const term = q.get("q"), sku = term.trim().toUpperCase();
+    const hits = items.filter(v => !empty && products.find(x => x.id === v.productId).status === "ACTIVE" && (v.sku === sku || v.barcode === term.trim() || matches(v, term)));
+    const exact = hits.find(v => v.sku === sku || v.barcode === term.trim());
+    return { result: { exact: exact ? { productId: exact.productId, variantId: exact.id, matchedBy: exact.barcode === term.trim() ? "BARCODE" : "SKU" } : null, products: [...new Set(hits.map(v => v.productId))].map(id => ({ id })) } };
+  }
+  m = p.match(/^\/api\/inventory\/items\/([^/]+)\/movements$/);
+  if (m) { const rows = movements.filter(x => x.itemId === m[1]); return { success: true, result: { movements: rows, total: rows.length, page: 1 } }; }
+  if (p.match(/^\/api\/inventory\/items\/[^/]+\/images$/)) return { success: true, result: [] };
+  if (p === "/api/inventory/publications") return { success: true, result: [] };
+  m = p.match(/^\/api\/inventory\/items\/([^/]+)\/compatibilities$/);
+  if (m) return { success: true, source: { kind: "INVENTORY_ITEM", id: m[1] }, set: null, compatibilities: [], page: 1, pageSize: 25, hasMore: false };
+  m = p.match(/^\/api\/device-models\/([^/]+)$/);
+  if (m) { const model = models.find(x => x.id === m[1]); return { success: true, result: { id: model.id, name: model.name, version: 1, retiredAt: null, brandId: "b", brandName: "Apple", brandRetiredAt: null, manufacturerCode: null } }; }
+  if (p === "/api/expenses/scheduled/sync") return { success: true };
+  return null;
 }
-const text = () => evaluate("document.body.innerText");
-async function click(label) {
-  assert.ok(await evaluate(`(()=>{const button=[...document.querySelectorAll('button')].find(e=>e.textContent===${JSON.stringify(label)});if(!button||button.disabled)return false;button.click();return true})()`), `Missing enabled button: ${label}`);
+async function api(req, res) {
+  const url = new URL(req.url, "https://127.0.0.1:4339");
+  const reply = (body, status = 200) => { res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "private, no-store" }); res.end(JSON.stringify(body)); };
+  let raw = ""; for await (const chunk of req) raw += chunk;
+  try {
+    if (req.method === "GET") { const result = read(url); if (!result) { unknown.push(`GET ${url.pathname}`); return reply({}, 404); } return reply(result); }
+    const body = raw ? JSON.parse(raw) : {};
+    mutations.push({ method: req.method, path: url.pathname, body });
+    const result = mutate(req.method, url, body);
+    if (!result) { unknown.push(`${req.method} ${url.pathname}`); return reply({}, 404); }
+    if (dropNext && url.pathname.endsWith(dropNext)) { dropNext = null; req.socket.destroy(); return; } // committed, reply lost
+    return reply(result.body, result.status);
+  } catch (error) {
+    if (error instanceof Fail) return reply({ error: error.code, message: error.code, ...error.details }, error.status);
+    throw error;
+  }
 }
-async function fill(label, value) {
-  assert.ok(await evaluate(`(()=>{const node=[...document.querySelectorAll('label')].find(e=>e.firstChild?.textContent===${JSON.stringify(label)})?.querySelector('input,select');if(!node)return false;const prototype=node.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(node,${JSON.stringify(value)});node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()`));
-}
-function fixtureItem(name, sku) { const item = { id: randomUUID(), name, sku, stock: 0, minimumStock: 2, dataVersion: 1, stockVersion: 1, commercialTerms: null }; items.push(item); return item; }
 
 try {
-  // Test a source copy without reading .env files or changing the project's tool configuration.
-  for (const name of ["app", "components", "lib", "public", "package.json", "package-lock.json", "tsconfig.json", "postcss.config.mjs", "next.config.ts"]) {
-    if (existsSync(path.join(root, name))) await fs.cp(path.join(root, name), path.join(folder, name), { recursive: true });
-  }
-  await fs.symlink(path.join(root, "node_modules"), path.join(folder, "node_modules"), "junction");
-  process.env.NODE_ENV = "development";
-  process.env.CATALOG_API_URL = `http://127.0.0.1:${apiPort}/api`;
-  process.env.NEXT_PUBLIC_CATALOG_API_URL = process.env.CATALOG_API_URL;
-  process.env.NEXT_TELEMETRY_DISABLED = "1";
-  api = http.createServer(async (req, res) => {
-    res.setHeader("Content-Type", "application/json");
-    const reply = (body, status = 200) => { res.statusCode = status; res.end(JSON.stringify(body)); };
-    if (expired) return reply({ message: "Session expired fixture" }, 401);
-    if (req.headers.authorization !== "Bearer inventory-browser-fixture") return reply({ message: "Session required" }, 401);
-    const url = new URL(req.url, `http://127.0.0.1:${apiPort}`);
-    if (url.pathname === "/api/me") return reply({ user: { email: "fixture@example.invalid", emailVerifiedAt: "2026-11-17T00:00:00Z", hasLocalPassword: false } });
-    if (url.pathname === "/api/catalogs") return reply({ catalogs: [] });
-    if (url.pathname === "/api/inventory/publications") return reply({ result: [] });
-    if (!url.pathname.startsWith("/api/inventory/items")) return reply({}, 404);
-    if (req.method === "GET") {
-      const page = Number(url.searchParams.get("page") || 1);
-      if (url.pathname.endsWith("/compatibilities")) return reply({ success: true, source: { kind: "INVENTORY_ITEM", id: url.pathname.split("/")[4] }, set: null, compatibilities: [], page, pageSize: 25, hasMore: false });
-      if (url.pathname.endsWith("/compatibility-events")) return reply({ success: true, items: [], page, pageSize: 25, hasMore: false });
-      if (url.pathname.endsWith("/images")) return reply({ result: [] });
-      if (url.pathname.endsWith("/commercial-terms")) {
-        if (detailMode === "ERROR") return reply({ message: "Ficha temporalmente no disponible" }, 503);
-        if (detailMode === "INVALID") return reply({ result: { items: [] } });
-        return reply({ result: items.find(item => item.id === url.pathname.split("/")[4]) });
-      }
-      if (url.pathname.endsWith("/movements")) {
-        const rows = movements.filter(row => row.itemId === url.pathname.split("/")[4]).toReversed();
-        return reply({ result: { movements: rows.slice((page - 1) * 24, page * 24), total: rows.length, page } });
-      }
-      if (failList) return reply({ message: "Fixture list unavailable" }, 503);
-      const q = (url.searchParams.get("q") || "").toLowerCase();
-      const rows = items.filter(item => `${item.name} ${item.sku}`.toLowerCase().includes(q));
-      return reply({ result: { items: rows.slice((page - 1) * 24, page * 24), total: rows.length, page } });
-    }
-    let raw = ""; for await (const chunk of req) { raw += chunk; if (raw.length > 16384) return reply({}, 413); }
-    const body = JSON.parse(raw);
-    if (url.pathname === "/api/inventory/items") {
-      const existing = items.find(item => item.id === body.id);
-      if (existing) return reply({ result: existing });
-      if (items.some(item => item.sku === body.sku)) return reply({ message: "SKU ya utilizado" }, 409);
-      const item = { ...body, stock: 0, dataVersion: 1, stockVersion: 1, commercialTerms: null }; items.unshift(item); return reply({ result: item });
-    }
-    if (req.method === "PATCH" || req.method === "PUT") {
-      const item = items.find(item => item.id === url.pathname.split("/")[4]);
-      if (!item) return reply({}, 404);
-      edits.push({ method: req.method, body: structuredClone(body), itemId: item.id });
-      if (req.method === "PATCH") {
-        if (item.dataVersion !== body.expectedVersion) return reply({ message: "Los datos cambiaron" }, 409);
-        Object.assign(item, { name: body.name.trim(), sku: body.sku.trim().toUpperCase(), minimumStock: body.minimumStock, dataVersion: item.dataVersion + 1 });
-      } else {
-        if ((item.commercialTerms?.version ?? null) !== body.expectedVersion) return reply({ message: "La ficha cambió" }, 409);
-        item.commercialTerms = { currency: "COP", unitSalePrice: body.unitSalePrice, referenceUnitCost: body.referenceUnitCost, version: (item.commercialTerms?.version ?? 0) + 1 };
-      }
-      const result = structuredClone(item);
-      if (holdSave) await new Promise(resolve => { releaseSave = resolve; });
-      return reply({ result });
-    }
-    posts.push(body);
-    const itemId = url.pathname.split("/")[4], item = items.find(row => row.id === itemId);
-    if (!item) return reply({}, 404);
-    const existing = movements.find(row => row.itemId === itemId && row.key === body.key);
-    if (existing) return reply({ result: existing });
-    const stock = body.type === "ADJUSTMENT" ? body.quantity : item.stock + (body.type === "IN" ? body.quantity : -body.quantity);
-    if (stock < 0) return reply({ message: "El movimiento excede las existencias" }, 409);
-    const movement = { ...body, itemId, id: randomUUID(), previousStock: item.stock, resultingStock: stock, createdAt: new Date().toISOString() };
-    movements.push(movement); item.stock = stock; item.stockVersion++;
-    if (loseReply) { loseReply = false; return reply({ message: "Respuesta perdida simulada. Reintenta con los mismos datos." }, 503); }
-    return reply({ result: movement });
-  });
-  api.listen(apiPort, "127.0.0.1"); await once(api, "listening");
-  app = require("next")({ dir: folder, dev: true, webpack: true, hostname: "localhost", port: uiPort });
-  await app.prepare();
-  ui = http.createServer(app.getRequestHandler()); ui.listen(uiPort, "127.0.0.1"); await once(ui, "listening");
+  await privatePanelFixture(api, async ({ command, evaluate, poll, fill }) => {
+    const text = () => evaluate("document.body.innerText.replace(/\\s+/g,' ')");
+    const waitFor = async (expression, label) => { try { await poll(() => evaluate(`Boolean(${expression})`)); } catch { throw new Error(`No se cumplió: ${label}\n--- pantalla ---\n${(await text()).slice(0, 2500)}`); } };
+    const waitText = value => waitFor(`document.body.innerText.replace(/\\s+/g," ").includes(${JSON.stringify(value)})`, value);
+    const click = async (expression, label) => { await waitFor(`(()=>{const b=${expression};return b&&!b.disabled&&b.getClientRects().length})()`, `botón ${label}`); await evaluate(`${expression}.click()`); };
+    const button = (label, root = "document") => `[...${root}.querySelectorAll('button,a')].find(b=>b.textContent.replace(/\\s+/g," ").trim()===${JSON.stringify(label)}&&b.getClientRects().length)`;
+    const setValue = async (selector, value) => evaluate(`(()=>{const i=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length)??document.querySelector(${JSON.stringify(selector)});const proto=i.tagName==='TEXTAREA'?HTMLTextAreaElement:i.tagName==='SELECT'?HTMLSelectElement:HTMLInputElement;
+      Object.getOwnPropertyDescriptor(proto.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    const viewport = async width => { await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 }); await new Promise(r => setTimeout(r, 350)); };
+    const shot = async name => { const folder = process.env.INVENTORY_SCREENSHOTS; if (!folder) return; const { data } = await command("Page.captureScreenshot", { format: "png", captureBeyondViewport: !name.startsWith("375") && !name.endsWith("ficha") }); fs.writeFileSync(path.join(folder, `${name}.png`), Buffer.from(data, "base64")); };
+    const go = async url => { await command("Page.navigate", { url: `http://localhost:4338${url}` }); };
+    const panel = `(document.querySelector('[data-inventory-panel] [data-inventory-product]')||document.querySelector('[role="dialog"] [data-inventory-product]'))`;
+    const inPanel = selector => `${panel}?.querySelector(${JSON.stringify(selector)})`;
+    const dialog = `document.querySelector('[role="dialog"]')`;
+    const rows = () => evaluate(`[...document.querySelectorAll('[data-product-row]')].map(r=>r.querySelector('button').textContent.trim())`);
+    const waitRows = async expected => { try { await poll(async () => JSON.stringify(await rows()) === JSON.stringify(expected)); } catch { assert.deepEqual(await rows(), expected); } };
+    const tab = async name => { await click(`[...${panel}.querySelectorAll('[role="tab"]')].find(t=>t.textContent===${JSON.stringify(name)})`, `pestaña ${name}`); await waitFor(`${panel}.querySelector('[role="tab"][aria-selected="true"]').textContent===${JSON.stringify(name)}`, `pestaña ${name} activa`); };
+    const openProduct = async (name) => { await click(`[...document.querySelectorAll('[data-product-row] button')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`, name); await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(name)}`, `ficha de ${name}`); };
+    const last = suffix => mutations.filter(m => m.path.endsWith(suffix)).at(-1);
+    const noOverflow = async label => assert.ok(await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`) <= 0, `no horizontal overflow: ${label}`);
+    const noRawCodes = async () => { const page = await text(); for (const code of ["PRICE_VERSION_CONFLICT", "CATEGORY_IN_USE", "VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT", "INVALID_INVENTORY", "SKU_TAKEN"]) assert.ok(!page.includes(code), `raw ${code}`); };
 
-  const executable = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(existsSync);
-  assert.ok(executable, "CHROME_OR_EDGE_REQUIRED");
-  const profile = path.join(folder, "browser-profile");
-  chrome = spawn(executable, [...(process.env.INVENTORY_BROWSER_NO_SANDBOX === "1" ? ["--no-sandbox"] : []), "--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
-  await poll(() => existsSync(path.join(profile, "DevToolsActivePort")));
-  const port = (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
-  const tabs = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(5000) })).json();
-  socket = new WebSocket(tabs.find(tab => tab.type === "page").webSocketDebuggerUrl);
-  await once(socket, "open");
-  socket.addEventListener("message", event => {
-    const value = JSON.parse(event.data);
-    if (value.id) { const entry = pending.get(value.id); pending.delete(value.id); if (value.error) entry.reject(new Error(value.error.message)); else entry.resolve(value.result); }
-    if (value.method === "Runtime.exceptionThrown") browserErrors.push(value.params.exceptionDetails.text);
+    // 1. Empty inventory.
+    await viewport(1440);
+    await go("/dashboard/inventario");
+    await waitFor(`document.querySelector('[data-inventory-empty]')`, "inventario vacío");
+    await waitText("Aún no tienes productos.");
+    const header = await text();
+    for (const part of ["Inventario", "Tus productos, precios y existencias", "Importar / Exportar", "Agregar producto", "Productos", "Valor a costo", "Stock bajo"]) assert.ok(header.includes(part), part);
+    for (const absent of ["Averiados", "Editar en hoja de cálculo", "Celulares", "Servicios", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Stock bajo", "Agotados", "Sin precio", "Usados"]);
+    assert.equal(await evaluate(`document.querySelector('[data-import-export]').getAttribute('href')`), "/dashboard/inventario/lotes");
+    assert.equal(await evaluate(`document.querySelector('#inventory-search').placeholder`), "Busca por modelo («13 pro»), nombre, diseño o código");
+    assert.equal(await evaluate(`document.querySelector('aside nav[aria-label="Principal"] a[href="/dashboard/inventario"]')?.getAttribute('aria-current')`), "page");
+    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; three figures; chips Todos, Stock bajo, Agotados, Sin precio, Usados; Averiados, Celulares, Servicios and the spreadsheet link hidden");
+
+    // 2. Loaded list, grouped by reference, paginated.
+    empty = false;
+    await command("Page.reload");
+    await waitFor(`document.querySelectorAll('[data-product-row]').length===3`, "primera página");
+    assert.deepEqual(await rows(), ["Cargador 20 W USB-C", "Forro 13 Pro rojo", "Forro 13 Pro verde"]);
+    await click(`document.querySelector('[data-next-page]')`, "Siguiente");
+    await waitRows(["Forro iPhone 13 Pro", "Samsung A54 usado"]);
+    const forroRow = `document.querySelector('[data-product-row="${forro.id}"]')`;
+    const rowText = await evaluate(`${forroRow}.innerText.replace(/\\s+/g," ")`);
+    for (const part of ["Transparente · $ 25.000 · 12", "Mármol negro · $ 35.000 · 2", "Silicona azul · $ 30.000 · 0", "MagSafe · $ 45.000 · 6", "$ 25.000 – 45.000", "Margen 51 – 52 %", "20 disp.", "Stock bajo", "Por cantidad", "Genérico"])
+      assert.ok(rowText.includes(part), `${part} in «${rowText}»`);
+    assert.deepEqual(await evaluate(`[...${forroRow}.querySelectorAll('[data-variant-chip]')].map(c=>c.dataset.variantChip)`), ["ok", "low", "out", "ok"], "orange when low, red when out");
+    const figures = await evaluate(`[...document.querySelectorAll('[data-inventory-figure]')].map(f=>f.innerText.replace(/\\s+/g," "))`);
+    assert.ok(figures[0].includes("5") && figures[0].includes("8 variantes"), figures[0]);
+    assert.ok(figures[1].includes("$ 1.299.000") && figures[1].includes("Precio de venta: $ 2"), figures[1]);
+    assert.ok(figures[2].includes("2") && figures[2].includes("1 agotado"), figures[2]);
+    await shot("1440-lista");
+    checks.push("List grouped by reference: variant chips «design · price · stock» (orange low, red out), price range, margin, units with a bar against the minimum, status; 3 per page with «Siguiente»; figures from GET /inventory/summary (5 products, 8 variants, value at cost $ 1.299.000)");
+
+    // 3. Search: by model (list filtered with the same key) and by barcode reader (Enter opens the exact variant).
+    await fill("#inventory-search", "13pro");
+    await waitRows(["Forro 13 Pro rojo", "Forro 13 Pro verde", "Forro iPhone 13 Pro"]);
+    await fill("#inventory-search", "marmol");
+    await waitRows(["Forro iPhone 13 Pro"]);
+    await fill("#inventory-search", "7701234567890");
+    await evaluate(`document.querySelector('#inventory-search').form.requestSubmit()`);
+    await waitFor(`location.search.includes("variante=${mn.id}")&&${panel}`, "el lector abre la variante");
+    await waitText("Código de barras encontrado.");
+    await waitFor(`${panel}.querySelector('#stock-variant')?.value===${JSON.stringify(mn.id)}`, "Existencias de Mármol negro");
+    assert.equal(last("/search")?.method, undefined, "the search is a GET");
+    await fill("#inventory-search", "crg-20w");
+    await evaluate(`document.querySelector('#inventory-search').form.requestSubmit()`);
+    await waitFor(`location.search.includes("variante=${crg.id}")`, "SKU exacto");
+    await setValue("#inventory-search", "");
+    await click(button("Cerrar la ficha del producto") + `??document.querySelector('[aria-label="Cerrar la ficha del producto"]')`, "Cerrar");
+    checks.push("Search: «13pro» (model) and «marmol» (design) filter the list; the barcode reader types 7701234567890 + Enter and the exact match opens Mármol negro in Existencias; an exact SKU too");
+
+    // 4. Filters.
+    for (const [chip, expected] of [["lowStock", ["Cargador 20 W USB-C", "Forro iPhone 13 Pro"]], ["outOfStock", ["Forro iPhone 13 Pro"]], ["noPrice", ["Forro 13 Pro verde"]], ["used", ["Samsung A54 usado"]]]) {
+      await click(`document.querySelector('[data-chip="${chip}"]')`, chip);
+      await waitFor(`document.querySelector('[data-chip="${chip}"]').getAttribute('aria-pressed')==="true"`, `filtro ${chip}`);
+      await waitRows(expected);
+    }
+    await click(`document.querySelector('[data-chip="all"]')`, "Todos");
+    checks.push("Filters: Stock bajo, Agotados, Sin precio and Usados query the API and list the matching references");
+
+    // 5. Categories dialog: create, rename, reorder, delete (in use refused).
+    await click(`document.querySelector('[data-open-categories]')`, "Categorías");
+    await waitFor(`${dialog}?.querySelector('[data-categories]')`, "diálogo de categorías");
+    for (const [index, name] of ["Accesorios", "Celulares", "Temporal"].entries()) { await fill("#category-new", name); await click(button("Crear", dialog), "Crear"); await waitFor(`${dialog}.querySelectorAll('[data-category]').length===${index + 1}&&!document.querySelector('#category-new').value`, name); }
+    const temporal = categories.find(c => c.name === "Temporal");
+    await setValue(`#category-${temporal.id}`, "Repuestos");
+    await click(`[...${dialog}.querySelectorAll('[data-category="${temporal.id}"] button')].find(b=>b.textContent==='Guardar')`, "Guardar");
+    await waitFor(`${dialog}.innerText.includes("Categoría renombrada.")`, "renombrada");
+    await click(`${dialog}.querySelector('[aria-label="Subir Repuestos"]')`, "Subir");
+    await waitFor(`[...${dialog}.querySelectorAll('[data-category] input')].map(i=>i.value).join()==="Accesorios,Repuestos,Celulares"`, "orden nuevo");
+    assert.deepEqual(last("/categories/order").body.ids, [categories.find(c => c.name === "Accesorios").id, temporal.id, categories.find(c => c.name === "Celulares").id]);
+    forro.categoryId = categories.find(c => c.name === "Accesorios").id;
+    await click(`${dialog}.querySelector('[aria-label="Eliminar Celulares"]')`, "Eliminar Celulares");
+    await waitFor(`!${dialog}.querySelector('[data-category="${categories.find(c => c.name === "Celulares")?.id}"]')`, "eliminada");
+    await setValue("#category-new", ""); await click(`${dialog}.querySelector('[aria-label="Eliminar Accesorios"]')`, "Eliminar Accesorios");
+    await waitFor(`${dialog}.innerText.includes("La categoría tiene productos")`, "categoría en uso");
+    await noRawCodes();
+    await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await waitFor(`!document.querySelector('[role="dialog"]')`, "diálogo cerrado");
+    await setValue("#inventory-category", forro.categoryId);
+    await waitFor(`document.querySelectorAll('[data-product-row]').length===1`, "filtro de categoría");
+    await setValue("#inventory-category", "");
+    checks.push("Categories dialog: create three, rename, move up (PUT with the full order), delete an unused one; one in use is refused in Spanish («La categoría tiene productos»); the category filter lists its references");
+
+    // 6. The ficha and each tab (keyboard between tabs).
+    await waitFor(`document.querySelector('[data-product-row="${forro.id}"]')`, "fila del forro");
+    await openProduct("Forro iPhone 13 Pro");
+    assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[role="tab"]')].map(t=>t.textContent)`), ["Variantes", "Existencias", "Ficha", "Movimientos"]);
+    assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[data-variant-row]')].map(r=>r.innerText.replace(/\\s+/g," ").trim())`),
+      ["Transparente FIP13P-TR $ 25.000 $ 12.000 12", "Mármol negro FIP13P-MN $ 35.000 $ 17.000 2", "Silicona azul FIP13P-SA $ 30.000 $ 14.500 0", "MagSafe FIP13P-MS $ 45.000 $ 22.000 6"]);
+    await evaluate(`${panel}.querySelector('[role="tab"][aria-selected="true"]').focus()`);
+    await command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+    await waitFor(`document.activeElement?.textContent==="Existencias"&&${panel}.querySelector('#panel-stock')`, "flecha a Existencias");
+    await tab("Ficha");
+    // textContent: some headings are upper case only through CSS.
+    for (const part of ["Producto", "Variante · Transparente", "Fotos", "Compatible con", "iPhone 13 Pro", "Archivar producto"])
+      await waitFor(`${panel}.textContent.replace(/\\s+/g," ").includes(${JSON.stringify(part)})`, part);
+    await tab("Movimientos");
+    await waitText("Aún no hay movimientos.");
+    await tab("Variantes");
+    checks.push("Ficha: tabs Variantes (design · code, price / cost, stock), Existencias, Ficha (product, variant, photos, «Compatible con iPhone 13 Pro», compatibilities block) and Movimientos; arrows move between tabs");
+
+    // 7. Bulk price: preview, confirm; then a version conflict without partial application.
+    for (const v of [tr, sa]) await click(`${panel}.querySelector('[data-variant-row="${v.id}"] input[type="checkbox"]')`, v.sku);
+    await click(inPanel("[data-open-bulk]"), "Cambiar precio");
+    await waitFor(`${dialog}?.querySelector('[data-bulk-price]')`, "diálogo de precio");
+    await click(`[...${dialog}.querySelectorAll('label')].find(l=>l.textContent==='Porcentaje')`, "Porcentaje");
+    await fill("#bulk-value", "10");
+    await click(`${dialog}.querySelector('[data-bulk-review]')`, "Ver vista previa");
+    await waitFor(`${dialog}.querySelector('[data-preview-row="${tr.id}"]')`, "vista previa");
+    assert.deepEqual(await evaluate(`[...${dialog}.querySelectorAll('[data-preview-row]')].map(r=>r.innerText.replace(/\\s+/g," "))`), ["Transparente $ 25.000 $ 27.500", "Silicona azul $ 30.000 $ 33.000"]);
+    await shot("1440-precio-masivo");
+    await click(`${dialog}.querySelector('[data-bulk-confirm]')`, "Confirmar precios");
+    await waitText("Precio cambiado en 2 variantes.");
+    assert.deepEqual(last("/prices").body.change, { mode: "PERCENT", percent: "10" });
+    assert.deepEqual(last("/prices").body.items, [{ itemId: tr.id, expectedTermsVersion: 1 }, { itemId: sa.id, expectedTermsVersion: 1 }]);
+    await waitFor(`${panel}.querySelector('[data-variant-row="${tr.id}"]').innerText.includes("27.500")`, "precio nuevo en la tabla");
+    for (const v of [tr, mn]) await click(`${panel}.querySelector('[data-variant-row="${v.id}"] input[type="checkbox"]')`, v.sku);
+    mn.price = "36000"; mn.termsVersion = 2; // another tab changed Mármol negro
+    await click(inPanel("[data-open-bulk]"), "Cambiar precio");
+    await fill("#bulk-value", "40.000");
+    await click(`${dialog}.querySelector('[data-bulk-review]')`, "Ver vista previa");
+    await click(`${dialog}.querySelector('[data-bulk-confirm]')`, "Confirmar precios");
+    await waitFor(`${dialog}.innerText.includes("El precio de algunas variantes cambió")&&${dialog}.innerText.includes("No se aplicó ningún cambio")`, "conflicto de versión");
+    assert.equal(tr.price, "27500", "nothing applied");
+    await noRawCodes();
+    await click(button("Recargar", dialog), "Recargar");
+    await waitFor(`!document.querySelector('[data-bulk-price]')&&${panel}.querySelector('[data-variant-row="${mn.id}"]').innerText.includes("36.000")`, "ficha recargada");
+    checks.push("Bulk price: two variants, +10 % with a preview (25.000 → 27.500, 30.000 → 33.000) and expectedTermsVersion per variant; a stale version shows «El precio de algunas variantes cambió… No se aplicó ningún cambio» and «Recargar» shows the current prices");
+
+    // 8. Stock: entry and count; a lost reply retried with the same key.
+    await tab("Existencias");
+    await setValue("#stock-variant", tr.id);
+    await setValue("#movement-type", "IN"); await setValue("#movement-quantity", "5"); await fill("#movement-reason", "Compra al proveedor");
+    dropNext = "/movements";
+    await click(inPanel("[data-submit-movement]"), "Registrar entrada");
+    await waitText("Reintenta: se enviará la misma operación y no se duplicará.");
+    await click(button("Reintentar", panel), "Reintentar");
+    await waitText("Movimiento registrado.");
+    const [lost, retried] = mutations.filter(m => m.path.endsWith("/movements")).slice(-2);
+    assert.equal(lost.body.key, retried.body.key); assert.equal(movements.filter(x => x.itemId === tr.id).length, 1, "one movement");
+    assert.equal(tr.stock, 17);
+    await waitFor(`${inPanel("[data-stock-now]")}?.textContent==="17"`, "stock 17");
+    await setValue("#movement-type", "ADJUSTMENT"); await setValue("#movement-quantity", "10"); await fill("#movement-reason", "Conteo de fin de mes");
+    await click(inPanel("[data-submit-movement]"), "Registrar ajuste");
+    await waitFor(`${inPanel("[data-stock-now]")}?.textContent==="10"`, "conteo 10");
+    assert.deepEqual([last("/movements").body.type, last("/movements").body.quantity], ["ADJUSTMENT", 10]);
+    await waitFor(`${panel}.querySelectorAll('[data-movements] li').length===2`, "últimos movimientos");
+    await tab("Movimientos");
+    await waitFor(`${panel}.querySelector('#panel-movements [data-movements]')?.innerText.includes("Conteo de fin de mes")`, "historial");
+    checks.push("Stock: «Entrada» 5 with the published route (key), its reply lost and «Reintentar» resending the same key (one movement); «Ajuste» to a count of 10; latest movements in Existencias and the history in Movimientos");
+
+    // 9. New reference and a new variant.
+    await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
+    await waitFor(`${dialog}?.querySelector('[data-new-product]')`, "diálogo nuevo");
+    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear producto");
+    await waitFor(`${dialog}.innerText.includes("Escribe el nombre del producto.")`, "validación");
+    await fill("#new-product-name", "Vidrio templado 9H"); await fill("#new-product-attribute-value", "iPhone 13"); await fill("#new-product-sku", "VID-9H-13");
+    await fill("#new-product-price", "15000"); await fill("#new-product-cost", "4000"); await setValue("#new-product-minimum", "5");
+    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear producto");
+    await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Vidrio templado 9H"`, "ficha del nuevo");
+    const created = last("/inventory/products").body;
+    assert.deepEqual([created.name, created.variant.sku, created.variant.price, created.variant.cost, created.variant.minimumStock, created.variant.attributes], ["Vidrio templado 9H", "VID-9H-13", "15000", "4000", 5, [{ name: "Diseño", value: "iPhone 13" }]]);
+    await click(inPanel("[data-add-variant]"), "Agregar variante");
+    await fill("#add-variant-attribute-value", "iPhone 14"); await fill("#add-variant-sku", "vid-9h-13");
+    await click(inPanel("[data-submit-variant]"), "Agregar variante");
+    await waitFor(`${panel}.innerText.includes("Ese SKU ya está en uso")`, "SKU repetido");
+    await setValue("#add-variant-sku", "VID-9H-14"); await fill("#add-variant-price", "16000");
+    await click(inPanel("[data-submit-variant]"), "Agregar variante");
+    await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===2`, "segunda variante");
+    checks.push("New reference «Vidrio templado 9H» with its first variant (design, SKU, price, cost, minimum) opens in the ficha; «Agregar variante» refuses a repeated SKU in Spanish and adds «iPhone 14»");
+
+    // 10. Group three products into one reference, with a compatibility conflict.
+    await click(button("Cerrar la ficha del producto") + `??document.querySelector('[aria-label="Cerrar la ficha del producto"]')`, "Cerrar");
+    await fill("#inventory-search", "forro 13 pro");
+    await waitFor(`document.querySelectorAll('[data-product-row]').length===3`, "tres forros");
+    for (const p of [forro, rojoP, verdeP]) await click(`document.querySelector('[data-product-row="${p.id}"] input[type="checkbox"]')`, p.name);
+    await click(`document.querySelector('[data-open-group]')`, "Agrupar en una referencia");
+    await waitFor(`${dialog}?.querySelector('[data-group]')`, "diálogo de agrupar");
+    assert.equal(await evaluate(`[...${dialog}.querySelectorAll('input[name="group-target"]')].find(i=>i.checked).parentElement.textContent.includes("Forro iPhone 13 Pro")`), true, "keeps the one with most variants");
+    await fill(`#group-value-${rojo.id}`, "Rojo"); await fill(`#group-value-${verde.id}`, "Verde");
+    await shot("1440-agrupar");
+    await click(`${dialog}.querySelector('[data-group-confirm]')`, "Agrupar");
+    await waitFor(`${dialog}?.querySelector('[data-group-conflicts]')`, "conflictos");
+    const conflictText = await evaluate(`${dialog}.innerText.replace(/\\s+/g," ")`);
+    assert.ok(conflictText.includes("Forro iPhone 13 Pro · Rojo: iPhone 14 estaba rechazada en esa variante."), conflictText);
+    const groupBody = last("/group").body;
+    assert.deepEqual(groupBody.variants.map(v => [v.itemId, v.attributes?.[0]?.value]).sort(), [[rojo.id, "Rojo"], [verde.id, "Verde"]].sort());
+    await click(button("Entendido", dialog), "Entendido");
+    await waitFor(`${panel}?.querySelectorAll('[data-variant-row]').length===6`, "referencia con seis variantes");
+    assert.ok(["ARCHIVED"].includes(rojoP.status) && verdeP.status === "ARCHIVED");
+    await waitFor(`document.querySelectorAll('[data-product-row]').length===1`, "los productos vacíos salen de la lista");
+    await noRawCodes();
+    checks.push("Grouping: three products selected, the one with most variants stays, a design per moved variant; the result lists the compatibility not copied («Forro iPhone 13 Pro · Rojo: iPhone 14 estaba rechazada en esa variante»); the emptied products leave the list");
+
+    // 11. Widths 1024, 1280 and 1440 with the ficha open: no overflow.
+    for (const width of [1024, 1280, 1440]) { await viewport(width); await noOverflow(`${width} px with the ficha`); }
+    await waitFor(`${panel}?.querySelector('#inventory-product-title')`, "ficha cargada a 1440");
+    await evaluate(`document.querySelector('[data-inventory-panel]')?.scrollTo(0,0)`);
+    await shot("1440-ficha");
+    assert.ok(await evaluate(`Boolean(${panel}?.querySelector('#inventory-product-title'))`), "the ficha stays loaded");
+    await setValue("#inventory-search", "");
+    await waitFor(`document.querySelectorAll('[data-product-row]').length===3`, "lista completa");
+    for (const width of [1024, 1280]) { await viewport(width); await noOverflow(`${width} px`); }
+    checks.push("Widths 1024, 1280 and 1440 px with and without the ficha: no horizontal overflow");
+
+    // 12. Mobile 375: cards, quick − / + with «Conteo rápido», the ficha as a bottom sheet.
+    await viewport(375);
+    await go("/dashboard/inventario");
+    await waitFor(`document.querySelector('[data-product-row]')`, "lista móvil");
+    await noOverflow("375 px list");
+    await shot("375-lista");
+    await click(`document.querySelector('[data-product-row="${cargador.id}"] [aria-label="Sumar una unidad a Cargador 20 W USB-C"]')`, "+");
+    await waitFor(`${dialog}?.querySelector('[data-quick-adjust]')`, "confirmación rápida");
+    assert.equal(await evaluate(`document.querySelector('#quick-reason').value`), "Conteo rápido");
+    assert.ok((await evaluate(`${dialog}.innerText`)).includes("2 → 3"));
+    await setValue("#quick-reason", "");
+    await click(`${dialog}.querySelector('[data-quick-confirm]')`, "Confirmar");
+    await waitFor(`${dialog}.innerText.includes("El motivo es obligatorio")`, "motivo obligatorio");
+    await fill("#quick-reason", "Conteo rápido de vitrina");
+    await click(`${dialog}.querySelector('[data-quick-confirm]')`, "Confirmar");
+    await waitText("Stock de Cargador 20 W USB-C: 3.");
+    assert.deepEqual([last("/movements").body.type, last("/movements").body.quantity, last("/movements").body.reason], ["IN", 1, "Conteo rápido de vitrina"]);
+    await openProduct("Cargador 20 W USB-C");
+    await waitFor(`document.querySelector('[role="dialog"] [data-inventory-product]')`, "ficha en hoja inferior");
+    await noOverflow("375 px ficha");
+    await waitFor(`${panel}?.querySelector('#inventory-product-title')`, "ficha cargada a 375");
+    await shot("375-ficha");
+    await tab("Variantes");
+    await click(`${panel}.querySelector('[data-variant-row="${crg.id}"] input[type="checkbox"]')`, "CRG");
+    await click(inPanel("[data-open-bulk]"), "Cambiar precio");
+    await fill("#bulk-value", "48.000"); await click(`[...document.querySelectorAll('[data-bulk-review]')].at(-1)`, "Vista previa");
+    await waitFor(`document.querySelector('[data-preview-row="${crg.id}"]')`, "vista previa móvil");
+    await shot("375-precio-masivo");
+    checks.push("Mobile 375 px: cards without overflow; + on a single-variant card asks to confirm «2 → 3» with «Conteo rápido» (editable, required) and sends IN 1; the ficha opens as a bottom sheet; the bulk price preview fits");
+
+    // 13. The spreadsheet route shows a notice with a link to Importar / Exportar.
+    await go("/dashboard/inventario/hoja");
+    await waitFor(`document.querySelector('[data-sheet-retired]')`, "aviso de la hoja");
+    assert.equal(await evaluate(`[...document.querySelectorAll('[data-sheet-retired] a')].map(a=>a.getAttribute('href'))[0]`), "/dashboard/inventario/lotes");
+    checks.push("/dashboard/inventario/hoja shows «La hoja de cálculo ya no se edita aquí» with a link to Importar / Exportar");
+
+    // 14. An API without GET /inventory/summary: the figures hide; the rest works.
+    summaryDown = true;
+    await viewport(1440);
+    await go("/dashboard/inventario");
+    await waitFor(`document.querySelector('[data-product-row]')`, "lista sin cifras");
+    await new Promise(r => setTimeout(r, 500));
+    assert.equal(await evaluate(`Boolean(document.querySelector('[aria-labelledby="inventory-figures"]'))`), false, "no figures and no endless skeleton");
+    checks.push("An API without GET /inventory/summary: the figures hide instead of loading forever; the list works");
+
+    await noRawCodes();
+    assert.deepEqual(unknown, [], "every request was expected");
+    assert.ok(mutations.filter(m => !m.path.endsWith("/movements")).every(m => m.body.operationId && m.body.requestId), "v2 writes carry operationId and requestId");
   });
-  await command("Page.enable"); await command("Runtime.enable"); await command("Network.enable");
-  await command("Page.addScriptToEvaluateOnNewDocument", { source: "localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'inventory-browser-owner',email:'fixture@example.invalid',name:'Inventario de prueba'}}))" });
-  await command("Network.setCookie", { name: "catalogo_session", value: "inventory-browser-fixture", url: base, httpOnly: true, sameSite: "Lax" });
-  stage = "EMPTY_AND_CREATE";
-  await command("Page.navigate", { url: `${base}/dashboard/inventario` });
-  await poll(async () => (await text()).includes("No hay productos para esta búsqueda"), 60000);
-  for (const [name, sku] of [["Producto de prueba A", "ITEM-A"], ["Producto de prueba B", "ITEM-B"]]) {
-    await fill("Nombre", name); await fill("SKU / código", sku); await click("Crear producto");
-    await poll(async () => (await text()).includes(`SKU: ${sku}`));
-  }
-  pass(stage);
-  stage = "LOST_REPLY_SWITCH_AND_RETRY";
-  await click("Movimientos de Producto de prueba A");
-  await poll(() => evaluate("document.activeElement.id==='movements'"));
-  await fill("Cantidad", "5"); await fill("Motivo", "Entrada de prueba"); loseReply = true;
-  await click("Registrar movimiento"); await poll(async () => (await text()).includes("Respuesta perdida simulada"));
-  await click("Movimientos de Producto de prueba B");
-  assert.ok(await evaluate("(()=>{const fields=document.querySelectorAll('form[aria-label=\"Registrar movimiento\"] input');return fields[0].value==='1'&&fields[1].value==='';})()"), "draft must not leak to another product");
-  await click("Movimientos de Producto de prueba A");
-  await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("Movimiento registrado."));
-  assert.equal(posts.length, 2); assert.equal(posts[0].key, posts[1].key);
-  assert.equal(items.find(item => item.sku === "ITEM-A").stock, 5); assert.equal(movements.length, 1); pass(stage);
-  stage = "NEGATIVE_STOCK_VISIBLE_ERROR_AND_ZERO_ADJUSTMENT";
-  await fill("Tipo", "OUT"); await fill("Cantidad", "6"); await fill("Motivo", "Salida de prueba"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("El movimiento excede las existencias"));
-  assert.ok(await evaluate("document.querySelector('section[aria-labelledby=movements] [role=alert]')?.textContent.includes('excede')"));
-  await fill("Tipo", "ADJUSTMENT"); await fill("Existencia final contada", "0"); await fill("Motivo", "Conteo de prueba"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("Existencias al consultar: 0")); pass(stage);
-  stage = "DOUBLE_SUBMISSION";
-  await fill("Tipo", "IN"); await fill("Cantidad", "2"); await fill("Motivo", "Doble envío de prueba");
-  const beforeDouble = posts.length;
-  await evaluate("(()=>{const form=document.querySelector('form[aria-label=\"Registrar movimiento\"]');form.requestSubmit();form.requestSubmit()})()");
-  await poll(async () => (await text()).includes("Existencias al consultar: 2"));
-  assert.equal(posts.length, beforeDouble + 1); pass(stage);
-  stage = "DETAIL_LOAD_ERROR_INVALID_REPLY_AND_RETRY";
-  detailMode = "INVALID"; await click("Movimientos de Producto de prueba B");
-  await poll(async () => (await text()).includes("No se pudo validar la ficha de inventario"));
-  assert.equal(await evaluate(`document.querySelector('section[aria-label="Datos y ficha comercial"] fieldset').disabled`), true);
-  detailMode = "ERROR"; await click("Recargar ficha");
-  await poll(async () => (await text()).includes("Ficha temporalmente no disponible"));
-  detailMode = "NORMAL"; await click("Recargar ficha");
-  await poll(() => evaluate(`!document.querySelector('section[aria-label="Datos y ficha comercial"] fieldset').disabled`));
-  assert.ok(!(await text()).includes("Ficha temporalmente no disponible")); pass(stage);
-  stage = "DETAIL_CANONICAL_VALUES_EXACT_MONEY_AND_DOUBLE_SUBMISSION";
-  const beforeEdits = edits.length, beforeMovements = movements.length;
-  await fill("Precio de venta COP", "1234");
-  await fill("Editar SKU", " item-b-new ");
-  await evaluate(`(()=>{const form=document.querySelector('section[aria-label="Datos y ficha comercial"] form');form.requestSubmit();form.requestSubmit()})()`);
-  await poll(async () => (await text()).includes("Ficha actualizada."));
-  assert.equal(edits.length, beforeEdits + 1);
-  assert.equal(await evaluate(`document.querySelector('section[aria-label="Datos y ficha comercial"] form input:nth-of-type(1)')?.value`), "Producto de prueba B");
-  assert.equal(await evaluate(`[...document.querySelectorAll('label')].find(l=>l.textContent==='Editar SKU').querySelector('input').value`), "ITEM-B-NEW");
-  assert.equal(await evaluate(`[...document.querySelectorAll('label')].find(l=>l.textContent==='Precio de venta COP').querySelector('input').value`), "1234", "Saving metadata must preserve an unsaved commercial draft");
-  await fill("Precio de venta COP", "9007199254740993"); await fill("Costo de referencia COP (opcional)", "4000");
-  await click("Guardar ficha comercial"); await poll(() => edits.length === beforeEdits + 2);
-  await poll(() => evaluate(`!document.querySelector('section[aria-label="Datos y ficha comercial"] fieldset').disabled`));
-  assert.equal(items.find(item => item.sku === "ITEM-B-NEW").commercialTerms.unitSalePrice, "9007199254740993");
-  assert.equal(edits.at(-1).body.expectedVersion, null);
-  assert.equal(movements.length, beforeMovements, "Metadata and prices must never change stock or append movements");
-  pass(stage);
-  stage = "LATE_DETAIL_SAVE_MUST_NOT_RESELECT_OLD_ITEM";
-  holdSave = true; await fill("Editar nombre", "Producto B actualizado"); await click("Guardar datos del producto");
-  await poll(() => Boolean(releaseSave));
-  await click("Movimientos de Producto de prueba A");
-  await poll(() => evaluate(`document.getElementById('movements').textContent==='Movimientos: Producto de prueba A'`));
-  releaseSave(); holdSave = false;
-  await poll(async () => (await text()).includes("Producto B actualizado"));
-  assert.equal(await evaluate(`document.getElementById('movements').textContent`), "Movimientos: Producto de prueba A");
-  pass(stage);
-  stage = "COUNTED_ADJUSTMENTS_DISPLAY_SIGNED_DELTAS";
-  await fill("Tipo", "ADJUSTMENT"); await fill("Existencia final contada", "8"); await fill("Motivo", "Saldo contado inicial"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("Existencias al consultar: 8"));
-  await fill("Existencia final contada", "12"); await fill("Motivo", "Conteo al alza"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("Variación +4"));
-  await fill("Existencia final contada", "7"); await fill("Motivo", "Conteo a la baja"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("Variación -5"));
-  assert.equal(movements.at(-1).quantity, 7); assert.equal(movements.at(-1).previousStock, 12);
-  pass(stage);
-  stage = "SEARCH_PAGINATION_AND_RECOVERY";
-  for (let index = 0; index < 25; index++) fixtureItem(`Paginado ${index}`, `PAGE-${index}`);
-  await fill("Buscar por nombre o SKU", "paginado"); await click("Buscar"); await poll(async () => (await text()).includes("25 productos"));
-  assert.equal(await evaluate("document.querySelectorAll('article').length"), 24);
-  await click("Siguiente"); await poll(() => evaluate("document.querySelectorAll('article').length===1"));
-  await click("Anterior"); await poll(() => evaluate("document.querySelectorAll('article').length===24"));
-  failList = true; await fill("Buscar por nombre o SKU", "item"); await click("Buscar");
-  await poll(async () => (await text()).includes("Fixture list unavailable"));
-  failList = false; await click("Recargar datos"); await poll(() => evaluate("document.querySelectorAll('article').length===2")); pass(stage);
-  stage = "MOBILE_AND_DESKTOP_LAYOUT";
-  for (const width of [320, 390, 1280]) {
-    await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
-    assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"), `Overflow at ${width}px`);
-    assert.ok(await evaluate("[...document.querySelectorAll('button')].filter(e=>['Anterior','Siguiente','Anteriores','Más movimientos'].includes(e.textContent)).every(e=>{const range=document.createRange();range.selectNodeContents(e);return range.getClientRects().length===1})"), `Pagination labels wrap inside words at ${width}px`);
-    const screenshot = await command("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
-    await fs.writeFile(path.join(folder, `inventory-${width}.png`), Buffer.from(screenshot.data, "base64"));
-  }
-  await evaluate("document.querySelector('section[aria-labelledby=new-item] input').focus()");
-  await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  assert.ok(await evaluate("document.activeElement===document.querySelectorAll('section[aria-labelledby=new-item] input')[1]&&parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2"));
-  pass(stage);
-  stage = "SESSION_EXPIRATION";
-  expired = true; await fill("Nombre", "Expired fixture"); await fill("SKU / código", "EXPIRED"); await click("Crear producto");
-  await poll(async () => (await text()).includes("Tu sesión expiró")); pass(stage);
-  assert.deepEqual(browserErrors, []);
-  console.log(JSON.stringify({ passed: passed.length, productionAccess: false, simulatedApi: true, sourceCopy: folder, bundler: "webpack", configOverride: false }));
+  console.log(JSON.stringify({ success: true, checks, productionAccess: false }, null, 2));
 } catch (error) {
-  console.error(`FAIL ${stage}: ${error instanceof Error ? error.message : "ERROR"}`); process.exitCode = 1;
-} finally {
-  if (socket?.readyState === WebSocket.OPEN) await command("Browser.close").catch(() => {});
-  socket?.close();
-  if (chrome && chrome.exitCode === null) {
-    chrome.kill(); await Promise.race([once(chrome, "exit"), wait(2000)]);
-  }
-  if (ui) { ui.closeAllConnections(); await Promise.race([new Promise(resolve => ui.close(resolve)), wait(2000)]); }
-  if (api) { api.closeAllConnections(); await new Promise(resolve => api.close(resolve)); }
-  await Promise.race([app?.close(), wait(5000)]);
-  process.exit(process.exitCode ?? 0);
+  console.log(JSON.stringify({ success: false, error: error instanceof Error ? error.message.slice(0, 2500) : String(error) }, null, 2));
+  process.exitCode = 1;
 }

@@ -16,6 +16,14 @@ async function api(req,res) {
     if(url.pathname==="/api/me")return reply({user:{emailVerifiedAt:now,hasLocalPassword:true}});
     if(url.pathname==="/api/catalogs")return reply({catalogs:[]});
     if(url.pathname==="/api/inventory/items")return reply({success:true,result:{items,total:items.length,page:1}});
+    // Inventario v2 (I-3): each item is its own 1:1 reference; the block lives in the Ficha tab of the product.
+    const reference=i=>({id:i.id,name:i.name,kind:"QUANTITY",status:"ACTIVE",archivedAt:null,version:1,brand:null,description:null,category:null,primaryImage:null,
+      summary:{variantCount:1,stock:i.stock,minPrice:null,maxPrice:null,withoutPrice:1},variants:[{id:i.id,productId:i.id,name:i.name,sku:i.sku,barcode:null,attributes:[],condition:"NEW",warrantyDays:0,
+      stock:i.stock,minimumStock:0,dataVersion:1,stockVersion:1,price:null,cost:null,termsVersion:null,imageUrl:null}]});
+    if(url.pathname==="/api/inventory/summary")return reply({result:{products:2,variants:2,valueAtCost:"0",valueAtPrice:"0",withoutCost:2,withoutPrice:2,lowStock:0,outOfStock:0}});
+    if(url.pathname==="/api/inventory/categories")return reply({result:{categories:[]}});
+    if(url.pathname==="/api/inventory/products")return reply({result:{products:items.map(reference),page:1,pageSize:24,hasMore:false}});
+    if(url.pathname.startsWith("/api/inventory/products/")){const i=items.find(i=>url.pathname.endsWith(i.id));return reply({result:{product:reference(i),compatibleModels:[]}});}
     if(url.pathname==="/api/inventory/publications"||url.pathname.endsWith("/images"))return reply({result:[]});
     if(url.pathname.endsWith("/commercial-terms"))return reply({result:items.find(i=>url.pathname.includes(i.id))});
     if(url.pathname.endsWith("/movements"))return reply({result:{movements:[],total:0,page:1}});
@@ -76,7 +84,7 @@ async function api(req,res) {
   unknown.push(`${req.method} ${url.pathname}`);return reply({},404);
 }
 try {
-  await privatePanelFixture(api,async({command,evaluate,poll,fill,click:globalClick})=>{
+  await privatePanelFixture(api,async({command,evaluate,poll,fill})=>{
     const root=`document.querySelector('section[aria-label="Compatibilidades privadas"]')`;
     const text=()=>evaluate(`${root}?.textContent??''`),waitText=t=>poll(async()=>(await text()).includes(t));
     const click=async label=>{
@@ -88,9 +96,17 @@ try {
       await fill(selector,value);await evaluate(`document.querySelector('[data-fixture-field="active"]').removeAttribute('data-fixture-field')`);
     };
     const choose=async(label,value)=>evaluate(`(()=>{const l=[...${root}.querySelectorAll('label')].find(l=>l.firstChild?.textContent.trim()===${JSON.stringify(label)});const s=l.querySelector('select');s.value=${JSON.stringify(value)};s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    /** Opens a product of the Inventario v2 list, its Ficha tab and the compatibilities block of its only variant. */
+    const openFicha=async name=>{
+      await poll(()=>evaluate(`Boolean([...document.querySelectorAll('[data-product-row] button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}))`));
+      await evaluate(`[...document.querySelectorAll('[data-product-row] button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}).click()`);
+      await poll(()=>evaluate(`document.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(name)}`));
+      await evaluate(`[...document.querySelectorAll('[role="tab"]')].find(t=>t.textContent==='Ficha').click()`);
+      await poll(()=>evaluate(`Boolean(document.querySelector('#panel-card details'))`));
+      await evaluate(`document.querySelector('#panel-card details').open=true`);
+    };
     await command("Page.navigate",{url:"http://localhost:4338/dashboard/inventario"});
-    await poll(()=>evaluate(`Boolean([...document.querySelectorAll('button')].find(b=>b.textContent==='Movimientos de Accessory A'))`));
-    await globalClick("Movimientos de Accessory A");await waitText("No hay compatibilidades declaradas");assert.equal(writes.length,0);
+    await openFicha("Accessory A");await waitText("No hay compatibilidades declaradas");assert.equal(writes.length,0);
     await click("Buscar marcas");await waitText("Oppo");await choose("Marca seleccionada",id(10));await click("Buscar modelos");await waitText("A58 4G");await choose("Modelo seleccionado",id(20));assert.equal(writes.length,0);
     checks.push("Existing inventory route, item without brand/model, empty reads and explicit dictionary selection without writes");
     await click("Añadir como pendiente");await waitText("Respuesta perdida");await click("Añadir como pendiente");await waitText("Revisar A58 4G");
@@ -121,7 +137,7 @@ try {
     eventMode="ERROR";await click("Ver auditoría de compatibilidades");await waitText("Auditoría temporalmente no disponible");eventMode="NORMAL";await click("Reintentar auditoría");await waitText("Actor");
     checks.push("Malformed reads fail closed; list and private audit errors allow explicit retry");
     holdItem=itemId;await click("Recargar compatibilidades");await poll(()=>Boolean(release));
-    await globalClick("Movimientos de Accessory B");await waitText("No hay compatibilidades declaradas");release();holdItem=null;
+    await openFicha("Accessory B");await waitText("No hay compatibilidades declaradas");release();holdItem=null;
     await new Promise(resolve=>setTimeout(resolve,250));assert.ok(!(await text()).includes("Revisar A58 4G"));assert.equal(items[0].stock,8);
     checks.push("Late response from previous item is discarded; stock, prices and historical modules are untouched");
     assert.deepEqual(unknown,[]);console.log(JSON.stringify({checks,writes:writes.length,relations:rows.length,productionAccess:false,realDatabase:false},null,2));

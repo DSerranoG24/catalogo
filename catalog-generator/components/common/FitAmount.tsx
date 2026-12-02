@@ -13,7 +13,7 @@ const STEPS = [
 ] as const;
 
 /**
- * F2-4c. An amount that never wraps: it measures each candidate in hidden probes and shows the first that fits the width
+ * An amount that never wraps (Cartera F2-4c, Inventario I-3): it measures each candidate in hidden probes and shows the first that fits the width
  * of its box (ResizeObserver, also when the web font arrives). The short form keeps the full amount for screen readers
  * and in the tooltip.
  */
@@ -41,7 +41,7 @@ export default function FitAmount({ value, className = "", figure }: { value: st
     return () => { observer.disconnect(); window.removeEventListener("resize", schedule); cancelAnimationFrame(frame); };
   }, [full, short]);
   const shown = STEPS[step];
-  return <p ref={box} data-cartera-amount={figure} data-amount-form={shown.compact ? "short" : "full"} title={shown.compact ? full : undefined}
+  return <p ref={box} data-fit-amount={figure} data-amount-form={shown.compact ? "short" : "full"} title={shown.compact ? full : undefined}
     className={`relative overflow-hidden whitespace-nowrap text-3xl font-bold leading-tight ${className}`}>
     {/* Size and letter spacing live on each span: an inherited «tracking-tight» would follow the shown size and skew the probes. */}
     <span aria-hidden={shown.compact || undefined} className={`${shown.size} tracking-tight`}>{shown.compact ? short : full}</span>

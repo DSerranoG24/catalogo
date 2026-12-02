@@ -1,0 +1,224 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Box, Download, Layers, Minus, Plus, ScanLine, Search, Settings2, TrendingUp } from "lucide-react";
+import { apiRequest } from "@/lib/api";
+import { Sheet } from "@/components/expenses/Sheet";
+import FitAmount from "@/components/common/FitAmount";
+import { useMediaQuery } from "@/components/history/useMediaQuery";
+import { KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel,
+  type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import ProductPanel from "./ProductPanel";
+import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
+import { Notice, Pill, Thumb, focus, primary, secondary } from "./shared";
+
+type Chip = "all" | "lowStock" | "outOfStock" | "noPrice" | "used";
+// Celulares, Accesorios y Servicios (kinds UNIT and SERVICE) and Averiados (I-4) are hidden until their phases.
+const CHIPS: { id: Chip; text: string; tone: string }[] = [
+  { id: "all", text: "Todos", tone: "text-[var(--vy-text)]" }, { id: "lowStock", text: "Stock bajo", tone: "text-[#B93815]" }, { id: "outOfStock", text: "Agotados", tone: "text-[#B42318]" },
+  { id: "noPrice", text: "Sin precio", tone: "text-[var(--vy-text)]" }, { id: "used", text: "Usados", tone: "text-[#5925DC]" },
+];
+const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
+const CHIP_TONES = { ok: "border-[var(--vy-border)] bg-white", low: "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]", out: "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" } as const;
+const BAR = { ok: "bg-[var(--vy-blue-600)]", low: "bg-[#F79009]", out: "bg-[#B42318]" } as const;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function Figure({ tint, icon, title, children, sub }: { tint: string; icon: ReactNode; title: string; children: ReactNode; sub: ReactNode }) {
+  return <article data-inventory-figure={title} className={`flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] ${tint}`}>
+    <div className="flex items-center gap-3"><span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-white shadow-sm">{icon}</span><h3 className="font-medium text-[var(--vy-text)]">{title}</h3></div>
+    {children}<p className="text-sm font-semibold">{sub}</p>
+  </article>;
+}
+
+/** Variant chip of a row: label · price · stock, orange when low, red when out. */
+function VariantChip({ variant, product }: { variant: Variant; product: Product }) {
+  const tone = stockTone(variant);
+  return <span data-variant-chip={tone} className={`inline-flex max-w-full items-center gap-1 rounded-xl border px-2.5 py-1 text-sm ${CHIP_TONES[tone]}`}>
+    <span className="truncate">{variantLabel(variant, product)}</span><span aria-hidden="true">·</span>
+    <strong className="whitespace-nowrap">{variant.price ? shortPesos(variant.price) : "Sin precio"}</strong><span aria-hidden="true">·</span>
+    <span className="whitespace-nowrap">{variant.stock}<span className="sr-only"> en stock</span></span>
+  </span>;
+}
+
+/**
+ * Inventario v2 (I-3, design docs/diseno/inventario.png): figures (GET /inventory/summary), one search box (GET
+ * /inventory/search for the barcode reader and exact codes; the list filters /inventory/products with the same key),
+ * category and chips, the list grouped by reference and the ficha on the right (a bottom sheet on mobile). The link keeps
+ * the open product: ?producto=<id>&variante=<id>.
+ */
+export default function InventoryPage() {
+  const params = useSearchParams(), router = useRouter(), pathname = usePathname();
+  const openId = params.get("producto"), openVariant = params.get("variante");
+  const desktop = useMediaQuery("(min-width: 1024px)"), phone = !useMediaQuery("(min-width: 640px)");
+  const [revision, setRevision] = useState(0);
+  const [summary, setSummary] = useState<InventorySummary | null | "unavailable">(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [query, setQuery] = useState(""), [q, setQ] = useState(""), [chip, setChip] = useState<Chip>("all"), [categoryId, setCategoryId] = useState(""), [page, setPage] = useState(1);
+  const [list, setList] = useState<{ key: string; products: Product[]; hasMore: boolean; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
+  const [selected, setSelected] = useState<Map<string, Product>>(new Map());
+  const [notice, setNotice] = useState("");
+  const [dialog, setDialog] = useState<null | "new" | "categories" | { group: number }>(null);
+  const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
+
+  // The search waits until the owner stops typing; only a new text goes back to page 1.
+  useEffect(() => { const timer = setTimeout(() => { const next = query.trim(); if (next !== q) { setQ(next); setPage(1); } }, 300); return () => clearTimeout(timer); }, [query, q]);
+  useEffect(() => {
+    let active = true;
+    // An API without the route (or a failure) hides the figures instead of leaving them loading.
+    apiRequest<unknown>("/inventory/summary").then(parseInventorySummary).then(value => { if (active) setSummary(value); }, () => { if (active) setSummary(current => current && current !== "unavailable" ? current : "unavailable"); });
+    apiRequest<unknown>("/inventory/categories").then(parseCategories).then(value => { if (active) setCategories(value); }, () => undefined);
+    return () => { active = false; };
+  }, [revision]);
+  const listKey = `${q}|${chip}|${categoryId}|${page}|${revision}`;
+  useEffect(() => {
+    let active = true;
+    const search = new URLSearchParams({ page: String(page), ...(q ? { q } : {}), ...(categoryId ? { categoryId } : {}), ...CHIP_QUERY[chip] });
+    apiRequest<unknown>(`/inventory/products?${search}`).then(parseProductPage).then(
+      value => { if (active) setList({ key: listKey, products: value.products, hasMore: value.hasMore, error: null }); },
+      cause => { if (active) setList(current => ({ key: listKey, products: current?.products ?? [], hasMore: false, error: inventoryFailure(cause) })); });
+    return () => { active = false; };
+  }, [q, chip, categoryId, page, listKey]);
+
+  const navigate = useCallback((patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(params.toString());
+    for (const [key, value] of Object.entries(patch)) { if (value === null) next.delete(key); else next.set(key, value); }
+    const text = next.toString();
+    router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false });
+  }, [params, pathname, router]);
+  const open = (productId: string | null, variantId: string | null = null) => navigate({ producto: productId, variante: variantId });
+
+  /** Enter (also what a barcode reader sends): an exact SKU or barcode opens that variant; otherwise the list filters now. */
+  async function submitSearch() {
+    const text = query.trim();
+    setQ(text); setPage(1);
+    if (!text) return;
+    try {
+      const found = parseSearch(await apiRequest<unknown>(`/inventory/search?${new URLSearchParams({ q: text, limit: "5" })}`));
+      if (found.exact) { open(found.exact.productId, found.exact.variantId); setNotice(found.exact.matchedBy === "BARCODE" ? "Código de barras encontrado." : "SKU encontrado."); }
+      else setNotice(found.count ? "" : "Ningún producto coincide con esa búsqueda.");
+    } catch (cause) { const failure = inventoryFailure(cause); setNotice(`${failure.title}. ${failure.detail}`); }
+  }
+  const changed = (message?: string) => { if (message) setNotice(message); refresh(); };
+  const toggle = (product: Product) => setSelected(current => { const next = new Map(current); if (next.has(product.id)) next.delete(product.id); else next.set(product.id, product); return next; });
+
+  const current = list && list.key === listKey ? list : null;
+  const products = current?.products ?? list?.products ?? [];
+  const loading = !current;
+  const filtered = Boolean(q || categoryId || chip !== "all");
+  const panel = openId ? <ProductPanel key={`${openId}:${openVariant ?? ""}`} productId={openId} variantId={openVariant} categories={categories} onClose={() => open(null)} onChanged={changed} inSheet={!desktop} /> : null;
+
+  return <main className="vy-theme mx-auto w-full max-w-7xl space-y-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex min-w-0 items-center gap-4">
+        <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-2xl bg-[linear-gradient(135deg,#EEF4FF,#D6E2FF)] text-[var(--vy-blue-600)] shadow-[0_12px_24px_-16px_rgba(4,80,229,0.7)]"><Box className="size-7" /></span>
+        <div className="min-w-0"><h1 className="text-3xl font-bold tracking-tight text-[var(--vy-text)] sm:text-4xl">Inventario</h1><p className="text-base text-[var(--vy-text-muted)]">Tus productos, precios y existencias</p></div>
+      </div>
+      <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+        <Link href="/dashboard/inventario/lotes" data-import-export className={`${secondary} min-h-12 flex-1 rounded-2xl sm:flex-none`}><Download aria-hidden="true" className="size-5" />Importar / Exportar</Link>
+        <button type="button" data-new-product-open onClick={() => setDialog("new")} className={`${primary} flex-1 sm:flex-none`}><Plus aria-hidden="true" className="size-5" />Agregar producto</button>
+      </div>
+    </div>
+    <p role="status" data-inventory-notice className="text-sm font-medium text-[var(--vy-blue-700)] empty:hidden">{notice}</p>
+
+    {summary !== "unavailable" && <section aria-labelledby="inventory-figures" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <h2 id="inventory-figures" className="sr-only">Cifras del inventario</h2>
+      {summary ? <>
+        <Figure tint="border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]" icon={<Box className="size-5 text-[var(--vy-blue-600)]" />} title="Productos"
+          sub={<span className="text-[var(--vy-blue-700)]">{plural(summary.variants, "variante", "variantes")}</span>}><p data-figure-value className="text-3xl font-bold tracking-tight">{summary.products}</p></Figure>
+        <Figure tint="border-[#CDEBD8] bg-[linear-gradient(135deg,#F2FBF5,#E2F4E9)]" icon={<TrendingUp className="size-5 text-[#15803D]" />} title="Valor a costo"
+          sub={<span className="text-[#067647]">Precio de venta: {shortPesos(summary.valueAtPrice)}{summary.withoutCost ? ` · ${plural(summary.withoutCost, "sin costo", "sin costo")}` : ""}</span>}>
+          <FitAmount value={summary.valueAtCost} figure="Valor a costo" className="text-[#067647]" /></Figure>
+        <Figure tint="border-[#F9DBAF] bg-[linear-gradient(135deg,#FFF8F0,#FFEBD5)]" icon={<AlertTriangle className="size-5 text-[#B93815]" />} title="Stock bajo"
+          sub={<span className="text-[#B93815]">{plural(summary.outOfStock, "agotado", "agotados")}</span>}><p data-figure-value className="text-3xl font-bold tracking-tight text-[#B93815]">{summary.lowStock}</p></Figure>
+      </> : [0, 1, 2].map(i => <div key={i} aria-hidden="true" className="h-40 animate-pulse rounded-2xl bg-[#E6EEFF]" />)}
+    </section>}
+
+    <div className="flex flex-wrap items-center gap-3">
+      <form role="search" onSubmit={event => { event.preventDefault(); void submitSearch(); }} className="flex min-h-12 min-w-0 flex-1 basis-80 items-center gap-2 rounded-2xl border border-[var(--vy-field-border)] bg-white px-3 focus-within:border-[var(--vy-blue-600)] focus-within:ring-4 focus-within:ring-[#0450E5]/25">
+        <Search aria-hidden="true" className="size-5 shrink-0 text-[var(--vy-text-muted)]" />
+        <label htmlFor="inventory-search" className="sr-only">Buscar productos o escanear un código</label>
+        <input id="inventory-search" ref={search} maxLength={160} value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" enterKeyHint="search"
+          placeholder="Busca por modelo («13 pro»), nombre, diseño o código" className="min-h-11 w-full min-w-0 bg-transparent text-[var(--vy-text)] outline-none placeholder:text-[var(--vy-text-subtle)]" />
+        <button type="button" onClick={() => { search.current?.focus(); search.current?.select(); setNotice("Escanea el código: el lector lo escribe y pulsa Enter."); }} className={`hidden min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#E8EFFE] px-3 text-sm font-semibold text-[var(--vy-blue-700)] sm:inline-flex ${focus}`}><ScanLine aria-hidden="true" className="size-5" />Escanear</button>
+      </form>
+      <label htmlFor="inventory-category" className="sr-only">Categoría</label>
+      <select id="inventory-category" value={categoryId} onChange={event => { setCategoryId(event.target.value); setPage(1); }} className={`min-h-12 rounded-2xl border border-[var(--vy-field-border)] bg-white px-3 font-semibold text-[var(--vy-text)] ${focus}`}>
+        <option value="">Categoría: Todas</option><option value="none">Sin categoría</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+      </select>
+      <button type="button" data-open-categories onClick={() => setDialog("categories")} className={`${secondary} min-h-12 rounded-2xl`}><Settings2 aria-hidden="true" className="size-5" />Categorías</button>
+    </div>
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar productos">
+      {CHIPS.map(item => { const figures = summary && summary !== "unavailable" ? summary : null;
+        const active = item.id === chip, count = figures && item.id === "lowStock" ? figures.lowStock : figures && item.id === "outOfStock" ? figures.outOfStock : null;
+        return <button key={item.id} type="button" aria-pressed={active} data-chip={item.id} onClick={() => { setChip(item.id); setPage(1); }}
+          className={`min-h-11 rounded-2xl border px-4 text-sm font-semibold ${active ? "border-[var(--vy-blue-600)] bg-[var(--vy-blue-600)] text-white" : `border-[var(--vy-border)] bg-white ${item.tone} hover:border-[var(--vy-blue-600)]`} ${focus}`}>
+          {item.text}{count ? ` · ${count}` : ""}</button>; })}
+    </div>
+
+    <div className={`grid gap-5 lg:items-start ${panel && desktop ? "lg:grid-cols-[minmax(0,1fr)_26rem] xl:grid-cols-[minmax(0,1fr)_30rem]" : ""}`}>
+      <section aria-labelledby="inventory-list-title" className="@container min-w-0 space-y-3 rounded-3xl bg-white p-4 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] sm:p-5">
+        <h2 id="inventory-list-title" className="sr-only">Productos</h2>
+        <div aria-hidden="true" className="hidden grid-cols-[2.25rem_minmax(0,1fr)_9rem_9rem_7rem] gap-3 border-b border-[var(--vy-border)] px-2 pb-2 text-xs font-bold uppercase tracking-wide text-[var(--vy-text-muted)] @3xl:grid">
+          <span /><span>Producto y variantes</span><span>Precio</span><span>Existencias</span><span>Estado</span></div>
+        {current?.error && <Notice title={current.error.title} detail={current.error.detail}><button type="button" onClick={refresh} className={secondary}>Reintentar</button></Notice>}
+        {loading && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando productos…</p>}
+        {!loading && !current?.error && products.length === 0 && <div data-inventory-empty className="space-y-3 rounded-2xl border border-dashed border-[var(--vy-border)] px-4 py-8 text-center text-sm text-[var(--vy-text-muted)]">
+          <p>{filtered ? "Ningún producto coincide con la búsqueda o el filtro." : "Aún no tienes productos. Agrega el primero o impórtalos desde Excel."}</p>
+          {!filtered && <button type="button" onClick={() => setDialog("new")} className={primary}><Plus aria-hidden="true" className="size-5" />Agregar producto</button>}
+        </div>}
+        {products.length > 0 && <ul aria-label="Productos" className="space-y-2">{products.map(product => {
+          const status = productStatus(product), bar = stockBar(product), margin = marginRange(product), active = product.id === openId, single = product.variants.length === 1 ? product.variants[0]! : null;
+          const photo = product.primaryImage?.imageUrl ?? product.variants.find(variant => variant.imageUrl)?.imageUrl ?? null;
+          return <li key={product.id} data-product-row={product.id} className={`grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-2xl border p-3 @3xl:grid-cols-[2.25rem_minmax(0,1fr)_9rem_9rem_7rem] @3xl:items-center ${active ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"}`}>
+            <input type="checkbox" aria-label={`Seleccionar ${product.name} para agrupar`} checked={selected.has(product.id)} onChange={() => toggle(product)} className="mt-4 size-5 justify-self-center @3xl:mt-0" />
+            <div className="flex min-w-0 items-start gap-3">
+              <Thumb url={photo} />
+              <div className="min-w-0 space-y-1.5">
+                <button type="button" onClick={() => open(product.id)} aria-current={active ? "true" : undefined} className={`block max-w-full text-left text-base font-bold text-[var(--vy-text)] hover:text-[var(--vy-blue-700)] ${focus}`}><span className="line-clamp-2 break-words">{product.name}</span></button>
+                <p className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--vy-text-muted)]"><Pill tone="muted">{KINDS[product.kind]}</Pill>{[product.category?.name, product.brand].filter(Boolean).join(" · ")}</p>
+                {product.variants.length > 1 || product.variants[0]?.attributes.length ? <p className="flex flex-wrap gap-1.5">{product.variants.slice(0, 6).map(variant => <VariantChip key={variant.id} variant={variant} product={product} />)}
+                  {product.variants.length > 6 && <span className="self-center text-sm text-[var(--vy-text-muted)]">+{product.variants.length - 6}</span>}</p>
+                  : <p className="text-sm text-[var(--vy-text-muted)]">SKU {product.variants[0]?.sku}</p>}
+              </div>
+            </div>
+            <div className="col-start-2 @3xl:col-start-auto"><p className="font-bold whitespace-nowrap">{priceRange(product)}</p>{margin && <p className="text-sm font-semibold text-[#067647]">{margin}</p>}</div>
+            <div className="col-start-2 @3xl:col-start-auto">
+              <p><strong className="text-lg">{bar.stock}</strong> <span className="text-sm text-[var(--vy-text-muted)]">disp.</span></p>
+              <div aria-hidden="true" className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-[#E6EEFF]"><div className={`h-full rounded-full ${BAR[bar.tone]}`} style={{ width: `${bar.width}%` }} /></div>
+              {bar.minimum > 0 && <p className="text-xs text-[var(--vy-text-muted)]">Mínimo {bar.minimum}</p>}
+            </div>
+            <div className="col-start-2 flex flex-wrap items-center gap-2 @3xl:col-start-auto"><Pill tone={status.tone}>{status.label}</Pill>
+              <span className="text-xs text-[var(--vy-text-muted)]">{plural(product.variants.length, "variante", "variantes")}</span>
+              {phone && single && product.status === "ACTIVE" && <span className="ml-auto flex gap-2" data-quick-row>
+                <button type="button" aria-label={`Restar una unidad de ${product.name}`} disabled={single.stock <= 0} onClick={() => setQuick({ variant: single, direction: "OUT", nonce: Date.now() })} className={`${secondary} size-11 p-0`}><Minus aria-hidden="true" className="size-5" /></button>
+                <button type="button" aria-label={`Sumar una unidad a ${product.name}`} onClick={() => setQuick({ variant: single, direction: "IN", nonce: Date.now() })} className={`${secondary} size-11 p-0`}><Plus aria-hidden="true" className="size-5" /></button>
+              </span>}
+            </div>
+          </li>; })}</ul>}
+        {(page > 1 || current?.hasMore) && <div className="flex items-center justify-between gap-2">
+          <button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)} className={secondary}>Anterior</button>
+          <span className="text-sm">Página {page}</span>
+          <button type="button" data-next-page disabled={!current?.hasMore} onClick={() => setPage(value => value + 1)} className={secondary}>Siguiente</button>
+        </div>}
+      </section>
+      {panel && desktop && <aside aria-label="Ficha del producto" data-inventory-panel className="rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">{panel}</aside>}
+    </div>
+
+    {selected.size > 0 && <div data-group-bar className="fixed inset-x-4 bottom-24 z-40 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--vy-text)] p-3 text-white shadow-2xl lg:bottom-6">
+      <span className="font-semibold">{plural(selected.size, "producto seleccionado", "productos seleccionados")}</span>
+      <span className="flex gap-2"><button type="button" onClick={() => setSelected(new Map())} className={`min-h-11 rounded-xl px-3 font-semibold ${focus}`}>Quitar</button>
+        <button type="button" data-open-group disabled={selected.size < 2} onClick={() => setDialog({ group: Date.now() })} className={`inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 font-semibold text-[var(--vy-text)] disabled:opacity-60 ${focus}`}><Layers aria-hidden="true" className="size-5" />Agrupar en una referencia</button></span>
+    </div>}
+
+    <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title="Ficha del producto">{!desktop && panel}</Sheet>
+    <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={id => { setDialog(null); changed("Producto creado. Registra una entrada para cargar existencias."); open(id); }} />
+    <CategoriesDialog open={dialog === "categories"} onOpenChange={value => setDialog(value ? "categories" : null)} onChanged={refresh} />
+    {dialog && typeof dialog === "object" && <GroupDialog key={dialog.group} open onOpenChange={value => { if (!value) setDialog(null); }} products={[...selected.values()].map(product => products.find(row => row.id === product.id) ?? product)}
+      onDone={(id, message) => { setDialog(null); setSelected(new Map()); changed(message); open(id); }} />}
+    {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}
+  </main>;
+}

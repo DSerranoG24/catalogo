@@ -542,15 +542,15 @@ try {
     checks.push("Row layout: at 1024, 1164, 1280 and 1440 px, with the panel closed and open, the name (long, cut to two lines), the amount and the status never overlap or leave the row, and the page has no horizontal overflow");
 
     // 16c. F2-4c: the four figures never wrap, with 7 and 9 digits at 1024/1164/1280/1440 px (full, smaller or short form).
-    const figureLayout = () => evaluate(`[...document.querySelectorAll('[data-cartera-amount]')].map(p=>{const shown=p.firstChild,range=document.createRange();range.selectNodeContents(shown);
+    const figureLayout = () => evaluate(`[...document.querySelectorAll('[data-fit-amount]')].map(p=>{const shown=p.firstChild,range=document.createRange();range.selectNodeContents(shown);
       const text=range.getBoundingClientRect(),lines=range.getClientRects().length,box=p.getBoundingClientRect();
-      return {figure:p.dataset.carteraAmount,form:p.dataset.amountForm,shown:shown.textContent,title:p.title,spoken:p.querySelector('.sr-only')?.textContent??p.firstChild.textContent,
+      return {figure:p.dataset.fitAmount,form:p.dataset.amountForm,shown:shown.textContent,title:p.title,spoken:p.querySelector('.sr-only')?.textContent??p.firstChild.textContent,
         oneLine:lines===1&&box.height<=parseFloat(getComputedStyle(p).lineHeight)*1.25,fits:text.width<=p.clientWidth+0.5,debug:[lines,box.height,getComputedStyle(p).lineHeight,text.width,p.clientWidth,box.width,...[...p.querySelectorAll('span.invisible')].map(x=>x.getBoundingClientRect().width.toFixed(1))].join(' ')}})`);
     const forms = [];
     for (const [digits, amounts] of [[7, ["1850000", "1850000", "1850000", "1850000"]], [9, ["123456789", "987654321", "555555555", "100000000"]]]) {
       summaryOverride = { debtTotal: amounts[0], overdueTotal: amounts[1], collectedThisMonth: amounts[2], creditTotal: amounts[3] };
       await go("/dashboard/cartera");
-      await waitFor(`document.querySelectorAll('[data-cartera-amount]').length===4&&document.querySelector('[data-cartera-amount="Por cobrar"]').textContent.includes("${digits === 7 ? "850.000" : "456.789"}")`, `cifras de ${digits} dígitos`);
+      await waitFor(`document.querySelectorAll('[data-fit-amount]').length===4&&document.querySelector('[data-fit-amount="Por cobrar"]').textContent.includes("${digits === 7 ? "850.000" : "456.789"}")`, `cifras de ${digits} dígitos`);
       for (const width of [1024, 1164, 1280, 1440]) {
         await viewport(width);
         try { await poll(async () => (await figureLayout()).every(f => f.oneLine && f.fits)); } catch { /* the assertion below names the figure */ }

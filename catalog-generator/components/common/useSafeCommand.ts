@@ -11,13 +11,15 @@ export type SafeCommand = {
   /** Resource the intention applies to ("new" when it creates one). */
   resourceId: string;
   path: string;
-  method: "POST" | "PATCH";
+  method: "POST" | "PATCH" | "PUT";
   /** Business content, without operationId/requestId. */
   body: Record<string, unknown>;
   /** Endpoints whose schema has no requestId (PATCH /sales/:id) send none. */
   withRequestId: boolean;
   /** Text shown while the request is in flight. */
   label: string;
+  /** Name of the idempotency key in the body: "operationId" (default) or "key" (the published inventory movements route). */
+  keyField?: "operationId" | "key";
 };
 /** `details`: the error body of the API (e.g. the figures of CREDIT_LIMIT_EXCEEDED), never shown raw. */
 export type SafeCommandFailure = Failure & { code?: string; details?: unknown; command: SafeCommand };
@@ -35,13 +37,13 @@ export function useSafeCommand(describe: FailureDescriber = describeFailure) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<SafeCommandFailure | null>(null);
 
-  const run = useCallback(async (command: SafeCommand, onSuccess: (reply: unknown) => Promise<void> | void) => {
+  const run = useCallback(async (command: SafeCommand, onSuccess: (reply: unknown) => Promise<void> | void = () => undefined) => {
     if (inFlight.current) return false;
     inFlight.current = true; setBusy(command.label); setFailure(null);
     last.current = { command, onSuccess };
     const fingerprint = intentFingerprint(command.action, command.resourceId, command.body);
     const operationId = keys.current.keyFor(fingerprint);
-    const body = { operationId, ...(command.withRequestId ? { requestId: crypto.randomUUID() } : {}), ...command.body };
+    const body = { [command.keyField ?? "operationId"]: operationId, ...(command.withRequestId ? { requestId: crypto.randomUUID() } : {}), ...command.body };
     try {
       const reply = await apiRequest<unknown>(command.path, { method: command.method, body: JSON.stringify(body) });
       keys.current.complete(fingerprint);
