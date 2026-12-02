@@ -5,8 +5,10 @@ import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { inventoryItemSchema, inventoryMovementSchema, inventoryPageSchema } from "../schemas/inventory.schema";
 import * as inventory from "../repositories/inventory.repository";
+import { withImageUrls } from "./inventory-v2.routes";
+import { createProductImageSignedUrls } from "../services/storage.service";
 
-export function makeInventoryRouter(repository = inventory, authentication = authenticate) {
+export function makeInventoryRouter(repository = inventory, authentication = authenticate, sign = createProductImageSignedUrls) {
 const router = Router();
 router.use(authentication);
 for (const operation of ["list", "create", "history", "move"] as const) {
@@ -20,7 +22,8 @@ for (const operation of ["list", "create", "history", "move"] as const) {
       let result: unknown;
       if (operation === "list") {
         const { page, q } = inventoryPageSchema.parse(req.query);
-        result = await repository.listInventory(userId, page, q);
+        // I-2: each item may carry imageUrl (new, optional; null without a photo or if signing fails).
+        result = await withImageUrls(await repository.listInventory(userId, page, q), sign);
       } else if (operation === "create") result = await repository.createInventory(userId, inventoryItemSchema.parse(req.body));
       else {
         const id = z.uuid().parse(req.params.id);

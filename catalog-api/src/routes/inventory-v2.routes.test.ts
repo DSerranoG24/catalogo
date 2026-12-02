@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+import express, { type NextFunction, type Response } from "express";
+import { Prisma } from "@prisma/client";
+import { makeInventoryV2Router, withImageUrls } from "./inventory-v2.routes";
+import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
+import type { AuthenticatedRequest } from "../types/auth.types";
+import { prisma } from "../config/prisma";
+
+const owner = "00000000-0000-4000-8000-000000000001";
+const productId = "00000000-0000-4000-8000-0000000000a1";
+const itemA = "00000000-0000-4000-8000-0000000000b1", itemB = "00000000-0000-4000-8000-0000000000b2";
+
+/** A repository double that fails on any method the test did not provide. */
+function strictRepository(methods: Partial<Record<keyof InventoryV2Repository, (...args: unknown[]) => unknown>>) {
+  const calls: { method: string; args: unknown[] }[] = [];
+  const repository = new Proxy({}, { get(_target, key) {
+    // Fails on the call, not on the read: JavaScript reads the method before it evaluates (and validates) the arguments.
+    if (typeof key !== "string") throw new Error("UNEXPECTED_REPOSITORY_ACCESS");
+    return async (...args: unknown[]) => {
+      calls.push({ method: key, args });
+      if (!(key in methods)) throw new Error(`UNEXPECTED_REPOSITORY_CALL ${key}`);
+      return methods[key as keyof InventoryV2Repository]!(...args);
+    };
+  } }) as InventoryV2Repository;
+  return { repository, calls };
+}
+async function serve(repository: InventoryV2Repository, sign: (paths: string[]) => Promise<Map<string, string>> = async () => { throw new Error("UNEXPECTED_SIGN"); }, signedIn = true) {
+  const app = express();
+  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: owner } as AuthenticatedRequest["user"]; next(); return undefined; };
+  app.use("/api/inventory", makeInventoryV2Router(repository, auth, sign));
+  const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inventory`;
+  const call = async (path: string, method = "GET", body?: unknown) => {
+    const response = await fetch(`${base}${path}`, { method, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, cacheControl: response.headers.get("cache-control"), body: await response.json().catch(() => null) as Record<string, unknown> | null };
+  };
+  return { call, close: () => new Promise(resolve => server.close(resolve)) };
+}
+const op = () => ({ operationId: crypto.randomUUID(), requestId: crypto.randomUUID() });
+
+test("routes validate strictly before touching the repository and never cache", async () => {
+  const { repository, calls } = strictRepository({});
+  const api = await serve(repository);
+  try {
+    for (const [path, method, body] of [
+      ["/categories", "POST", { ...op(), name: "" }],
+      ["/categories/not-a-uuid", "PATCH", { ...op(), expectedVersion: 1, name: "X" }],
+      ["/products", "POST", { ...op(), name: "Forro", kind: "UNIT", variant: { sku: "A" } }],
+      ["/products", "POST", { ...op(), name: "Forro", variant: { sku: "A", price: "12.5" } }],
+      ["/prices", "POST", { ...op(), items: [{ itemId: itemA, expectedTermsVersion: 1 }], change: { mode: "PERCENT", percent: "abc" } }],
+      [`/products/${productId}/group`, "POST", { ...op(), expectedVersion: 1, variants: [{ itemId: itemA, expectedDataVersion: 1 }, { itemId: itemA, expectedDataVersion: 1 }] }],
+      [`/variants/${itemA}`, "PATCH", { ...op(), expectedDataVersion: 1, stock: 9 }],
+    ] as const) {
+      const reply = await api.call(path, method, body);
+      assert.equal(reply.status, 400, `${method} ${path}`);
+      assert.equal(reply.body?.error, "INVALID_INVENTORY_INPUT");
+      assert.equal(reply.cacheControl, "private, no-store");
+    }
+    for (const path of ["/search", "/search?q=", "/search?q=x&limit=99", "/products?page=0", "/products?lowStock=yes", "/products?extra=1"]) {
+      const reply = await api.call(path);
+      assert.equal(reply.status, 400, path); assert.equal(reply.body?.error, "INVALID_INVENTORY_QUERY");
+    }
+    assert.deepEqual(calls, [], "invalid input never reaches the repository");
+  } finally { await api.close(); }
+});
+
+test("without a session: 401 and no repository call", async () => {
+  const { repository, calls } = strictRepository({});
+  const api = await serve(repository, undefined, false);
+  try { assert.equal((await api.call("/categories")).status, 401); assert.deepEqual(calls, []); } finally { await api.close(); }
+});
+
+test("stable Spanish errors with their details; raw database errors never leak", async () => {
+  const { repository } = strictRepository({
+    deleteCategory: () => { throw new InventoryV2Error("CATEGORY_IN_USE", { productCount: 3 }); },
+    bulkPrice: () => { throw new InventoryV2Error("PRICE_VERSION_CONFLICT", { itemIds: [itemB] }); },
+    archiveProduct: () => { throw new InventoryV2Error("PRODUCT_HAS_STOCK", { stock: 7 }); },
+    createProduct: () => { throw new Prisma.PrismaClientKnownRequestError("duplicate", { code: "P2002", clientVersion: "x", meta: { target: ["userId", "barcode"] } }); },
+    listCategories: () => { throw new Error("connection refused at 10.0.0.1"); },
+    updateProduct: () => { throw new Error("ACCOUNT_CLOSED"); },
+  });
+  const api = await serve(repository);
+  try {
+    let reply = await api.call(`/categories/${productId}/delete`, "POST", { ...op(), expectedVersion: 1 });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.productCount], [409, "CATEGORY_IN_USE", 3]);
+    assert.match(String(reply.body?.message), /tiene productos/);
+    reply = await api.call("/prices", "POST", { ...op(), items: [{ itemId: itemB, expectedTermsVersion: 2 }], change: { mode: "SET", price: "35000" } });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.itemIds], [409, "PRICE_VERSION_CONFLICT", [itemB]]);
+    assert.match(String(reply.body?.message), /ningún cambio/);
+    reply = await api.call(`/products/${productId}/archive`, "POST", { ...op(), expectedVersion: 1 });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.stock], [409, "PRODUCT_HAS_STOCK", 7]);
+    reply = await api.call("/products", "POST", { ...op(), name: "Forro", variant: { sku: "A", barcode: "7701" } });
+    assert.deepEqual([reply.status, reply.body?.error], [409, "BARCODE_TAKEN"]);
+    reply = await api.call("/categories");
+    assert.deepEqual([reply.status, reply.body?.error], [500, "INVENTORY_UNAVAILABLE"]);
+    assert.doesNotMatch(JSON.stringify(reply.body), /10\.0\.0\.1|connection/);
+    reply = await api.call(`/products/${productId}`, "PATCH", { ...op(), expectedVersion: 1, name: "X" });
+    assert.deepEqual([reply.status, reply.body?.error], [401, "AUTH_REQUIRED"]);
+  } finally { await api.close(); }
+});
+
+test("photos: imagePath becomes a signed imageUrl in one call; a failed signature gives null, not an error", async () => {
+  const result = { products: [{ id: productId, primaryImage: { id: "img", imagePath: "o/inventory/p.webp" }, variants: [{ id: itemA, imagePath: "o/inventory/a.webp" }, { id: itemB, imagePath: null }] }] };
+  const signed: string[][] = [];
+  const { repository, calls } = strictRepository({ listProducts: () => result, search: () => ({ exact: null, products: [{ id: productId, imagePath: "o/inventory/p.webp", variants: [] }] }) });
+  let api = await serve(repository, async paths => { signed.push(paths); return new Map(paths.map(path => [path, `https://signed.invalid/${path}`])); });
+  try {
+    const reply = await api.call("/products?lowStock=true&compatibleModelId=" + productId);
+    assert.equal(reply.status, 200);
+    const products = (reply.body?.result as typeof result).products as unknown as { primaryImage: Record<string, unknown>; variants: Record<string, unknown>[] }[];
+    assert.deepEqual(products[0]!.primaryImage, { id: "img", imageUrl: "https://signed.invalid/o/inventory/p.webp" });
+    assert.deepEqual(products[0]!.variants.map(variant => variant.imageUrl), ["https://signed.invalid/o/inventory/a.webp", null]);
+    assert.ok(!JSON.stringify(reply.body).includes("imagePath"), "storage paths never leave the API");
+    assert.deepEqual(signed, [["o/inventory/p.webp", "o/inventory/a.webp"]], "one signing call per response");
+    assert.deepEqual((calls[0]!.args[1] as Record<string, unknown>), { q: "", lowStock: true, compatibleModelId: productId, status: "active", page: 1 });
+  } finally { await api.close(); }
+  api = await serve(repository, async () => { throw new Error("storage down"); });
+  try {
+    const reply = await api.call("/search?q=13pro");
+    assert.equal(reply.status, 200);
+    assert.equal(((reply.body?.result as { products: { imageUrl: unknown }[] }).products[0]!).imageUrl, null);
+  } finally { await api.close(); }
+  assert.deepEqual(await withImageUrls({ a: [{ imagePath: null }] }, async () => { throw new Error("UNEXPECTED_SIGN"); }), { a: [{ imageUrl: null }] }, "nothing to sign: no call");
+});
+
+test("bulk price rejects the whole operation on a stale version without writing (strict database double)", async () => {
+  const writes: string[] = [];
+  const tx = new Proxy({}, { get(_target, key) {
+    if (key === "$executeRaw") return async (sql: TemplateStringsArray) => { assert.match(sql.join("?"), /pg_advisory_xact_lock/); return 1; };
+    if (key === "$queryRaw") return async (sql: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => {
+      const text = "sql" in sql ? sql.sql : sql.join("?");
+      if (/FROM users/.test(text)) return [{ id: values[0] }];
+      if (/FROM inventory_items/.test(text)) return [{ id: itemA, productId, stock: 1, dataVersion: 1 }, { id: itemB, productId, stock: 1, dataVersion: 1 }];
+      throw new Error(`UNEXPECTED_QUERY ${text}`);
+    };
+    if (key === "compatibilityOperation") return { findUnique: async () => null, create: async () => { writes.push("receipt"); } };
+    if (key === "itemCommercialTerms") return {
+      findMany: async () => [{ itemId: itemA, unitSalePrice: 25000n, version: 3 }, { itemId: itemB, unitSalePrice: 30000n, version: 5 }],
+      update: async () => { writes.push("update"); }, create: async () => { writes.push("create"); },
+    };
+    throw new Error(`UNEXPECTED_TX_CALL ${String(key)}`);
+  } });
+  const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "$transaction") return async (work: (client: unknown) => Promise<unknown>) => work(tx);
+    throw new Error(`UNEXPECTED_DATABASE_CALL ${String(key)}`);
+  } });
+  const repository = makeInventoryV2Repository(database);
+  await assert.rejects(repository.bulkPrice(owner, { ...op(), items: [{ itemId: itemA, expectedTermsVersion: 3 }, { itemId: itemB, expectedTermsVersion: 4 }], change: { mode: "SET", price: "35000" } }),
+    (error: unknown) => error instanceof InventoryV2Error && error.code === "PRICE_VERSION_CONFLICT" && JSON.stringify(error.details) === JSON.stringify({ itemIds: [itemB] }));
+  assert.deepEqual(writes, [], "nothing applied, not even the receipt");
+});

@@ -75,3 +75,14 @@ export async function deleteProductImageFile(filePath: string) {
 
   return data;
 }
+
+/** Signed URLs for several private images in one call (inventory lists). Paths not signed are left out of the map. */
+export async function createProductImageSignedUrls(paths: string[], expiresIn = 3600) {
+  const unique = [...new Set(paths)];
+  const urls = new Map<string, string>();
+  if (!unique.length) return urls;
+  const { data, error } = await supabase.storage.from(BUCKET_NAME).createSignedUrls(unique, expiresIn);
+  if (error) throw error;
+  for (const entry of data ?? []) if (entry.path && entry.signedUrl && !entry.error) urls.set(entry.path, entry.signedUrl);
+  return urls;
+}

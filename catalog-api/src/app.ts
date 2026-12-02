@@ -13,6 +13,7 @@ import { makeExpenseRouter } from "./routes/expense.routes";
 import { makeInventoryBatchRouter } from "./routes/inventory-batch.routes";
 import { makeInventoryPublicationRouter } from "./routes/inventory-publication.routes";
 import { makeInventoryWorkbookRouter } from "./routes/inventory-workbook.routes";
+import { makeInventoryV2Router } from "./routes/inventory-v2.routes";
 import catalogRoutes from "./routes/catalog.routes";
 import categoryRoutes from "./routes/category.routes";
 import productRoutes from "./routes/product.routes";
@@ -60,6 +61,8 @@ app.use("/api", apiLimiter);
 app.use("/api", makeCompatibilityRouter());
 app.use("/api", makeExpenseRouter());
 app.use("/api/inventory", makeInventoryWorkbookRouter());
+// Inventario v2 (I-2): /inventory/{categories,products,variants,search,prices}. The routes above and below stay as they were.
+app.use("/api/inventory", makeInventoryV2Router());
 app.use("/api", makeSalesRouter());
 // Cartera (F2-2): /receivables, /customers/:id/{receivables,receipts,credit/apply,opening-debts}, /sales/:id/{due-date,payment-terms}.
 app.use("/api", makeReceivablesRouter());

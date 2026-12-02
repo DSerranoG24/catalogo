@@ -63,7 +63,10 @@ export async function listInventory(userId: string, page: number, q: string, dat
   const term = q.replace(/[\\%_]/g, "\\$&");
   const where = { userId, OR: [{ name: { contains: term, mode: "insensitive" as const } }, { sku: { contains: term, mode: "insensitive" as const } }] };
   return database.$transaction(async tx => ({
-    items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 })).map(inventoryItemView),
+    // I-2: imagePath (the variant's main photo, or else its reference's) becomes an optional signed imageUrl in the route.
+    items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { where: { isPrimary: true }, orderBy: [{ position: "asc" }, { id: "asc" }], take: 1, select: { storagePath: true } },
+      product: { select: { primaryImage: { select: { storagePath: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
+      .map(item => ({ ...inventoryItemView(item), imagePath: item.images[0]?.storagePath ?? item.product.primaryImage?.storagePath ?? null })),
     total: await tx.inventoryItem.count({ where }), page,
   }), { isolationLevel: "RepeatableRead" });
 }

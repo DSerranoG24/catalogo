@@ -3651,6 +3651,669 @@
           }
         }
       }
+    },
+    "/api/inventory/categories": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Categorías del dueño (I-2)",
+        "description": "Ordenadas por posición, con productCount (referencias que la usan).",
+        "responses": {
+          "200": {
+            "description": "{result:{categories:[{id,name,icon,position,version,productCount}]}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Crear categoría",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. name 1-80 (único por dueño sin distinguir mayúsculas), icon opcional. Va al final.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, name, icon?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{category}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "409": {
+            "description": "CATEGORY_NAME_TAKEN, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/categories/order": {
+      "put": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Reordenar categorías",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. ids: la lista completa en el orden nuevo.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, ids:[uuid]}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{categories}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "409": {
+            "description": "CATEGORY_LIST_CHANGED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/categories/{id}": {
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Renombrar categoría",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedVersion, name?, icon?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{category}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "CATEGORY_NOT_FOUND"
+          },
+          "409": {
+            "description": "VERSION_CONFLICT, CATEGORY_NAME_TAKEN, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/categories/{id}/delete": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Eliminar categoría",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Una categoría en uso no se elimina.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedVersion}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{deleted:{id}}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "CATEGORY_NOT_FOUND"
+          },
+          "409": {
+            "description": "CATEGORY_IN_USE (con productCount), VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Referencias agrupadas con sus variantes",
+        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, condición, atributos, garantía, versiones e imageUrl.",
+        "responses": {
+          "200": {
+            "description": "{result:{products:[{id,name,kind,status,version,brand,description,category,primaryImage,summary,variants}], page, pageSize, hasMore}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Crear referencia con su primera variante",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, name, categoryId?, brand?, description?, variant:{sku, barcode?, attributes[≤3 {name,value}], condition?, minimumStock?, warrantyDays?, price?, cost?}}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, variantId}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_NAME_TOO_LONG"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "CATEGORY_NOT_FOUND"
+          },
+          "409": {
+            "description": "SKU_TAKEN, BARCODE_TAKEN, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Detalle de una referencia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Con sus variantes y compatibleModels (unión de las compatibilidades activas de sus variantes).",
+        "responses": {
+          "200": {
+            "description": "{result:{product, compatibleModels:[{modelId,name,brand,status,variantIds}]}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      },
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Editar referencia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. name, categoryId, brand, description, primaryImageId (foto de una de sus variantes). Renombrar recalcula el nombre de las variantes con atributos y el de la única variante.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedVersion, name?, categoryId?, brand?, description?, primaryImageId?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND, CATEGORY_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "409": {
+            "description": "VERSION_CONFLICT, PRODUCT_ARCHIVED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/archive": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Archivar referencia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. No se archiva con existencias.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedVersion}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_HAS_STOCK (con stock), PRODUCT_ARCHIVED, VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/variants": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Crear variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Mismos campos que la primera variante.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, variant}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, variantId}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, KIND_NOT_SUPPORTED, SKU_TAKEN, BARCODE_TAKEN, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/group": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Agrupar variantes en esta referencia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Mueve variantes existentes (con su dataVersion; atributos opcionales que renombran). Las referencias que quedan sin variantes se archivan. Cada variante del destino recibe en su conjunto las compatibilidades activas que le faltan (eventos COPIED_FROM); nada se retira. Las rechazadas o retiradas se informan en conflicts.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedVersion, variants:[{itemId, expectedDataVersion, attributes?}]}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, moved, archivedProducts, compatibilities:{copied, conflicts}}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND, VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "VERSION_CONFLICT (itemIds), VARIANT_ALREADY_IN_PRODUCT, PRODUCT_ARCHIVED, KIND_MISMATCH, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}": {
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Editar variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. expectedDataVersion; terms con su expectedVersion (null si no tiene) para precio y costo. Atributos recalculan el nombre.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedDataVersion, sku?, barcode?, attributes?, condition?, minimumStock?, warrantyDays?, terms?:{expectedVersion, price, cost}}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{variant}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "VERSION_CONFLICT, TERMS_VERSION_CONFLICT, SKU_TAKEN, BARCODE_TAKEN, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/search": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Búsqueda rápida",
+        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero.",
+        "responses": {
+          "200": {
+            "description": "{result:{exact:{productId,variantId,matchedBy}|null, products:[{id,name,category,brand,imageUrl,exact,relevance,available,variantCount,variants:[{id,name,sku,attributes,condition,price,available,imageUrl,exact}]}]}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/prices": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Cambio de precio masivo",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Hasta 500 variantes con su expectedTermsVersion (null sin términos). change: SET {price}, ADD {amount con signo} o PERCENT {percent, hasta 2 decimales, -100 a 1000}; redondeo a pesos enteros. Todo o nada.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, items:[{itemId, expectedTermsVersion}], change}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{items:[{itemId, previousPrice, price, termsVersion, changed}], changed}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRICE_VERSION_CONFLICT (itemIds), PRICE_REQUIRED (itemIds), PRICE_OUT_OF_RANGE (itemIds), IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/items": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Artículos de inventario (lista publicada que usa Vender)",
+        "description": "page y q (nombre o SKU). Desde I-2 cada artículo trae imageUrl, nuevo y opcional: la foto principal de la variante o, si no, la de su referencia; null sin foto.",
+        "responses": {
+          "200": {
+            "description": "{success:true, result:{items:[{id,name,sku,stock,minimumStock,dataVersion,stockVersion,commercialTerms,imageUrl}], total, page}}"
+          },
+          "400": {
+            "description": "Revisa los campos"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          }
+        }
+      }
     }
   },
   "components": {
