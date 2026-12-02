@@ -14,7 +14,7 @@ import { addDays, bogotaToday, formatDay } from "../lib/fiado-ui.mjs";
 const today = bogotaToday(), day = n => addDays(today, n), now = () => new Date().toISOString();
 const checks = [], mutations = [], unknown = [];
 const PAGE = 3; // the real API pages by 25; a small page exercises «Ver más clientes»
-let empty = true, dropNext = null, settings = { defaultTermDays: 30, version: 0 };
+let empty = true, dropNext = null, settings = { defaultTermDays: 30, version: 0 }, summaryOverride = null;
 class Fail extends Error { constructor(status, code, details = {}) { super(code); this.status = status; this.code = code; this.details = details; } }
 const person = (fullName, phone, creditLimit = null, credit = 0n) => ({ id: randomUUID(), fullName, phone, creditLimit, credit, archivedAt: null });
 const andrea = person("Andrea López", "3005550142", 500000n), carlos = person("Carlos Pérez", "3104440001", 500000n), diego = person("Diego Torres", "3125550003");
@@ -178,7 +178,7 @@ function read(url) {
     return { result: { asOf: today, debtTotal: rows.reduce((t, r) => t + BigInt(r.debt), 0n).toString(), debtCustomers: rows.filter(r => r.debt !== "0").length,
       overdueTotal: rows.reduce((t, r) => t + BigInt(r.overdue), 0n).toString(), overdueCustomers: rows.filter(r => r.status === "OVERDUE").length, pendingOrderBalance: "0",
       creditTotal: rows.reduce((t, r) => t + BigInt(r.credit), 0n).toString(), creditCustomers: rows.filter(r => r.credit !== "0").length,
-      collectedThisMonth: mine.reduce((t, r) => t + r.amount, 0n).toString(), receiptsThisMonth: mine.length } };
+      collectedThisMonth: mine.reduce((t, r) => t + r.amount, 0n).toString(), receiptsThisMonth: mine.length, ...summaryOverride } };
   }
   if (p === "/api/receivables") {
     if ([...q.keys()].some(k => !["filter", "q", "cursor"].includes(k))) throw new Fail(400, "INVALID_RECEIVABLES_QUERY");
@@ -540,6 +540,34 @@ try {
       await waitFor(`!document.querySelector('[data-cartera-panel]')`, "panel cerrado");
     }
     checks.push("Row layout: at 1024, 1164, 1280 and 1440 px, with the panel closed and open, the name (long, cut to two lines), the amount and the status never overlap or leave the row, and the page has no horizontal overflow");
+
+    // 16c. F2-4c: the four figures never wrap, with 7 and 9 digits at 1024/1164/1280/1440 px (full, smaller or short form).
+    const figureLayout = () => evaluate(`[...document.querySelectorAll('[data-cartera-amount]')].map(p=>{const shown=p.firstChild,range=document.createRange();range.selectNodeContents(shown);
+      const text=range.getBoundingClientRect(),lines=range.getClientRects().length,box=p.getBoundingClientRect();
+      return {figure:p.dataset.carteraAmount,form:p.dataset.amountForm,shown:shown.textContent,title:p.title,spoken:p.querySelector('.sr-only')?.textContent??p.firstChild.textContent,
+        oneLine:lines===1&&box.height<=parseFloat(getComputedStyle(p).lineHeight)*1.25,fits:text.width<=p.clientWidth+0.5,debug:[lines,box.height,getComputedStyle(p).lineHeight,text.width,p.clientWidth,box.width,...[...p.querySelectorAll('span.invisible')].map(x=>x.getBoundingClientRect().width.toFixed(1))].join(' ')}})`);
+    const forms = [];
+    for (const [digits, amounts] of [[7, ["1850000", "1850000", "1850000", "1850000"]], [9, ["123456789", "987654321", "555555555", "100000000"]]]) {
+      summaryOverride = { debtTotal: amounts[0], overdueTotal: amounts[1], collectedThisMonth: amounts[2], creditTotal: amounts[3] };
+      await go("/dashboard/cartera");
+      await waitFor(`document.querySelectorAll('[data-cartera-amount]').length===4&&document.querySelector('[data-cartera-amount="Por cobrar"]').textContent.includes("${digits === 7 ? "850.000" : "456.789"}")`, `cifras de ${digits} dígitos`);
+      for (const width of [1024, 1164, 1280, 1440]) {
+        await viewport(width);
+        try { await poll(async () => (await figureLayout()).every(f => f.oneLine && f.fits)); } catch { /* the assertion below names the figure */ }
+        const layout = await figureLayout();
+        layout.forEach((f, i) => {
+          assert.ok(f.oneLine && f.fits, `${digits} dígitos a ${width} px: ${f.figure} se parte o se sale (${f.shown}; ${f.debug})`);
+          assert.equal(f.spoken.replace(/\s+/g, " "), money(amounts[i]), `${f.figure}: full amount for screen readers`);
+          if (f.form === "short") assert.equal(f.title.replace(/\s+/g, " "), money(amounts[i]), "tooltip with the full amount");
+        });
+        forms.push(`${digits}d@${width}: ${layout.map(f => f.form === "short" ? f.shown.replace(/\s+/g, " ") : "completo").join(" / ")}`);
+        if (digits === 7 && width === 1164) await shot("1164-cifras-7");
+        if (digits === 9 && width === 1164) await shot("1164-cifras-9");
+      }
+    }
+    summaryOverride = null;
+    if (process.env.CARTERA_SCREENSHOTS) console.error(forms.join("\n"));
+    checks.push(`Figures never wrap: 7 and 9 digits at 1024/1164/1280/1440 px, one line inside the card; the short form («$ 1,9 M») only when the full amount does not fit, with the full amount for screen readers and in the tooltip`);
 
     // 17. Mobile 375: list, account in a bottom sheet, receipt form.
     await viewport(375);

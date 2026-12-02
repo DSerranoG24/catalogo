@@ -229,6 +229,7 @@ Cartera F2-4c, correcciones de la prueba en producción (02/12/2026, rama `f2-4c
   - Clientes sin deuda: una búsqueda sin resultados en Cartera ofrece «Otros clientes» y «Crear cliente»; su cuenta abre en $ 0 para definir el cupo o registrar una deuda inicial. «Registrar abono» sigue solo para clientes con deuda.
   - La fila de la lista ya no monta el nombre sobre el monto con el panel abierto (fallaba a 1024–1279 px; la prueba nueva lo reproduce con la fila anterior).
   - Acción rápida «Registrar abono» en Inicio, solo con Cartera disponible.
+  - Las cuatro cifras de Cartera ya no se parten: monto completo, un tamaño menor o la forma corta de Inicio («$ 1,9 M»), según el ancho de la tarjeta.
 - **Comprobaciones del frontend:**
   - lint sin errores (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos;
   - navegador: `test:cartera-browser` (20 comprobaciones, con cliente sin deuda, alta desde Cartera, fila a 1024/1164/1280/1440 px con y sin panel y a 375 px, y la acción de Inicio), `test:dashboard-browser` (acción rápida con y sin módulo), `test:sell-browser`, `test:sale-detail-browser` y `test:fiado-browser`, correctos.

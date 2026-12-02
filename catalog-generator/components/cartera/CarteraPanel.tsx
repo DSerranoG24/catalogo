@@ -15,6 +15,7 @@ import { FILTERS, filterFromParam, initials, oldestLine, paramOfFilter, parseLis
   type CarteraFilter, type ListRow, type Summary } from "@/lib/cartera-ui.mjs";
 import CustomerPanel from "./CustomerPanel";
 import OtherCustomers from "./OtherCustomers";
+import FitAmount from "./FitAmount";
 
 const TINTS = {
   blue: { card: "border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]", icon: "text-[var(--vy-blue-600)]", sub: "text-[var(--vy-blue-700)]" },
@@ -28,7 +29,7 @@ function Figure({ tint, icon, title, value, sub, valueTone }: { tint: keyof type
   const tone = TINTS[tint];
   return <article data-cartera-figure={title} className={`flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] ${tone.card}`}>
     <div className="flex items-center gap-3"><span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center rounded-full bg-white shadow-sm ${tone.icon}`}>{icon}</span><h3 className="font-medium text-[var(--vy-text)]">{title}</h3></div>
-    <p className={`break-words text-3xl font-bold tracking-tight ${valueTone ?? "text-[var(--vy-text)]"}`}>{formatPesos(value)}</p>
+    <FitAmount value={value} figure={title} className={valueTone ?? "text-[var(--vy-text)]"} />
     <p className={`text-sm font-semibold ${tone.sub}`}>{sub}</p>
   </article>;
 }

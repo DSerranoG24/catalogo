@@ -365,4 +365,7 @@ Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). Contrato
 
 **Ocultos hasta su fase:** «Debo» (F2c), «Próximo recordatorio» y los recordatorios automáticos (F3), y la minigráfica y la variación % de las cifras.
 
-**Pruebas:** `scripts/verify-cartera-ui.mjs` (en `npm test`) y `npm.cmd run test:cartera-browser` (`CARTERA_SCREENSHOTS=<carpeta>` guarda capturas a 1440, 1164 y 375 px). Desde F2-4c la prueba mide que nombre, monto y estado no se solapen a 1024, 1164, 1280 y 1440 px, con y sin panel, y a 375 px.
+**Pruebas:** `scripts/verify-cartera-ui.mjs` (en `npm test`) y `npm.cmd run test:cartera-browser` (`CARTERA_SCREENSHOTS=<carpeta>` guarda capturas a 1440, 1164 y 375 px). Desde F2-4c la prueba mide que nombre, monto y estado no se solapen a 1024, 1164, 1280 y 1440 px, con y sin panel, y a 375 px. También que las cuatro cifras no se partan con montos de 7 y 9 cifras a 1024, 1164, 1280 y 1440 px.
+
+**Cifras sin partirse (F2-4c):** el monto nunca pasa a dos líneas. Se muestra completo si cabe; si no, completo un tamaño menor; y si tampoco cabe, en la forma corta de Inicio («$ 1,9 M», `formatCopCompact`), con el monto completo para lectores de pantalla y en la información sobre herramientas (`components/cartera/FitAmount.tsx`).
+
