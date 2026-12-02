@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { CircleDollarSign, Package, Plus, RefreshCw } from "lucide-react";
+import { CircleDollarSign, Package, Plus, RefreshCw, Wallet } from "lucide-react";
 import { apiRequest, type Catalog, useStoredSession } from "@/lib/api";
 import { isEnabled } from "@/lib/panel-navigation";
 import { bogotaTime, parseDashboardSummary, type DashboardDays, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
@@ -23,10 +23,6 @@ const message = (cause: unknown) => cause instanceof Error && cause.message ? ca
 export default function HomePage() {
   const session = useStoredSession();
   const firstName = session?.user.name?.trim().split(/\s+/)[0];
-  const actions = [
-    ...(isEnabled("gastos") ? [{ href: "/dashboard/gastos", label: "Registrar gasto", Icon: CircleDollarSign }] : []),
-    { href: "/dashboard/inventario", label: "Agregar producto", Icon: Package },
-  ];
 
   // A request is identified by range + revision; replies for an older key are ignored (late responses).
   const [days, setDays] = useState<DashboardDays>(7);
@@ -63,6 +59,13 @@ export default function HomePage() {
   }, []);
   const settled = reply?.key === key ? reply : null;
   const loading = !settled;
+  // Order of the design (inicio-escritorio.png): gasto, abono, producto. «Registrar abono» (F2-4c) only with Cartera in the
+  // menu and the receivables module in the summary (an older API or the module off hides it, like «Te deben»).
+  const actions = [
+    ...(isEnabled("gastos") ? [{ href: "/dashboard/gastos", label: "Registrar gasto", Icon: CircleDollarSign }] : []),
+    ...(isEnabled("cartera") && data?.receivables ? [{ href: "/dashboard/cartera?abonar=elegir", label: "Registrar abono", Icon: Wallet }] : []),
+    { href: "/dashboard/inventario", label: "Agregar producto", Icon: Package },
+  ];
   const error = settled?.error ?? null;
   const retry = () => setRevision(v => v + 1);
 

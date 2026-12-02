@@ -8,7 +8,9 @@ import { addDays, bogotaToday, formatDay } from "../lib/fiado-ui.mjs";
 // Cartera (F2-4b): real Chromium and Next proxy, simulated API with the rules of the F2-2 Cartera API
 // (docs/sales-payments-cartera-contract.md section 20): oldest-first receipts, RECEIPT_EXCEEDS_DEBT with the debt,
 // receipts by operationId, voids, credit crossing, opening debts, limit and business term. Also the links from Inicio and
-// from the sale detail («Abonar»). Optional screenshots: CARTERA_SCREENSHOTS=<folder outside the repo>.
+// from the sale detail («Abonar»). F2-4c: customers who owe nothing («Otros clientes», cupo and opening debt), «Crear
+// cliente» from Cartera, the row without overlaps at 1024/1164/1280/1440 px (panel open and closed) and «Registrar abono»
+// from Inicio. Optional screenshots: CARTERA_SCREENSHOTS=<folder outside the repo>.
 const today = bogotaToday(), day = n => addDays(today, n), now = () => new Date().toISOString();
 const checks = [], mutations = [], unknown = [];
 const PAGE = 3; // the real API pages by 25; a small page exercises «Ver más clientes»
@@ -17,7 +19,8 @@ class Fail extends Error { constructor(status, code, details = {}) { super(code)
 const person = (fullName, phone, creditLimit = null, credit = 0n) => ({ id: randomUUID(), fullName, phone, creditLimit, credit, archivedAt: null });
 const andrea = person("Andrea López", "3005550142", 500000n), carlos = person("Carlos Pérez", "3104440001", 500000n), diego = person("Diego Torres", "3125550003");
 const luisa = person("Luisa Gómez", "6015550142"), marta = person("Marta Cárdenas", "3001112222", null, 30000n);
-const customers = [andrea, carlos, diego, luisa, marta];
+const nora = person("Nora Ruiz", "3015550099"); // owes nothing: only in GET /customers (F2-4c)
+const customers = [andrea, carlos, diego, luisa, marta, nora];
 const docs = [], receipts = [];
 const doc = (type, customer, amount, due, note = null) => { const d = { type, id: randomUUID(), customerId: customer.id, amount: BigInt(amount), dueDate: due, note, status: "ACTIVE", voidedAt: null, version: 1,
   createdAt: new Date(Date.now() - 86400000 * 60).toISOString(), entries: [] }; docs.push(d); return d; };
@@ -143,6 +146,11 @@ function mutate(method, url, body) {
     Object.assign(d, { dueDate: body.dueDate, version: d.version + 1 });
     return money({ debt: { id: d.id, dueDate: d.dueDate } });
   });
+  if (method === "POST" && p === "/api/customers") {
+    if (Object.keys(body).some(k => !["fullName", "phone"].includes(k)) || typeof body.fullName !== "string" || !body.fullName.trim() || !/^[0-9]{7,15}$/.test(String(body.phone).replace(/\D/g, ""))) throw new Fail(400, "INVALID_CUSTOMER_INPUT");
+    const c = person(body.fullName.trim().replace(/\s+/g, " "), String(body.phone).replace(/\D/g, "")); customers.push(c);
+    return { status: 201, body: { success: true, customer: { id: c.id, fullName: c.fullName, phone: c.phone, email: null, address: null, notes: null, archivedAt: null, creditLimit: null }, warnings: [] } };
+  }
   m = p.match(/^\/api\/customers\/([^/]+)$/);
   if (method === "PATCH" && m) {
     const c = customerOf(m[1]); if (!c) throw new Fail(404, "CUSTOMER_NOT_FOUND");
@@ -182,6 +190,13 @@ function read(url) {
     rows.sort((a, b) => RANK[a.status] - RANK[b.status] || (a.oldestDueDate ?? "9").localeCompare(b.oldestDueDate ?? "9") || a.id.localeCompare(b.id));
     const start = Number(q.get("cursor") ?? 0), page = rows.slice(start, start + PAGE);
     return { result: { asOf: today, customers: page, nextCursor: start + PAGE < rows.length ? String(start + PAGE) : null, pageSize: PAGE } };
+  }
+  if (p === "/api/customers") {
+    if ([...q.keys()].some(k => !["q", "status", "page"].includes(k)) || q.get("status") !== "active") throw new Fail(400, "INVALID_CUSTOMER_QUERY");
+    const term = (q.get("q") ?? "").toLowerCase(), digits = term.replace(/\D/g, "");
+    const found = customers.filter(c => !c.archivedAt && (!term || c.fullName.toLowerCase().includes(term) || (digits && c.phone.includes(digits))));
+    return { customers: found.map(c => ({ id: c.id, fullName: c.fullName, phone: c.phone, email: null, address: null, notes: null, archivedAt: null, creditLimit: c.creditLimit === null ? null : c.creditLimit.toString() })),
+      page: 1, pageSize: 25, hasMore: false };
   }
   let m = p.match(/^\/api\/customers\/([^/]+)\/receivables$/);
   if (m) { const c = customerOf(m[1]); if (!c) throw new Fail(404, "CUSTOMER_NOT_FOUND"); return { result: statementOf(c) }; }
@@ -232,6 +247,14 @@ try {
     const debtShown = () => evaluate(`${inPanel("[data-customer-debt]")}?.textContent.replace(/\\s+/g," ")`);
     const money = n => `$ ${BigInt(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
     const waitDebt = async value => { try { await poll(async () => (await debtShown()) === money(value)); } catch { throw new Error(`Saldo esperado ${money(value)}, en pantalla ${await debtShown()}`); } };
+    // Row geometry (F2-4c): name, amount and status never overlap, and nothing leaves the row.
+    const overlaps = () => evaluate(`(()=>{const bad=[],hit=(a,b)=>a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
+      for(const li of document.querySelectorAll('[data-cartera-row]')){const row=li.getBoundingClientRect(),name=li.querySelector('[data-row-name]');
+        const parts=[['nombre',name],['monto',li.querySelector('[data-row-debt]')],['estado',li.querySelector('[data-row-status]')]].map(([k,e])=>[k,e.getBoundingClientRect()]);
+        for(let i=0;i<parts.length;i++)for(let j=i+1;j<parts.length;j++)if(hit(parts[i][1],parts[j][1]))bad.push(name.textContent+': '+parts[i][0]+' sobre '+parts[j][0]);
+        for(const [k,r] of parts)if(r.left<row.left-0.5||r.right>row.right+0.5)bad.push(name.textContent+': '+k+' fuera de la fila');
+        if(name.scrollWidth>name.clientWidth+1)bad.push(name.textContent+': el nombre desborda');}
+      return bad})()`);
     const noRawCodes = async () => { const page = await text(); for (const code of ["RECEIPT_EXCEEDS_DEBT", "BALANCE_CHANGED", "NO_OPEN_DEBT", "INVALID_PAYMENT_INPUT", "CREDIT_INSUFFICIENT"]) assert.ok(!page.includes(code), `raw ${code}`); };
 
     // 1. Empty Cartera.
@@ -274,7 +297,8 @@ try {
     await fill("#cartera-search", "310 444");
     await waitFor(`document.querySelectorAll('[data-cartera-row]').length===1&&document.querySelector('[data-cartera-row="${carlos.id}"]')`, "búsqueda por teléfono");
     await fill("#cartera-search", "zzz");
-    await waitText("Ningún cliente coincide con el filtro o la búsqueda.");
+    await waitText("Nadie con saldo coincide con la búsqueda.");
+    await waitFor(`document.querySelector('[data-other-customers] [data-create-customer]')`, "Crear cliente sin coincidencias");
     await setValue("#cartera-search", "");
     await waitFor(`document.querySelectorAll('[data-cartera-row]').length===3`, "lista completa");
     checks.push("Filters (Vencidos · 2 keeps ?filtro=vencidos) and search by name («luisa») or phone («310 444»), with an empty result message");
@@ -421,6 +445,58 @@ try {
     assert.equal(await evaluate(`Boolean(${inPanel("[data-customer-whatsapp]")})`), false, "landline: no WhatsApp in the panel");
     checks.push("WhatsApp: no button for a customer without a valid mobile (row and panel)");
 
+    // 14b. F2-4c: a customer who owes nothing, found under «Otros clientes»; limit and opening debt from $ 0.
+    await viewport(1164);
+    await setValue("#cartera-search", "nora");
+    await waitFor(`document.querySelector('[data-other-customer="${nora.id}"]')`, "Nora en «Otros clientes»");
+    assert.equal(await evaluate(`document.querySelectorAll('[data-cartera-row]').length`), 0, "Nora owes nothing: not in the Cartera list");
+    await waitText("Nadie con saldo coincide con la búsqueda.");
+    await click(`document.querySelector('[data-other-customer="${nora.id}"] button')`, "Nora");
+    await waitFor(`${panelRoot}?.dataset.carteraCustomer===${JSON.stringify(nora.id)}&&${inPanel("[data-customer-debt]")}`, "cuenta de Nora");
+    await waitDebt(0);
+    assert.ok(await evaluate(`location.search.includes("cliente=${nora.id}")`));
+    for (const shown of ["Sin cupo de fiado", "No tiene deudas abiertas.", "Sin movimientos de cartera."]) assert.ok((await evaluate(`${panelRoot}.innerText`)).includes(shown), shown);
+    assert.equal(await evaluate(`${inPanel("[data-open-receipt]")}.disabled`), true, "no receipt for $ 0");
+    assert.equal(await evaluate(`Boolean(document.querySelector('[data-cartera-panel]'))&&!${panelRoot}.closest('[role="dialog"]')`), true, "side panel at 1164");
+    await shot("1164-sin-deuda");
+    await click(`document.querySelector('[data-header-receipt]')`, "Registrar abono (cabecera) sin deuda");
+    await waitFor(inPanel("[data-receipt-no-debt]"), "sin abono para $ 0");
+    assert.equal(await evaluate(`Boolean(${inPanel("#receipt-amount")})`), false, "header «Registrar abono» stays for debts");
+    await click(byText(panelRoot, "Volver"), "Volver");
+    await click(inPanel("[data-edit-limit]"), "Definir cupo");
+    await fill("#limit-amount", "300000");
+    await click(inPanel("[data-submit-limit]"), "Guardar cupo");
+    await waitText(`Cupo guardado: ${money(300000)}.`);
+    assert.deepEqual(last(`/customers/${nora.id}`).body, { creditLimit: "300000" });
+    await waitFor(`${inPanel("[data-customer-limit]")}?.innerText.replace(/\\s+/g," ").includes("Cupo de fiado: ${money(300000)}")`, "cupo de Nora");
+    assert.ok(await evaluate(`Boolean(document.querySelector('[data-other-customer="${nora.id}"]'))`), "«Otros clientes» stays while the list reloads");
+    await click(inPanel("[data-open-debt]"), "Deuda inicial");
+    await fill("#debt-amount", "120000"); await setValue("#debt-date", day(15)); await setValue("#debt-note", "cuaderno 2024");
+    await click(inPanel("[data-submit-debt]"), "Registrar deuda inicial");
+    await waitText(`Deuda inicial registrada: ${money(120000)}, vence el ${formatDay(day(15))}.`);
+    await waitDebt(120000);
+    body = last("/opening-debts").body;
+    assert.deepEqual([body.amount, body.dueDate, body.note, typeof body.operationId, typeof body.requestId], ["120000", day(15), "cuaderno 2024", "string", "string"]);
+    await waitFor(`document.querySelector('[data-cartera-row="${nora.id}"]')&&!document.querySelector('[data-other-customers]')`, "Nora en la lista con su deuda");
+    checks.push("Customer without debt (1164 px): «nora» finds nobody with a balance, «Otros clientes» offers Nora; her account opens at $ 0 (Sin cupo, no open debts, empty statement, «Registrar abono» disabled and the header button does not open a receipt); «Definir cupo» 300.000 → PATCH; «Deuda inicial» 120.000 with useSafeCommand keys → she joins the Cartera list");
+
+    // 14c. F2-4c: «Crear cliente» from Cartera (name and phone, as in Vender) opens the new account.
+    await setValue("#cartera-search", "Pedro Nuevo");
+    await click(`document.querySelector('[data-other-customers] [data-create-customer]')`, "Crear cliente");
+    await waitFor(`document.querySelector('#cartera-new-name')?.value==="Pedro Nuevo"`, "nombre propuesto");
+    await click(`document.querySelector('[data-submit-customer]')`, "Crear sin teléfono");
+    await waitText("Escribe el nombre y el teléfono del cliente.");
+    assert.equal(mutations.filter(m => m.method === "POST" && m.path === "/api/customers").length, 0, "nothing sent without a phone");
+    await fill("#cartera-new-phone", "320 777 8888");
+    await click(`document.querySelector('[data-submit-customer]')`, "Crear y abrir su cuenta");
+    await waitFor(`${panelRoot}?.querySelector('#cartera-customer-title')?.textContent==="Pedro Nuevo"`, "cuenta de Pedro");
+    const pedro = customers.at(-1);
+    assert.equal(pedro.fullName, "Pedro Nuevo");
+    assert.deepEqual(last("/api/customers").body, { fullName: "Pedro Nuevo", phone: "320 777 8888" });
+    await waitDebt(0);
+    assert.ok(await evaluate(`location.search.includes("cliente=${pedro.id}")&&Boolean(document.querySelector('[data-other-customer="${pedro.id}"] [aria-current="true"]'))`));
+    checks.push("«Crear cliente» from Cartera: with no match, the name comes from the search, the phone is required, POST /customers {fullName, phone} and the new account opens at $ 0 (?cliente=<id>)");
+
     // 15. «Abonar» from the detail of a sale on credit; the customer's name opens her account.
     await go(`/dashboard/ventas/historial?venta=${andreaSale.id}`);
     await waitFor(`document.querySelector('[data-collect-in-cartera]')`, "Abonar en el detalle");
@@ -440,7 +516,30 @@ try {
     await waitText("cuentas vencidas");
     await click(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] a')].find(a=>a.textContent.trim()==="Cobrar")`, "Cobrar");
     await waitFor(`location.search.includes('filtro=vencidos')&&document.querySelector('[data-filter="overdue"]')?.getAttribute('aria-pressed')==="true"`, "Cartera con vencidos");
-    checks.push("Inicio: «Te deben» opens Cartera; «n cuentas vencidas · Cobrar» opens it filtered by overdue");
+    await go("/dashboard");
+    await click(`[...document.querySelectorAll('section[aria-labelledby="quick-actions"] a')].find(a=>a.textContent.trim()==="Registrar abono")`, "Registrar abono (Inicio)");
+    await waitFor(`location.pathname==="/dashboard/cartera"&&document.activeElement?.id==="cartera-search"`, "Cartera con el buscador");
+    await waitText("Elige en la lista al cliente que te abonó.");
+    checks.push("Inicio: «Te deben» opens Cartera; «n cuentas vencidas · Cobrar» opens it filtered by overdue; the quick action «Registrar abono» opens Cartera asking for the customer, with the focus on the search");
+
+    // 16b. F2-4c: the row never overlaps, panel closed and open, at 1024/1164/1280/1440 px (long name on purpose).
+    luisa.fullName = "Luisa Fernanda Gómez Villamizar de la Torre";
+    await go("/dashboard/cartera");
+    await waitFor(`document.querySelector('[data-cartera-row]')`, "lista");
+    while (await evaluate(`Boolean(document.querySelector('[data-load-more]'))`)) { const n = (await rowIds()).length; await click(`document.querySelector('[data-load-more]')`, "Ver más clientes"); await waitFor(`document.querySelectorAll('[data-cartera-row]').length>${n}`, "más filas"); }
+    for (const width of [1024, 1164, 1280, 1440]) {
+      await viewport(width);
+      assert.deepEqual(await overlaps(), [], `${width} px, panel closed`);
+      await click(`[...document.querySelectorAll('[data-cartera-row="${luisa.id}"] button')].find(b=>b.textContent.includes("Luisa"))`, "Luisa");
+      await waitFor(`document.querySelector('[data-cartera-panel] [data-cartera-customer="${luisa.id}"] [data-customer-debt]')`, "panel abierto");
+      await new Promise(r => setTimeout(r, 150));
+      assert.deepEqual(await overlaps(), [], `${width} px, panel open`);
+      assert.ok(await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`) <= 0, `${width} px: no horizontal overflow`);
+      if (width === 1164) { await evaluate(`document.querySelector('[data-cartera-row="${luisa.id}"]').scrollIntoView({block:"center"})`); await shot("1164-fila"); }
+      await click(`document.querySelector('[data-cartera-panel] button[aria-label="Cerrar la cuenta del cliente"]')`, "Cerrar panel");
+      await waitFor(`!document.querySelector('[data-cartera-panel]')`, "panel cerrado");
+    }
+    checks.push("Row layout: at 1024, 1164, 1280 and 1440 px, with the panel closed and open, the name (long, cut to two lines), the amount and the status never overlap or leave the row, and the page has no horizontal overflow");
 
     // 17. Mobile 375: list, account in a bottom sheet, receipt form.
     await viewport(375);
@@ -460,6 +559,21 @@ try {
     await shot("375-abono");
     assert.ok(await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`) <= 0, "no overflow with the form open");
     checks.push("Mobile 375 px: Cartera in the bottom bar, the list without overflow, the account in a bottom sheet with «Registrar abono»");
+
+    // 18. F2-4c at 375 px: rows without overlaps; «Otros clientes» and the account at $ 0 in the bottom sheet.
+    await go("/dashboard/cartera");
+    await waitFor(`document.querySelector('[data-cartera-row="${luisa.id}"]')||document.querySelector('[data-load-more]')`, "lista móvil");
+    assert.deepEqual(await overlaps(), [], "375 px rows");
+    await evaluate(`document.querySelector('[data-cartera-row]').scrollIntoView({block:"start"})`);
+    await shot("375-fila");
+    await setValue("#cartera-search", "pedro");
+    await waitFor(`document.querySelector('[data-other-customer="${pedro.id}"]')`, "Pedro en «Otros clientes» (móvil)");
+    assert.ok(await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`) <= 0, "no overflow with «Otros clientes»");
+    await click(`document.querySelector('[data-other-customer="${pedro.id}"] button')`, "Pedro");
+    await waitFor(`document.querySelector('[role="dialog"] [data-cartera-customer="${pedro.id}"] [data-customer-debt]')`, "hoja de Pedro");
+    await waitDebt(0);
+    await shot("375-sin-deuda");
+    checks.push("Mobile 375 px (F2-4c): rows without overlaps; «pedro» shows «Otros clientes» and his $ 0 account opens in the bottom sheet");
 
     await noRawCodes();
     assert.deepEqual(unknown, [], "every request was expected");

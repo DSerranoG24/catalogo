@@ -233,7 +233,9 @@ export default function CustomerPanel({ customerId, startReceipt, onClose, onCha
     </Notice>}
     {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
 
-    {mode === "receipt" && form("Registrar abono", <>
+    {/* F2-4c: a customer who owes nothing can be open (cupo, deuda inicial); the header «Registrar abono» stays for debts. */}
+    {mode === "receipt" && debt <= ZERO && form("Registrar abono", <p data-receipt-no-debt className="text-sm text-[var(--vy-text-muted)]">{customer.fullName} no te debe nada: no hay abono que registrar.</p>)}
+    {mode === "receipt" && debt > ZERO && form("Registrar abono", <>
       <p className="text-sm text-[var(--vy-text-muted)]">Debe {formatPesos(data.debt)}. Sin elegir documento, el abono se aplica a la deuda más antigua.</p>
       <label htmlFor="receipt-amount" className="grid gap-1 text-sm font-medium">Monto
         <AmountInput id="receipt-amount" value={amount} onChange={value => { setAmount(value); setExpectedDebt(null); setFormError([]); command.clearFailure(); }} placeholder="0" /></label>

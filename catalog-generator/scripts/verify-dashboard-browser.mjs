@@ -170,6 +170,9 @@ try {
     assert.deepEqual(await evaluate(`[...document.querySelector('[data-figure="Te deben"]').closest('article').querySelectorAll('a')].map(a=>a.getAttribute('href'))`), ["/dashboard/cartera"], "the card links to Cartera");
     assert.deepEqual(await evaluate(`[...[...document.querySelectorAll('section[aria-labelledby="attention-title"] li')].find(li=>li.innerText.includes('cuentas vencidas')).querySelectorAll('a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`),
       [["Cobrar", "/dashboard/cartera?filtro=vencidos"]], "the row's «Cobrar» opens the overdue customers");
+    // F2-4c: «Registrar abono» among the quick actions, in the design's order (gasto, abono, producto), only with Cartera.
+    const quickActions = () => evaluate(`[...document.querySelectorAll('section[aria-labelledby="quick-actions"] a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`);
+    assert.deepEqual(await quickActions(), [["Registrar gasto", "/dashboard/gastos"], ["Registrar abono", "/dashboard/cartera?abonar=elegir"], ["Agregar producto", "/dashboard/inventario"]], "quick action «Registrar abono» → Cartera");
     for (const [width, expected] of [[1440, [4, 4, 4, 4]], [1024, [4, 4, 4, 4]], [768, [2, 2, 2, 2]], [375, [1, 1, 1, 1]]]) {
       await viewport(width); assert.deepEqual(await cardRows(), expected, `four cards at ${width}px`);
       assert.ok(await evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), `no overflow with four cards at ${width}px`);
@@ -183,7 +186,11 @@ try {
     scenario = days => summary(days);
     await open(); await waitText("Utilidad del mes"); await gone("Te deben");
     assert.ok(!norm(await text()).includes("cuentas vencidas"));
-    checks.push("F2-3/F2-4b: «Te deben» between Utilidad and Gastos ($ 1,1 M, «Vencido: $ 680.000» in red, «6 clientes te deben»), linking to Cartera; «3 cuentas vencidas» with «Cobrar» → Cartera?filtro=vencidos; four cards in one row at 1440/1024, 2×2 at 768, stacked at 375; nothing overdue → «Nada vencido» and no row; without the block (older API) the card and row are hidden");
+    assert.ok(!(await quickActions()).some(([label]) => label === "Registrar abono"), "older API: no «Registrar abono»");
+    scenario = days => summary(days, base => ({ ...base, modules: { expenses: false, receivables: false }, receivables: cartera }));
+    await open(); await waitText("Utilidad del mes"); await gone("Te deben");
+    assert.ok(!(await quickActions()).some(([label]) => label === "Registrar abono"), "module off: no «Registrar abono»");
+    checks.push("F2-3/F2-4b: «Te deben» between Utilidad and Gastos ($ 1,1 M, «Vencido: $ 680.000» in red, «6 clientes te deben»), linking to Cartera; «3 cuentas vencidas» with «Cobrar» → Cartera?filtro=vencidos; four cards in one row at 1440/1024, 2×2 at 768, stacked at 375; nothing overdue → «Nada vencido» and no row; without the block (older API) the card and row are hidden. F2-4c: quick actions «Registrar gasto», «Registrar abono» (→ /dashboard/cartera?abonar=elegir) and «Agregar producto»; «Registrar abono» hidden with an older API or the module off");
 
     // Zero attention rows, negative profit, no previous data.
     scenario = days => summary(days, base => ({ ...base, attention: { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0 },

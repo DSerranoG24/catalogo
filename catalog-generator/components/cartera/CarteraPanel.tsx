@@ -14,6 +14,7 @@ import { isSaleId } from "@/lib/sale-detail-ui.mjs";
 import { FILTERS, filterFromParam, initials, oldestLine, paramOfFilter, parseList, parseSummary, parseTermSettings, reminderMessage, reminderOf, statusLabel, STATUS_TONES, whatsappLink,
   type CarteraFilter, type ListRow, type Summary } from "@/lib/cartera-ui.mjs";
 import CustomerPanel from "./CustomerPanel";
+import OtherCustomers from "./OtherCustomers";
 
 const TINTS = {
   blue: { card: "border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]", icon: "text-[var(--vy-blue-600)]", sub: "text-[var(--vy-blue-700)]" },
@@ -37,6 +38,8 @@ function Figure({ tint, icon, title, value, sub, valueTone }: { tint: keyof type
  * search by name or phone, the customers who owe (GET /receivables, overdue first, 25 per page) and, on the right (a bottom
  * sheet on mobile), the account of the chosen customer. The link keeps the state: ?cliente=<id>, ?filtro=vencidos and
  * ?abonar=<saleId> (from a sale on credit, «Abonar»). «Debo» (suppliers, F2c) and scheduled reminders (F3) are not shown.
+ * F2-4c: a search that finds nobody with a balance offers «Otros clientes» (and «Crear cliente»), so a customer who owes
+ * nothing can get a limit or an opening debt; ?abonar=elegir (Inicio, «Registrar abono») asks to choose the customer.
  */
 export default function CarteraPanel() {
   const params = useSearchParams(), router = useRouter(), pathname = usePathname();
@@ -82,6 +85,11 @@ export default function CarteraPanel() {
     if (!selected || !abonar) return;
     setReceiptStart({ saleId: isSaleId(abonar) ? abonar.toLowerCase() : null, nonce: ++nonce.current });
   }, [selected, abonar]);
+  // «Registrar abono» from Inicio (?abonar=elegir): no customer yet, so ask for one, as the header button does.
+  const askCustomer = !selected && abonar === "elegir";
+  useEffect(() => {
+    if (askCustomer) search.current?.focus();
+  }, [askCustomer]);
 
   const navigate = useCallback((patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params.toString());
@@ -122,6 +130,8 @@ export default function CarteraPanel() {
   const rows = list && list.key === listKey ? list.rows : list?.rows ?? null;
   const listLoading = !list || list.key !== listKey;
   const selectedRow = useMemo(() => rows?.find(row => row.id === selected) ?? null, [rows, selected]);
+  // Kept while the same search reloads (after a limit or a debt is saved), so a customer just created stays on screen.
+  const offerOthers = filter === "all" && q !== "" && !listError && Boolean(list?.key.startsWith(`${filter}|${q}|`)) && rows !== null && rows.length === 0;
   const panel = selected ? <CustomerPanel key={selected} customerId={selected} startReceipt={receiptStart} onClose={() => choose(null)} onChanged={refresh} inSheet={!desktop} /> : null;
 
   return <main className="vy-theme mx-auto w-full max-w-7xl space-y-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4">
@@ -151,7 +161,7 @@ export default function CarteraPanel() {
         </form>}
       {termError && <span role="alert" className="w-full text-[#B42318]">{termError}</span>}
     </div>
-    <p role="status" data-cartera-notice className="text-sm font-medium text-[var(--vy-blue-700)] empty:hidden">{notice}</p>
+    <p role="status" data-cartera-notice className="text-sm font-medium text-[var(--vy-blue-700)] empty:hidden">{notice || (askCustomer ? "Elige en la lista al cliente que te abonó." : "")}</p>
 
     <section aria-labelledby="cartera-figures" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <h2 id="cartera-figures" className="sr-only">Cifras de Cartera</h2>
@@ -185,29 +195,35 @@ export default function CarteraPanel() {
           <button type="button" onClick={refresh} className={`min-h-11 rounded-xl border border-[#A9B5CC] bg-white px-3 font-semibold text-[var(--vy-text)] ${focus}`}>Reintentar</button></div>}
         {listLoading && !listError && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando clientes…</p>}
         {rows && rows.length === 0 && !listLoading && <p data-cartera-empty className="rounded-2xl border border-dashed border-[var(--vy-border)] px-4 py-6 text-center text-sm text-[var(--vy-text-muted)]">
-          {filter === "all" && !q ? "Nadie te debe por ahora. Cuando fíes una venta en Vender, el cliente aparecerá aquí." : "Ningún cliente coincide con el filtro o la búsqueda."}</p>}
-        {rows && rows.length > 0 && <ul aria-label="Clientes" className="space-y-2">{rows.map(row => {
+          {filter === "all" && !q ? "Nadie te debe por ahora. Cuando fíes una venta en Vender, el cliente aparecerá aquí."
+            : filter === "all" ? "Nadie con saldo coincide con la búsqueda." : "Ningún cliente coincide con el filtro o la búsqueda."}
+          {filter !== "all" && q && <button type="button" data-search-all onClick={() => navigate({ filtro: null })} className={`ml-1 min-h-11 font-semibold text-[var(--vy-blue-600)] ${focus}`}>Buscar en todos</button>}</p>}
+        {rows && rows.length > 0 && <ul aria-label="Clientes" className="@container space-y-2">{rows.map(row => {
           const active = row.id === selected, link = BigInt(row.debt) > BigInt(0) ? whatsappLink(row.phone, reminderMessage(reminderOf(row, today), formatPesos)) : null;
           const overLimit = row.creditLimit !== null && BigInt(row.debt) + BigInt(row.pendingOrderBalance) > BigInt(row.creditLimit);
-          return <li key={row.id} data-cartera-row={row.id} data-status={row.status} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${active ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"}`}>
+          return <li key={row.id} data-cartera-row={row.id} data-status={row.status} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-2xl border p-3 @2xl:grid-cols-[auto_minmax(0,1fr)_auto] ${active ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"}`}>
             <span aria-hidden="true" className={`grid size-12 place-items-center rounded-full text-base font-bold ${STATUS_TONES[row.status]}`}>{initials(row.fullName)}</span>
             <button type="button" onClick={() => choose(row.id)} aria-current={active ? "true" : undefined} className={`grid min-w-0 gap-0.5 rounded-xl text-left ${focus}`}>
-              <span className="flex min-w-0 flex-wrap items-center gap-2"><span className="break-words font-semibold text-[var(--vy-text)]">{row.fullName}</span>
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><span data-row-name title={row.fullName} className="line-clamp-2 min-w-0 max-w-full break-words font-semibold text-[var(--vy-text)]">{row.fullName}</span>
                 {overLimit && <span className="rounded-full bg-[#FFF6ED] px-2 py-0.5 text-xs font-semibold text-[#B93815]">Supera cupo</span>}
                 {row.archivedAt && <span className="rounded-full bg-[var(--vy-surface-soft)] px-2 py-0.5 text-xs text-[var(--vy-text-muted)]">Archivado</span>}</span>
               <span className="text-sm text-[var(--vy-text-muted)]">{oldestLine(row, today)}</span>
             </button>
-            <div className="col-span-2 flex flex-wrap items-center justify-end gap-2 sm:col-span-1">
-              <strong data-row-debt className="text-lg text-[var(--vy-text)]">{formatPesos(BigInt(row.debt) > BigInt(0) ? row.debt : row.credit)}</strong>
-              <span data-row-status className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_TONES[row.status]}`}>{statusLabel(row)}</span>
-              {BigInt(row.debt) > BigInt(0) && <button type="button" data-row-receipt onClick={() => choose(row.id, true)} aria-label={`Registrar abono de ${row.fullName}`}
-                className={`min-h-11 rounded-xl bg-[#E8EFFE] px-4 text-sm font-semibold text-[var(--vy-blue-700)] hover:bg-[#D6E2FF] ${focus}`}>Abono</button>}
-              {link && <a href={link} target="_blank" rel="noopener noreferrer" data-row-whatsapp aria-label={`Recordar por WhatsApp a ${row.fullName}`}
-                className={`grid size-11 place-items-center rounded-xl bg-[#ECFDF3] text-[#067647] hover:bg-[#DCFAE6] ${focus}`}><MessageCircle aria-hidden="true" className="size-5" /></a>}
+            {/* F2-4c: in a narrow list (panel open, ~1160 px) the row has two lines; amount + status and the buttons wrap as groups. */}
+            <div data-row-actions className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-2 @2xl:col-span-1">
+              <span className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                <strong data-row-debt className="whitespace-nowrap text-lg text-[var(--vy-text)]">{formatPesos(BigInt(row.debt) > BigInt(0) ? row.debt : row.credit)}</strong>
+                <span data-row-status className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${STATUS_TONES[row.status]}`}>{statusLabel(row)}</span></span>
+              {(BigInt(row.debt) > BigInt(0) || link) && <span className="flex shrink-0 items-center gap-2">
+                {BigInt(row.debt) > BigInt(0) && <button type="button" data-row-receipt onClick={() => choose(row.id, true)} aria-label={`Registrar abono de ${row.fullName}`}
+                  className={`min-h-11 rounded-xl bg-[#E8EFFE] px-4 text-sm font-semibold text-[var(--vy-blue-700)] hover:bg-[#D6E2FF] ${focus}`}>Abono</button>}
+                {link && <a href={link} target="_blank" rel="noopener noreferrer" data-row-whatsapp aria-label={`Recordar por WhatsApp a ${row.fullName}`}
+                  className={`grid size-11 place-items-center rounded-xl bg-[#ECFDF3] text-[#067647] hover:bg-[#DCFAE6] ${focus}`}><MessageCircle aria-hidden="true" className="size-5" /></a>}</span>}
             </div>
           </li>; })}</ul>}
         {list?.nextCursor && !listLoading && <button type="button" data-load-more disabled={loadingMore} onClick={() => void loadMore()} className={`min-h-11 w-full rounded-xl border border-[#A9B5CC] bg-white px-4 font-semibold text-[var(--vy-text)] ${focus}`}>{loadingMore ? "Cargando…" : "Ver más clientes"}</button>}
-        {selected && selectedRow === null && rows && !listLoading && <p className="text-xs text-[var(--vy-text-muted)]">El cliente abierto no aparece con este filtro.</p>}
+        {offerOthers && <OtherCustomers key={q} q={q} selected={selected} onChoose={id => choose(id)} />}
+        {selected && selectedRow === null && rows && !listLoading && !offerOthers && <p className="text-xs text-[var(--vy-text-muted)]">El cliente abierto no aparece con este filtro.</p>}
       </section>
       {panel && desktop && <aside aria-label="Cuenta del cliente" data-cartera-panel className="rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">{panel}</aside>}
     </div>
