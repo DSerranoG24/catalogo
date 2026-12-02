@@ -152,3 +152,38 @@ test("bulk price rejects the whole operation on a stale version without writing 
     (error: unknown) => error instanceof InventoryV2Error && error.code === "PRICE_VERSION_CONFLICT" && JSON.stringify(error.details) === JSON.stringify({ itemIds: [itemB] }));
   assert.deepEqual(writes, [], "nothing applied, not even the receipt");
 });
+
+test("GET /inventory/summary: read-only figures from the server, no query accepted, owner-scoped", async () => {
+  const figures = { products: 48, variants: 132, valueAtCost: "18400000", valueAtPrice: "27900000", withoutCost: 2, withoutPrice: 1, lowStock: 7, outOfStock: 3 };
+  const { repository, calls } = strictRepository({ summary: () => figures });
+  const api = await serve(repository);
+  try {
+    const reply = await api.call("/summary");
+    assert.deepEqual([reply.status, reply.cacheControl, reply.body?.result], [200, "private, no-store", figures]);
+    assert.deepEqual(calls, [{ method: "summary", args: [owner] }]);
+    assert.equal((await api.call("/summary?ownerId=x")).status, 400, "no parameters");
+    assert.equal(calls.length, 1);
+  } finally { await api.close(); }
+});
+
+test("summary repository: one read-only query scoped to the owner's active references, sums as strings", async () => {
+  const seen: string[] = [];
+  const tx = new Proxy({}, { get(_target, key) {
+    if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      const text = sql.join("?");
+      seen.push(text);
+      assert.deepEqual(values, [owner]);
+      assert.match(text, /p\."ownerId" = \? AND p\.status = 'ACTIVE'/);
+      assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
+      return [{ products: 2n, variants: 5n, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1n, withoutPrice: 0n, lowStock: 1n, outOfStock: 2n }];
+    };
+    throw new Error(`UNEXPECTED_TX_CALL ${String(key)}`);
+  } });
+  const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "$transaction") return async (work: (client: unknown) => Promise<unknown>, options: { isolationLevel?: string }) => { assert.equal(options?.isolationLevel, "RepeatableRead"); return work(tx); };
+    throw new Error(`UNEXPECTED_DATABASE_CALL ${String(key)}`);
+  } });
+  assert.deepEqual(await makeInventoryV2Repository(database).summary(owner),
+    { products: 2, variants: 5, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1, withoutPrice: 0, lowStock: 1, outOfStock: 2 });
+  assert.equal(seen.length, 1);
+});

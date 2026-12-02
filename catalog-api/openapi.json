@@ -4314,6 +4314,31 @@
           }
         }
       }
+    },
+    "/api/inventory/summary": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Cifras de la página de Inventario (I-3)",
+        "description": "Solo lectura, sin parámetros. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0).",
+        "responses": {
+          "200": {
+            "description": "{result:{products, variants, valueAtCost, valueAtPrice, withoutCost, withoutPrice, lowStock, outOfStock}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
     }
   },
   "components": {

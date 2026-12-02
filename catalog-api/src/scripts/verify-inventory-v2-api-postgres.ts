@@ -274,6 +274,23 @@ async function main() {
   assert.equal(await db.inventoryCategory.count({ where: { id: temporal.id } }), 0);
   passed("Archive refused with stock (PRODUCT_HAS_STOCK with the units), allowed at 0 and out of the search; a category in use is not deleted (CATEGORY_IN_USE with how many references), an unused one is");
 
+  stage = "SUMMARY";
+  // I-3: the figures of the Inventario page, against the same data read through the list.
+  const all = (await v2.listProducts(ownerA, { q: "", status: "active", page: 1 } as never)).products;
+  const variantsA = all.flatMap(product => product.variants);
+  const expected = {
+    products: all.length, variants: variantsA.length,
+    valueAtCost: variantsA.reduce((total, variant) => total + (variant.cost === null ? 0n : BigInt(variant.cost) * BigInt(variant.stock)), 0n).toString(),
+    valueAtPrice: variantsA.reduce((total, variant) => total + (variant.price === null ? 0n : BigInt(variant.price) * BigInt(variant.stock)), 0n).toString(),
+    withoutCost: variantsA.filter(variant => variant.stock > 0 && variant.cost === null).length, withoutPrice: variantsA.filter(variant => variant.stock > 0 && variant.price === null).length,
+    lowStock: variantsA.filter(variant => variant.minimumStock > 0 && variant.stock > 0 && variant.stock <= variant.minimumStock).length, outOfStock: variantsA.filter(variant => variant.stock === 0).length,
+  };
+  assert.deepEqual(await v2.summary(ownerA), expected);
+  assert.ok(BigInt(expected.valueAtCost) > 0n && expected.outOfStock > 0, "a meaningful sample");
+  assert.deepEqual(await v2.summary(randomUUID()), { products: 0, variants: 0, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0 }, "an unknown owner sees zeros");
+  observations.summary = expected;
+  passed("GET /inventory/summary: the figures match the active references and variants of the list (archived ones out); another owner sees zeros");
+
   stage = "ISOLATION";
   await expectCode(v2.getProduct(ownerB, forro.id), "PRODUCT_NOT_FOUND");
   await expectCode(v2.updateProduct(ownerB, forro.id, updateProductSchema.parse({ ...op(), expectedVersion: version, name: "Robado" })), "PRODUCT_NOT_FOUND");

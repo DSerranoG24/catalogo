@@ -424,6 +424,32 @@ export function makeInventoryV2Repository(database = prisma) {
       });
     },
 
+    // ---- Figures of the Inventario page (I-3; GET, never writes) ----
+    /**
+     * Over active references: how many references and variants; stock valued at reference cost and at sale price (whole
+     * pesos, as strings), with how many variants with stock lack a cost or a price; low stock (minimum > 0 and
+     * 0 < stock ≤ minimum, the rule of Inicio) and out of stock (stock = 0).
+     */
+    summary(ownerId: string) {
+      return read(async tx => {
+        const [row] = await tx.$queryRaw<{ products: bigint; variants: bigint; valueAtCost: string; valueAtPrice: string; withoutCost: bigint; withoutPrice: bigint; lowStock: bigint; outOfStock: bigint }[]>`
+          SELECT count(DISTINCT p.id) AS products, count(i.id) AS variants,
+                 coalesce(sum(i.stock::numeric * t."referenceUnitCost") FILTER (WHERE t."referenceUnitCost" IS NOT NULL), 0)::text AS "valueAtCost",
+                 coalesce(sum(i.stock::numeric * t."unitSalePrice") FILTER (WHERE t."itemId" IS NOT NULL), 0)::text AS "valueAtPrice",
+                 count(i.id) FILTER (WHERE i.stock > 0 AND t."referenceUnitCost" IS NULL) AS "withoutCost",
+                 count(i.id) FILTER (WHERE i.stock > 0 AND t."itemId" IS NULL) AS "withoutPrice",
+                 count(i.id) FILTER (WHERE i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock") AS "lowStock",
+                 count(i.id) FILTER (WHERE i.id IS NOT NULL AND i.stock = 0) AS "outOfStock"
+            FROM inventory_products p
+            LEFT JOIN inventory_items i ON i."productId" = p.id AND i."userId" = p."ownerId"
+            LEFT JOIN item_commercial_terms t ON t."itemId" = i.id AND t."userId" = i."userId"
+           WHERE p."ownerId" = ${ownerId} AND p.status = 'ACTIVE'`;
+        const n = (value: bigint | undefined) => Number(value ?? 0);
+        return { products: n(row?.products), variants: n(row?.variants), valueAtCost: row?.valueAtCost ?? "0", valueAtPrice: row?.valueAtPrice ?? "0",
+          withoutCost: n(row?.withoutCost), withoutPrice: n(row?.withoutPrice), lowStock: n(row?.lowStock), outOfStock: n(row?.outOfStock) };
+      });
+    },
+
     // ---- Quick search (GET, never writes) ----
     search(ownerId: string, q: string, limit: number) {
       return read(async tx => {
