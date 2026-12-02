@@ -196,7 +196,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 |---|---|---|
 | I-0 | Diagnóstico | Hecho 2026-11-30 (`a5b9638`, rama `i-0`; tras el rebase sobre `main`, `b32cdc9`) |
 | I-1 | Esquema aditivo: referencias 1:1 + trigger, categorías del dueño, tipo, condición, atributos, código de barras, garantía en días por variante, clave de búsqueda (sin columnas de oferta); relleno sin cambiar comportamiento. Antes: arreglar `test:inventory-postgres` (datos previos con SQL explícito) | **Implementada 2026-12-01** en la rama `i-1` (sin publicar; migración `20261201100000_inventory_v2_base` no aplicada; [runbook](despliegue-i-1.md)). Ver 9.1 |
-| I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1 |
+| I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1. **Implementada 2026-12-02** en la rama `i-2`, sin migración (sección 9.2) |
 | I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5 |
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2 |
 | I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada |
@@ -211,6 +211,84 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 - **Aislamiento:** FKs compuestas `(id, dueño)` hacia referencia y categoría con `RESTRICT`; la foto principal debe ser una imagen de un artículo del mismo dueño; id y dueño de una referencia no cambian.
 - **Clave de búsqueda:** partes normalizadas (sin tildes, minúsculas, solo `a-z0-9`), únicas y ordenadas, separadas por `|` y con `|` en los extremos: nombre y SKU del artículo, código de barras, valores de atributos, nombre y marca de la referencia, y nombres y alias de los modelos compatibles (`PENDING` o `VERIFIED`, con conjunto, modelo y nombre sin retirar). Se mantiene **por triggers** en la misma transacción: al dar de alta o cambiar nombre, SKU, código de barras, atributos o referencia del artículo; al cambiar nombre o marca de la referencia; y al cambiar compatibilidades, conjuntos, modelos o sus nombres. Así cubre la API publicada, los lotes, la hoja y el servicio de compatibilidades sin cambiar su código. IMEI y serial se añadirán en I-5. Sin índice nuevo (sección 6).
 - **Fuera de I-1:** ofertas, cubos y `TRANSFER`, unidades con IMEI, garantías vendidas, rutas e interfaz. Las compatibilidades siguen por artículo.
+
+### 9.2 I-2 implementada (API)
+
+Implementada el 02/12/2026 en la rama `i-2`, sobre `main` en `c56b5d9`. **Sin migración ni cambios de esquema.** Sin interfaz (I-3). El frontend publicado no cambia.
+
+Código:
+- `catalog-api/src/routes/inventory-v2.routes.ts`: rutas y códigos de error;
+- `src/repositories/inventory-v2.repository.ts`: operaciones y lecturas;
+- `src/services/inventory-v2.ts`: reglas puras (nombre de variante, garantía, búsqueda, ajuste de precio, copia de compatibilidades);
+- `src/schemas/inventory-v2.schema.ts`: Zod estricto.
+
+Ensayo: `npm.cmd run test:inventory-v2-api-postgres`.
+
+#### Decisiones del dueño (02/12/2026)
+
+| Tema | Decisión | Sustituye a |
+| --- | --- | --- |
+| Compatibilidades al agrupar | **Copiar sin migración.** Cada variante de la referencia destino recibe, en su propio conjunto, las compatibilidades activas que le faltan de las demás (la unión), cada copia con un evento `COPIED_FROM` que nombra la compatibilidad, el conjunto y el artículo de origen. Nada se retira ni se borra. El conjunto por referencia puede llegar en I-3. | 1.2 («se crea el conjunto de la referencia… los conjuntos anteriores quedan retirados»). El esquema no lo permite: `compatibility_sets.inventoryItemId` es único (un artículo nunca tiene un segundo conjunto) y una CHECK exige `kind = 'INVENTORY_ITEM'`. |
+| Recibos de idempotencia | En `compatibility_operations`, con un `resourceKind` propio por operación (`INVENTORY_CATEGORY_*`, `INVENTORY_PRODUCT_*`, `INVENTORY_VARIANT_*`, `INVENTORY_GROUP`, `INVENTORY_PRICE_BULK`). Mismas reglas: hash SHA-256 sin `requestId` ni `operationId`, respuesta guardada, mismo `operationId` con otro cuerpo = `IDEMPOTENCY_CONFLICT`. | No había tabla de recibos de inventario; crearla era una migración. |
+
+#### Rutas
+
+Todas bajo `/api/inventory`, privadas, con `Cache-Control: private, no-store` y Zod estricto. Dinero en pesos como cadena de dígitos. Las escrituras llevan `operationId` (uuid) y `requestId` opcional, y responden `{ result: { result, idempotent } }`; las lecturas responden `{ result }` y nunca escriben. `imagePath` nunca sale de la API: la ruta lo cambia por `imageUrl`, firmada una hora en una sola llamada (`null` sin foto o si la firma falla).
+
+| Ruta | Entrada | Salida | Errores propios |
+| --- | --- | --- | --- |
+| `GET /categories` | — | `categories[]` (`id`, `name`, `icon`, `position`, `version`, `productCount`) | — |
+| `POST /categories` | `name` (1-80), `icon?` | `category` (al final del orden) | 409 `CATEGORY_NAME_TAKEN` |
+| `PATCH /categories/:id` | `expectedVersion`, `name?`, `icon?` | `category` | 404 `CATEGORY_NOT_FOUND`; 409 `VERSION_CONFLICT`, `CATEGORY_NAME_TAKEN` |
+| `PUT /categories/order` | `ids[]`: la lista completa en el orden nuevo | `categories[]` | 409 `CATEGORY_LIST_CHANGED` |
+| `POST /categories/:id/delete` | `expectedVersion` | `deleted.id` | 404; 409 `CATEGORY_IN_USE` (con `productCount`), `VERSION_CONFLICT` |
+| `GET /products` | `q`, `categoryId` (uuid o `none`), `condition`, `lowStock`, `outOfStock`, `noPrice`, `compatibleModelId`, `status` (`active`, `archived`, `all`), `page` | `products[]` (24 por página, por nombre) con `category`, `primaryImage`, `summary` (`variantCount`, `stock`, `minPrice`, `maxPrice`, `withoutPrice`) y `variants[]` (`name`, `sku`, `barcode`, `attributes`, `condition`, `warrantyDays`, `stock`, `minimumStock`, `price`, `cost`, `termsVersion`, `dataVersion`, `stockVersion`, `imageUrl`); `hasMore` | 400 `INVALID_INVENTORY_QUERY` |
+| `GET /products/:id` | — | `product` y `compatibleModels[]` (unión de las compatibilidades activas de sus variantes, con `variantIds`) | 404 `PRODUCT_NOT_FOUND` |
+| `POST /products` | `name`, `categoryId?`, `brand?`, `description?`, `variant` (`sku`, `barcode?`, `attributes` ≤ 3, `condition`, `minimumStock`, `warrantyDays?`, `price?`, `cost?`) | `product`, `variantId` | 400 `VARIANT_NAME_TOO_LONG`; 404 `CATEGORY_NOT_FOUND`; 409 `SKU_TAKEN`, `BARCODE_TAKEN` |
+| `PATCH /products/:id` | `expectedVersion`, `name?`, `categoryId?`, `brand?`, `description?`, `primaryImageId?` | `product` | 404 `PRODUCT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `IMAGE_NOT_FOUND`; 409 `VERSION_CONFLICT`, `PRODUCT_ARCHIVED` |
+| `POST /products/:id/archive` | `expectedVersion` | `product` | 404; 409 `PRODUCT_HAS_STOCK` (con `stock`), `PRODUCT_ARCHIVED`, `VERSION_CONFLICT` |
+| `POST /products/:id/variants` | `variant` | `product`, `variantId` | 404; 409 `PRODUCT_ARCHIVED`, `KIND_NOT_SUPPORTED`, `SKU_TAKEN`, `BARCODE_TAKEN` |
+| `PATCH /variants/:id` | `expectedDataVersion`, `sku?`, `barcode?`, `attributes?`, `condition?`, `minimumStock?`, `warrantyDays?`, `terms?` (`expectedVersion`, `price`, `cost`) | `variant` | 404 `VARIANT_NOT_FOUND`; 409 `VERSION_CONFLICT`, `TERMS_VERSION_CONFLICT`, `SKU_TAKEN`, `BARCODE_TAKEN` |
+| `POST /products/:id/group` | `expectedVersion` (destino), `variants[]` (`itemId`, `expectedDataVersion`, `attributes?`), hasta 100 | `product`, `moved`, `archivedProducts`, `compatibilities` (`copied`, `conflicts[]`) | 404 `PRODUCT_NOT_FOUND`, `VARIANT_NOT_FOUND`; 409 `VERSION_CONFLICT` (con `itemIds`), `VARIANT_ALREADY_IN_PRODUCT`, `PRODUCT_ARCHIVED`, `KIND_MISMATCH` |
+| `GET /search` | `q` (1-160), `limit` (1-50, 20) | `exact` (`productId`, `variantId`, `matchedBy`: `SKU` o `BARCODE`) o `null`; `products[]` con `exact`, `relevance`, `available`, `variantCount`, `imageUrl` y las variantes que coinciden (`price`, `available`, `imageUrl`, `exact`) | 400 `INVALID_INVENTORY_QUERY` |
+| `POST /prices` | `items[]` (`itemId`, `expectedTermsVersion` o `null`), hasta 500; `change`: `SET` (`price`), `ADD` (`amount` con signo) o `PERCENT` (`percent`, -100 a 1000, dos decimales) | `items[]` (`previousPrice`, `price`, `termsVersion`, `changed`), `changed` | 404 `VARIANT_NOT_FOUND`; 409 `PRICE_VERSION_CONFLICT`, `PRICE_REQUIRED`, `PRICE_OUT_OF_RANGE` (con `itemIds`) |
+| `GET /items` (cambia) | Igual | + `imageUrl` por artículo, nuevo y opcional | — |
+
+**Errores comunes:** 400 `INVALID_INVENTORY_INPUT`; 401 `AUTH_REQUIRED` (sin sesión o cuenta cerrada); 409 `IDEMPOTENCY_CONFLICT`; 500 `INVENTORY_UNAVAILABLE` (al log solo va el código). Cada código lleva `message` en español. Lo ajeno responde como inexistente.
+
+**Bloqueos** (orden de Agents.md): `users` `FOR SHARE` (cuenta abierta) → `inventory-identity-v1` → (agrupar: `compatibility-v1`) → recibo → filas `FOR UPDATE` por tipo y `id`: categoría → referencia → artículo. El precio masivo toma primero `lockAccountForMoney`, porque cambia los términos que lee la venta.
+
+#### Búsqueda: plan con 10 000 variantes
+
+PostgreSQL 17 local, una cuenta con 10 000 variantes (3 334 compatibles con un modelo, 1 000 con «Mármol»), `ANALYZE` hecho. Sin índice nuevo.
+
+| Búsqueda | Referencias | Tiempo |
+| --- | ---: | ---: |
+| «13pro» (3 334 coincidencias) | 20 | 27,6 ms |
+| «marmol» (1 000) | 20 | 12,1 ms |
+| «C-5000» (SKU exacto) | 1 | 2,9 ms |
+| «zzzz» (ninguna) | 0 | 2,8 ms |
+
+Plan de «13pro»: `Seq Scan on inventory_items` filtrado por dueño y `searchKey ~~ '%13pro%'` (3 334 de 10 009 filas; la cuenta es casi toda la tabla, así que el índice por dueño no ayuda) → `Hash Join` con `inventory_products` activas del dueño → `Sort` + `GroupAggregate` por referencia → `top-N heapsort` de 20. El costo crece con las coincidencias, no con la página. Con unas 100 000 variantes por cuenta habrá que proponer `pg_trgm` (sección 6).
+
+#### Interpretaciones
+
+1. **Nombre de la variante.** Con atributos, «referencia · valores». La única variante de una referencia sigue su nombre. Una variante sin atributos entre varias (un artículo agrupado sin atributos) conserva su nombre: así dos variantes no quedan con el mismo.
+2. **Filtros de la lista:** una referencia entra si alguna variante cumple el filtro, y trae todas sus variantes. «Stock bajo» es la regla de Inicio: mínimo > 0 y 0 < stock ≤ mínimo.
+3. **Archivar:** no hay ruta para desarchivar en I-2. Una referencia archivada no se edita, no recibe variantes ni agrupa, sale de la búsqueda y aparece con `status=archived`. Una categoría cuenta también sus referencias archivadas.
+4. **Búsqueda:** una variante coincide si su clave contiene el texto compacto o todas sus palabras. Por referencia solo vienen las variantes que coinciden, con `variantCount` total. `exact`: SKU (sin distinguir mayúsculas) o código de barras (exacto).
+5. **Precio masivo:** `SET` con el mismo precio no crea versión (el trigger solo sube con un cambio) y responde `changed: false`. `SET` crea los términos de una variante que no los tiene; `ADD` y `PERCENT` exigen precio. El porcentaje redondea a pesos, a la mitad hacia arriba. El costo no cambia.
+6. **Agrupar:** pide la versión del destino y la `dataVersion` de cada variante movida; los atributos son opcionales. Las referencias que quedan vacías se archivan; las demás suben de versión. En la copia de compatibilidades gana `VERIFIED` (con su evidencia y su verificador) sobre `PENDING`. No se copian modelos retirados. Una variante con ese modelo `REJECTED` o `WITHDRAWN`, o con su conjunto retirado, no se toca y aparece en `conflicts`.
+7. **Foto:** la de la variante si tiene una principal; si no, la principal de la referencia. `primaryImageId` debe ser una foto de una variante de esa referencia (el trigger de I-1 solo exige que sea del dueño).
+8. **Tipo:** todo se crea `QUANTITY` y el tipo no se envía ni se cambia (UNIT en I-5, SERVICE en I-7).
+9. **`GET /inventory/items`** conserva su forma y su búsqueda por nombre o SKU; solo gana `imageUrl`. La búsqueda nueva es `GET /search`.
+10. **Eventos `COPIED_FROM`** aparecen en el historial de compatibilidades del artículo; la pantalla publicada muestra el tipo tal cual, como los demás.
+
+#### Despliegue y compatibilidad
+
+- **Sin migración:** usa el esquema de I-1. La API se publica sola.
+- **API nueva con el frontend publicado:** las rutas de inventario, lotes, hoja, compatibilidades, publicación y Vender no cambian. `GET /inventory/items` añade `imageUrl` y `parsePosItems` copia solo los campos que conoce. El historial de compatibilidades acepta cualquier `eventType`.
+- **Frontend publicado con la API anterior:** sin cambios, porque esta fase no toca el frontend.
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 

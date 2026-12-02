@@ -244,6 +244,12 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
+Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin merge ni push; **sin migración**; [contrato, sección 9.2](inventory-v2-contract.md#92-i-2-implementada-api)):
+- **Rutas nuevas** bajo `/api/inventory`: categorías (crear, renombrar, reordenar, eliminar si no está en uso), referencias (lista agrupada con filtros, detalle, crear con su primera variante, editar, archivar sin existencias), variantes (crear y editar con `dataVersion` y versión de términos), agrupar, búsqueda rápida (`GET /search`) y precio masivo (`POST /prices`). `GET /inventory/items` gana `imageUrl`, opcional.
+- **Decisiones del dueño (02/12/2026):** al agrupar, las compatibilidades se copian a cada variante con eventos `COPIED_FROM`, sin retirar conjuntos (el esquema no permite un conjunto por referencia sin migración); los recibos de idempotencia van en `compatibility_operations` con un `resourceKind` propio.
+- **PostgreSQL real** (clúster PostgreSQL 17 local desechable, puerto 55510, eliminado al terminar): `test:inventory-v2-api-postgres`, nuevo, 12 etapas con tres dueños; la búsqueda con 10 000 variantes tarda 27,6 ms («13pro») y 12,1 ms («marmol»). También pasan `test:dashboard-postgres`, `test:inventory-postgres`, `test:inventory-batches-postgres`, `test:sales-postgres`, `test:expenses-postgres`, `test:scheduled-postgres`, `test:sale-payments-postgres`, `test:account-lock-postgres`, `test:sale-payments-api-postgres`, `test:receivables-schema-postgres`, `test:receivables-api-postgres`, `test:dashboard-receivables-postgres` y `test:inventory-v2-schema-postgres`. `test:inventory-workbook-http-postgres` sigue fallando como antes (`app.listen is not a function`).
+- **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 429/429 (con `inventory-v2.test.ts` y `inventory-v2.routes.test.ts`; no existe script `lint`); frontend sin cambios: lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
+
 ## Pendientes vigentes
 
 - **Ventas F0d (reglas e interfaz):** publicadas en `main` (`b177f12`) con su migración aplicada, según el responsable. No se verificó desde esta sesión.
@@ -262,6 +268,7 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - la lista general muestra las 50 ventas más recientes (límite de la API); el filtro de cliente sí pagina.
 - **Posible traba de la publicación de inventario contra el cierre de cuenta** (anterior y fuera de F2a-2a): ver el [contrato de pagos, 15.A](sales-payments-cartera-contract.md#15-correcciones-del-planificador).
 - **`test:inventory-postgres`:** corregido en I-1 (`9e712db`, rama `i-1`).
+- **Inventario v2 I-2:** rama `i-2`, sin publicar y sin migración. Falta la interfaz (I-3) y el conjunto de compatibilidades por referencia, si se quiere, con su migración.
 - **Inventario v2 I-1:** rama `i-1`, sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-i-1.md) y después autoriza el push. Las partes de la clave sin interfaz (atributos, código de barras, marca) ya la actualizan por trigger; su edición llega en I-2.
 - **Cierre de cuenta:** bloquea si hay pedidos sin resolver. Decidido (contrato de pagos, corrección C): las ventas `CONFIRMED` sin entregar, los saldos a favor y el dinero por devolver solo avisan en una vista previa y el dueño confirma. Se implementa en F2a-2.
 - **Validación con PostgreSQL real** de ventas, clientes y compatibilidades, con volumen representativo y EXPLAIN.
