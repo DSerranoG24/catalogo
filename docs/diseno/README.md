@@ -369,3 +369,6 @@ Referencia visual aprobada por el dueño: [`cartera.png`](cartera.png). Contrato
 
 **Cifras sin partirse (F2-4c):** el monto nunca pasa a dos líneas. Se muestra completo si cabe; si no, completo un tamaño menor; y si tampoco cabe, en la forma corta de Inicio («$ 1,9 M», `formatCopCompact`), con el monto completo para lectores de pantalla y en la información sobre herramientas (`components/cartera/FitAmount.tsx`).
 
+## R5 · Inventario v2 (maqueta)
+
+[`inventario.png`](inventario.png) es la referencia visual de I-3, la interfaz nueva de Inventario ([contrato de Inventario v2, sección 9](../inventory-v2-contract.md#9-fases-cada-una-desplegable-con-api-y-frontend-publicados-a-la-vez)).
