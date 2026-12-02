@@ -82,13 +82,14 @@ WITH rules AS (
 
   -- inventory_movements (regla de 20261124210000_sale_partial_returns_and_movement_roles):
   -- SALE_CONFIRMATION = OUT; SALE_CANCELLATION y SALE_RETURN_RESELLABLE = IN;
-  -- SALE_RETURN_DAMAGED no debe existir (el código nunca lo escribe).
+  -- SALE_RETURN_DAMAGED = IN desde I-4 (20261202100000_inventory_damaged_buckets: entra al cubo averiado); antes de I-4
+  -- no existía ninguna. La consulta no usa la columna bucket para valer antes y después de esa migración.
   UNION ALL
   SELECT 'CHECK', 'inventory_movements_sale_role_type_check', m.id
     FROM inventory_movements m
    WHERE m."saleMovementRole" IS NOT NULL
      AND NOT ((m."saleMovementRole"::text = 'SALE_CONFIRMATION' AND m.type = 'OUT')
-           OR (m."saleMovementRole"::text IN ('SALE_CANCELLATION', 'SALE_RETURN_RESELLABLE') AND m.type = 'IN'))
+           OR (m."saleMovementRole"::text IN ('SALE_CANCELLATION', 'SALE_RETURN_RESELLABLE', 'SALE_RETURN_DAMAGED') AND m.type = 'IN'))
 
   -- Diagnósticos entre tablas (no son CHECK; no bloquean la migración) -----
   UNION ALL
@@ -180,7 +181,7 @@ SELECT conname AS restriccion, pg_get_constraintdef(oid) AS definicion_actual
  ORDER BY conname;
 
 -- Roles y tipos de los movimientos de venta. Esperado: SALE_CONFIRMATION/OUT,
--- SALE_CANCELLATION/IN y SALE_RETURN_RESELLABLE/IN; ninguna fila SALE_RETURN_DAMAGED.
+-- SALE_CANCELLATION/IN y SALE_RETURN_RESELLABLE/IN; SALE_RETURN_DAMAGED/IN solo después de I-4 (devoluciones dañadas).
 SELECT "saleMovementRole"::text AS rol, type AS tipo, count(*) AS movimientos
   FROM inventory_movements
  WHERE "saleMovementRole" IS NOT NULL

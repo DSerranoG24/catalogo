@@ -26,6 +26,7 @@
     "test:dashboard-receivables-postgres": "node dist/scripts/verify-dashboard-receivables-postgres.js",
     "test:inventory-v2-schema-postgres": "node dist/scripts/verify-inventory-v2-schema-postgres.js",
     "test:inventory-v2-api-postgres": "node dist/scripts/verify-inventory-v2-api-postgres.js",
+    "test:inventory-damaged-postgres": "node dist/scripts/verify-inventory-damaged-postgres.js",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

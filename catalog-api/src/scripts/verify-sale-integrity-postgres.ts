@@ -101,11 +101,20 @@ async function main() {
   // Raw movement rows on purpose: these probe the database constraints, not the service.
   const saleMovement = (extra: Record<string, unknown> = {}) => ({ itemId: legacyItem.id, key: randomUUID(), type: "OUT", quantity: 1, previousStock: 10, resultingStock: 9, reason: "Synthetic",
     origin: "SALE", saleId: valid.id, saleLineId: valid.lines[0].id, saleMovementRole: "SALE_CONFIRMATION", actorUserId: owner.id, ...extra }) as unknown as Prisma.InventoryMovementUncheckedCreateInput;
+  // Movements written while the schema is intermediate go through SQL: the current client also names the I-4 columns
+  // (bucket, transferId…), which do not exist yet (docs/testing.md: intermediate schemas are written with explicit SQL).
+  type RawClient = Pick<PrismaClient, "$executeRawUnsafe">;
+  const insertMovement = (client: RawClient, data: Record<string, unknown>) => {
+    const row: Record<string, unknown> = { id: randomUUID(), ...data };
+    const columns = Object.keys(row);
+    const placeholders = columns.map((column, index) => column === "saleMovementRole" ? `$${index + 1}::"SaleMovementRole"` : `$${index + 1}`);
+    return client.$executeRawUnsafe(`INSERT INTO inventory_movements (${columns.map(column => `"${column}"`).join(", ")}) VALUES (${placeholders.join(", ")})`, ...Object.values(row));
+  };
   const query = await verificationQuery();
   const count = async (client: Pick<PrismaClient, "$queryRawUnsafe"> = database) => Object.fromEntries((await client.$queryRawUnsafe<{ regla: string; violaciones: bigint }[]>(query)).map(row => [row.regla, Number(row.violaciones)]));
 
   stage = "SALE_MOVEMENT_REJECTED_BEFORE_FIX";
-  await assert.rejects(database.inventoryMovement.create({ data: saleMovement() }), "the applied chain must reproduce the production blocker");
+  await assert.rejects(insertMovement(database, saleMovement()), /origin_check|batch_check/, "the applied chain must reproduce the production blocker");
   pass(stage);
 
   stage = "VERIFICATION_QUERY_FLAGS_INVALID_ROWS";
@@ -113,7 +122,7 @@ async function main() {
   for (const name of [...CHECKS, ...ORIGIN_CHECKS, ROLE_CHECK]) assert.equal(report[name], 0, `valid data flagged by ${name}`);
   // The movement ledger is immutable, so rows that would block a migration are probed inside a rollback.
   await assert.rejects(database.$transaction(async tx => {
-    await tx.inventoryMovement.create({ data: saleMovement({ origin: "MANUAL", actorUserId: null }) });
+    await insertMovement(tx, saleMovement({ origin: "MANUAL", actorUserId: null }));
     assert.equal((await count(tx)).inventory_movements_batch_check, 1);
     throw new Rollback();
   }), Rollback);
@@ -146,12 +155,13 @@ async function main() {
   const cancelledAfterDelivery = await legacySale({ status: "DELIVERED", subtotal: 100n, total: 100n, delivered: true },
     { inventoryItemId: legacy.id, quantity: 1, itemName: "Legacy", sku: "LEGACY-CANCELLED", unitPrice: 100n, lineTotal: 100n });
   const legacyRefs = { itemId: legacy.id, saleId: cancelledAfterDelivery.id, saleLineId: cancelledAfterDelivery.lines[0].id, actorUserId: owner.id, origin: "SALE", reason: "Legacy" };
-  await database.inventoryMovement.create({ data: { ...legacyRefs, key: randomUUID(), type: "OUT", quantity: 1, previousStock: 5, resultingStock: 4, saleMovementRole: "SALE_CONFIRMATION" } });
-  await database.inventoryMovement.create({ data: { ...legacyRefs, key: randomUUID(), type: "IN", quantity: 1, previousStock: 4, resultingStock: 5, saleMovementRole: "SALE_CANCELLATION" } });
+  await insertMovement(database, { ...legacyRefs, key: randomUUID(), type: "OUT", quantity: 1, previousStock: 5, resultingStock: 4, saleMovementRole: "SALE_CONFIRMATION" });
+  await insertMovement(database, { ...legacyRefs, key: randomUUID(), type: "IN", quantity: 1, previousStock: 4, resultingStock: 5, saleMovementRole: "SALE_CANCELLATION" });
   await database.$executeRaw`UPDATE "Sale" SET status = 'CANCELLED', "cancelledAt" = now(), version = version + 2, "updatedAt" = now() WHERE id = ${cancelledAfterDelivery.id}`;
-  // A damaged-return movement would block the new CHECK; probe it inside a rollback.
+  // A sale movement whose role does not match its type would block the new CHECK; probe it inside a rollback. (Until I-4 a
+  // damaged return was the example; since I-4 it is a valid IN into the damaged bucket, so a confirmation recorded as IN is used.)
   await assert.rejects(database.$transaction(async tx => {
-    await tx.inventoryMovement.create({ data: { ...legacyRefs, key: randomUUID(), type: "IN", quantity: 1, previousStock: 5, resultingStock: 6, saleMovementRole: "SALE_RETURN_DAMAGED" } as Prisma.InventoryMovementUncheckedCreateInput });
+    await insertMovement(tx, { ...legacyRefs, key: randomUUID(), type: "IN", quantity: 1, previousStock: 5, resultingStock: 6, saleMovementRole: "SALE_CONFIRMATION" });
     assert.equal((await count(tx))[ROLE_CHECK], 1);
     throw new Rollback();
   }), Rollback);
@@ -373,8 +383,11 @@ async function main() {
 
   stage = "LEDGER_RECONCILES_PER_ITEM";
   for (const row of [a, b, c, cr, lastConv, manyConv, last, many, replayItem, legacy]) {
+    // Per bucket since I-4: stock is the available bucket; a damaged return enters the damaged one.
     const movements = await database.inventoryMovement.findMany({ where: { itemId: row.id } });
-    assert.equal(opening.get(row.id)! + movements.reduce((sum, m) => sum + m.delta, 0), await stockOf(row.id), `ledger of ${row.sku}`);
+    const sum = (bucket: string) => movements.filter(m => m.bucket === bucket).reduce((total, m) => total + m.delta, 0);
+    assert.equal(opening.get(row.id)! + sum("AVAILABLE"), await stockOf(row.id), `ledger of ${row.sku}`);
+    assert.equal(sum("DAMAGED"), (await database.inventoryItem.findUniqueOrThrow({ where: { id: row.id }, select: { damagedStock: true } })).damagedStock, `damaged ledger of ${row.sku}`);
   }
   pass(stage);
 

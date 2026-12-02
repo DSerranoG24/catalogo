@@ -118,3 +118,41 @@ export function planCompatibilityCopies(itemIds: string[], rows: CompatibilityRo
   }
   return { copies, conflicts };
 }
+
+// ---- I-4: buckets (contract 3.6 and 4) ----
+export type Bucket = "AVAILABLE" | "DAMAGED" | "AT_SUPPLIER";
+export type BucketAction = "DAMAGE" | "REPAIR" | "SEND_TO_SUPPLIER" | "RETURN_FROM_SUPPLIER" | "SUPPLIER_WRITE_OFF" | "WRITE_OFF";
+/** The table of section 4 for QUANTITY: a transfer from one bucket to another, or a write-off (OUT) of a bucket. */
+export const BUCKET_ACTIONS: Record<BucketAction, { from: Bucket; to: Bucket | null; supplier: boolean }> = {
+  DAMAGE: { from: "AVAILABLE", to: "DAMAGED", supplier: false },
+  REPAIR: { from: "DAMAGED", to: "AVAILABLE", supplier: false },
+  SEND_TO_SUPPLIER: { from: "DAMAGED", to: "AT_SUPPLIER", supplier: true },
+  RETURN_FROM_SUPPLIER: { from: "AT_SUPPLIER", to: "AVAILABLE", supplier: true },
+  SUPPLIER_WRITE_OFF: { from: "AT_SUPPLIER", to: null, supplier: true },
+  WRITE_OFF: { from: "DAMAGED", to: null, supplier: false },
+};
+export const BUCKET_COLUMN: Record<Bucket, "stock" | "damagedStock" | "atSupplierStock"> = { AVAILABLE: "stock", DAMAGED: "damagedStock", AT_SUPPLIER: "atSupplierStock" };
+const INT_MAX = 2147483647;
+
+/**
+ * The rows of a bucket action: each balances against its own bucket (previous and resulting balance of that bucket). A write-off
+ * copies the loss: the reference cost × quantity, or no loss when there is no cost. Errors: INSUFFICIENT_BUCKET_STOCK (with the
+ * bucket and what it holds) and BUCKET_LIMIT when a bucket would pass the integer limit.
+ */
+export function planBucketAction(counters: Record<"stock" | "damagedStock" | "atSupplierStock", number>, action: BucketAction, quantity: number, unitCost: bigint | null) {
+  const rule = BUCKET_ACTIONS[action];
+  const from = counters[BUCKET_COLUMN[rule.from]];
+  if (quantity > from) return { error: "INSUFFICIENT_BUCKET_STOCK" as const, bucket: rule.from, available: from };
+  const rows: { bucket: Bucket; type: "TRANSFER" | "OUT"; previousStock: number; resultingStock: number }[] = [
+    { bucket: rule.from, type: rule.to ? "TRANSFER" : "OUT", previousStock: from, resultingStock: from - quantity },
+  ];
+  if (rule.to) {
+    const to = counters[BUCKET_COLUMN[rule.to]];
+    if (to + quantity > INT_MAX) return { error: "BUCKET_LIMIT" as const, bucket: rule.to, available: to };
+    rows.push({ bucket: rule.to, type: "TRANSFER", previousStock: to, resultingStock: to + quantity });
+  }
+  const loss = rule.to === null && unitCost !== null ? { unitCost, total: unitCost * BigInt(quantity) } : null;
+  const next = { ...counters };
+  for (const row of rows) next[BUCKET_COLUMN[row.bucket]] = row.resultingStock;
+  return { rows, loss, counters: next, writeOff: rule.to === null };
+}

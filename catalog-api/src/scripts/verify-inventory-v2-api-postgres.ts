@@ -260,7 +260,7 @@ async function main() {
   passed("Bulk price: +10 % rounded to whole pesos with a new terms version per variant; retry idempotent; a stale version, a missing price or a negative result reject everything without partial application; fixed price creates the missing terms; another owner's variant not found");
 
   stage = "ARCHIVE";
-  await expectCode(v2.archiveProduct(ownerA, forro.id, { ...op(), expectedVersion: version }), "PRODUCT_HAS_STOCK", { stock: 4 });
+  await expectCode(v2.archiveProduct(ownerA, forro.id, { ...op(), expectedVersion: version }), "PRODUCT_HAS_STOCK", { stock: 4, damagedStock: 0, atSupplierStock: 0 });
   await expectCode(v2.deleteCategory(ownerA, accesorios.id, { ...op(), expectedVersion: (await v2.listCategories(ownerA)).categories.find(category => category.id === accesorios.id)!.version }), "CATEGORY_IN_USE", { productCount: 1 });
   await moveInventory(ownerA, cargador.variants[0]!.id, { key: randomUUID(), type: "OUT", quantity: 2, reason: "Ajuste de prueba" }, db);
   const cargadorNow = (await v2.getProduct(ownerA, cargador.id)).product;
@@ -285,9 +285,12 @@ async function main() {
     withoutCost: variantsA.filter(variant => variant.stock > 0 && variant.cost === null).length, withoutPrice: variantsA.filter(variant => variant.stock > 0 && variant.price === null).length,
     lowStock: variantsA.filter(variant => variant.minimumStock > 0 && variant.stock > 0 && variant.stock <= variant.minimumStock).length, outOfStock: variantsA.filter(variant => variant.stock === 0).length,
   };
-  assert.deepEqual(await v2.summary(ownerA), expected);
+  const got = await v2.summary(ownerA) as Record<string, unknown>;
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, got[key]])), expected);
+  assert.deepEqual([got.damagedUnits, got.atSupplierUnits, got.lossesThisMonth], [0, 0, "0"], "I-4 figures: nothing damaged in this rehearsal");
   assert.ok(BigInt(expected.valueAtCost) > 0n && expected.outOfStock > 0, "a meaningful sample");
-  assert.deepEqual(await v2.summary(randomUUID()), { products: 0, variants: 0, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0 }, "an unknown owner sees zeros");
+  assert.deepEqual(await v2.summary(randomUUID()), { products: 0, variants: 0, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0,
+    damagedUnits: 0, damagedValueAtCost: "0", atSupplierUnits: 0, lossesThisMonth: "0", writeOffsThisMonth: 0, writeOffsWithoutCostThisMonth: 0 }, "an unknown owner sees zeros");
   observations.summary = expected;
   passed("GET /inventory/summary: the figures match the active references and variants of the list (archived ones out); another owner sees zeros");
 

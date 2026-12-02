@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { planBucketAction } from "./inventory-v2";
+import { bucketActionSchema } from "../schemas/inventory-v2.schema";
 import { adjustPrice, attributeColumns, attributesOf, canonicalRequest, defaultWarrantyDays, planCompatibilityCopies, searchNormalize, searchTerms, variantName } from "./inventory-v2";
 import { bulkPriceSchema, createProductSchema, groupVariantsSchema, productListSchema, updateVariantSchema } from "../schemas/inventory-v2.schema";
 import { searchSql } from "../repositories/inventory-v2.repository";
@@ -88,4 +90,33 @@ test("grouping copies the union of active compatibilities, VERIFIED first, and r
   assert.deepEqual(plan.copies.map(copy => `${copy.itemId}:${copy.source.id}`), ["a:c3", "c:c2", "d:c2", "d:c3"]);
   assert.deepEqual(plan.conflicts, [{ itemId: "c", modelId: "m14", status: "REJECTED", sourceCompatibilityId: "c3" }]);
   assert.ok(!plan.copies.some(copy => copy.source.status === "REJECTED" || copy.source.status === "WITHDRAWN"), "only active compatibilities are copied");
+});
+
+test("I-4 buckets: each action of section 4 balances its rows against their own bucket; write-offs copy the loss", () => {
+  const counters = { stock: 10, damagedStock: 3, atSupplierStock: 2 };
+  const damage = planBucketAction(counters, "DAMAGE", 2, 12000n);
+  assert.ok(!("error" in damage));
+  assert.deepEqual(damage.rows, [{ bucket: "AVAILABLE", type: "TRANSFER", previousStock: 10, resultingStock: 8 }, { bucket: "DAMAGED", type: "TRANSFER", previousStock: 3, resultingStock: 5 }]);
+  assert.deepEqual([damage.counters, damage.loss, damage.writeOff], [{ stock: 8, damagedStock: 5, atSupplierStock: 2 }, null, false], "a transfer has no loss");
+  const send = planBucketAction(counters, "SEND_TO_SUPPLIER", 3, null);
+  assert.ok(!("error" in send) && send.counters.damagedStock === 0 && send.counters.atSupplierStock === 5);
+  const back = planBucketAction(counters, "RETURN_FROM_SUPPLIER", 2, null);
+  assert.ok(!("error" in back) && back.counters.stock === 12 && back.counters.atSupplierStock === 0);
+  const repair = planBucketAction(counters, "REPAIR", 1, null);
+  assert.ok(!("error" in repair) && repair.counters.stock === 11 && repair.counters.damagedStock === 2);
+  const writeOff = planBucketAction(counters, "WRITE_OFF", 3, 12000n);
+  assert.ok(!("error" in writeOff));
+  assert.deepEqual(writeOff.rows, [{ bucket: "DAMAGED", type: "OUT", previousStock: 3, resultingStock: 0 }]);
+  assert.deepEqual(writeOff.loss, { unitCost: 12000n, total: 36000n });
+  const noCost = planBucketAction(counters, "SUPPLIER_WRITE_OFF", 1, null);
+  assert.ok(!("error" in noCost) && noCost.loss === null && noCost.writeOff, "without a cost: a write-off without loss");
+  assert.deepEqual(planBucketAction(counters, "WRITE_OFF", 4, null), { error: "INSUFFICIENT_BUCKET_STOCK", bucket: "DAMAGED", available: 3 });
+  assert.deepEqual(planBucketAction(counters, "DAMAGE", 11, null), { error: "INSUFFICIENT_BUCKET_STOCK", bucket: "AVAILABLE", available: 10 });
+  assert.deepEqual(planBucketAction({ stock: 1, damagedStock: 2147483647, atSupplierStock: 0 }, "DAMAGE", 1, null), { error: "BUCKET_LIMIT", bucket: "DAMAGED", available: 2147483647 });
+  const operationId = crypto.randomUUID();
+  assert.equal(bucketActionSchema.safeParse({ operationId, action: "DAMAGE", quantity: 1, reason: "ok" }).success, false, "reason of 3 or more");
+  assert.equal(bucketActionSchema.safeParse({ operationId, action: "DAMAGE", quantity: 0, reason: "Golpe" }).success, false);
+  assert.equal(bucketActionSchema.safeParse({ operationId, action: "DAMAGE", quantity: 1, reason: "Golpe", supplierName: "Proveedor" }).success, false, "supplier only to or from the supplier");
+  assert.equal(bucketActionSchema.safeParse({ operationId, action: "SEND_TO_SUPPLIER", quantity: 1, reason: "Garantía", supplierName: "Distribuidora X", supplierNote: "Guía 123" }).success, true);
+  assert.equal(bucketActionSchema.safeParse({ operationId, action: "MOVE", quantity: 1, reason: "Golpe" }).success, false);
 });

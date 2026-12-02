@@ -104,7 +104,9 @@ export async function inventoryHistory(userId: string, itemId: string, page: num
   return database.$transaction(async tx => {
     if (!await tx.inventoryItem.findFirst({ where: { id: itemId, userId } })) throw new Error("NOT_FOUND");
     return {
-      movements: await tx.inventoryMovement.findMany({ where: { itemId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }),
+      // I-4: the loss of a write-off is BigInt in the database; money travels as a decimal string.
+      movements: (await tx.inventoryMovement.findMany({ where: { itemId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
+        .map(movement => ({ ...movement, lossUnitCost: movement.lossUnitCost?.toString() ?? null, lossTotal: movement.lossTotal?.toString() ?? null })),
       total: await tx.inventoryMovement.count({ where: { itemId } }), page,
     };
   }, { isolationLevel: "RepeatableRead" });

@@ -81,6 +81,7 @@ export const productListSchema = z.object({
   outOfStock: flag,
   noPrice: flag,
   compatibleModelId: z.uuid().optional(),
+  damaged: flag,
   status: z.enum(["active", "archived", "all"]).default("active"),
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict();
@@ -99,6 +100,17 @@ export const bulkPriceSchema = z.object({
     z.object({ mode: z.literal("PERCENT"), percent: z.string().regex(/^[-+]?\d{1,3}(\.\d{1,2})?$/).refine(value => Number(value) !== 0 && Number(value) >= -100 && Number(value) <= 1000) }).strict(),
   ]),
 }).strict().refine(value => new Set(value.items.map(item => item.itemId)).size === value.items.length, "Variantes repetidas");
+
+// ---- I-4: buckets ----
+export const bucketActionSchema = z.object({
+  ...operation,
+  action: z.enum(["DAMAGE", "REPAIR", "SEND_TO_SUPPLIER", "RETURN_FROM_SUPPLIER", "SUPPLIER_WRITE_OFF", "WRITE_OFF"]),
+  quantity: z.number().int().min(1).max(2147483647),
+  reason: z.string().trim().min(3).max(300),
+  supplierName: optionalText(120).optional(),
+  supplierNote: optionalText(300).optional(),
+}).strict().refine(value => ["SEND_TO_SUPPLIER", "RETURN_FROM_SUPPLIER", "SUPPLIER_WRITE_OFF"].includes(value.action) || (value.supplierName == null && value.supplierNote == null),
+  { message: "El proveedor solo aplica a lo que va o viene del proveedor", path: ["supplierName"] });
 
 export type VariantInput = z.infer<typeof variantInputSchema>;
 export type ProductListQuery = z.infer<typeof productListSchema>;

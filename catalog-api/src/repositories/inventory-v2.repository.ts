@@ -5,11 +5,11 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { lockInventoryIdentity } from "./inventory.repository";
 import {
-  adjustPrice, attributeColumns, attributesOf, canonicalRequest, defaultWarrantyDays, planCompatibilityCopies, searchTerms, variantName, VARIANT_NAME_MAX,
+  adjustPrice, attributeColumns, attributesOf, BUCKET_ACTIONS, canonicalRequest, defaultWarrantyDays, planBucketAction, planCompatibilityCopies, PRICE_MAX, searchTerms, variantName, VARIANT_NAME_MAX,
   type CompatibilityRow, type PriceChange, type VariantAttribute,
 } from "../services/inventory-v2";
 import type {
-  archiveProductSchema, bulkPriceSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  archiveProductSchema, bucketActionSchema, bulkPriceSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   ProductListQuery, reorderCategoriesSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
 } from "../schemas/inventory-v2.schema";
 
@@ -45,7 +45,7 @@ type ProductRow = Prisma.InventoryProductGetPayload<{ include: typeof productInc
 export function variantView(item: VariantRow, fallbackImage: string | null = null) {
   return {
     id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition,
-    warrantyDays: item.warrantyDays, stock: item.stock, minimumStock: item.minimumStock, dataVersion: item.dataVersion, stockVersion: item.stockVersion,
+    warrantyDays: item.warrantyDays, stock: item.stock, damagedStock: item.damagedStock, atSupplierStock: item.atSupplierStock, minimumStock: item.minimumStock, dataVersion: item.dataVersion, stockVersion: item.stockVersion,
     price: item.commercialTerms?.unitSalePrice.toString() ?? null, cost: item.commercialTerms?.referenceUnitCost?.toString() ?? null,
     termsVersion: item.commercialTerms?.version ?? null, imagePath: item.images[0]?.storagePath ?? fallbackImage,
   };
@@ -58,6 +58,7 @@ export function productView(product: ProductRow) {
     brand: product.brand, description: product.description, category: product.category ? { id: product.category.id, name: product.category.name } : null,
     primaryImage: product.primaryImage ? { id: product.primaryImage.id, imagePath: product.primaryImage.storagePath } : null,
     summary: { variantCount: variants.length, stock: variants.reduce((total, variant) => total + variant.stock, 0),
+      damagedStock: variants.reduce((total, variant) => total + variant.damagedStock, 0), atSupplierStock: variants.reduce((total, variant) => total + variant.atSupplierStock, 0),
       minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(variant => variant.price === null).length },
     variants,
   };
@@ -101,9 +102,10 @@ export function searchSql(ownerId: string, q: string, limit: number) {
 }
 
 export function makeInventoryV2Repository(database = prisma) {
-  type Locks = "standard" | "price" | "group";
+  /** "money": the account money lock first (prices that sales read, and stock moves: Agents.md lock order). */
+  type Locks = "standard" | "money" | "group";
   async function lock(tx: Tx, ownerId: string, kind: Locks) {
-    if (kind === "price") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
+    if (kind === "money") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
     await lockInventoryIdentity(tx, ownerId);
     if (kind === "group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
   }
@@ -140,8 +142,8 @@ export function makeInventoryV2Repository(database = prisma) {
   }
   async function lockItems(tx: Tx, ownerId: string, ids: string[]) {
     if (!ids.length) return [];
-    return tx.$queryRaw<{ id: string; productId: string; stock: number; dataVersion: number }[]>(Prisma.sql`
-      SELECT id, "productId", stock, "dataVersion" FROM inventory_items WHERE "userId" = ${ownerId} AND id IN (${Prisma.join([...new Set(ids)].sort())}) ORDER BY id FOR UPDATE`);
+    return tx.$queryRaw<{ id: string; productId: string; stock: number; damagedStock: number; atSupplierStock: number; dataVersion: number }[]>(Prisma.sql`
+      SELECT id, "productId", stock, "damagedStock", "atSupplierStock", "dataVersion" FROM inventory_items WHERE "userId" = ${ownerId} AND id IN (${Prisma.join([...new Set(ids)].sort())}) ORDER BY id FOR UPDATE`);
   }
   async function category(tx: Tx, ownerId: string, id: string | null | undefined) {
     if (!id) return;
@@ -230,6 +232,7 @@ export function makeInventoryV2Repository(database = prisma) {
         if (query.condition) variantFilters.push(Prisma.sql`i.condition = ${query.condition}::"InventoryItemCondition"`);
         if (query.lowStock) variantFilters.push(Prisma.sql`i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock"`);
         if (query.outOfStock) variantFilters.push(Prisma.sql`i.stock = 0`);
+        if (query.damaged) variantFilters.push(Prisma.sql`i."damagedStock" > 0`);
         if (query.noPrice) variantFilters.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM item_commercial_terms t WHERE t."itemId" = i.id)`);
         if (query.compatibleModelId) variantFilters.push(Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
           WHERE s."inventoryItemId" = i.id AND s."ownerId" = ${ownerId} AND s."retiredAt" IS NULL AND c."modelId" = ${query.compatibleModelId} AND c.status::text IN ('PENDING', 'VERIFIED'))`);
@@ -310,8 +313,10 @@ export function makeInventoryV2Repository(database = prisma) {
         if (current!.version !== input.expectedVersion) fail("VERSION_CONFLICT");
         if (current!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
         const variants = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId: id }, select: { id: true } });
-        const stock = (await lockItems(tx, ownerId, variants.map(variant => variant.id))).reduce((total, item) => total + item.stock, 0);
-        if (stock > 0) fail("PRODUCT_HAS_STOCK", { stock });
+        // Every bucket must be empty (contract 8): available, damaged and at the supplier.
+        const locked = await lockItems(tx, ownerId, variants.map(variant => variant.id));
+        const stock = locked.reduce((total, item) => total + item.stock, 0), damagedStock = locked.reduce((total, item) => total + item.damagedStock, 0), atSupplierStock = locked.reduce((total, item) => total + item.atSupplierStock, 0);
+        if (stock + damagedStock + atSupplierStock > 0) fail("PRODUCT_HAS_STOCK", { stock, damagedStock, atSupplierStock });
         await tx.inventoryProduct.update({ where: { id }, data: { status: "ARCHIVED", archivedAt: new Date(), version: { increment: 1 } } });
         return { result: { product: productView(await loadProduct(tx, ownerId, id)) } };
       });
@@ -432,21 +437,33 @@ export function makeInventoryV2Repository(database = prisma) {
      */
     summary(ownerId: string) {
       return read(async tx => {
-        const [row] = await tx.$queryRaw<{ products: bigint; variants: bigint; valueAtCost: string; valueAtPrice: string; withoutCost: bigint; withoutPrice: bigint; lowStock: bigint; outOfStock: bigint }[]>`
+        const [row] = await tx.$queryRaw<{ products: bigint; variants: bigint; valueAtCost: string; valueAtPrice: string; withoutCost: bigint; withoutPrice: bigint; lowStock: bigint; outOfStock: bigint;
+          damagedUnits: bigint; damagedValueAtCost: string; atSupplierUnits: bigint }[]>`
           SELECT count(DISTINCT p.id) AS products, count(i.id) AS variants,
                  coalesce(sum(i.stock::numeric * t."referenceUnitCost") FILTER (WHERE t."referenceUnitCost" IS NOT NULL), 0)::text AS "valueAtCost",
                  coalesce(sum(i.stock::numeric * t."unitSalePrice") FILTER (WHERE t."itemId" IS NOT NULL), 0)::text AS "valueAtPrice",
                  count(i.id) FILTER (WHERE i.stock > 0 AND t."referenceUnitCost" IS NULL) AS "withoutCost",
                  count(i.id) FILTER (WHERE i.stock > 0 AND t."itemId" IS NULL) AS "withoutPrice",
                  count(i.id) FILTER (WHERE i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock") AS "lowStock",
-                 count(i.id) FILTER (WHERE i.id IS NOT NULL AND i.stock = 0) AS "outOfStock"
+                 count(i.id) FILTER (WHERE i.id IS NOT NULL AND i.stock = 0) AS "outOfStock",
+                 coalesce(sum(i."damagedStock"), 0) AS "damagedUnits",
+                 coalesce(sum(i."damagedStock"::numeric * t."referenceUnitCost") FILTER (WHERE t."referenceUnitCost" IS NOT NULL), 0)::text AS "damagedValueAtCost",
+                 coalesce(sum(i."atSupplierStock"), 0) AS "atSupplierUnits"
             FROM inventory_products p
             LEFT JOIN inventory_items i ON i."productId" = p.id AND i."userId" = p."ownerId"
             LEFT JOIN item_commercial_terms t ON t."itemId" = i.id AND t."userId" = i."userId"
            WHERE p."ownerId" = ${ownerId} AND p.status = 'ACTIVE'`;
+        // I-4: write-offs of this month (Bogotá) over every item of the owner: the copied loss and how many had no cost.
+        const [losses] = await tx.$queryRaw<{ lossesThisMonth: string; writeOffsThisMonth: bigint; writeOffsWithoutCost: bigint }[]>`
+          SELECT coalesce(sum(m."lossTotal"), 0)::text AS "lossesThisMonth", count(*) AS "writeOffsThisMonth", count(*) FILTER (WHERE m."lossTotal" IS NULL) AS "writeOffsWithoutCost"
+            FROM inventory_movements m JOIN inventory_items i ON i.id = m."itemId"
+           WHERE i."userId" = ${ownerId} AND m.type = 'OUT' AND m.bucket <> 'AVAILABLE'
+             AND m."createdAt" >= (date_trunc('month', now() AT TIME ZONE 'America/Bogota') AT TIME ZONE 'America/Bogota') AT TIME ZONE 'UTC'`;
         const n = (value: bigint | undefined) => Number(value ?? 0);
         return { products: n(row?.products), variants: n(row?.variants), valueAtCost: row?.valueAtCost ?? "0", valueAtPrice: row?.valueAtPrice ?? "0",
-          withoutCost: n(row?.withoutCost), withoutPrice: n(row?.withoutPrice), lowStock: n(row?.lowStock), outOfStock: n(row?.outOfStock) };
+          withoutCost: n(row?.withoutCost), withoutPrice: n(row?.withoutPrice), lowStock: n(row?.lowStock), outOfStock: n(row?.outOfStock),
+          damagedUnits: n(row?.damagedUnits), damagedValueAtCost: row?.damagedValueAtCost ?? "0", atSupplierUnits: n(row?.atSupplierUnits),
+          lossesThisMonth: losses?.lossesThisMonth ?? "0", writeOffsThisMonth: n(losses?.writeOffsThisMonth), writeOffsWithoutCostThisMonth: n(losses?.writeOffsWithoutCost) };
       });
     },
 
@@ -466,7 +483,7 @@ export function makeInventoryV2Repository(database = prisma) {
             const matchedBy = variant.sku === sku ? "SKU" as const : variant.barcode !== null && variant.barcode === raw ? "BARCODE" as const : null;
             if (matchedBy) exacts.push({ productId: product.id, variantId: variant.id, matchedBy });
             return { id: variant.id, name: variant.name, sku: variant.sku, attributes: variant.attributes, condition: variant.condition, price: variant.price,
-              available: variant.stock, imagePath: variant.imagePath, exact: matchedBy !== null };
+              available: variant.stock, damaged: variant.damagedStock, imagePath: variant.imagePath, exact: matchedBy !== null };
           });
           return { id: product.id, name: product.name, category: product.category, brand: product.brand, imagePath: product.primaryImage?.imagePath ?? null,
             exact: hit.exact, relevance: hit.relevance, available: hit.available, variantCount: product.summary.variantCount, variants };
@@ -475,10 +492,49 @@ export function makeInventoryV2Repository(database = prisma) {
       });
     },
 
+    // ---- I-4: buckets (contract 4) ----
+    /**
+     * One action of section 4 on a QUANTITY variant: a TRANSFER (two rows with one transferId, out of a bucket and into another)
+     * or a write-off (OUT of the damaged or at-supplier bucket) with its loss copied from the reference cost. Under the account
+     * money lock, then the item FOR UPDATE; the origin bucket must hold the quantity. The item's three counters change in the
+     * same transaction (stockVersion follows, trigger inventory_versions).
+     */
+    bucketAction(ownerId: string, itemId: string, input: z.infer<typeof bucketActionSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_BUCKET_ACTION", itemId, input, "money", async tx => {
+        const [locked] = await lockItems(tx, ownerId, [itemId]);
+        if (!locked) fail("VARIANT_NOT_FOUND");
+        const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: locked!.productId }, select: { kind: true, status: true, primaryImage: { select: { storagePath: true } } } });
+        if (product.kind !== "QUANTITY") fail("KIND_NOT_SUPPORTED");
+        const terms = await tx.itemCommercialTerms.findUnique({ where: { itemId } });
+        const plan = planBucketAction({ stock: locked!.stock, damagedStock: locked!.damagedStock, atSupplierStock: locked!.atSupplierStock }, input.action, input.quantity, terms?.referenceUnitCost ?? null);
+        if ("error" in plan) return fail(plan.error!, { bucket: plan.bucket, available: plan.available });
+        if (plan.loss && plan.loss.total > PRICE_MAX) fail("BUCKET_LIMIT");
+        const transferId = plan.writeOff ? null : randomUUID();
+        const supplier = BUCKET_ACTIONS[input.action].supplier ? { supplierName: input.supplierName ?? null, supplierNote: input.supplierNote ?? null } : { supplierName: null, supplierNote: null };
+        const movements = [];
+        for (const [index, row] of plan.rows.entries()) {
+          movements.push(await tx.inventoryMovement.create({ data: {
+            itemId, key: index === 0 ? input.operationId : `${input.operationId}:2`, type: row.type, quantity: input.quantity, previousStock: row.previousStock, resultingStock: row.resultingStock,
+            delta: row.resultingStock - row.previousStock, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", bucket: row.bucket, transferId,
+            ...(row.bucket === "AT_SUPPLIER" ? supplier : {}), ...(plan.writeOff && plan.loss ? { lossUnitCost: plan.loss.unitCost, lossTotal: plan.loss.total } : {}),
+          } }));
+        }
+        await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: plan.counters.stock, damagedStock: plan.counters.damagedStock, atSupplierStock: plan.counters.atSupplierStock } });
+        const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: variantInclude });
+        return { result: {
+          variant: variantView(item, product.primaryImage?.storagePath ?? null),
+          movements: movements.map(movement => ({ id: movement.id, type: movement.type, bucket: movement.bucket, quantity: movement.quantity, previousStock: movement.previousStock,
+            resultingStock: movement.resultingStock, transferId: movement.transferId, createdAt: movement.createdAt.toISOString() })),
+          loss: plan.loss ? { unitCost: plan.loss.unitCost.toString(), total: plan.loss.total.toString() } : null,
+          writeOffWithoutCost: plan.writeOff && !plan.loss,
+        } };
+      });
+    },
+
     // ---- Bulk price ----
     bulkPrice(ownerId: string, input: z.infer<typeof bulkPriceSchema>) {
       const ids = input.items.map(item => item.itemId).sort();
-      return write(ownerId, input.operationId, "INVENTORY_PRICE_BULK", ownerId, input, "price", async tx => {
+      return write(ownerId, input.operationId, "INVENTORY_PRICE_BULK", ownerId, input, "money", async tx => {
         const locked = await lockItems(tx, ownerId, ids);
         if (locked.length !== ids.length) fail("VARIANT_NOT_FOUND");
         const terms = new Map((await tx.itemCommercialTerms.findMany({ where: { userId: ownerId, itemId: { in: ids } } })).map(row => [row.itemId, row]));

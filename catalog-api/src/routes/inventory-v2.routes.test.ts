@@ -173,9 +173,14 @@ test("summary repository: one read-only query scoped to the owner's active refer
       const text = sql.join("?");
       seen.push(text);
       assert.deepEqual(values, [owner]);
+      if (/lossTotal/.test(text)) {
+        assert.match(text, /i\."userId" = \? AND m\.type = 'OUT' AND m\.bucket <> 'AVAILABLE'/);
+        return [{ lossesThisMonth: "96000", writeOffsThisMonth: 3n, writeOffsWithoutCost: 1n }];
+      }
       assert.match(text, /p\."ownerId" = \? AND p\.status = 'ACTIVE'/);
       assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
-      return [{ products: 2n, variants: 5n, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1n, withoutPrice: 0n, lowStock: 1n, outOfStock: 2n }];
+      return [{ products: 2n, variants: 5n, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1n, withoutPrice: 0n, lowStock: 1n, outOfStock: 2n,
+        damagedUnits: 4n, damagedValueAtCost: "96000", atSupplierUnits: 1n }];
     };
     throw new Error(`UNEXPECTED_TX_CALL ${String(key)}`);
   } });
@@ -184,6 +189,20 @@ test("summary repository: one read-only query scoped to the owner's active refer
     throw new Error(`UNEXPECTED_DATABASE_CALL ${String(key)}`);
   } });
   assert.deepEqual(await makeInventoryV2Repository(database).summary(owner),
-    { products: 2, variants: 5, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1, withoutPrice: 0, lowStock: 1, outOfStock: 2 });
-  assert.equal(seen.length, 1);
+    { products: 2, variants: 5, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1, withoutPrice: 0, lowStock: 1, outOfStock: 2,
+      damagedUnits: 4, damagedValueAtCost: "96000", atSupplierUnits: 1, lossesThisMonth: "96000", writeOffsThisMonth: 3, writeOffsWithoutCostThisMonth: 1 });
+  assert.equal(seen.length, 2, "figures and the month's write-offs: two reads, no writes");
+});
+
+test("POST /inventory/variants/:id/buckets: validated before the repository, insufficient stock in Spanish with the bucket", async () => {
+  const { repository, calls } = strictRepository({ bucketAction: () => { throw new InventoryV2Error("INSUFFICIENT_BUCKET_STOCK", { bucket: "DAMAGED", available: 1 }); } });
+  const api = await serve(repository);
+  try {
+    let reply = await api.call(`/variants/${itemA}/buckets`, "POST", { ...op(), action: "WRITE_OFF", quantity: 1, reason: "x" });
+    assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"]);
+    assert.deepEqual(calls, []);
+    reply = await api.call(`/variants/${itemA}/buckets`, "POST", { ...op(), action: "WRITE_OFF", quantity: 2, reason: "Pantalla rota" });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.bucket, reply.body?.available], [409, "INSUFFICIENT_BUCKET_STOCK", "DAMAGED", 1]);
+    assert.match(String(reply.body?.message), /No hay suficientes unidades/);
+  } finally { await api.close(); }
 });

@@ -69,9 +69,10 @@ function fixture() {
         async findMany({ where, include }: any) { assert.equal(where.userId, owner); await tick(); return structuredClone(state.items.filter(item => item.userId === where.userId && where.id.in.includes(item.id)).map(item => include?.commercialTerms ? item : { ...item, commercialTerms: undefined })); },
         async update({ where, data }: any) {
           const item = state.items.find(i => i.id === where.id); assert.ok(item); assert.equal(holders.get(`item:${item.id}`), tx, "stock written without holding the item lock");
-          const stock = item.stock + (data.stock.increment ?? 0) - (data.stock.decrement ?? 0);
+          const stock = item.stock + (data.stock?.increment ?? 0) - (data.stock?.decrement ?? 0);
+          const damagedStock = (item.damagedStock ?? 0) + (data.damagedStock?.increment ?? 0); // I-4: damaged returns
           if (stock < 0) throw new Error("inventory_items_stock_check");
-          patch(item, { stock, stockVersion: item.stockVersion + 1 }); return structuredClone(item);
+          patch(item, { stock, damagedStock, stockVersion: item.stockVersion + 1 }); return structuredClone(item);
         },
       },
       inventoryMovement: { async create({ data }: any) { assert.equal(data.resultingStock, data.previousStock + data.delta); return push(state.movements, { ...data, at: state.movements.length }); } },
@@ -182,8 +183,16 @@ test("cancel and return also lock items before writing and keep the ledger chain
     f.service.returnSale(owner, a, { ...keys(), expectedVersion: ca.version, reason: "Devolución total", lines: [{ saleLineId: lineA.id, receivedQuantity: 2, resellableQuantity: 1, damagedQuantity: 1 }] }),
   ]);
   assert.equal(f.state.items[0].stock, 10 - 2 - 3 + 3 + 1);
-  const chain = f.state.movements.sort((x, y) => x.at - y.at);
-  for (let i = 1; i < chain.length; i++) assert.equal(chain[i].previousStock, chain[i - 1].resultingStock, "every movement starts from the previous balance");
+  assert.equal(f.state.items[0].damagedStock, 1, "I-4: the damaged unit enters the damaged bucket");
+  // Each bucket is its own chain (I-4): every movement starts from the previous balance of its bucket.
+  for (const bucket of ["AVAILABLE", "DAMAGED"]) {
+    const chain = f.state.movements.filter(m => (m.bucket ?? "AVAILABLE") === bucket).sort((x, y) => x.at - y.at);
+    assert.ok(chain.length > 0, bucket);
+    if (bucket === "DAMAGED") assert.equal(chain[0].previousStock, 0);
+    for (let i = 1; i < chain.length; i++) assert.equal(chain[i].previousStock, chain[i - 1].resultingStock, `every ${bucket} movement starts from the previous balance`);
+  }
+  const damaged = f.state.movements.find(m => m.saleMovementRole === "SALE_RETURN_DAMAGED");
+  assert.ok(damaged && damaged.bucket === "DAMAGED" && damaged.type === "IN" && damaged.quantity === 1 && damaged.key.endsWith(":damaged"));
   assert.ok(f.events.filter(e => e.includes(":items:")).length >= 4);
 });
 
@@ -289,6 +298,7 @@ test("partial returns in several steps: DELIVERED until everything is returned, 
   assert.equal(reloaded.returns.length, 2, "GET /sales/:id includes every return after a reload");
   assert.deepEqual(reloaded.returns.flatMap((r: Row) => r.lines.map((l: Row) => l.receivedQuantity)).sort(), [1, 1, 2]);
   assert.equal(f.state.items.find(i => i.id === a)!.stock, 7 + 1 + 1); assert.equal(f.state.items.find(i => i.id === b)!.stock, 9);
+  assert.deepEqual([f.state.items.find(i => i.id === a)!.damagedStock, f.state.items.find(i => i.id === b)!.damagedStock], [1, 1], "I-4: damaged units in the damaged bucket");
   const keysOfReturns = new Set(f.state.movements.filter(m => m.saleMovementRole === "SALE_RETURN_RESELLABLE").map(m => m.key));
   assert.equal(keysOfReturns.size, 2, "each return writes its own movements under its own operation");
   await assert.rejects(f.service.returnSale(owner, id, { ...keys(), expectedVersion: second.version, reason: "Tercera", lines: [{ saleLineId: la.id, receivedQuantity: 1, resellableQuantity: 1, damagedQuantity: 0 }] }), /INVALID_TRANSITION/);

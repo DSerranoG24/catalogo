@@ -196,6 +196,10 @@ model InventoryItem {
   warrantyDays Int @default(0)
   /// Compact search key (contract section 6), kept by database triggers; never written by the API.
   searchKey String?
+  /// I-4 buckets (contract 3.6): stock is the available bucket; these are the damaged and at-supplier ones, kept by the API in the
+  /// same transaction as their movements (CHECK inventory_items_buckets_check: never negative).
+  damagedStock Int @default(0)
+  atSupplierStock Int @default(0)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   product InventoryProduct @relation(fields: [productId, userId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   movements InventoryMovement[]
@@ -225,6 +229,12 @@ enum InventoryProductKind {
 enum InventoryProductStatus {
   ACTIVE
   ARCHIVED
+}
+
+enum InventoryBucket {
+  AVAILABLE
+  DAMAGED
+  AT_SUPPLIER
 }
 
 enum InventoryItemCondition {
@@ -340,6 +350,16 @@ model InventoryMovement {
   saleId String?
   saleLineId String?
   saleMovementRole SaleMovementRole?
+  /// I-4 (migration 20261202100000_inventory_damaged_buckets): the bucket this row balances against; AVAILABLE for everything
+  /// written before and by the published API. A TRANSFER is two rows with the same transferId (out of one bucket, into another).
+  bucket InventoryBucket @default(AVAILABLE)
+  transferId String?
+  /// Loss of a write-off (OUT of DAMAGED or AT_SUPPLIER): unit cost copied from the terms and total = unit cost × quantity.
+  lossUnitCost BigInt?
+  lossTotal BigInt?
+  /// Supplier as free text until F2c, on rows of the AT_SUPPLIER bucket.
+  supplierName String? @db.VarChar(120)
+  supplierNote String? @db.VarChar(300)
   createdAt DateTime @default(now())
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   actor User? @relation("InventoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
@@ -352,6 +372,7 @@ model InventoryMovement {
   @@index([itemId, createdAt])
   @@index([saleId, saleLineId])
   @@index([saleId, saleMovementRole, createdAt])
+  @@index([transferId])
   @@map("inventory_movements")
 }
 

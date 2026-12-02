@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  archiveProductSchema, bulkPriceSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  archiveProductSchema, bucketActionSchema, bulkPriceSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   productListSchema, reorderCategoriesSchema, searchSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
@@ -32,7 +32,9 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   PRICE_REQUIRED: [409, "Algunas variantes no tienen precio: un ajuste en pesos o en porcentaje necesita un precio. No se aplicó ningún cambio."],
   PRICE_OUT_OF_RANGE: [409, "El ajuste deja algún precio por debajo de cero o fuera del límite. No se aplicó ningún cambio."],
   PRODUCT_ARCHIVED: [409, "El producto está archivado."],
-  PRODUCT_HAS_STOCK: [409, "El producto tiene existencias. Déjalas en cero antes de archivarlo."],
+  PRODUCT_HAS_STOCK: [409, "El producto tiene existencias (disponibles, averiadas o en el proveedor). Déjalas en cero antes de archivarlo."],
+  INSUFFICIENT_BUCKET_STOCK: [409, "No hay suficientes unidades en ese estado para mover esa cantidad."],
+  BUCKET_LIMIT: [409, "La cantidad supera el límite permitido."],
   KIND_NOT_SUPPORTED: [409, "Ese tipo de producto todavía no admite variantes nuevas."],
   KIND_MISMATCH: [409, "Solo se agrupan variantes del mismo tipo."],
   VARIANT_ALREADY_IN_PRODUCT: [409, "Alguna variante ya pertenece a este producto."],
@@ -101,6 +103,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/products/:id/archive", authentication, body, route((owner, req) => repository.archiveProduct(owner, id(req), archiveProductSchema.parse(req.body))));
   router.post("/products/:id/variants", authentication, body, route((owner, req) => repository.createVariant(owner, id(req), createVariantSchema.parse(req.body))));
   router.post("/products/:id/group", authentication, body, route((owner, req) => repository.groupVariants(owner, id(req), groupVariantsSchema.parse(req.body))));
+  router.post("/variants/:id/buckets", authentication, body, route((owner, req) => repository.bucketAction(owner, id(req), bucketActionSchema.parse(req.body))));
   router.patch("/variants/:id", authentication, body, route((owner, req) => repository.updateVariant(owner, id(req), updateVariantSchema.parse(req.body))));
   router.get("/summary", authentication, route((owner, req) => { if (Object.keys(req.query).length) throw new z.ZodError([]); return repository.summary(owner); }, true));
   router.get("/search", authentication, route((owner, req) => { const query = searchSchema.parse(req.query); return repository.search(owner, query.q, query.limit); }, true));

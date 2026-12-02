@@ -3867,7 +3867,7 @@
           }
         ],
         "summary": "Referencias agrupadas con sus variantes",
-        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, condición, atributos, garantía, versiones e imageUrl.",
+        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl.",
         "responses": {
           "200": {
             "description": "{result:{products:[{id,name,kind,status,version,brand,description,category,primaryImage,summary,variants}], page, pageSize, hasMore}}"
@@ -4059,7 +4059,7 @@
             "description": "PRODUCT_NOT_FOUND"
           },
           "409": {
-            "description": "PRODUCT_HAS_STOCK (con stock), PRODUCT_ARCHIVED, VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
+            "description": "PRODUCT_HAS_STOCK (con stock, damagedStock y atSupplierStock), PRODUCT_ARCHIVED, VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
           },
           "500": {
             "description": "INVENTORY_UNAVAILABLE"
@@ -4323,16 +4323,69 @@
           }
         ],
         "summary": "Cifras de la página de Inventario (I-3)",
-        "description": "Solo lectura, sin parámetros. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0).",
+        "description": "Solo lectura, sin parámetros. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0). Desde I-4: damagedUnits y damagedValueAtCost (averiados y su valor a costo), atSupplierUnits, lossesThisMonth (pérdidas copiadas en las bajas del mes de Bogotá), writeOffsThisMonth y writeOffsWithoutCostThisMonth.",
         "responses": {
           "200": {
-            "description": "{result:{products, variants, valueAtCost, valueAtPrice, withoutCost, withoutPrice, lowStock, outOfStock}}"
+            "description": "{result:{products, variants, valueAtCost, valueAtPrice, withoutCost, withoutPrice, lowStock, outOfStock, damagedUnits, damagedValueAtCost, atSupplierUnits, lossesThisMonth, writeOffsThisMonth, writeOffsWithoutCostThisMonth}}"
           },
           "400": {
             "description": "INVALID_INVENTORY_QUERY"
           },
           "401": {
             "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/buckets": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Averiados: una acción sobre los cubos de una variante (I-4)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente (operationId, requestId opcional), bajo el bloqueo de dinero de la cuenta. action: DAMAGE (disponible → averiado), REPAIR (averiado → disponible), SEND_TO_SUPPLIER (averiado → en proveedor), RETURN_FROM_SUPPLIER (en proveedor → disponible), SUPPLIER_WRITE_OFF (baja desde en proveedor), WRITE_OFF (baja desde averiado). quantity ≥ 1, reason de 3 a 300; supplierName (≤120) y supplierNote (≤300) solo hacia o desde el proveedor. Un traslado son dos movimientos TRANSFER con el mismo transferId; una baja es un OUT con la pérdida copiada (costo de referencia × cantidad) o sin pérdida si no hay costo.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, action, quantity, reason, supplierName?, supplierNote?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{variant, movements:[{id,type,bucket,quantity,previousStock,resultingStock,transferId,createdAt}], loss:{unitCost,total}|null, writeOffWithoutCost}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "INSUFFICIENT_BUCKET_STOCK (con bucket y available), BUCKET_LIMIT, KIND_NOT_SUPPORTED, IDEMPOTENCY_CONFLICT"
           },
           "500": {
             "description": "INVENTORY_UNAVAILABLE"
