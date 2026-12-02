@@ -198,7 +198,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | I-1 | Esquema aditivo: referencias 1:1 + trigger, categorías del dueño, tipo, condición, atributos, código de barras, garantía en días por variante, clave de búsqueda (sin columnas de oferta); relleno sin cambiar comportamiento. Antes: arreglar `test:inventory-postgres` (datos previos con SQL explícito) | **Implementada 2026-12-01** en la rama `i-1` (sin publicar; migración `20261201100000_inventory_v2_base` no aplicada; [runbook](despliegue-i-1.md)). Ver 9.1 |
 | I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1. **Implementada 2026-12-02** en la rama `i-2`, sin migración (sección 9.2) |
 | I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5. **Implementada 2026-12-02** en la rama `i-3` (sección 9.3) |
-| I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2 |
+| I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2. **Implementada 2026-12-02** en la rama `i-4`; migración `20261202100000_inventory_damaged_buckets` no aplicada ([runbook](despliegue-i-4.md)). Ver 9.4 |
 | I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada |
 | I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
 | I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
@@ -352,6 +352,72 @@ Las operaciones usan `useSafeCommand`: una `operationId` por intención, la mism
 - **Sin migración.** Un push publica la API (con `GET /inventory/summary`) y el frontend a la vez.
 - **Frontend nuevo con la API anterior** (sin la ruta de cifras): las cifras se ocultan; el resto usa rutas de I-2, ya publicadas.
 - **Frontend anterior con la API nueva:** la ruta nueva no se usa; nada cambia.
+
+### 9.4 I-4 implementada (averiados)
+
+Implementada el 02/12/2026 en la rama `i-4`, sobre `main` en `6d288a8` (I-3 publicada). **Una migración aditiva**, `20261202100000_inventory_damaged_buckets`, que el dueño aplica con el [runbook](despliegue-i-4.md) antes del push. Ensayo: `npm.cmd run test:inventory-damaged-postgres`.
+
+#### Esquema
+
+| Objeto | Qué hace |
+| --- | --- |
+| Tipo `InventoryBucket` | `AVAILABLE`, `DAMAGED`, `AT_SUPPLIER`. |
+| `inventory_items.damagedStock`, `atSupplierStock` | Contadores de los cubos averiado y en proveedor (0 por defecto). `stock` sigue siendo el disponible. CHECK `inventory_items_buckets_check`: nunca negativos. |
+| `inventory_movements.bucket` | El cubo con el que cuadra la fila; `AVAILABLE` por defecto (todo lo existente y lo que escribe la API anterior). |
+| `transferId` (+ índice) | Une las dos filas de un `TRANSFER`. |
+| `lossUnitCost`, `lossTotal` | Copia de la pérdida de una baja (BigInt). Sin costo, ambos nulos («baja sin costo»). |
+| `supplierName`, `supplierNote` | Proveedor en texto libre hasta F2c, en filas del cubo en proveedor. |
+| `inventory_versions` (sustituida) | `stockVersion` sube cuando cambia cualquiera de los tres contadores. |
+| `inventory_transfer_pair` (trigger diferido) | Al confirmar: cada `transferId` tiene exactamente dos filas `TRANSFER` del mismo artículo y cantidad, en dos cubos distintos, una que sale y otra que entra. |
+
+**CHECK del libro, después de I-4:**
+- `type`: `IN`, `OUT`, `ADJUSTMENT` o `TRANSFER` (sustituye la de la primera migración).
+- `balance` (sustituida): cada fila cuadra contra **su** cubo. `IN` suma y `OUT` resta su cantidad, sin `transferId`; `ADJUSTMENT` deja el saldo en la cantidad contada, solo en `AVAILABLE`; `TRANSFER` exige `transferId` y sale o entra por su cantidad. `IN`, `OUT` y `ADJUSTMENT` en el cubo disponible no cambian de significado.
+- `sale_role_type` (sustituida): confirmación `OUT`, cancelación y devolución revendible `IN`, todas en `AVAILABLE`; devolución dañada `IN` en `DAMAGED`.
+- `bucket` (nueva): fuera de `AVAILABLE` solo traslados y bajas manuales, o una devolución dañada.
+- `transfer` (nueva): un `TRANSFER` es de origen `MANUAL`.
+- `loss` (nueva): solo una baja (`OUT` fuera de `AVAILABLE`) lleva pérdida, con total = costo unitario × cantidad.
+- `supplier` (nueva): el proveedor solo en filas de `AT_SUPPLIER`, sin texto en blanco.
+- Se conservan: `delta`, `origin`, `batch`, cantidades y saldos ≥ 0, y la inmutabilidad del libro.
+
+#### API
+
+| Ruta | Entrada | Salida | Errores |
+| --- | --- | --- | --- |
+| `POST /inventory/variants/:id/buckets` (nueva) | `operationId`, `requestId?`, `action` (`DAMAGE`, `REPAIR`, `SEND_TO_SUPPLIER`, `RETURN_FROM_SUPPLIER`, `SUPPLIER_WRITE_OFF`, `WRITE_OFF`), `quantity`, `reason` (3 a 300), `supplierName?`, `supplierNote?` (solo hacia o desde el proveedor) | `variant` con sus tres cubos, `movements`, `loss` (`unitCost`, `total`) o `null`, `writeOffWithoutCost` | 404 `VARIANT_NOT_FOUND`; 409 `INSUFFICIENT_BUCKET_STOCK` (con `bucket` y `available`), `BUCKET_LIMIT`, `KIND_NOT_SUPPORTED`, `IDEMPOTENCY_CONFLICT` |
+| `GET /inventory/summary` (cambia) | — | + `damagedUnits`, `damagedValueAtCost`, `atSupplierUnits`, `lossesThisMonth`, `writeOffsThisMonth`, `writeOffsWithoutCostThisMonth` | — |
+| `GET /inventory/products` y `/products/:id` (cambian) | + filtro `damaged=true` | + `damagedStock` y `atSupplierStock` por variante y en el resumen de la referencia | — |
+| `POST /products/:id/archive` (cambia) | — | — | `PRODUCT_HAS_STOCK` mira los tres cubos (con `stock`, `damagedStock`, `atSupplierStock`) |
+| `POST /sales/:id/returns` (cambia) | — | La cantidad dañada entra al cubo averiado con su movimiento (`SALE_RETURN_DAMAGED`, clave `<operationId>:damaged`) | — |
+| `GET /inventory/items/:id/movements` (cambia) | — | + `bucket`, `transferId`, `lossUnitCost` y `lossTotal` (cadena), `supplierName`, `supplierNote` | — |
+
+Las acciones siguen el orden de bloqueo: `lockAccountForMoney`, `inventory-identity-v1`, recibo (en `compatibility_operations`, `resourceKind` `INVENTORY_BUCKET_ACTION`), artículo `FOR UPDATE`. Las devoluciones ya tomaban el bloqueo de dinero y ahora bloquean también los artículos con unidades dañadas.
+
+#### Interfaz
+
+- **Inventario:** la tarjeta «Averiados» (unidades, su valor a costo, en proveedor y «Pérdidas del mes: $X · n bajas sin costo») y el chip «Averiados · n». En la fila, «n averiados · n en proveedor».
+- **Ficha → Existencias:** «Existencias por estado» (Disponibles, Averiados, En proveedor) y las seis acciones, cada una con su diálogo (cantidad, motivo obligatorio y, hacia o desde el proveedor, nombre y nota). Las bajas muestran la pérdida antes de confirmar («Pérdida: $ 24.000 ($ 12.000 de costo por unidad)» o «se registra como baja sin costo»).
+- **Historial:** cada traslado en una línea («Marcado como averiado · Disponible → Averiado»); las bajas con su pérdida; «Devolución dañada».
+- **Detalle de la venta:** el diálogo de devolución dice «lo dañado pasa a averiados».
+- Con una API anterior a I-4, la tarjeta y el chip se ocultan y los cubos se leen como 0.
+
+#### Interpretaciones
+
+1. **Una ruta con `action`** en lugar de seis: la misma validación, recibo y bloqueo; la tabla de la sección 4 vive en `BUCKET_ACTIONS`.
+2. **«El proveedor no responde o rechaza»** es `SUPPLIER_WRITE_OFF`: baja desde en proveedor, con la pérdida del costo de referencia, igual que la baja desde averiado.
+3. **Pérdida:** el costo de referencia vigente de la variante al dar de baja. La pérdida del mes suma `lossTotal` de las bajas cuyo `createdAt` cae en el mes de Bogotá; las bajas sin costo se cuentan aparte.
+4. **Proveedor:** se copia tal como se envía, en las filas del cubo en proveedor (la entrada al enviar, la salida al volver y la baja). Es opcional.
+5. **Claves del libro:** la primera fila usa el `operationId` y la segunda `<operationId>:2`. Una devolución con parte revendible y parte dañada del mismo artículo usa dos claves (`<operationId>` y `<operationId>:damaged`).
+6. **Archivar** exige los tres cubos en 0 (sección 8).
+7. **La tienda** sigue leyendo `stock` (el cubo disponible): las averiadas no cuentan, sin cambios en el catálogo.
+8. **El − / + rápido y los ajustes** siguen solo en el cubo disponible.
+
+#### Pruebas
+
+- API: `planBucketAction` y el esquema (unitarias), la ruta con doble estricto, las cifras nuevas del resumen y las devoluciones dañadas en `sale-integrity.test.ts`.
+- `test:inventory-damaged-postgres` (nuevo): migración sobre 10 000 artículos y 100 000 movimientos en 1,2 a 2,1 s; la consulta previa del runbook antes y después; las CHECK; el `INSERT` de la API publicada; cada transición; saldo insuficiente; pérdida con y sin costo; devolución dañada; suma por cubo igual al libro; reintentos; aislamiento.
+- `test:inventory-v2-schema-postgres` aplica ahora las migraciones posteriores a I-1 antes de comparar la deriva.
+- Frontend: `verify-inventory-v2-ui` (cubos, pérdida, historial), `test:inventory-browser` (bloque 8b y móvil) y `test:sale-detail-browser` (el aviso de la devolución).
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 

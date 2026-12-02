@@ -28,6 +28,8 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-1 (01/12/2026, rama `i-1`):** `test:inventory-postgres` vuelve a pasar (12 etapas): crea sus datos previos con SQL explícito. `test:sales-postgres`, `test:sale-payments-postgres` y `test:expenses-postgres` también escriben con SQL los artículos que crean antes de aplicar las migraciones posteriores. Regla: un ensayo que escribe en un esquema intermedio no usa el cliente de Prisma actual en las tablas que cambian después (el cliente nombra todas sus columnas). Nuevo: `test:inventory-v2-schema-postgres` (esquema de Inventario v2, 11 etapas, dos dueños y 10 000 artículos de un tercero).
 
+**Desde I-4 (02/12/2026, rama `i-4`):** `test:inventory-damaged-postgres` (averiados, 15 etapas): migración sobre 10 000 artículos y 100 000 movimientos, la consulta previa del runbook antes y después, CHECK, el `INSERT` de la API publicada, cada transición, pérdidas, devolución dañada, suma del libro por cubo, reintentos y aislamiento. `test:sales-postgres` escribe con SQL los movimientos de su esquema intermedio (el cliente nombra las columnas de I-4) y `test:inventory-v2-schema-postgres` aplica las migraciones posteriores a I-1 antes de comparar la deriva.
+
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
 Fallan igual en `main`, sin relación con la guarda:
