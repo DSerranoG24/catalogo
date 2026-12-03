@@ -84,6 +84,8 @@ export const productListSchema = z.object({
   noPrice: flag,
   compatibleModelId: z.uuid().optional(),
   damaged: flag,
+  /** I-5b: «Celulares» (UNIT) or «Accesorios» (QUANTITY). */
+  kind: z.enum(["UNIT", "QUANTITY", "SERVICE"]).optional(),
   status: z.enum(["active", "archived", "all"]).default("active"),
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict();

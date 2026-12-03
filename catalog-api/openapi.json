@@ -3867,7 +3867,7 @@
           }
         ],
         "summary": "Referencias agrupadas con sus variantes",
-        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits.",
+        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits. I-5b: filtro kind (UNIT, QUANTITY, SERVICE).",
         "responses": {
           "200": {
             "description": "{result:{products:[{id,name,kind,status,version,brand,description,category,primaryImage,summary,variants}], page, pageSize, hasMore}}"
@@ -4300,7 +4300,7 @@
           }
         ],
         "summary": "Artículos de inventario (lista publicada que usa Vender)",
-        "description": "page y q (nombre o SKU). Desde I-2 cada artículo trae imageUrl, nuevo y opcional: la foto principal de la variante o, si no, la de su referencia; null sin foto.",
+        "description": "page y q (nombre o SKU). Desde I-2 cada artículo trae imageUrl, nuevo y opcional: la foto principal de la variante o, si no, la de su referencia; null sin foto. I-5b: cada artículo trae kind (UNIT, QUANTITY o SERVICE), nuevo y opcional.",
         "responses": {
           "200": {
             "description": "{success:true, result:{items:[{id,name,sku,stock,minimumStock,dataVersion,stockVersion,commercialTerms,imageUrl}], total, page}}"

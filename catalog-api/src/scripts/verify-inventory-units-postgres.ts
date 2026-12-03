@@ -446,6 +446,10 @@ async function main() {
   assert.equal(listed.units.length, listed.counts.available); assert.ok(listed.units.every(unit => unit.status === "AVAILABLE"));
   const history = await v2.getUnit(ownerA, u3);
   assert.deepEqual(history.unit.events.map(event => event.action), ["RECEIVED", "SALE_RESERVED", "SALE_DELIVERED", "SALE_RETURN_RESELLABLE", "SALE_SOLD"]);
+  const phones = (await v2.listProducts(ownerA, { q: "", status: "active", page: 1, kind: "UNIT" } as never)).products;
+  assert.ok(phones.length >= 2 && phones.every(row => row.kind === "UNIT"), "I-5b: the «Celulares» filter");
+  const pos = (await listInventory(ownerA, 1, "IP13-128-N", db)).items as { kind?: string }[];
+  assert.deepEqual(pos.map(row => row.kind), ["UNIT"], "I-5b: Vender learns the kind from GET /inventory/items");
   passed("Lookup: exact IMEI (either slot) or serial with its product and variant, a partial IMEI finds nothing, the quick search goes to the unit; the unit list filters by status; the unit's history in order");
 
   stage = "IDEMPOTENT";

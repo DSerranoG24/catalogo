@@ -344,6 +344,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const search = query.q ? searchCondition(query.q) : null;
         if (search) variantFilters.push(search.sql);
         const productFilters: Prisma.Sql[] = [Prisma.sql`p."ownerId" = ${ownerId}`];
+        if (query.kind) productFilters.push(Prisma.sql`p.kind = ${query.kind}::"InventoryProductKind"`);
         if (query.status !== "all") productFilters.push(Prisma.sql`p.status = ${query.status === "active" ? "ACTIVE" : "ARCHIVED"}::"InventoryProductStatus"`);
         if (query.categoryId === "none") productFilters.push(Prisma.sql`p."categoryId" IS NULL`);
         else if (query.categoryId) productFilters.push(Prisma.sql`p."categoryId" = ${query.categoryId}`);

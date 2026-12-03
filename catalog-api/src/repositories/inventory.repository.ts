@@ -71,8 +71,9 @@ export async function listInventory(userId: string, page: number, q: string, dat
   return database.$transaction(async tx => ({
     // I-2: imagePath (the variant's main photo, or else its reference's) becomes an optional signed imageUrl in the route.
     items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { where: { isPrimary: true }, orderBy: [{ position: "asc" }, { id: "asc" }], take: 1, select: { storagePath: true } },
-      product: { select: { primaryImage: { select: { storagePath: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
-      .map(item => ({ ...inventoryItemView(item), imagePath: item.images[0]?.storagePath ?? item.product.primaryImage?.storagePath ?? null })),
+      product: { select: { kind: true, primaryImage: { select: { storagePath: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
+      // I-5b: kind (new, optional): Vender asks for the phones of a UNIT line before confirming.
+      .map(item => ({ ...inventoryItemView(item), kind: item.product.kind, imagePath: item.images[0]?.storagePath ?? item.product.primaryImage?.storagePath ?? null })),
     total: await tx.inventoryItem.count({ where }), page,
   }), { isolationLevel: "RepeatableRead" });
 }
