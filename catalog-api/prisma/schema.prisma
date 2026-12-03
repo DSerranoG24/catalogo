@@ -115,6 +115,10 @@ model User {
   inventoryCategories InventoryCategory[]
   inventoryUnits InventoryUnit[]
   inventoryUnitActions InventoryUnitEvent[]
+  warrantyClaims WarrantyClaim[] @relation("WarrantyClaimOwner")
+  warrantyClaimsOpened WarrantyClaim[] @relation("WarrantyClaimOpenedBy")
+  warrantyClaimsResolved WarrantyClaim[] @relation("WarrantyClaimResolvedBy")
+  warrantyClaimActions WarrantyClaimEvent[]
 
   @@index([createdAt])
 
@@ -366,9 +370,13 @@ model InventoryMovement {
   /// I-5a (migration 20261203100000_inventory_units): the unit this row moves, required on a variant of a UNIT reference (trigger
   /// inventory_movement_unit_guard), then of quantity 1. FK (unitId, itemId): the unit is of the same item, so of the same owner.
   unitId String?
+  /// I-6 (migration 20261204100000_warranties): the warranty claim of an exchange (origin WARRANTY): the returned item IN to DAMAGED and
+  /// the one given OUT of AVAILABLE. Never a sale nor money.
+  warrantyClaimId String?
   createdAt DateTime @default(now())
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   unit InventoryUnit? @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+  warrantyClaim WarrantyClaim? @relation(fields: [warrantyClaimId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   actor User? @relation("InventoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
   batchRow InventoryBatchRow? @relation(fields: [batchId, batchRowId], references: [batchId, rowId], onDelete: Restrict)
   sale Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
@@ -381,6 +389,7 @@ model InventoryMovement {
   @@index([saleId, saleMovementRole, createdAt])
   @@index([transferId])
   @@index([unitId])
+  @@index([warrantyClaimId])
   @@map("inventory_movements")
 }
 
@@ -420,6 +429,9 @@ model InventoryUnit {
   movements InventoryMovement[]
   saleLines SaleLineUnit[] @relation("SaleLineUnitOwner")
   saleLinesOfItem SaleLineUnit[] @relation("SaleLineUnitItem")
+  warranties SaleLineWarranty[]
+  claims WarrantyClaim[] @relation("WarrantyClaimUnit")
+  claimReplacements WarrantyClaim[] @relation("WarrantyClaimReplacement")
 
   @@unique([id, ownerId])
   @@unique([id, itemId])
@@ -531,6 +543,8 @@ model Sale {
   dueDateChanges ReceivableDueDateChange[]
   unitEvents InventoryUnitEvent[]
   lineUnits SaleLineUnit[]
+  warranties SaleLineWarranty[]
+  warrantyClaims WarrantyClaim[]
   @@unique([id, userId])
   @@index([userId, createdAt, id])
   @@index([userId, status, createdAt])
@@ -559,6 +573,10 @@ model SaleLine {
   returns SaleReturnLine[]
   units SaleLineUnit[] @relation("SaleLineUnitLine")
   unitsOfItem SaleLineUnit[] @relation("SaleLineUnitLineItem")
+  warranties SaleLineWarranty[] @relation("SaleLineWarrantyLine")
+  warrantiesOfItem SaleLineWarranty[] @relation("SaleLineWarrantyLineItem")
+  claims WarrantyClaim[] @relation("WarrantyClaimLine")
+  claimsOfItem WarrantyClaim[] @relation("WarrantyClaimLineItem")
   @@unique([saleId, inventoryItemId])
   @@index([inventoryItemId])
 }
@@ -1584,4 +1602,109 @@ model ReceivableDueDateChange {
   @@index([ownerId, saleId, createdAt])
   @@index([ownerId, openingDebtId, createdAt])
   @@map("receivable_due_date_changes")
+}
+
+// ---- Inventario v2, I-6: sold warranties and claims (docs/inventory-v2-contract.md 5.2 and 9.7). Migration 20261204100000_warranties. ----
+
+enum WarrantyClaimStatus {
+  OPEN
+  EXCHANGED
+  REJECTED
+  CLOSED
+  /// Reserved for the workshop (F4).
+  IN_SERVICE
+}
+
+/// The warranty of a delivered line (QUANTITY) or unit (UNIT), written in the delivery's transaction with the variant's days at that
+/// moment. Start = Bogotá day of delivery, end = start + days. Immutable. A phone given in exchange gets a row with the original dates.
+model SaleLineWarranty {
+  id String @id @default(uuid())
+  ownerId String
+  saleId String
+  saleLineId String
+  itemId String
+  unitId String?
+  days Int
+  startsOn DateTime @db.Date
+  endsOn DateTime @db.Date
+  /// The exchange that created this row (and the warranty it continues).
+  claimId String?
+  replacesWarrantyId String?
+  createdAt DateTime @default(now())
+  sale Sale @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  saleLine SaleLine @relation("SaleLineWarrantyLine", fields: [saleLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lineOfItem SaleLine @relation("SaleLineWarrantyLineItem", fields: [saleId, itemId], references: [saleId, inventoryItemId], onDelete: Restrict, onUpdate: Restrict)
+  unit InventoryUnit? @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+  claim WarrantyClaim? @relation("WarrantyCreatedByClaim", fields: [claimId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  replaces SaleLineWarranty? @relation("WarrantyReplaces", fields: [replacesWarrantyId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  replacedBy SaleLineWarranty[] @relation("WarrantyReplaces")
+  claims WarrantyClaim[] @relation("WarrantyClaimWarranty")
+
+  @@unique([id, ownerId])
+  @@index([saleId])
+  @@index([unitId])
+  @@map("sale_line_warranties")
+}
+
+/// A warranty claim on a delivered line or unit. OPEN → EXCHANGED | REJECTED (IN_SERVICE with F4) → CLOSED. Never creates a sale nor
+/// moves money; an exchange moves stock with origin WARRANTY. History in warranty_claim_events (one event per version).
+model WarrantyClaim {
+  id String @id @default(uuid())
+  ownerId String
+  saleId String
+  saleLineId String
+  itemId String
+  unitId String?
+  /// The warranty claimed against; null when none was registered (a sale before I-6, or 0 days).
+  warrantyId String?
+  customerReason String @db.VarChar(300)
+  outOfWarranty Boolean @default(false)
+  outOfWarrantyReason String? @db.VarChar(300)
+  status WarrantyClaimStatus @default(OPEN)
+  resolutionReason String? @db.VarChar(300)
+  replacementUnitId String?
+  version Int @default(1)
+  openedById String
+  resolvedById String?
+  resolvedAt DateTime?
+  closedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation("WarrantyClaimOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  sale Sale @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  saleLine SaleLine @relation("WarrantyClaimLine", fields: [saleLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lineOfItem SaleLine @relation("WarrantyClaimLineItem", fields: [saleId, itemId], references: [saleId, inventoryItemId], onDelete: Restrict, onUpdate: Restrict)
+  unit InventoryUnit? @relation("WarrantyClaimUnit", fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+  replacementUnit InventoryUnit? @relation("WarrantyClaimReplacement", fields: [replacementUnitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+  warranty SaleLineWarranty? @relation("WarrantyClaimWarranty", fields: [warrantyId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  openedBy User @relation("WarrantyClaimOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
+  resolvedBy User? @relation("WarrantyClaimResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict)
+  events WarrantyClaimEvent[]
+  movements InventoryMovement[]
+  warrantiesCreated SaleLineWarranty[] @relation("WarrantyCreatedByClaim")
+
+  @@unique([id, ownerId])
+  @@index([saleId])
+  @@index([ownerId, status])
+  @@map("warranty_claims")
+}
+
+/// Immutable history of a claim: one event per version, gapless, along the allowed transitions.
+model WarrantyClaimEvent {
+  id String @id @default(uuid())
+  ownerId String
+  claimId String
+  claimVersion Int
+  action String @db.VarChar(30)
+  fromStatus WarrantyClaimStatus?
+  toStatus WarrantyClaimStatus
+  reason String @db.VarChar(300)
+  operationId String
+  actorId String
+  createdAt DateTime @default(now())
+  claim WarrantyClaim @relation(fields: [claimId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@unique([claimId, claimVersion])
+  @@map("warranty_claim_events")
 }
