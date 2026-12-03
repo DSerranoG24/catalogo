@@ -200,7 +200,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5. **Implementada 2026-12-02** en la rama `i-3` (sección 9.3) |
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2. **Implementada 2026-12-02** en la rama `i-4`; migración `20261202100000_inventory_damaged_buckets` no aplicada ([runbook](despliegue-i-4.md)). Ver 9.4 |
 | I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada. **I-5a (esquema y API) implementada 2026-12-03** en la rama `i-5a`; migración `20261203100000_inventory_units` no aplicada ([runbook](despliegue-i-5a.md)). Ver 9.5. **I-5b (interfaz) implementada 2026-12-03** en la rama `i-5b`, sin migración (9.6) |
-| I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
+| I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5. **Implementada 2026-12-04** en la rama `i-6`; migración `20261204100000_warranties` no aplicada ([runbook](despliegue-i-6.md)). Ver 9.7 |
 | I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
 
 ### 9.1 I-1 implementada (esquema base)
@@ -539,6 +539,64 @@ Todas las escrituras usan `useSafeCommand` (una `operationId` por intención, la
 - `scripts/verify-inventory-units-ui.mjs` (en `npm test`): Luhn, filas de escaneo, validadores, líneas de Vender, devoluciones, errores en español y la conversión de pedidos.
 - `npm.cmd run test:units-browser` (nuevo, 11 bloques): crear un producto por unidad, registrar equipos (escaneo, repetido, Luhn, IMEI tomado), la pestaña Equipos, averiados por equipo y la reposición, la conversión con un rechazo, buscar por IMEI, Vender (escanear, selector y `UNIT_NOT_AVAILABLE`), un pedido con equipos, la devolución por equipo y la de una venta anterior, y móvil a 375 px.
 - `test:inventory-browser` espera ahora los chips «Celulares» y «Accesorios» y el buscador con IMEI.
+
+### 9.7 I-6 implementada (garantías vendidas y reclamos)
+
+Implementada el 04/12/2026 en la rama `i-6`, sobre `main` en `c83c9de` (I-5b publicada). **Una migración aditiva**, `20261204100000_warranties`, que el dueño aplica con el [runbook](despliegue-i-6.md) antes del push. **Sin relleno:** las ventas entregadas antes de I-6 no tienen garantía registrada. Ensayo: `npm.cmd run test:warranties-postgres`.
+
+Código: `src/services/warranties.ts` (fechas, vigencia, mensajes), `src/services/warranty.service.ts` (garantía al entregar, reclamos) y sus rutas en `sales.routes.ts`; en el frontend `components/history/WarrantyClaims.tsx` y `lib/warranty-ui.mjs`.
+
+#### Esquema
+
+| Objeto | Qué hace |
+| --- | --- |
+| Tipo `WarrantyClaimStatus` | `OPEN`, `EXCHANGED`, `REJECTED`, `CLOSED` e `IN_SERVICE` (reservado para F4). |
+| `sale_line_warranties` | Una fila por línea entregada (por cantidad) o por equipo (por IMEI): días, inicio (el día de Bogotá de la entrega) y fin (inicio + días). Se escribe en la transacción de la entrega con los días de la variante en ese momento. Inmutable. Un equipo entregado en cambio recibe una fila con las fechas originales (`claimId`, `replacesWarrantyId`). CHECK: días 1 a 3650 y fin = inicio + días. Índices únicos parciales: una por línea o una por equipo de la línea. |
+| `warranty_claims` | Venta, línea, equipo opcional, garantía reclamada (nula si no había), motivo del cliente, fuera de plazo con su motivo, estado, resolución con motivo, equipo entregado en cambio, actor y fechas. Transiciones `OPEN` → `EXCHANGED`/`REJECTED` (`IN_SERVICE` con F4) → `CLOSED`, con versión por cambio de estado; la apertura no cambia nunca. Un reclamo en curso por línea o por equipo (índice único parcial). |
+| `warranty_claim_events` | Historial inmutable: un evento por versión, sin huecos (comprobado al confirmar), de qué estado a cuál, acción, motivo, operación y actor. |
+| `inventory_movements.warrantyClaimId` y origen `WARRANTY` | Un cambio son dos movimientos enlazados a su reclamo: lo devuelto `IN` al cubo averiado y lo entregado `OUT` del disponible. Nunca una venta ni dinero. |
+| CHECK sustituidas | Origen y referencias del libro (`WARRANTY` exige su reclamo y nada de venta ni lote), cubo (el `IN` de garantía entra a averiado), acciones de equipos (`WARRANTY_RETURN`, `WARRANTY_EXCHANGE`) y equipos de venta (`WARRANTY_EXCHANGED`, sin devolución). |
+
+#### API
+
+Bajo el bloqueo único por cuenta: `lockAccountForMoney` → recibo (`compatibility_operations`, `resourceKind` `WARRANTY_CLAIM_*`) → venta `FOR UPDATE` → reclamo `FOR UPDATE` → artículo → equipos; una transacción, idempotente. Responden `{ result: { result: { claim }, idempotent } }`.
+
+| Ruta | Entrada | Errores |
+| --- | --- | --- |
+| `POST /sales/:id/claims` (nueva) | `saleLineId`, `unitId` (celulares), `customerReason`, `confirmOutOfWarranty?`, `outOfWarrantyReason?` | 404 `NOT_FOUND`, `CLAIM_LINE_NOT_FOUND`, `CLAIM_UNIT_NOT_IN_SALE`; 400 `CLAIM_UNIT_REQUIRED`; 409 `CLAIM_SALE_NOT_DELIVERED`, `CLAIM_LINE_RETURNED`, `CLAIM_ALREADY_OPEN`, `OUT_OF_WARRANTY_CONFIRMATION_REQUIRED` (con `endsOn`) |
+| `POST /sales/:id/claims/:claimId/exchange` (nueva) | `expectedVersion`, `replacementUnitId` (celulares), `reason?` | 404 `CLAIM_NOT_FOUND`, `REPLACEMENT_UNIT_NOT_FOUND`; 400 `REPLACEMENT_UNIT_REQUIRED`; 409 `CLAIM_NOT_OPEN`, `CLAIM_VERSION_CONFLICT`, `REPLACEMENT_UNIT_NOT_AVAILABLE`, `EXCHANGE_NO_STOCK`, `CLAIM_UNIT_CHANGED`, `CLAIM_LINE_RETURNED` |
+| `POST /sales/:id/claims/:claimId/reject` (nueva) | `expectedVersion`, `reason` (3 a 300) | 404; 409 `CLAIM_NOT_OPEN`, `CLAIM_VERSION_CONFLICT` |
+| `POST /sales/:id/claims/:claimId/close` (nueva) | `expectedVersion`, `reason?` | 404; 409 `CLAIM_NOT_RESOLVED`, `CLAIM_VERSION_CONFLICT` |
+| `POST /sales/:id/confirm` con entrega y `POST /sales/:id/deliver` (cambian) | — | Escriben la garantía de cada línea o equipo con días > 0 |
+| `GET /sales/:id` (cambia) | — | + `lines[].warranties`, `warrantyClaims` con su historial |
+| `GET /sales` (cambia) | `claim=open` | Solo las ventas con un reclamo en curso; + `lines[].warranties` |
+| `GET /inventory/units/lookup` (cambia) | — | + `unit.warranty` (`saleId`, `days`, `startsOn`, `endsOn`, `inWarranty`, `today`) |
+
+Todos los códigos llevan su mensaje en español (`WARRANTY_ERRORS`, y en el frontend `sales-ui.mjs`); `IDEMPOTENCY_CONFLICT` igual que en el resto.
+
+#### Interfaz
+
+- **Detalle de la venta:** bajo cada línea por cantidad «En garantía hasta dd/mm/aaaa», «Garantía vencida (dd/mm/aaaa)» o «Sin garantía»; en un celular, junto a cada IMEI. «Garantía y reclamos»: «Reclamo de garantía» (producto, motivo y, fuera de plazo, el aviso, la confirmación y su motivo), y cada reclamo con su estado, su historial, «Cambiar por otro igual» (un celular abre el selector de equipos de I-5b), «Rechazar» con motivo y «Cerrar reclamo». «Enviar a servicio técnico» va oculto hasta F4.
+- **Historial:** «Con reclamo abierto» en el filtro de estado.
+- **Inventario:** un IMEI vendido encontrado en el buscador muestra «Vendido · En garantía hasta…» y «Ver la venta».
+
+#### Interpretaciones
+
+1. **Un equipo o una unidad por reclamo:** un reclamo de una línea por cantidad cambia una unidad; si el cliente trae varias, se abren varios reclamos, uno después de cerrar o resolver el anterior (un reclamo en curso por línea o equipo).
+2. **Fuera de plazo** incluye la garantía vencida y la que no se registró (ventas anteriores a I-6 o variantes con 0 días); se registra con `outOfWarranty` y su motivo.
+3. **El último día cubre:** en garantía mientras el día de Bogotá de hoy sea igual o anterior al fin.
+4. **La garantía de una entrega** usa los días de la variante en ese momento; cambiarlos después no altera lo ya vendido.
+5. **El equipo devuelto en un cambio** sale de la línea (`WARRANTY_EXCHANGED`) y el nuevo entra a ella: una devolución posterior de la venta devuelve el equipo nuevo.
+6. **Cambio por cantidad:** lo devuelto entra al cubo averiado y lo entregado sale del disponible; el costo de la venta no cambia. Sin existencias, `EXCHANGE_NO_STOCK` y no se escribe nada.
+7. **El motivo del cambio es opcional** («Cambio por garantía» por defecto); el del rechazo es obligatorio. Cerrar no exige motivo.
+8. **Venta parcialmente devuelta:** admite reclamos mientras la línea tenga unidades sin devolver; una venta cancelada o devuelta completa, no.
+9. **Garantías y reclamos** viven solo en el panel privado; la tienda y los pedidos no los muestran.
+
+#### Pruebas
+
+- API: `warranties.test.ts` (fechas de Bogotá, vigencia, cuerpos y mensajes) y los dobles de ventas con las garantías.
+- `test:warranties-postgres` (nuevo, 16 etapas): ver [estado](estado.md).
+- Frontend: `verify-warranty-ui.mjs` (en `npm test`) y `npm.cmd run test:warranty-browser` (nuevo, 7 bloques, 1440 y 375 px).
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 

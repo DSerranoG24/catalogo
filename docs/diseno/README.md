@@ -406,3 +406,15 @@ Contrato: [sección 9.6](../inventory-v2-contract.md#96-i-5b-implementada-celula
 - **Detalle de la venta:** chips «IMEI …» bajo cada línea (grises y con «devuelto revendible», «devuelto dañado» o «venta cancelada» si ya salió). La devolución de una línea con equipos es equipo por equipo («No vuelve», «Revendible», «Dañado»); la de una línea vendida antes de registrar equipos pide el IMEI de cada equipo devuelto en un recuadro naranja.
 
 **Pruebas:** `scripts/verify-inventory-units-ui.mjs` (en `npm test`) y `npm.cmd run test:units-browser` (`UNITS_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
+
+## Garantías y reclamos (I-6)
+
+Contrato: [sección 9.7](../inventory-v2-contract.md#97-i-6-implementada-garantías-vendidas-y-reclamos). Código: `components/history/WarrantyClaims.tsx` y `lib/warranty-ui.mjs`.
+
+- **Detalle de la venta:** bajo cada línea por cantidad, en verde «En garantía hasta dd/mm/aaaa», en rojo «Garantía vencida (dd/mm/aaaa)» o en gris «Sin garantía»; en un celular, el texto va en el chip de cada IMEI («cambiado por garantía» cuando salió por un cambio).
+- **«Garantía y reclamos»:** encabezado en mayúsculas pequeñas con el botón «Reclamo de garantía». El formulario elige el producto (cada opción dice su garantía y si ya tiene un reclamo abierto), muestra la garantía en una pastilla y el motivo del cliente. Fuera de plazo aparece un recuadro naranja: «Fuera de plazo: …», la casilla «Abrir el reclamo de todas formas» y el motivo obligatorio.
+- **Cada reclamo:** tarjeta con el producto (y el IMEI), el estado en pastilla (Abierto naranja, Cambiado verde, Rechazado rojo, Cerrado gris), el motivo del cliente, el historial con línea azul a la izquierda y sus acciones: «Cambiar por otro igual» (azul; en un celular abre la hoja «Elige los equipos»), «Rechazar» (texto rojo, pide el motivo) y, resuelto, «Cerrar reclamo». Tras un cambio de celular: «El equipo nuevo conserva el fin de garantía original».
+- **Historial:** «Con reclamo abierto» al final del selector de estado.
+- **Inventario:** al buscar el IMEI de un equipo vendido, una tarjeta bajo el aviso: «IMEI · Vendido · En garantía hasta …» y «Ver la venta».
+
+**Pruebas:** `scripts/verify-warranty-ui.mjs` (en `npm test`) y `npm.cmd run test:warranty-browser` (`WARRANTY_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
