@@ -77,6 +77,10 @@ function fixture() {
       },
       inventoryMovement: { async create({ data }: any) { assert.equal(data.resultingStock, data.previousStock + data.delta); return push(state.movements, { ...data, at: state.movements.length }); } },
       saleReturn: { async create({ data }: any) { return push(state.returns, { id: randomUUID(), ...data }); } },
+      // I-6: the warranties written at delivery. These items carry no warranty days (0): nothing is written.
+      saleLine: { async findMany({ where }: any) { return structuredClone(state.lines.filter(line => line.saleId === where.saleId)).map(line => ({ ...line, units: [] })); } },
+      saleLineWarranty: { async createMany() { throw new Error("no warranty with 0 days"); } },
+      warrantyClaim: { async findMany() { return []; } },
       // F2-2: the payment term is fixed on confirming; no settings row (default 30 days).
       receivableSettings: { async findUnique({ where }: any) { assert.equal(where.ownerId, owner); return null; } },
       // Payments book (F2a-3c: every confirmation is TRACKED). No customers here, so no credit entries.

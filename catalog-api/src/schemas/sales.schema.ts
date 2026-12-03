@@ -86,3 +86,17 @@ export const convertOrderToSaleSchema = z.object({
   if (value.operationId === value.requestId) ctx.addIssue({ code: "custom", path: ["requestId"], message: "operationId y requestId deben ser distintos." });
   if (value.mode === "DRAFT" && (value.payments !== undefined || value.customerCreditAmount !== undefined || value.paymentTermDays !== undefined)) ctx.addIssue({ code: "custom", path: ["payments"], message: "Un borrador no registra pagos." });
 });
+
+// ---- I-6: warranty claims (docs/inventory-v2-contract.md 5.2 and 9.7) ----
+const claimText = z.string().trim().min(3).max(300);
+const claimOperation = { operationId: uuid, requestId: uuid.optional() };
+/** A claim on a delivered line (QUANTITY) or unit (UNIT). Out of warranty: confirmOutOfWarranty and its reason. */
+export const openClaimSchema = z.object({ ...claimOperation, saleLineId: uuid, unitId: uuid.optional(), customerReason: claimText,
+  confirmOutOfWarranty: z.boolean().optional(), outOfWarrantyReason: claimText.optional() }).strict()
+  .refine(value => !value.outOfWarrantyReason || value.confirmOutOfWarranty === true, { message: "El motivo de fuera de plazo va con la confirmación", path: ["outOfWarrantyReason"] });
+/** An exchange for another of the same variant; a phone names the one given. */
+export const exchangeClaimSchema = z.object({ ...claimOperation, expectedVersion: z.number().int().positive(), replacementUnitId: uuid.optional(), reason: claimText.optional() }).strict();
+export const rejectClaimSchema = z.object({ ...claimOperation, expectedVersion: z.number().int().positive(), reason: claimText }).strict();
+export const closeClaimSchema = z.object({ ...claimOperation, expectedVersion: z.number().int().positive(), reason: claimText.optional() }).strict();
+/** GET /sales: «Con reclamo abierto» (I-6). */
+export const saleListQuerySchema = z.object({ claim: z.literal("open").optional() }).strict();

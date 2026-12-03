@@ -24,6 +24,7 @@ const testFiles = [
   "src/services/inventory.test.ts",
   "src/services/inventory-v2.test.ts",
   "src/services/inventory-units.test.ts",
+  "src/services/warranties.test.ts",
   "src/routes/inventory-v2.routes.test.ts",
   "src/scripts/report-product-image-orphans.test.ts",
   "src/services/product-image-cleanup.test.ts",

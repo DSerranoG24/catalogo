@@ -12,7 +12,8 @@ import { checkCreditLimit, defaultTermDays } from "./receivables.service";
 import { dateValue, dueDateFor } from "./receivables";
 import { lockUnits, UnitOperationError } from "../repositories/inventory-units";
 import { lockInventoryIdentity } from "../repositories/inventory.repository";
-import { cancelLineUnits, checkReturnUnits, newReturnUnitsFree, deliverSaleUnits, openUnitIds, planUnitPicks, returnLineUnits, saleLineUnitsInclude, sellLineUnits, takeUnits } from "./sale-units";
+import { claimsOfSale, writeDeliveryWarranties } from "./warranty.service";
+import { cancelLineUnits, checkReturnUnits, newReturnUnitsFree, deliverSaleUnits, openUnitIds, planUnitPicks, returnLineUnits, saleLineUnitsInclude, saleLineWarrantiesInclude, sellLineUnits, takeUnits } from "./sale-units";
 
 /** A second key for an order that already has a sale (F2a-4): the message stays the code; saleId is the owner's sale. */
 export class OrderAlreadyConvertedError extends Error {
@@ -24,7 +25,7 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const byItem = <T extends { inventoryItemId: string }>(lines: T[]) => [...lines].sort((a, b) => compare(a.inventoryItemId, b.inventoryItemId));
 // Mutation responses (and their stored receipts) carry the lines and every return of the sale.
 // I-5a: each line carries its units (IMEI and serial, never the unit's cost).
-export const saleResultInclude = { lines: { include: { units: saleLineUnitsInclude } }, returns: { include: { lines: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.SaleInclude;
+export const saleResultInclude = { lines: { include: { units: saleLineUnitsInclude, warranties: saleLineWarrantiesInclude } }, returns: { include: { lines: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.SaleInclude;
 
 export function makeSaleService(database = prisma) {
   async function own(tx: any, userId: string, id: string) { const sale = await tx.sale.findFirst({ where: { id, userId }, include: saleCustomerInclude(userId) }); if (!sale) throw new Error("NOT_FOUND"); return sale; }
@@ -140,8 +141,11 @@ export function makeSaleService(database = prisma) {
       await succeed(tx, op, result); return { sale: result, idempotent: false };
     }); },
     // Reads add the server-calculated `payments` block (summary in the list, movements and customer credit in the detail).
-    async list(userId: string) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); return attachPayments(tx, userId, await tx.sale.findMany({ where: { userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, include: saleCustomerInclude(userId) }), false); }); },
-    async get(userId: string, saleId: string) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); return (await attachPayments(tx, userId, [await own(tx, userId, saleId)], true))[0]; }); },
+    // I-6: `claim: "open"` lists only the sales with a claim in progress («Con reclamo abierto»).
+    async list(userId: string, query: { claim?: "open" } = {}) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); return attachPayments(tx, userId, await tx.sale.findMany({ where: { userId, ...(query.claim === "open" ? { warrantyClaims: { some: { ownerId: userId, status: { in: ["OPEN", "IN_SERVICE"] } } } } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, include: saleCustomerInclude(userId) }), false); }); },
+    // I-6: the detail adds the sale's warranty claims with their history.
+    async get(userId: string, saleId: string) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const sale = (await attachPayments(tx, userId, [await own(tx, userId, saleId)], true))[0];
+      return { ...sale, warrantyClaims: await claimsOfSale(tx, userId, saleId) }; }); },
     create: (userId: string, input: z.infer<typeof createSaleSchema>) => createInternalSale(userId, input, database),
     updateDraft: (userId: string, saleId: string, input: z.infer<typeof updateDraftSaleSchema>) => updateInternalSaleDraft(userId, saleId, input, database),
     async confirm(userId: string, saleId: string, input: z.input<typeof confirmSaleSchema>) { return database.$transaction(async tx => {
@@ -167,6 +171,8 @@ export function makeSaleService(database = prisma) {
         ...(deliveredAt ? { paymentDueDate: dateValue(dueDateFor(deliveredAt, termDays)) } : {}) }, include: saleResultInclude });
       await recordPayments(tx, ledgerWriter(tx, userId, input.operationId), userId, saleId, input.payments, input.customerCreditAmount);
       if (input.deliverImmediately) await settleDelivery(tx, userId, saleId, input);
+      // I-6: the warranty of each line or unit, with the variant's days now (0 days: none).
+      if (deliveredAt) await writeDeliveryWarranties(tx, userId, saleId, deliveredAt);
       const result = await trackedResult(tx, userId, saleId);
       await succeed(tx, op, result); return result;
     }); },
@@ -191,6 +197,8 @@ export function makeSaleService(database = prisma) {
       const termDays = tracked ? sale.paymentTermDays ?? await defaultTermDays(tx, userId) : null;
       const updated = await tx.sale.update({ where: { id: saleId }, data: { status: "DELIVERED", deliveredAt, version: { increment: 1 }, ...customer,
         ...(tracked ? { paymentTermDays: termDays, paymentDueDate: dateValue(dueDateFor(deliveredAt, termDays)) } : {}) }, include: saleResultInclude });
+      // I-6: the warranty of each line or unit, in the delivery's transaction.
+      await writeDeliveryWarranties(tx, userId, saleId, deliveredAt);
       if (!tracked) { await succeed(tx, op, updated); return updated; }
       if (tracks(input)) await recordPayments(tx, ledgerWriter(tx, userId, input.operationId), userId, saleId, input.payments, input.customerCreditAmount);
       await settleDelivery(tx, userId, saleId, input);

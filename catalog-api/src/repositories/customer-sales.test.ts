@@ -130,12 +130,14 @@ test("existing sale detail reads stored lines and snapshots without consulting c
       assert.equal(typeof args.where?.userId, "string");
       // I-5a: the stored lines with their units (IMEI and serial, never the unit's cost); nothing from the current inventory.
       const lines = args.include?.lines as { include: { units: { select: Record<string, boolean> } } };
-      assert.deepEqual(Object.keys(lines.include), ["units"]);
+      assert.deepEqual(Object.keys(lines.include), ["units", "warranties"]);
       assert.equal(lines.include.units.select.unitCost, undefined);
       return args.where?.userId === owner && args.where.id === stored.id ? structuredClone(stored) : null;
     } };
     // The detail reads the linked customer's credit balance (F2a-2b): a read, no movements here.
     if (key === "customerCreditEntry") return { findMany: async () => [] };
+    // I-6: the sale detail adds its warranty claims (none here).
+    if (key === "warrantyClaim") return { findMany: async () => [] };
     throw new Error(`Unexpected mutation or current product lookup: ${String(key)}`);
   } });
   const service = makeSaleService(db);

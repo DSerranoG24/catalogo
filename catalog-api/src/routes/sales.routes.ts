@@ -4,7 +4,9 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, salePaymentsSchema, voidSalePaymentSchema, replaceSalePaymentSchema,
-  saleCustomerLinkSchema, saleRefundSchema, creditRefundSchema, creditRefundVoidSchema } from "../schemas/sales.schema";
+  saleCustomerLinkSchema, saleRefundSchema, creditRefundSchema, creditRefundVoidSchema, openClaimSchema, exchangeClaimSchema, rejectClaimSchema, closeClaimSchema, saleListQuerySchema } from "../schemas/sales.schema";
+import { makeWarrantyService, WarrantyError } from "../services/warranty.service";
+import { WARRANTY_ERRORS } from "../services/warranties";
 import { makeSaleService } from "../services/sale.service";
 import { makeSaleMoneyService } from "../services/sale-money.service";
 import { sendReceivablesError } from "./receivables.routes";
@@ -24,13 +26,13 @@ const SPANISH: Record<string, [number, string]> = {
   PAYMENTS_REQUIRED: [400, "Indica cómo se pagó la venta: envía los pagos (un anticipo de 0 es payments: [])."],
 };
 
-export function makeSalesRouter(service = makeSaleService(), authentication = authenticate, money = makeSaleMoneyService()) {
+export function makeSalesRouter(service = makeSaleService(), authentication = authenticate, money = makeSaleMoneyService(), warranties = makeWarrantyService()) {
   const router = Router();
   const route = (work: (user: string, req: AuthenticatedRequest) => Promise<unknown>, moneyRoute = false) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.sendStatus(401);
     try {
-      for (const key of ["id", "entryId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
+      for (const key of ["id", "entryId", "claimId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
       const result = await work(req.user.id, req);
       return res.type("json").send(JSON.stringify({ result }, (_key, value: unknown) => typeof value === "bigint" ? value.toString() : value));
     } catch (error) {
@@ -39,6 +41,13 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
         return payment ? res.status(400).json({ error: "INVALID_PAYMENT_INPUT", message: "Revisa los pagos." }) : res.status(400).json({ error: "INVALID_SALE_INPUT", message: "Revisa los datos de la venta." });
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return res.status(409).json({ error: "IDEMPOTENCY_CONFLICT", message: "IDEMPOTENCY_CONFLICT" });
+      // I-6: warranty claims, with their details and a Spanish message.
+      if (error instanceof WarrantyError) {
+        if (error.code === "IDEMPOTENCY_CONFLICT") return res.status(409).json({ error: error.code, message: "Esta operación ya se registró con otros datos." });
+        if (error.code === "NOT_FOUND") return res.status(404).json({ error: error.code, message: "No encontramos esa venta." });
+        const known = WARRANTY_ERRORS[error.code];
+        if (known) return res.status(known[0]).json({ error: error.code, message: known[1], ...error.details });
+      }
       // I-5a: units of UNIT lines, with their details (unitIds, lines) and a Spanish message.
       if (error instanceof UnitOperationError && SALE_UNIT_ERRORS[error.code]) return res.status(SALE_UNIT_ERRORS[error.code]![0]).json({ error: error.code, message: SALE_UNIT_ERRORS[error.code]![1], ...error.details });
       const code = error instanceof Error ? error.message : "UNKNOWN";
@@ -56,7 +65,7 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
       return res.status(500).json({ error: "SALE_OPERATION_FAILED", message: "No se pudo completar la operación de venta." });
     }
   };
-  router.get("/sales", authentication, route(u => service.list(u)));
+  router.get("/sales", authentication, route((u, r) => service.list(u, saleListQuerySchema.parse(r.query))));
   router.get("/sales/:id", authentication, route((u, r) => service.get(u, String(r.params.id))));
   router.post("/sales", authentication, express.json({ limit: "32kb" }), route((u, r) => service.create(u, createSaleSchema.parse(r.body))));
   router.patch("/sales/:id", authentication, express.json({ limit: "32kb" }), route((u, r) => service.updateDraft(u, String(r.params.id), updateDraftSaleSchema.parse(r.body))));
@@ -71,6 +80,11 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
   router.post("/sales/:id/payments/:entryId/replace", authentication, body, route((u, r) => money.replacePayment(u, String(r.params.id), String(r.params.entryId), replaceSalePaymentSchema.parse(r.body)), true));
   router.post("/sales/:id/customer", authentication, body, route((u, r) => money.linkCustomer(u, String(r.params.id), saleCustomerLinkSchema.parse(r.body)), true));
   router.post("/sales/:id/refunds", authentication, body, route((u, r) => money.refundSale(u, String(r.params.id), saleRefundSchema.parse(r.body)), true));
+  // I-6: warranty claims ({ result: { result: { claim }, idempotent } }).
+  router.post("/sales/:id/claims", authentication, body, route((u, r) => warranties.open(u, String(r.params.id), openClaimSchema.parse(r.body))));
+  router.post("/sales/:id/claims/:claimId/exchange", authentication, body, route((u, r) => warranties.exchange(u, String(r.params.id), String(r.params.claimId), exchangeClaimSchema.parse(r.body))));
+  router.post("/sales/:id/claims/:claimId/reject", authentication, body, route((u, r) => warranties.reject(u, String(r.params.id), String(r.params.claimId), rejectClaimSchema.parse(r.body))));
+  router.post("/sales/:id/claims/:claimId/close", authentication, body, route((u, r) => warranties.close(u, String(r.params.id), String(r.params.claimId), closeClaimSchema.parse(r.body))));
   router.get("/customers/:id/credit", authentication, route((u, r) => money.customerCredit(u, String(r.params.id)), true));
   router.post("/customers/:id/credit/refunds", authentication, body, route((u, r) => money.refundCredit(u, String(r.params.id), creditRefundSchema.parse(r.body)), true));
   router.post("/customers/:id/credit/refunds/:entryId/void", authentication, body, route((u, r) => money.voidCreditRefund(u, String(r.params.id), String(r.params.entryId), creditRefundVoidSchema.parse(r.body)), true));

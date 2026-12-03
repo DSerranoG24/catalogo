@@ -589,7 +589,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Cada venta trae payments: {mode:LEGACY} o, en TRACKED, {mode,creditSalesEnabled,total,returnedValue,effectiveTotal,paid,balance,refundDue,stage} calculados en el servidor. El cliente vinculado trae creditLimit como cadena o null (F2-2). I-5a: cada línea trae units [{unitId, imei1, imei2, serial, releasedAt, releaseKind, returnId}] (nunca el costo de la unidad)."
+        "description": "Cada venta trae payments: {mode:LEGACY} o, en TRACKED, {mode,creditSalesEnabled,total,returnedValue,effectiveTotal,paid,balance,refundDue,stage} calculados en el servidor. El cliente vinculado trae creditLimit como cadena o null (F2-2). I-5a: cada línea trae units [{unitId, imei1, imei2, serial, releasedAt, releaseKind, returnId}] (nunca el costo de la unidad). I-6: cada línea trae warranties [{unitId, days, startsOn, endsOn, claimId}] (días de Bogotá; una fila por equipo en celulares). Filtro claim=open: solo las ventas con un reclamo en curso."
       },
       "post": {
         "summary": "Crear borrador, opcionalmente asociado a un cliente activo propio",
@@ -652,7 +652,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "payments como en el listado y, además, entries (movimientos con change = cashReceived − amount y voided) y customerCredit (saldo a favor actual del cliente vinculado, o null). I-5a: cada línea trae units [{unitId, imei1, imei2, serial, releasedAt, releaseKind, returnId}] (nunca el costo de la unidad)."
+        "description": "payments como en el listado y, además, entries (movimientos con change = cashReceived − amount y voided) y customerCredit (saldo a favor actual del cliente vinculado, o null). I-5a: cada línea trae units [{unitId, imei1, imei2, serial, releasedAt, releaseKind, returnId}] (nunca el costo de la unidad). I-6: cada línea trae warranties [{unitId, days, startsOn, endsOn, claimId}] (días de Bogotá; una fila por equipo en celulares). El detalle trae warrantyClaims con su historial (events)."
       },
       "patch": {
         "summary": "Editar borrador; customerId omitido conserva asociación, null desvincula y UUID asigna cliente activo propio",
@@ -2577,7 +2577,7 @@
             }
           }
         },
-        "description": "Sin payments ni customerCreditAmount: flujo LEGACY de siempre, mismas respuestas y errores. Con ellos (payments: [] incluido): TRACKED; los pagos nunca superan el total. Con deliverImmediately y saldo pendiente: SALE_BALANCE_DUE. Pagos: método CASH, NEQUI, DAVIPLATA, BANK_TRANSFER, CARD u OTHER (con nota); cashReceived solo en CASH, informativo (el cambio se muestra, no se guarda). Importes COP enteros como cadenas. Desde F2a-3c los pagos son obligatorios: sin payments ni customerCreditAmount responde 400 PAYMENTS_REQUIRED (un anticipo de 0 es payments: []). Toda venta confirmada queda TRACKED. paymentTermDays (0 a 365, por defecto el del negocio) se fija al confirmar; creditAmount y confirmCreditLimit solo con deliverImmediately. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays. I-5a: units [{inventoryItemId, unitIds}] por cada línea de una variante UNIT, tantos como su cantidad (se elige el equipo exacto; omitido si la venta no tiene líneas UNIT). Con deliverImmediately las unidades pasan a SOLD; si no, a RESERVED."
+        "description": "Sin payments ni customerCreditAmount: flujo LEGACY de siempre, mismas respuestas y errores. Con ellos (payments: [] incluido): TRACKED; los pagos nunca superan el total. Con deliverImmediately y saldo pendiente: SALE_BALANCE_DUE. Pagos: método CASH, NEQUI, DAVIPLATA, BANK_TRANSFER, CARD u OTHER (con nota); cashReceived solo en CASH, informativo (el cambio se muestra, no se guarda). Importes COP enteros como cadenas. Desde F2a-3c los pagos son obligatorios: sin payments ni customerCreditAmount responde 400 PAYMENTS_REQUIRED (un anticipo de 0 es payments: []). Toda venta confirmada queda TRACKED. paymentTermDays (0 a 365, por defecto el del negocio) se fija al confirmar; creditAmount y confirmCreditLimit solo con deliverImmediately. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays. I-5a: units [{inventoryItemId, unitIds}] por cada línea de una variante UNIT, tantos como su cantidad (se elige el equipo exacto; omitido si la venta no tiene líneas UNIT). Con deliverImmediately las unidades pasan a SOLD; si no, a RESERVED. I-6: con deliverImmediately escribe la garantía de cada línea o equipo."
       }
     },
     "/api/sales/{id}/deliver": {
@@ -2620,7 +2620,7 @@
             }
           }
         },
-        "description": "Pagos en una venta LEGACY: LEGACY_SALE_PAYMENTS_UNSUPPORTED (también customerId o creditAmount). customerId vincula o cambia el cliente en la entrega con instantáneas nuevas (CUSTOMER_CHANGE_BLOCKED si la venta usa saldo a favor del cliente anterior); después de entregar no cambia. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays. I-5a: las unidades RESERVED de la venta pasan a SOLD."
+        "description": "Pagos en una venta LEGACY: LEGACY_SALE_PAYMENTS_UNSUPPORTED (también customerId o creditAmount). customerId vincula o cambia el cliente en la entrega con instantáneas nuevas (CUSTOMER_CHANGE_BLOCKED si la venta usa saldo a favor del cliente anterior); después de entregar no cambia. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays. I-5a: las unidades RESERVED de la venta pasan a SOLD. I-6: escribe la garantía de cada línea o equipo con los días de la variante en ese momento (0 días: ninguna)."
       }
     },
     "/api/sales/{id}/cancel": {
@@ -4578,7 +4578,7 @@
             }
           }
         ],
-        "description": "Solo lectura, solo en la cuenta propia: nunca revela unidades de otras cuentas. Coincidencia exacta con IMEI 1 o IMEI 2 (sin espacios ni guiones) o con el serial tal como se escribe.",
+        "description": "Solo lectura, solo en la cuenta propia: nunca revela unidades de otras cuentas. Coincidencia exacta con IMEI 1 o IMEI 2 (sin espacios ni guiones) o con el serial tal como se escribe. I-6: unit.warranty {saleId, days, startsOn, endsOn, inWarranty, today} o null.",
         "responses": {
           "200": {
             "description": "{result:{unit: {…, matchedBy: IMEI|SERIAL, saleId, variant, product} | null}}"
@@ -4627,6 +4627,241 @@
           },
           "500": {
             "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/claims": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Abrir un reclamo de garantía sobre una línea o un equipo entregado (I-6)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenWarrantyClaim"
+              }
+            }
+          }
+        },
+        "description": "saleLineId y, en un celular, unitId. En garantía basta el motivo del cliente; fuera de plazo (vencida o sin garantía registrada) exige confirmOutOfWarranty y outOfWarrantyReason. Bajo el bloqueo de dinero de la cuenta, idempotente (operationId; mismo cuerpo = misma respuesta; otro cuerpo = IDEMPOTENCY_CONFLICT), en una transacción. Nunca crea una venta ni mueve dinero.",
+        "responses": {
+          "200": {
+            "description": "{result:{result:{claim:{id,saleLineId,itemId,unitId,customerReason,outOfWarranty,outOfWarrantyReason,status,resolutionReason,replacementUnitId,version,events[]}},idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_SALE_INPUT"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "NOT_FOUND, CLAIM_LINE_NOT_FOUND, CLAIM_UNIT_NOT_IN_SALE"
+          },
+          "409": {
+            "description": "CLAIM_SALE_NOT_DELIVERED, CLAIM_LINE_RETURNED, CLAIM_ALREADY_OPEN (con claimId), OUT_OF_WARRANTY_CONFIRMATION_REQUIRED (con endsOn o null), IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "SALE_OPERATION_FAILED"
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/claims/{claimId}/exchange": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Resolver un reclamo con un cambio por otro igual (I-6)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "claimId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeWarrantyClaim"
+              }
+            }
+          }
+        },
+        "description": "Lo devuelto entra al cubo averiado (un equipo pasa a DAMAGED y sale de la línea) y se entrega otro de la misma variante (un equipo elegido con replacementUnitId pasa a SOLD, entra a la línea y hereda el fin de garantía original): dos movimientos de origen WARRANTY enlazados al reclamo. Bajo el bloqueo de dinero de la cuenta, idempotente (operationId; mismo cuerpo = misma respuesta; otro cuerpo = IDEMPOTENCY_CONFLICT), en una transacción. Nunca crea una venta ni mueve dinero.",
+        "responses": {
+          "200": {
+            "description": "{result:{result:{claim:{id,saleLineId,itemId,unitId,customerReason,outOfWarranty,outOfWarrantyReason,status,resolutionReason,replacementUnitId,version,events[]}},idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_SALE_INPUT, REPLACEMENT_UNIT_REQUIRED"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "NOT_FOUND, CLAIM_NOT_FOUND, REPLACEMENT_UNIT_NOT_FOUND"
+          },
+          "409": {
+            "description": "CLAIM_NOT_OPEN, CLAIM_VERSION_CONFLICT (con version), CLAIM_LINE_RETURNED, REPLACEMENT_UNIT_NOT_AVAILABLE, EXCHANGE_NO_STOCK (con stock), CLAIM_UNIT_CHANGED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "SALE_OPERATION_FAILED"
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/claims/{claimId}/reject": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rechazar un reclamo con su motivo (I-6)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "claimId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectWarrantyClaim"
+              }
+            }
+          }
+        },
+        "description": "reason de 3 a 300. Bajo el bloqueo de dinero de la cuenta, idempotente (operationId; mismo cuerpo = misma respuesta; otro cuerpo = IDEMPOTENCY_CONFLICT), en una transacción. Nunca crea una venta ni mueve dinero.",
+        "responses": {
+          "200": {
+            "description": "{result:{result:{claim:{id,saleLineId,itemId,unitId,customerReason,outOfWarranty,outOfWarrantyReason,status,resolutionReason,replacementUnitId,version,events[]}},idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_SALE_INPUT"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "NOT_FOUND, CLAIM_NOT_FOUND"
+          },
+          "409": {
+            "description": "CLAIM_NOT_OPEN, CLAIM_VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "SALE_OPERATION_FAILED"
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/claims/{claimId}/close": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Cerrar un reclamo resuelto (I-6)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "claimId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseWarrantyClaim"
+              }
+            }
+          }
+        },
+        "description": "Solo un reclamo cambiado o rechazado. Bajo el bloqueo de dinero de la cuenta, idempotente (operationId; mismo cuerpo = misma respuesta; otro cuerpo = IDEMPOTENCY_CONFLICT), en una transacción. Nunca crea una venta ni mueve dinero.",
+        "responses": {
+          "200": {
+            "description": "{result:{result:{claim:{id,saleLineId,itemId,unitId,customerReason,outOfWarranty,outOfWarrantyReason,status,resolutionReason,replacementUnitId,version,events[]}},idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_SALE_INPUT"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "NOT_FOUND, CLAIM_NOT_FOUND"
+          },
+          "409": {
+            "description": "CLAIM_NOT_RESOLVED, CLAIM_VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "SALE_OPERATION_FAILED"
           }
         }
       }
@@ -8475,6 +8710,146 @@
           "expectedVersion",
           "kind",
           "variants"
+        ],
+        "additionalProperties": false
+      },
+      "OpenWarrantyClaim": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "saleLineId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "unitId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "customerReason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          },
+          "confirmOutOfWarranty": {
+            "type": "boolean"
+          },
+          "outOfWarrantyReason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "saleLineId",
+          "customerReason"
+        ],
+        "additionalProperties": false
+      },
+      "ExchangeWarrantyClaim": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "replacementUnitId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "RejectWarrantyClaim": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "CloseWarrantyClaim": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
         ],
         "additionalProperties": false
       }

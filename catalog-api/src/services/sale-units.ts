@@ -186,3 +186,9 @@ export const SALE_UNIT_ERRORS: Record<string, [number, string]> = {
   IMEI_REPEATED: [400, "Repetiste un IMEI en la devolución."],
   SERIAL_REPEATED: [400, "Repetiste un serial en la devolución."],
 };
+
+/** I-6: the warranties of each line (per unit for phones), as Bogotá days; a phone given in exchange has the original end. */
+export const saleLineWarrantiesInclude = {
+  select: { unitId: true, days: true, startsOn: true, endsOn: true, claimId: true },
+  orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }],
+} satisfies Prisma.SaleLine$warrantiesArgs;

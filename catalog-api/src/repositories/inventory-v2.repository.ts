@@ -10,6 +10,7 @@ import {
 } from "../services/inventory-v2";
 import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
 import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
+import { unitWarranty } from "../services/warranty.service";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   ProductListQuery, receiveUnitsSchema, reorderCategoriesSchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
@@ -756,7 +757,9 @@ export function makeInventoryV2Repository(database = prisma) {
         const row = await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: imei }, { imei2: imei }, { serial: q }] }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           include: { item: { select: { id: true, name: true, sku: true, product: { select: { id: true, name: true, kind: true } } } }, saleLines: { where: { releasedAt: null }, select: { saleId: true } } } });
         if (!row) return { unit: null };
-        return { unit: { ...unitView(row), matchedBy: row.imei1 === imei || row.imei2 === imei ? "IMEI" : "SERIAL", saleId: row.saleLines[0]?.saleId ?? null,
+        // I-6: a sold phone also brings its sale and its warranty (end and whether it is still in force, Bogotá day).
+        const warranty = await unitWarranty(tx, ownerId, row.id);
+        return { unit: { ...unitView(row), matchedBy: row.imei1 === imei || row.imei2 === imei ? "IMEI" : "SERIAL", saleId: row.saleLines[0]?.saleId ?? null, warranty,
           variant: { id: row.item.id, name: row.item.name, sku: row.item.sku }, product: row.item.product } };
       });
     },
