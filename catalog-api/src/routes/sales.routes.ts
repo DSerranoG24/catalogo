@@ -8,6 +8,8 @@ import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSale
 import { makeSaleService } from "../services/sale.service";
 import { makeSaleMoneyService } from "../services/sale-money.service";
 import { sendReceivablesError } from "./receivables.routes";
+import { UnitOperationError } from "../repositories/inventory-units";
+import { SALE_UNIT_ERRORS } from "../services/sale-units";
 
 // Payment fields of the existing sale bodies; a Zod error on them answers INVALID_PAYMENT_INPUT instead of INVALID_SALE_INPUT.
 const PAYMENT_FIELDS = new Set(["payments", "customerCreditAmount", "refundNow", "paymentTermDays", "creditAmount", "confirmCreditLimit"]);
@@ -37,6 +39,8 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
         return payment ? res.status(400).json({ error: "INVALID_PAYMENT_INPUT", message: "Revisa los pagos." }) : res.status(400).json({ error: "INVALID_SALE_INPUT", message: "Revisa los datos de la venta." });
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return res.status(409).json({ error: "IDEMPOTENCY_CONFLICT", message: "IDEMPOTENCY_CONFLICT" });
+      // I-5a: units of UNIT lines, with their details (unitIds, lines) and a Spanish message.
+      if (error instanceof UnitOperationError && SALE_UNIT_ERRORS[error.code]) return res.status(SALE_UNIT_ERRORS[error.code]![0]).json({ error: error.code, message: SALE_UNIT_ERRORS[error.code]![1], ...error.details });
       const code = error instanceof Error ? error.message : "UNKNOWN";
       if (code === "CUSTOMER_NOT_FOUND") return res.status(404).json({ error: code, message: "Cliente no encontrado." });
       if (code === "CUSTOMER_ARCHIVED") return res.status(409).json({ error: code, message: "El cliente está archivado. Selecciona otro cliente o crea la venta sin cliente." });

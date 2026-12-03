@@ -6,6 +6,8 @@ import { getOrdersForCatalog, updateOrderStatus } from "../services/order.servic
 import { z } from "zod";
 import { convertOrderToSaleSchema } from "../schemas/sales.schema";
 import { makeSaleService, OrderAlreadyConvertedError } from "../services/sale.service";
+import { UnitOperationError } from "../repositories/inventory-units";
+import { SALE_UNIT_ERRORS } from "../services/sale-units";
 
 type ConversionService = Pick<ReturnType<typeof makeSaleService>, "convertOrderToSale">;
 
@@ -19,6 +21,8 @@ export function createConvertOrderToSaleController(saleService: ConversionServic
     // A requestId reused by another operation hits UNIQUE (userId, requestId): same answer as /sales.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("requestId")) return res.status(409).json({ success: false, error: "IDEMPOTENCY_CONFLICT", message: "IDEMPOTENCY_CONFLICT" });
     // F2a-4: optional saleId of the owner's existing sale; older panels read only error/message and ignore it.
+    // I-5a: the units chosen for the UNIT lines of the order.
+    if (error instanceof UnitOperationError && SALE_UNIT_ERRORS[error.code]) return res.status(SALE_UNIT_ERRORS[error.code]![0]).json({ success: false, error: error.code, message: SALE_UNIT_ERRORS[error.code]![1], ...error.details });
     if (error instanceof OrderAlreadyConvertedError) return res.status(409).json({ success: false, error: "ORDER_ALREADY_CONVERTED", message: "ORDER_ALREADY_CONVERTED", saleId: error.saleId });
     const code = error instanceof Error ? error.message : "CONVERSION_FAILED";
     if (["ORDER_NOT_FOUND", "CUSTOMER_NOT_FOUND"].includes(code)) return res.status(404).json({ success: false, error: code, message: code });

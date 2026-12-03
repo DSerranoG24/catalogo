@@ -570,7 +570,7 @@
             }
           }
         },
-        "description": "Los snapshots proceden exclusivamente del pedido. customerId opcional enlaza un cliente activo propio sin sustituir los snapshots ni crear clientes. Conserva precios, stock e idempotencia del flujo anterior. En CONFIRMED/DELIVERED acepta payments y customerCreditAmount como confirmar (TRACKED); DELIVERED exige pagar todo (SALE_BALANCE_DUE). Un borrador no admite pagos. Desde F2a-3c, mode CONFIRMED crea una venta TRACKED (sin pagos: anticipo de 0) y mode DELIVERED responde 409 ORDER_CONVERSION_DELIVERY_REMOVED: la venta se cobra y entrega desde su detalle. F2-2: paymentTermDays opcional en mode CONFIRMED (por defecto, el del negocio); no en un borrador."
+        "description": "Los snapshots proceden exclusivamente del pedido. customerId opcional enlaza un cliente activo propio sin sustituir los snapshots ni crear clientes. Conserva precios, stock e idempotencia del flujo anterior. En CONFIRMED/DELIVERED acepta payments y customerCreditAmount como confirmar (TRACKED); DELIVERED exige pagar todo (SALE_BALANCE_DUE). Un borrador no admite pagos. Desde F2a-3c, mode CONFIRMED crea una venta TRACKED (sin pagos: anticipo de 0) y mode DELIVERED responde 409 ORDER_CONVERSION_DELIVERY_REMOVED: la venta se cobra y entrega desde su detalle. F2-2: paymentTermDays opcional en mode CONFIRMED (por defecto, el del negocio); no en un borrador. I-5a: units [{inventoryItemId, unitIds}] por cada línea de una variante UNIT, tantos como su cantidad (se elige el equipo exacto; omitido si la venta no tiene líneas UNIT). Solo con mode CONFIRMED (un borrador no lleva unidades); las unidades quedan RESERVED. Errores: UNITS_REQUIRED (con lines: [{inventoryItemId, quantity, chosen}]), UNIT_NOT_AVAILABLE (con unitIds), UNIT_NOT_FOUND (404), UNITS_NOT_ALLOWED y UNIT_REPEATED (400)."
       }
     },
     "/api/sales": {
@@ -589,7 +589,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Cada venta trae payments: {mode:LEGACY} o, en TRACKED, {mode,creditSalesEnabled,total,returnedValue,effectiveTotal,paid,balance,refundDue,stage} calculados en el servidor. El cliente vinculado trae creditLimit como cadena o null (F2-2)."
+        "description": "Cada venta trae payments: {mode:LEGACY} o, en TRACKED, {mode,creditSalesEnabled,total,returnedValue,effectiveTotal,paid,balance,refundDue,stage} calculados en el servidor. El cliente vinculado trae creditLimit como cadena o null (F2-2). I-5a: cada línea trae units [{unitId, imei1, imei2, serial, releasedAt, releaseKind, returnId}] (nunca el costo de la unidad)."
       },
       "post": {
         "summary": "Crear borrador, opcionalmente asociado a un cliente activo propio",
@@ -652,7 +652,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "payments como en el listado y, además, entries (movimientos con change = cashReceived − amount y voided) y customerCredit (saldo a favor actual del cliente vinculado, o null)."
+        "description": "payments como en el listado y, además, entries (movimientos con change = cashReceived − amount y voided) y customerCredit (saldo a favor actual del cliente vinculado, o null). I-5a: cada línea trae units [{unitId, imei1, imei2, serial, releasedAt, releaseKind, returnId}] (nunca el costo de la unidad)."
       },
       "patch": {
         "summary": "Editar borrador; customerId omitido conserva asociación, null desvincula y UUID asigna cliente activo propio",
@@ -2545,16 +2545,16 @@
             "description": "{result: Sale}; TRACKED incluye payments"
           },
           "400": {
-            "description": "INVALID_SALE_INPUT o INVALID_PAYMENT_INPUT, PAYMENTS_REQUIRED"
+            "description": "INVALID_SALE_INPUT o INVALID_PAYMENT_INPUT, PAYMENTS_REQUIRED, UNITS_NOT_ALLOWED, UNIT_REPEATED"
           },
           "401": {
             "description": "Sesión requerida"
           },
           "404": {
-            "description": "NOT_FOUND"
+            "description": "NOT_FOUND, UNIT_NOT_FOUND (con unitIds)"
           },
           "409": {
-            "description": "VERSION_CONFLICT, STOCK_INSUFFICIENT, PRICE_CHANGED, IDEMPOTENCY_CONFLICT, PAYMENT_EXCEEDS_BALANCE, SALE_BALANCE_DUE, CUSTOMER_REQUIRED_FOR_CREDIT, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED"
+            "description": "VERSION_CONFLICT, STOCK_INSUFFICIENT, PRICE_CHANGED, IDEMPOTENCY_CONFLICT, PAYMENT_EXCEEDS_BALANCE, SALE_BALANCE_DUE, CUSTOMER_REQUIRED_FOR_CREDIT, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED, UNITS_REQUIRED (con lines: [{inventoryItemId, quantity, chosen}]), UNIT_NOT_AVAILABLE (con unitIds)"
           }
         },
         "security": [
@@ -2577,7 +2577,7 @@
             }
           }
         },
-        "description": "Sin payments ni customerCreditAmount: flujo LEGACY de siempre, mismas respuestas y errores. Con ellos (payments: [] incluido): TRACKED; los pagos nunca superan el total. Con deliverImmediately y saldo pendiente: SALE_BALANCE_DUE. Pagos: método CASH, NEQUI, DAVIPLATA, BANK_TRANSFER, CARD u OTHER (con nota); cashReceived solo en CASH, informativo (el cambio se muestra, no se guarda). Importes COP enteros como cadenas. Desde F2a-3c los pagos son obligatorios: sin payments ni customerCreditAmount responde 400 PAYMENTS_REQUIRED (un anticipo de 0 es payments: []). Toda venta confirmada queda TRACKED. paymentTermDays (0 a 365, por defecto el del negocio) se fija al confirmar; creditAmount y confirmCreditLimit solo con deliverImmediately. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays."
+        "description": "Sin payments ni customerCreditAmount: flujo LEGACY de siempre, mismas respuestas y errores. Con ellos (payments: [] incluido): TRACKED; los pagos nunca superan el total. Con deliverImmediately y saldo pendiente: SALE_BALANCE_DUE. Pagos: método CASH, NEQUI, DAVIPLATA, BANK_TRANSFER, CARD u OTHER (con nota); cashReceived solo en CASH, informativo (el cambio se muestra, no se guarda). Importes COP enteros como cadenas. Desde F2a-3c los pagos son obligatorios: sin payments ni customerCreditAmount responde 400 PAYMENTS_REQUIRED (un anticipo de 0 es payments: []). Toda venta confirmada queda TRACKED. paymentTermDays (0 a 365, por defecto el del negocio) se fija al confirmar; creditAmount y confirmCreditLimit solo con deliverImmediately. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays. I-5a: units [{inventoryItemId, unitIds}] por cada línea de una variante UNIT, tantos como su cantidad (se elige el equipo exacto; omitido si la venta no tiene líneas UNIT). Con deliverImmediately las unidades pasan a SOLD; si no, a RESERVED."
       }
     },
     "/api/sales/{id}/deliver": {
@@ -2620,7 +2620,7 @@
             }
           }
         },
-        "description": "Pagos en una venta LEGACY: LEGACY_SALE_PAYMENTS_UNSUPPORTED (también customerId o creditAmount). customerId vincula o cambia el cliente en la entrega con instantáneas nuevas (CUSTOMER_CHANGE_BLOCKED si la venta usa saldo a favor del cliente anterior); después de entregar no cambia. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays."
+        "description": "Pagos en una venta LEGACY: LEGACY_SALE_PAYMENTS_UNSUPPORTED (también customerId o creditAmount). customerId vincula o cambia el cliente en la entrega con instantáneas nuevas (CUSTOMER_CHANGE_BLOCKED si la venta usa saldo a favor del cliente anterior); después de entregar no cambia. F2-2 (fiado): creditAmount (cadena) nombra el saldo que queda fiado al entregar y debe ser igual a él (CREDIT_AMOUNT_MISMATCH con balance); exige cliente (CUSTOMER_REQUIRED_FOR_CREDIT). Sin creditAmount, un saldo al entregar sigue siendo SALE_BALANCE_DUE. Si la exposición del cliente supera su cupo: 409 CREDIT_LIMIT_EXCEEDED con creditLimit, currentBalance y resultingBalance, sin escribir nada; confirmCreditLimit: true continúa. Toda entrega TRACKED fija paymentDueDate = día de Bogotá de la entrega + paymentTermDays. I-5a: las unidades RESERVED de la venta pasan a SOLD."
       }
     },
     "/api/sales/{id}/cancel": {
@@ -2663,7 +2663,7 @@
             }
           }
         },
-        "description": "Con cliente, lo pagado neto pasa a su saldo a favor. Sin cliente queda «por devolver», o refundNow lo devuelve en la misma operación. refundNow con cliente: 400 INVALID_PAYMENT_INPUT."
+        "description": "Con cliente, lo pagado neto pasa a su saldo a favor. Sin cliente queda «por devolver», o refundNow lo devuelve en la misma operación. refundNow con cliente: 400 INVALID_PAYMENT_INPUT. I-5a: las unidades RESERVED vuelven a AVAILABLE, cada una con su movimiento IN."
       }
     },
     "/api/sales/{id}/returns": {
@@ -2706,7 +2706,7 @@
             }
           }
         },
-        "description": "Valor devuelto = (unitPrice − unitDiscount) × receivedQuantity, revendible o dañado. Lo pagado por encima del nuevo total va al saldo a favor (con cliente) o queda por devolver (sin cliente; refundNow lo devuelve). El stock sigue igual que antes."
+        "description": "Valor devuelto = (unitPrice − unitDiscount) × receivedQuantity, revendible o dañado. Lo pagado por encima del nuevo total va al saldo a favor (con cliente) o queda por devolver (sin cliente; refundNow lo devuelve). El stock sigue igual que antes. I-5a: en una línea UNIT, lines[].units [{unitId, disposition: RESELLABLE|DAMAGED}] por cada equipo recibido (las cantidades deben coincidir): revendible SOLD → AVAILABLE, dañado SOLD → DAMAGED (al cubo averiado). Errores: UNITS_REQUIRED, RETURN_UNITS_MISMATCH (400), UNITS_NOT_ALLOWED (400), UNIT_NOT_FOUND (404), UNIT_NOT_AVAILABLE, UNIT_RETURN_UNSUPPORTED (línea vendida antes de registrar equipos)."
       }
     },
     "/api/sales/{id}/payments": {
@@ -3867,7 +3867,7 @@
           }
         ],
         "summary": "Referencias agrupadas con sus variantes",
-        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl.",
+        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits.",
         "responses": {
           "200": {
             "description": "{result:{products:[{id,name,kind,status,version,brand,description,category,primaryImage,summary,variants}], page, pageSize, hasMore}}"
@@ -3890,14 +3890,13 @@
           }
         ],
         "summary": "Crear referencia con su primera variante",
-        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price.",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price. I-5a: kind UNIT (celulares por IMEI) o QUANTITY (omitido = QUANTITY); la garantía por defecto de una variante UNIT sale de su condición: nueva 180 días, usada o reacondicionada 30.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "description": "{operationId, requestId?, name, categoryId?, brand?, description?, variant:{sku, barcode?, attributes[≤3 {name,value}], condition?, minimumStock?, warrantyDays?, price?, cost?}}"
+                "$ref": "#/components/schemas/CreateInventoryProduct"
               }
             }
           }
@@ -4086,7 +4085,7 @@
             }
           }
         ],
-        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Mismos campos que la primera variante.",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Mismos campos que la primera variante. I-5a: también en referencias UNIT (KIND_NOT_SUPPORTED solo para SERVICE).",
         "requestBody": {
           "required": true,
           "content": {
@@ -4234,7 +4233,7 @@
           }
         ],
         "summary": "Búsqueda rápida",
-        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero.",
+        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}.",
         "responses": {
           "200": {
             "description": "{result:{exact:{productId,variantId,matchedBy}|null, products:[{id,name,category,brand,imageUrl,exact,relevance,available,variantCount,variants:[{id,name,sku,attributes,condition,price,available,imageUrl,exact}]}]}}"
@@ -4323,7 +4322,7 @@
           }
         ],
         "summary": "Cifras de la página de Inventario (I-3)",
-        "description": "Solo lectura, sin parámetros. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0). Desde I-4: damagedUnits y damagedValueAtCost (averiados y su valor a costo), atSupplierUnits, lossesThisMonth (pérdidas copiadas en las bajas del mes de Bogotá), writeOffsThisMonth y writeOffsWithoutCostThisMonth.",
+        "description": "Solo lectura, sin parámetros. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0). Desde I-4: damagedUnits y damagedValueAtCost (averiados y su valor a costo), atSupplierUnits, lossesThisMonth (pérdidas copiadas en las bajas del mes de Bogotá), writeOffsThisMonth y writeOffsWithoutCostThisMonth. I-5a: + units (unidades de las referencias UNIT activas por estado).",
         "responses": {
           "200": {
             "description": "{result:{products, variants, valueAtCost, valueAtPrice, withoutCost, withoutPrice, lowStock, outOfStock, damagedUnits, damagedValueAtCost, atSupplierUnits, lossesThisMonth, writeOffsThisMonth, writeOffsWithoutCostThisMonth}}"
@@ -4359,24 +4358,75 @@
             }
           }
         ],
-        "description": "Escritura idempotente (operationId, requestId opcional), bajo el bloqueo de dinero de la cuenta. action: DAMAGE (disponible → averiado), REPAIR (averiado → disponible), SEND_TO_SUPPLIER (averiado → en proveedor), RETURN_FROM_SUPPLIER (en proveedor → disponible), SUPPLIER_WRITE_OFF (baja desde en proveedor), WRITE_OFF (baja desde averiado). quantity ≥ 1, reason de 3 a 300; supplierName (≤120) y supplierNote (≤300) solo hacia o desde el proveedor. Un traslado son dos movimientos TRANSFER con el mismo transferId; una baja es un OUT con la pérdida copiada (costo de referencia × cantidad) o sin pérdida si no hay costo.",
+        "description": "Escritura idempotente (operationId, requestId opcional), bajo el bloqueo de dinero de la cuenta. action: DAMAGE (disponible → averiado), REPAIR (averiado → disponible), SEND_TO_SUPPLIER (averiado → en proveedor), RETURN_FROM_SUPPLIER (en proveedor → disponible), SUPPLIER_WRITE_OFF (baja desde en proveedor), WRITE_OFF (baja desde averiado). quantity ≥ 1, reason de 3 a 300; supplierName (≤120) y supplierNote (≤300) solo hacia o desde el proveedor. Un traslado son dos movimientos TRANSFER con el mismo transferId; una baja es un OUT con la pérdida copiada (costo de referencia × cantidad) o sin pérdida si no hay costo. I-5a: en una variante UNIT, unitIds (tantos como quantity) elige los equipos; cada unidad se mueve sola (AVAILABLE → DAMAGED, DAMAGED/IN_REPAIR → AVAILABLE o AT_SUPPLIER o WRITTEN_OFF, AT_SUPPLIER → AVAILABLE o WRITTEN_OFF). La baja usa el costo de la unidad y, si no tiene, el de referencia. RETURN_FROM_SUPPLIER con replacement {imei1,…} da de alta un equipo nuevo AVAILABLE y deja el anterior WRITTEN_OFF «Reemplazada por el proveedor».",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "description": "{operationId, requestId?, action, quantity, reason, supplierName?, supplierNote?}"
+                "$ref": "#/components/schemas/InventoryBucketAction"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "{result:{result:{variant, movements:[{id,type,bucket,quantity,previousStock,resultingStock,transferId,createdAt}], loss:{unitCost,total}|null, writeOffWithoutCost}, idempotent}}"
+            "description": "{result:{result:{variant, movements:[{id,type,bucket,quantity,previousStock,resultingStock,transferId,unitId,createdAt}], loss:{unitCost,total}|null, writeOffWithoutCost, units:[{id,status,loss,replacedBy}], replacement, warnings}, idempotent}}"
           },
           "400": {
-            "description": "INVALID_INVENTORY_INPUT"
+            "description": "INVALID_INVENTORY_INPUT, UNITS_NOT_ALLOWED, IMEI_REPEATED"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND, UNIT_NOT_FOUND (con unitIds)"
+          },
+          "409": {
+            "description": "INSUFFICIENT_BUCKET_STOCK (con bucket y available), BUCKET_LIMIT, KIND_NOT_SUPPORTED, IDEMPOTENCY_CONFLICT, UNITS_REQUIRED, UNIT_WRONG_STATE (con unitIds y expected), IMEI_TAKEN, SERIAL_TAKEN"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/units": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Dar de alta equipos con IMEI en una variante UNIT (I-5a)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiveInventoryUnits"
+              }
+            }
+          }
+        },
+        "description": "Escritura idempotente bajo el bloqueo de dinero de la cuenta. Una entrada de N equipos exige N IMEI (units[], hasta 100): IMEI de 14 a 16 dígitos (se quitan espacios y guiones); con 15, el dígito Luhn se valida y si falla solo avisa (warnings: [{imei, code: IMEI_CHECK_DIGIT}]). Cada unidad entra AVAILABLE con su evento y un IN de 1; el stock queda = unidades AVAILABLE. condition por defecto la de la variante; purchaseCost opcional (COP en cadena).",
+        "responses": {
+          "200": {
+            "description": "{result:{result:{variant, units:[{id,imei1,imei2,serial,condition,purchaseCost,note,status,version,createdAt,updatedAt}], movements, warnings}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT, IMEI_REPEATED (con imei), SERIAL_REPEATED (con serial)"
           },
           "401": {
             "description": "AUTH_REQUIRED"
@@ -4385,7 +4435,195 @@
             "description": "VARIANT_NOT_FOUND"
           },
           "409": {
-            "description": "INSUFFICIENT_BUCKET_STOCK (con bucket y available), BUCKET_LIMIT, KIND_NOT_SUPPORTED, IDEMPOTENCY_CONFLICT"
+            "description": "IMEI_TAKEN o SERIAL_TAKEN (con imei o serial, productId, productName, variantId, variantName), UNIT_KIND_REQUIRED, PRODUCT_ARCHIVED, BUCKET_LIMIT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      },
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Equipos de una variante, con estado y filtro (I-5a)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "AVAILABLE",
+                "RESERVED",
+                "SOLD",
+                "DAMAGED",
+                "IN_REPAIR",
+                "AT_SUPPLIER",
+                "WRITTEN_OFF"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "description": "Solo lectura. 50 por página, los más recientes primero.",
+        "responses": {
+          "200": {
+            "description": "{result:{variant:{id,name,sku,productId,kind}, counts, units:[…, saleId], page, pageSize, hasMore}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/convert": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Pasar una referencia QUANTITY a UNIT con un IMEI por unidad disponible (I-5a)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertInventoryProduct"
+              }
+            }
+          }
+        },
+        "description": "Todas las variantes de la referencia, cada una con su expectedStockVersion y tantos IMEI como su stock disponible; averiados y en proveedor en 0; sin ventas confirmadas por entregar. Por variante: un OUT del stock («Conversión a equipos con IMEI») y un IN de 1 por unidad nueva. Una variante con garantía 0 recibe la de UNIT (nueva 180, usada o reacondicionada 30). Pasar a SERVICE no está disponible.",
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, warnings}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT, IMEI_REPEATED, SERIAL_REPEATED"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "VERSION_CONFLICT (con itemIds), PRODUCT_ARCHIVED, PRODUCT_ALREADY_UNIT, KIND_NOT_SUPPORTED, CONVERSION_VARIANTS_MISMATCH (con itemIds), CONVERSION_HAS_DAMAGED (con itemIds), UNITS_COUNT_MISMATCH (con variants), VARIANT_HAS_OPEN_SALES (con saleIds), IMEI_TAKEN, SERIAL_TAKEN, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/units/lookup": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Buscar un equipo por IMEI o serial exacto (I-5a)",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        ],
+        "description": "Solo lectura, solo en la cuenta propia: nunca revela unidades de otras cuentas. Coincidencia exacta con IMEI 1 o IMEI 2 (sin espacios ni guiones) o con el serial tal como se escribe.",
+        "responses": {
+          "200": {
+            "description": "{result:{unit: {…, matchedBy: IMEI|SERIAL, saleId, variant, product} | null}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/units/{id}": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Un equipo con su historial y sus ventas (I-5a)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Solo lectura. events: cada cambio de estado en orden (versión, acción, de, a, motivo, operación, venta); sales: las líneas de venta en que estuvo.",
+        "responses": {
+          "200": {
+            "description": "{result:{unit:{…, variant, product, events, sales}}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "UNIT_NOT_FOUND"
           },
           "500": {
             "description": "INVENTORY_UNAVAILABLE"
@@ -5499,6 +5737,36 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 365
+          },
+          "units": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "inventoryItemId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "unitIds": {
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                }
+              },
+              "required": [
+                "inventoryItemId",
+                "unitIds"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -6655,6 +6923,36 @@
           },
           "confirmCreditLimit": {
             "type": "boolean"
+          },
+          "units": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "inventoryItemId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "unitIds": {
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                }
+              },
+              "required": [
+                "inventoryItemId",
+                "unitIds"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -6856,6 +7154,33 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "units": {
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "unitId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "disposition": {
+                        "type": "string",
+                        "enum": [
+                          "RESELLABLE",
+                          "DAMAGED"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "unitId",
+                      "disposition"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -7569,6 +7894,508 @@
             "maxLength": 200
           }
         },
+        "additionalProperties": false
+      },
+      "CreateInventoryProduct": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "QUANTITY",
+              "UNIT"
+            ]
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "maxLength": 80
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "maxLength": 2000
+              }
+            ]
+          },
+          "variant": {
+            "type": "object",
+            "properties": {
+              "sku": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "barcode": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[!-~]{1,64}$"
+                  }
+                ]
+              },
+              "attributes": {
+                "default": [],
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "condition": {
+                "default": "NEW",
+                "type": "string",
+                "enum": [
+                  "NEW",
+                  "USED",
+                  "REFURBISHED"
+                ]
+              },
+              "minimumStock": {
+                "default": 0,
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "warrantyDays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3650
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,19}$"
+                  }
+                ]
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,19}$"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "sku"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "operationId",
+          "name",
+          "variant"
+        ],
+        "additionalProperties": false
+      },
+      "InventoryBucketAction": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "DAMAGE",
+              "REPAIR",
+              "SEND_TO_SUPPLIER",
+              "RETURN_FROM_SUPPLIER",
+              "SUPPLIER_WRITE_OFF",
+              "WRITE_OFF"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          },
+          "supplierName": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "maxLength": 120
+              }
+            ]
+          },
+          "supplierNote": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "maxLength": 300
+              }
+            ]
+          },
+          "unitIds": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "replacement": {
+            "type": "object",
+            "properties": {
+              "imei1": {
+                "type": "string"
+              },
+              "imei2": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "serial": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[!-~]{1,64}$"
+                  }
+                ]
+              },
+              "condition": {
+                "type": "string",
+                "enum": [
+                  "NEW",
+                  "USED",
+                  "REFURBISHED"
+                ]
+              },
+              "purchaseCost": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,19}$"
+                  }
+                ]
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                ]
+              }
+            },
+            "required": [
+              "imei1"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "operationId",
+          "action",
+          "quantity",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiveInventoryUnits": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "units": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "imei1": {
+                  "type": "string"
+                },
+                "imei2": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "serial": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[!-~]{1,64}$"
+                    }
+                  ]
+                },
+                "condition": {
+                  "type": "string",
+                  "enum": [
+                    "NEW",
+                    "USED",
+                    "REFURBISHED"
+                  ]
+                },
+                "purchaseCost": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\d{1,19}$"
+                    }
+                  ]
+                },
+                "note": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "imei1"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "operationId",
+          "units"
+        ],
+        "additionalProperties": false
+      },
+      "ConvertInventoryProduct": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "kind": {
+            "type": "string",
+            "const": "UNIT"
+          },
+          "variants": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "expectedStockVersion": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "units": {
+                  "maxItems": 500,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "imei1": {
+                        "type": "string"
+                      },
+                      "imei2": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "serial": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^[!-~]{1,64}$"
+                          }
+                        ]
+                      },
+                      "condition": {
+                        "type": "string",
+                        "enum": [
+                          "NEW",
+                          "USED",
+                          "REFURBISHED"
+                        ]
+                      },
+                      "purchaseCost": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\d{1,19}$"
+                          }
+                        ]
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "string",
+                            "maxLength": 300
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "imei1"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "itemId",
+                "expectedStockVersion",
+                "units"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "kind",
+          "variants"
+        ],
         "additionalProperties": false
       }
     }

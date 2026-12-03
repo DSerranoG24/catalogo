@@ -69,14 +69,17 @@ async function main() {
   await writeFile(path.join(folder, "schema.prisma"), await readFile("prisma/schema.prisma"));
   const root = path.resolve("prisma/migrations");
   const names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  assert.equal(names.at(-1), MIGRATION, "I-4 is the last migration");
+  // Migrations after I-4 (I-5a…) are applied once I-4 is timed, before comparing with schema.prisma.
+  const index = names.indexOf(MIGRATION);
+  assert.ok(index > 0, "I-4 migration present");
+  const later = names.slice(index + 1);
   await cp(path.join(root, "migration_lock.toml"), path.join(folder, "migrations", "migration_lock.toml"));
-  for (const name of names.slice(0, -1)) await cp(path.join(root, name), path.join(folder, "migrations", name), { recursive: true });
+  for (const name of names.slice(0, index)) await cp(path.join(root, name), path.join(folder, "migrations", name), { recursive: true });
   const cli = (...args: string[]) => spawnSync(process.execPath, [moduleRequire.resolve("prisma/build/index.js"), ...args, ...(args[1] === "diff" ? [] : ["--schema", path.join(folder!, "schema.prisma")])],
     { cwd: folder, env: { ...process.env, DATABASE_URL: target.toString() }, encoding: "utf8", timeout: 300000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
   const deploy = () => { const result = cli("migrate", "deploy"); assert.equal(result.status, 0, `MIGRATION_DEPLOY_FAILED ${`${result.stdout}${result.stderr}`.match(/\bP\d{4}\b/)?.[0] ?? ""}`); };
   deploy();
-  passed(`${names.length - 1} earlier migrations applied`);
+  passed(`${index} earlier migrations applied`);
 
   // ---- Data of the published API, with SQL in the old schema (the current client names the new columns) ----
   stage = "OLD_SCHEMA_DATA";
@@ -137,6 +140,9 @@ async function main() {
   const started = process.hrtime.bigint();
   deploy();
   observations.migrationMs = Number((process.hrtime.bigint() - started) / 1_000_000n);
+  for (const name of later) await cp(path.join(root, name), path.join(folder, "migrations", name), { recursive: true });
+  if (later.length) deploy();
+  observations.laterMigrations = later;
   const drift = cli("migrate", "diff", "--from-url", target.toString(), "--to-schema-datamodel", path.join(folder, "schema.prisma"), "--script", "--exit-code");
   assert.equal(drift.status, 0, `schema.prisma and the migrated database differ:\n${drift.stdout}${drift.stderr}`.slice(0, 4000));
   const constraints = await db.$queryRaw<{ name: string }[]>`SELECT conname AS name FROM pg_constraint WHERE conrelid = 'inventory_movements'::regclass AND contype = 'c' ORDER BY conname`;

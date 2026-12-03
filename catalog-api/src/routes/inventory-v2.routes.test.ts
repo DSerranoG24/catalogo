@@ -48,7 +48,8 @@ test("routes validate strictly before touching the repository and never cache", 
     for (const [path, method, body] of [
       ["/categories", "POST", { ...op(), name: "" }],
       ["/categories/not-a-uuid", "PATCH", { ...op(), expectedVersion: 1, name: "X" }],
-      ["/products", "POST", { ...op(), name: "Forro", kind: "UNIT", variant: { sku: "A" } }],
+      // I-5a accepts UNIT and QUANTITY; SERVICE comes in I-7.
+      ["/products", "POST", { ...op(), name: "Forro", kind: "SERVICE", variant: { sku: "A" } }],
       ["/products", "POST", { ...op(), name: "Forro", variant: { sku: "A", price: "12.5" } }],
       ["/prices", "POST", { ...op(), items: [{ itemId: itemA, expectedTermsVersion: 1 }], change: { mode: "PERCENT", percent: "abc" } }],
       [`/products/${productId}/group`, "POST", { ...op(), expectedVersion: 1, variants: [{ itemId: itemA, expectedDataVersion: 1 }, { itemId: itemA, expectedDataVersion: 1 }] }],
@@ -177,6 +178,12 @@ test("summary repository: one read-only query scoped to the owner's active refer
         assert.match(text, /i\."userId" = \? AND m\.type = 'OUT' AND m\.bucket <> 'AVAILABLE'/);
         return [{ lossesThisMonth: "96000", writeOffsThisMonth: 3n, writeOffsWithoutCost: 1n }];
       }
+      if (/FROM inventory_units/.test(text)) {
+        // I-5a: units of active UNIT references, per status.
+        assert.match(text, /u\."ownerId" = \? AND p\.status = 'ACTIVE' GROUP BY u\.status/);
+        assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
+        return [{ status: "AVAILABLE", count: 3n }, { status: "RESERVED", count: 1n }, { status: "IN_REPAIR", count: 2n }];
+      }
       assert.match(text, /p\."ownerId" = \? AND p\.status = 'ACTIVE'/);
       assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
       return [{ products: 2n, variants: 5n, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1n, withoutPrice: 0n, lowStock: 1n, outOfStock: 2n,
@@ -190,8 +197,9 @@ test("summary repository: one read-only query scoped to the owner's active refer
   } });
   assert.deepEqual(await makeInventoryV2Repository(database).summary(owner),
     { products: 2, variants: 5, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1, withoutPrice: 0, lowStock: 1, outOfStock: 2,
-      damagedUnits: 4, damagedValueAtCost: "96000", atSupplierUnits: 1, lossesThisMonth: "96000", writeOffsThisMonth: 3, writeOffsWithoutCostThisMonth: 1 });
-  assert.equal(seen.length, 2, "figures and the month's write-offs: two reads, no writes");
+      damagedUnits: 4, damagedValueAtCost: "96000", atSupplierUnits: 1, lossesThisMonth: "96000", writeOffsThisMonth: 3, writeOffsWithoutCostThisMonth: 1,
+      units: { available: 3, reserved: 1, sold: 0, damaged: 0, inRepair: 2, atSupplier: 0, writtenOff: 0 } });
+  assert.equal(seen.length, 3, "figures, the month's write-offs and the units per status: three reads, no writes");
 });
 
 test("POST /inventory/variants/:id/buckets: validated before the repository, insufficient stock in Spanish with the bucket", async () => {
@@ -204,5 +212,44 @@ test("POST /inventory/variants/:id/buckets: validated before the repository, ins
     reply = await api.call(`/variants/${itemA}/buckets`, "POST", { ...op(), action: "WRITE_OFF", quantity: 2, reason: "Pantalla rota" });
     assert.deepEqual([reply.status, reply.body?.error, reply.body?.bucket, reply.body?.available], [409, "INSUFFICIENT_BUCKET_STOCK", "DAMAGED", 1]);
     assert.match(String(reply.body?.message), /No hay suficientes unidades/);
+  } finally { await api.close(); }
+});
+
+// ---- I-5a: units with IMEI ----
+const unitA = "00000000-0000-4000-8000-0000000000c1";
+test("POST /variants/:id/units: IMEIs validated (digits, spaces and hyphens removed) before the repository; a taken IMEI names its product in Spanish", async () => {
+  const { repository, calls } = strictRepository({ receiveUnits: () => { throw new InventoryV2Error("IMEI_TAKEN", { imei: "356938035643809", productName: "iPhone 13", variantId: itemB }); } });
+  const api = await serve(repository);
+  try {
+    for (const units of [[], [{ imei1: "12345" }], [{ imei1: "35693803564380A" }], [{ imei1: "356938035643809", imei2: "356938035643809" }], [{ imei1: "356938035643809", price: "1" }]]) {
+      const reply = await api.call(`/variants/${itemA}/units`, "POST", { ...op(), units });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(units));
+    }
+    assert.deepEqual(calls, []);
+    const reply = await api.call(`/variants/${itemA}/units`, "POST", { ...op(), units: [{ imei1: "35 693803-5643809" }] });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.productName], [409, "IMEI_TAKEN", "iPhone 13"]);
+    assert.match(String(reply.body?.message), /ya está registrado/);
+    assert.equal(((calls as { args: unknown[] }[])[0]!.args[2] as { units: { imei1: string }[] }).units[0]!.imei1, "356938035643809", "spaces and hyphens removed");
+  } finally { await api.close(); }
+});
+
+test("unit routes: lookup before :id, conversion only to UNIT, bucket actions with as many units as quantity and a replacement only from the supplier", async () => {
+  const { repository, calls } = strictRepository({ lookupUnit: () => ({ unit: null }), getUnit: () => { throw new InventoryV2Error("UNIT_NOT_FOUND"); }, listUnits: () => ({ units: [] }) });
+  const api = await serve(repository);
+  try {
+    let reply = await api.call("/units/lookup?q=356938035643809");
+    assert.deepEqual([reply.status, reply.body?.result, calls.at(-1)?.method], [200, { unit: null }, "lookupUnit"]);
+    reply = await api.call(`/units/${unitA}`);
+    assert.deepEqual([reply.status, reply.body?.error], [404, "UNIT_NOT_FOUND"]);
+    reply = await api.call(`/variants/${itemA}/units?status=SOLD&page=2`);
+    assert.deepEqual([reply.status, (calls.at(-1)!.args[2] as { status: string; page: number })], [200, { status: "SOLD", page: 2 }]);
+    for (const path of ["/units/lookup", "/units/lookup?q=", `/variants/${itemA}/units?status=LOST`]) assert.equal((await api.call(path)).status, 400, path);
+    const before = calls.length;
+    for (const [path, body] of [
+      [`/products/${productId}/convert`, { ...op(), expectedVersion: 1, kind: "SERVICE", variants: [{ itemId: itemA, expectedStockVersion: 1, units: [] }] }],
+      [`/variants/${itemA}/buckets`, { ...op(), action: "DAMAGE", quantity: 2, reason: "Caída", unitIds: [unitA] }],
+      [`/variants/${itemA}/buckets`, { ...op(), action: "DAMAGE", quantity: 1, reason: "Caída", unitIds: [unitA], replacement: { imei1: "356938035643809" } }],
+    ] as const) assert.deepEqual([(await api.call(path, "POST", body)).status], [400], path);
+    assert.equal(calls.length, before, "invalid bodies never reach the repository");
   } finally { await api.close(); }
 });

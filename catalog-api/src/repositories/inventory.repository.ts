@@ -27,13 +27,16 @@ export function inventoryItemView(item: InventoryWithTerms) {
 }
 
 export async function applyInventoryMovement(tx: Prisma.TransactionClient, userId: string, itemId: string, input: InventoryMovementInput, batch?: { id: string; rowId: string; operationId: string }) {
-  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM inventory_items WHERE id = ${itemId} AND "userId" = ${userId} FOR UPDATE`;
+  // I-5a: the reference's kind comes with the lock; a UNIT variant's stock only moves with its units (IMEI).
+  const rows = await tx.$queryRaw<{ id: string; kind?: string }[]>`SELECT i.id, p.kind::text AS kind FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+    WHERE i.id = ${itemId} AND i."userId" = ${userId} FOR UPDATE OF i`;
   if (!rows.length) throw new Error("NOT_FOUND");
   const existing = await tx.inventoryMovement.findUnique({ where: { itemId_key: { itemId, key: input.key } } });
   if (existing) {
     if (existing.type !== input.type || existing.quantity !== input.quantity || existing.reason !== input.reason || existing.batchId !== (batch?.id ?? null)) throw new Error("KEY_CONFLICT");
     return existing;
   }
+  if (rows[0]!.kind === "UNIT") throw new Error("UNIT_TRACKED");
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId } });
   const data = movementData(userId, itemId, item.stock, input, batch);
   await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: data.resultingStock, stockVersion: { increment: 1 } } });
@@ -46,7 +49,10 @@ export async function applyInventoryBatchMovements(tx: Prisma.TransactionClient,
   if (!requests.length) return [];
   const ids = requests.map(row => row.itemId);
   if (new Set(ids).size !== ids.length || ids.length > 500) throw new Error("BATCH_LIMIT");
-  const items = await tx.$queryRaw<{ id: string; stock: number }[]>(Prisma.sql`SELECT id,stock FROM inventory_items WHERE "userId"=${userId} AND id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`);
+  const items = await tx.$queryRaw<{ id: string; stock: number; kind: string }[]>(Prisma.sql`SELECT i.id,i.stock,p.kind::text AS kind FROM inventory_items i JOIN inventory_products p ON p.id=i."productId" AND p."ownerId"=i."userId"
+    WHERE i."userId"=${userId} AND i.id IN (${Prisma.join(ids)}) ORDER BY i.id FOR UPDATE OF i`);
+  // I-5a: a UNIT variant's stock only moves with its units (IMEI), never with a count.
+  if (items.some(item => item.kind === "UNIT")) throw new Error("UNIT_TRACKED");
   const byId = new Map(items.map(item => [item.id, item]));
   const data = requests.map(row => { const item = byId.get(row.itemId); if (!item) throw new Error("NOT_FOUND"); return { id: randomUUID(), ...movementData(userId, row.itemId, item.stock, row.input, row.batch) }; });
   const changes = JSON.stringify(data.map(row => ({ id: row.itemId, stock: row.resultingStock })));

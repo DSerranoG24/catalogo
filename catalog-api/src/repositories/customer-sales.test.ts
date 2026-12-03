@@ -128,7 +128,10 @@ test("existing sale detail reads stored lines and snapshots without consulting c
     if (key === "$queryRaw") return async () => [{ id: owner }];
     if (key === "sale") return { findFirst: async (args: Prisma.SaleFindFirstArgs) => {
       assert.equal(typeof args.where?.userId, "string");
-      assert.equal(args.include?.lines, true);
+      // I-5a: the stored lines with their units (IMEI and serial, never the unit's cost); nothing from the current inventory.
+      const lines = args.include?.lines as { include: { units: { select: Record<string, boolean> } } };
+      assert.deepEqual(Object.keys(lines.include), ["units"]);
+      assert.equal(lines.include.units.select.unitCost, undefined);
       return args.where?.userId === owner && args.where.id === stored.id ? structuredClone(stored) : null;
     } };
     // The detail reads the linked customer's credit balance (F2a-2b): a read, no movements here.

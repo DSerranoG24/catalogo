@@ -51,6 +51,8 @@ export const updateVariantSchema = z.object({
 export const createProductSchema = z.object({
   ...operation,
   name: text(160),
+  // I-5a: UNIT (phones by IMEI) or QUANTITY. Omitted = QUANTITY, so earlier bodies keep their receipt hash. SERVICE comes in I-7.
+  kind: z.enum(["QUANTITY", "UNIT"]).optional(),
   categoryId: z.uuid().nullable().optional(),
   brand: optionalText(80).optional(),
   description: optionalText(2000).optional(),
@@ -101,7 +103,39 @@ export const bulkPriceSchema = z.object({
   ]),
 }).strict().refine(value => new Set(value.items.map(item => item.itemId)).size === value.items.length, "Variantes repetidas");
 
-// ---- I-4: buckets ----
+// ---- I-5a: units with IMEI (contract 3.4) ----
+/** IMEI: 14 to 16 digits; spaces and hyphens typed or scanned are removed. A 15-digit IMEI with a failing Luhn digit only warns. */
+export const imeiSchema = z.string().transform(value => value.replace(/[\s-]/g, "")).pipe(z.string().regex(/^[0-9]{14,16}$/));
+export const serialSchema = z.string().trim().regex(/^[!-~]{1,64}$/);
+export const unitInputSchema = z.object({
+  imei1: imeiSchema,
+  imei2: z.union([z.null(), imeiSchema]).optional(),
+  serial: z.union([z.null(), serialSchema]).optional(),
+  /** Defaults to the variant's condition. */
+  condition: conditionSchema.optional(),
+  purchaseCost: z.union([z.null(), money]).optional(),
+  note: optionalText(300).optional(),
+}).strict().refine(value => !value.imei2 || value.imei2 !== value.imei1, { message: "El IMEI 2 repite el IMEI 1", path: ["imei2"] });
+/** «Una entrada de N unidades exige N IMEI»: one entry per phone, each with its IMEI. */
+export const receiveUnitsSchema = z.object({
+  ...operation,
+  units: z.array(unitInputSchema).min(1).max(100),
+  reason: z.string().trim().min(3).max(300).optional(),
+}).strict();
+/** QUANTITY → UNIT: every variant of the reference, each with as many units as its available stock (SERVICE is not offered yet). */
+export const convertProductSchema = z.object({
+  ...operation,
+  expectedVersion: version,
+  kind: z.literal("UNIT"),
+  variants: z.array(z.object({ itemId: z.uuid(), expectedStockVersion: version, units: z.array(unitInputSchema).max(500) }).strict()).min(1).max(50),
+}).strict().refine(value => new Set(value.variants.map(variant => variant.itemId)).size === value.variants.length, "Variantes repetidas")
+  .refine(value => value.variants.reduce((total, variant) => total + variant.units.length, 0) <= 500, "Hasta 500 equipos por conversión");
+export const unitStatusSchema = z.enum(["AVAILABLE", "RESERVED", "SOLD", "DAMAGED", "IN_REPAIR", "AT_SUPPLIER", "WRITTEN_OFF"]);
+export const unitListSchema = z.object({ status: unitStatusSchema.optional(), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
+/** Exact IMEI (spaces and hyphens ignored) or serial (as typed, trimmed). */
+export const unitLookupSchema = z.object({ q: z.string().trim().min(1).max(80) }).strict();
+
+// ---- I-4: buckets (I-5a: by unit on a UNIT variant) ----
 export const bucketActionSchema = z.object({
   ...operation,
   action: z.enum(["DAMAGE", "REPAIR", "SEND_TO_SUPPLIER", "RETURN_FROM_SUPPLIER", "SUPPLIER_WRITE_OFF", "WRITE_OFF"]),
@@ -109,8 +143,15 @@ export const bucketActionSchema = z.object({
   reason: z.string().trim().min(3).max(300),
   supplierName: optionalText(120).optional(),
   supplierNote: optionalText(300).optional(),
+  /** I-5a: on a UNIT variant, the units the action takes (as many as quantity). */
+  unitIds: z.array(z.uuid()).min(1).max(100).optional(),
+  /** I-5a: back from the supplier as a replacement: the new phone. Only with RETURN_FROM_SUPPLIER and one unit. */
+  replacement: unitInputSchema.optional(),
 }).strict().refine(value => ["SEND_TO_SUPPLIER", "RETURN_FROM_SUPPLIER", "SUPPLIER_WRITE_OFF"].includes(value.action) || (value.supplierName == null && value.supplierNote == null),
-  { message: "El proveedor solo aplica a lo que va o viene del proveedor", path: ["supplierName"] });
+  { message: "El proveedor solo aplica a lo que va o viene del proveedor", path: ["supplierName"] })
+  .refine(value => !value.unitIds || (new Set(value.unitIds).size === value.unitIds.length && value.unitIds.length === value.quantity), { message: "Un equipo por unidad", path: ["unitIds"] })
+  .refine(value => !value.replacement || (value.action === "RETURN_FROM_SUPPLIER" && value.unitIds?.length === 1), { message: "La reposición es de un equipo que vuelve del proveedor", path: ["replacement"] });
 
 export type VariantInput = z.infer<typeof variantInputSchema>;
+export type UnitInput = z.infer<typeof unitInputSchema>;
 export type ProductListQuery = z.infer<typeof productListSchema>;

@@ -4,8 +4,8 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  archiveProductSchema, bucketActionSchema, bulkPriceSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  productListSchema, reorderCategoriesSchema, searchSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
+  archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  productListSchema, receiveUnitsSchema, reorderCategoriesSchema, searchSchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
 import { createProductImageSignedUrls } from "../services/storage.service";
@@ -39,6 +39,21 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   KIND_MISMATCH: [409, "Solo se agrupan variantes del mismo tipo."],
   VARIANT_ALREADY_IN_PRODUCT: [409, "Alguna variante ya pertenece a este producto."],
   IDEMPOTENCY_CONFLICT: [409, "Esta operación ya se registró con otros datos."],
+  // I-5a: units with IMEI (contract 9.5).
+  UNIT_KIND_REQUIRED: [409, "Este producto no se maneja por unidad (IMEI)."],
+  UNITS_REQUIRED: [409, "Elige los equipos (IMEI): uno por cada unidad."],
+  UNITS_NOT_ALLOWED: [400, "Solo los productos por unidad llevan equipos con IMEI."],
+  UNIT_NOT_FOUND: [404, "No encontramos ese equipo."],
+  UNIT_WRONG_STATE: [409, "Algún equipo no está en el estado que necesita esa acción. Recarga y elige otro."],
+  IMEI_REPEATED: [400, "Repetiste un IMEI en la lista."],
+  SERIAL_REPEATED: [400, "Repetiste un serial en la lista."],
+  IMEI_TAKEN: [409, "Ese IMEI ya está registrado en tu inventario."],
+  SERIAL_TAKEN: [409, "Ese serial ya está registrado en tu inventario."],
+  PRODUCT_ALREADY_UNIT: [409, "El producto ya se maneja por unidad."],
+  CONVERSION_VARIANTS_MISMATCH: [409, "La conversión debe incluir todas las variantes del producto. Recarga y vuelve a intentarlo."],
+  UNITS_COUNT_MISMATCH: [409, "Registra un IMEI por cada unidad disponible de cada variante."],
+  CONVERSION_HAS_DAMAGED: [409, "Deja en cero los averiados y los que están en el proveedor antes de pasar a unidades."],
+  VARIANT_HAS_OPEN_SALES: [409, "Hay ventas confirmadas sin entregar con este producto. Entrégalas o cancélalas antes de pasar a unidades."],
 };
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
@@ -82,7 +97,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         // A race the pre-checks did not see: never a raw database error.
         const target = JSON.stringify(error.meta ?? {});
-        const code = target.includes("barcode") ? "BARCODE_TAKEN" : target.includes("sku") ? "SKU_TAKEN" : "IDEMPOTENCY_CONFLICT";
+        const code = target.includes("barcode") ? "BARCODE_TAKEN" : target.includes("sku") ? "SKU_TAKEN" : target.includes("imei") ? "IMEI_TAKEN" : target.includes("serial") ? "SERIAL_TAKEN" : "IDEMPOTENCY_CONFLICT";
         return res.status(409).json({ error: code, message: INVENTORY_V2_ERRORS[code]![1] });
       }
       // Only the code goes to the log.
@@ -108,5 +123,12 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.get("/summary", authentication, route((owner, req) => { if (Object.keys(req.query).length) throw new z.ZodError([]); return repository.summary(owner); }, true));
   router.get("/search", authentication, route((owner, req) => { const query = searchSchema.parse(req.query); return repository.search(owner, query.q, query.limit); }, true));
   router.post("/prices", authentication, body, route((owner, req) => repository.bulkPrice(owner, bulkPriceSchema.parse(req.body))));
+  // I-5a: units with IMEI.
+  // Up to 500 phones with their IMEIs: a larger body than the other writes.
+  router.post("/products/:id/convert", authentication, express.json({ limit: "256kb" }), route((owner, req) => repository.convertProduct(owner, id(req), convertProductSchema.parse(req.body))));
+  router.post("/variants/:id/units", authentication, body, route((owner, req) => repository.receiveUnits(owner, id(req), receiveUnitsSchema.parse(req.body))));
+  router.get("/variants/:id/units", authentication, route((owner, req) => repository.listUnits(owner, id(req), unitListSchema.parse(req.query)), true));
+  router.get("/units/lookup", authentication, route((owner, req) => repository.lookupUnit(owner, unitLookupSchema.parse(req.query).q), true));
+  router.get("/units/:id", authentication, route((owner, req) => repository.getUnit(owner, id(req))));
   return router;
 }

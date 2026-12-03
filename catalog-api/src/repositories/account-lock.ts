@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client";
  *   1. pg_advisory_xact_lock(hashtext('account-money-v1'), hashtext(ownerId))   <- this helper, always first
  *   2. users FOR SHARE, rejecting a closed account (ACCOUNT_CLOSED)            <- this helper
  *   3. other per-owner advisory locks (inventory-identity-v1, ...)
- *   4. rows FOR UPDATE, by kind and then by id: order -> customer -> sale -> expense rows -> batch -> inventory items
+ *   4. rows FOR UPDATE, by kind and then by id: order -> customer -> sale -> expense rows -> batch -> inventory items -> units (I-5a)
  *
  * Account closure takes step 1 and then its own orders -> catalogs -> users FOR UPDATE (accountClosureMoneyLock).
  * The users row cannot come first for closure: guard_closed_catalog_write takes users FOR SHARE after the order or

@@ -5,12 +5,14 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { lockInventoryIdentity } from "./inventory.repository";
 import {
-  adjustPrice, attributeColumns, attributesOf, BUCKET_ACTIONS, canonicalRequest, defaultWarrantyDays, planBucketAction, planCompatibilityCopies, PRICE_MAX, searchTerms, variantName, VARIANT_NAME_MAX,
-  type CompatibilityRow, type PriceChange, type VariantAttribute,
+  adjustPrice, attributeColumns, attributesOf, BUCKET_ACTIONS, BUCKET_COLUMN, canonicalRequest, defaultWarrantyDays, planBucketAction, planCompatibilityCopies, PRICE_MAX, searchTerms, variantName, VARIANT_NAME_MAX,
+  type BucketAction, type CompatibilityRow, type InventoryKind, type PriceChange, type VariantAttribute,
 } from "../services/inventory-v2";
+import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
+import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
 import type {
-  archiveProductSchema, bucketActionSchema, bulkPriceSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  ProductListQuery, reorderCategoriesSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
+  archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  ProductListQuery, receiveUnitsSchema, reorderCategoriesSchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
 } from "../schemas/inventory-v2.schema";
 
 /**
@@ -42,16 +44,18 @@ const productInclude = {
 type VariantRow = Prisma.InventoryItemGetPayload<{ include: typeof variantInclude }>;
 type ProductRow = Prisma.InventoryProductGetPayload<{ include: typeof productInclude }>;
 
-export function variantView(item: VariantRow, fallbackImage: string | null = null) {
+type UnitCounts = ReturnType<typeof unitCounts>;
+/** I-5a: `units` counts the units of a UNIT variant per status (null for other kinds); stock, damagedStock and atSupplierStock equal its buckets. */
+export function variantView(item: VariantRow, fallbackImage: string | null = null, units: Map<string, UnitCounts> = new Map()) {
   return {
     id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition,
     warrantyDays: item.warrantyDays, stock: item.stock, damagedStock: item.damagedStock, atSupplierStock: item.atSupplierStock, minimumStock: item.minimumStock, dataVersion: item.dataVersion, stockVersion: item.stockVersion,
     price: item.commercialTerms?.unitSalePrice.toString() ?? null, cost: item.commercialTerms?.referenceUnitCost?.toString() ?? null,
-    termsVersion: item.commercialTerms?.version ?? null, imagePath: item.images[0]?.storagePath ?? fallbackImage,
+    termsVersion: item.commercialTerms?.version ?? null, imagePath: item.images[0]?.storagePath ?? fallbackImage, units: units.get(item.id) ?? null,
   };
 }
-export function productView(product: ProductRow) {
-  const variants = product.variants.map(variant => variantView(variant, product.primaryImage?.storagePath ?? null));
+export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map()) {
+  const variants = product.variants.map(variant => variantView(variant, product.primaryImage?.storagePath ?? null, units));
   const prices = variants.flatMap(variant => variant.price === null ? [] : [BigInt(variant.price)]).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   return {
     id: product.id, name: product.name, kind: product.kind, status: product.status, archivedAt: product.archivedAt?.toISOString() ?? null, version: product.version,
@@ -59,7 +63,9 @@ export function productView(product: ProductRow) {
     primaryImage: product.primaryImage ? { id: product.primaryImage.id, imagePath: product.primaryImage.storagePath } : null,
     summary: { variantCount: variants.length, stock: variants.reduce((total, variant) => total + variant.stock, 0),
       damagedStock: variants.reduce((total, variant) => total + variant.damagedStock, 0), atSupplierStock: variants.reduce((total, variant) => total + variant.atSupplierStock, 0),
-      minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(variant => variant.price === null).length },
+      minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(variant => variant.price === null).length,
+      // I-5a: a UNIT reference also counts its reserved units (sold to deliver); null for other kinds.
+      reservedUnits: product.kind === "UNIT" ? variants.reduce((total, variant) => total + (variant.units?.reserved ?? 0), 0) : null },
     variants,
   };
 }
@@ -135,6 +141,21 @@ export function makeInventoryV2Repository(database = prisma) {
     const row = await tx.inventoryProduct.findFirst({ where: { id, ownerId }, include: productInclude });
     return row ?? fail("PRODUCT_NOT_FOUND");
   }
+  /** I-5a: units per status of the given UNIT variants (every status present). */
+  async function unitCountsFor(tx: Tx, ownerId: string, itemIds: string[]) {
+    if (!itemIds.length) return new Map<string, UnitCounts>();
+    const rows = await tx.inventoryUnit.groupBy({ by: ["itemId", "status"], where: { ownerId, itemId: { in: itemIds } }, _count: { _all: true } });
+    return new Map(itemIds.map(id => [id, unitCounts(rows.filter(row => row.itemId === id).map(row => ({ status: row.status as UnitStatus, count: row._count._all })))]));
+  }
+  async function viewProducts(tx: Tx, ownerId: string, rows: ProductRow[]) {
+    const counts = await unitCountsFor(tx, ownerId, rows.filter(row => row.kind === "UNIT").flatMap(row => row.variants.map(variant => variant.id)));
+    return rows.map(row => productView(row, counts));
+  }
+  const productResult = async (tx: Tx, ownerId: string, id: string) => (await viewProducts(tx, ownerId, [await loadProduct(tx, ownerId, id)]))[0]!;
+  async function viewVariant(tx: Tx, ownerId: string, itemId: string) {
+    const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: { ...variantInclude, product: { select: { kind: true, primaryImage: { select: { storagePath: true } } } } } });
+    return variantView(item, item.product.primaryImage?.storagePath ?? null, item.product.kind === "UNIT" ? await unitCountsFor(tx, ownerId, [itemId]) : new Map());
+  }
   async function lockProducts(tx: Tx, ownerId: string, ids: string[]) {
     if (!ids.length) return [];
     return tx.$queryRaw<{ id: string; name: string; status: string; version: number; kind: string }[]>(Prisma.sql`
@@ -158,12 +179,96 @@ export function makeInventoryV2Repository(database = prisma) {
     const name = variantName(reference, attributes);
     return name.length > VARIANT_NAME_MAX ? fail("VARIANT_NAME_TOO_LONG", { maxLength: VARIANT_NAME_MAX }) : name;
   };
-  /** Creates one variant of a QUANTITY reference (I-2 creates no other kind), with its commercial terms when it has a price. */
-  async function insertVariant(tx: Tx, ownerId: string, product: { id: string; name: string }, input: VariantInput) {
+  /** Fails with IMEI_REPEATED / SERIAL_REPEATED inside the request and IMEI_TAKEN / SERIAL_TAKEN in the account (with its product). */
+  async function identifiersFree(tx: Tx, ownerId: string, units: UnitInput[]) {
+    const repeated = repeatedIdentifier(units);
+    if (repeated) fail(repeated.kind === "IMEI" ? "IMEI_REPEATED" : "SERIAL_REPEATED", repeated.kind === "IMEI" ? { imei: repeated.value } : { serial: repeated.value });
+    const taken = await identifierTaken(tx, ownerId, units);
+    if (taken) fail(taken.code, taken.details);
+  }
+  const unitView = (unit: { id: string; imei1: string; imei2: string | null; serial: string | null; condition: string; purchaseCost: bigint | null; note?: string | null; status: string; version: number; createdAt?: Date; updatedAt?: Date }) => ({
+    id: unit.id, imei1: unit.imei1, imei2: unit.imei2, serial: unit.serial, condition: unit.condition, purchaseCost: unit.purchaseCost?.toString() ?? null,
+    note: unit.note ?? null, status: unit.status, version: unit.version, createdAt: unit.createdAt?.toISOString() ?? null, updatedAt: unit.updatedAt?.toISOString() ?? null,
+  });
+  type MovementRow = Awaited<ReturnType<Tx["inventoryMovement"]["create"]>>;
+  const movementView = (movement: MovementRow) => ({ id: movement.id, type: movement.type, bucket: movement.bucket, quantity: movement.quantity, previousStock: movement.previousStock,
+    resultingStock: movement.resultingStock, transferId: movement.transferId, unitId: movement.unitId, createdAt: movement.createdAt.toISOString() });
+
+  /**
+   * I-5a: one action of section 4 on chosen units of a UNIT variant (the «Unidad» column). Each unit moves alone: a TRANSFER of two
+   * rows (its own transferId) or a write-off OUT with the loss at the unit's cost, else the reference cost. RETURN_FROM_SUPPLIER with
+   * a replacement brings a new unit with its IMEI into AVAILABLE (the TRANSFER's entry row) and leaves the old one WRITTEN_OFF,
+   * «Reemplazada por el proveedor». Units are locked after the item.
+   */
+  async function unitBucketAction(tx: Tx, ownerId: string, locked: { id: string; stock: number; damagedStock: number; atSupplierStock: number }, input: z.infer<typeof bucketActionSchema>) {
+    if (!input.unitIds) return fail("UNITS_REQUIRED", { quantity: input.quantity });
+    const rule = BUCKET_ACTIONS[input.action as BucketAction], unitRule = UNIT_ACTIONS[input.action as BucketAction];
+    if (input.replacement) await identifiersFree(tx, ownerId, [input.replacement]);
+    const units = await lockUnits(tx, ownerId, input.unitIds);
+    const missing = input.unitIds.filter(id => units.get(id)?.itemId !== locked.id).sort();
+    if (missing.length) fail("UNIT_NOT_FOUND", { unitIds: missing });
+    const wrong = input.unitIds.filter(id => !unitRule.from.includes(units.get(id)!.status)).sort();
+    if (wrong.length) fail("UNIT_WRONG_STATE", { unitIds: wrong, expected: unitRule.from });
+    const terms = await tx.itemCommercialTerms.findUnique({ where: { itemId: locked.id } });
+    const variant = await tx.inventoryItem.findUniqueOrThrow({ where: { id: locked.id }, select: { condition: true } });
+    const counters = { stock: locked.stock, damagedStock: locked.damagedStock, atSupplierStock: locked.atSupplierStock };
+    const supplier = rule.supplier ? { supplierName: input.supplierName ?? null, supplierNote: input.supplierNote ?? null } : { supplierName: null, supplierNote: null };
+    const movements: MovementRow[] = [];
+    const results: { id: string; status: string; loss: string | null; replacedBy: string | null }[] = [];
+    let lossTotal = 0n, withoutCost = 0, replacementId: string | null = null;
+    const event = (action: string, reason = input.reason) => ({ action, reason, operationId: input.operationId, actorId: ownerId });
+    for (const id of [...input.unitIds].sort()) {
+      const unit: LockedUnit = units.get(id)!;
+      const from = bucketOf(unit.status)!;
+      const fromColumn = BUCKET_COLUMN[from];
+      if (rule.to === null) {
+        // Write-off: OUT of its bucket, the loss at the unit's cost, else the reference cost (copied).
+        const cost = unit.purchaseCost ?? terms?.referenceUnitCost ?? null;
+        movements.push(await tx.inventoryMovement.create({ data: unitMovement(locked.id, id, `${input.operationId}:${id}`, { type: "OUT", bucket: from, previousStock: counters[fromColumn],
+          resultingStock: counters[fromColumn] - 1, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", lossUnitCost: cost, lossTotal: cost,
+          ...(from === "AT_SUPPLIER" ? supplier : {}) }) }));
+        counters[fromColumn] -= 1;
+        if (cost === null) withoutCost++; else lossTotal += cost;
+        await moveUnit(tx, ownerId, unit, unitRule.to, event(input.action));
+        results.push({ id, status: unit.status, loss: cost?.toString() ?? null, replacedBy: null });
+        continue;
+      }
+      // Transfer: out of its bucket and into the target one, two rows with one transferId. A replacement enters as a new unit.
+      const toColumn = BUCKET_COLUMN[rule.to];
+      if (counters[toColumn] + 1 > 2147483647) fail("BUCKET_LIMIT");
+      const transferId = randomUUID();
+      const incoming = input.replacement
+        ? await insertUnit(tx, ownerId, locked.id, { ...input.replacement, condition: input.replacement.condition ?? unit.condition ?? variant.condition,
+            purchaseCost: input.replacement.purchaseCost === undefined ? unit.purchaseCost?.toString() ?? null : input.replacement.purchaseCost }, event("SUPPLIER_REPLACEMENT"))
+        : unit;
+      movements.push(await tx.inventoryMovement.create({ data: unitMovement(locked.id, id, `${input.operationId}:${id}`, { type: "TRANSFER", bucket: from, previousStock: counters[fromColumn],
+        resultingStock: counters[fromColumn] - 1, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", transferId, ...(from === "AT_SUPPLIER" ? supplier : {}) }) }));
+      counters[fromColumn] -= 1;
+      movements.push(await tx.inventoryMovement.create({ data: unitMovement(locked.id, incoming.id, `${input.operationId}:${id}:2`, { type: "TRANSFER", bucket: rule.to, previousStock: counters[toColumn],
+        resultingStock: counters[toColumn] + 1, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", transferId, ...(rule.to === "AT_SUPPLIER" ? supplier : {}) }) }));
+      counters[toColumn] += 1;
+      if (input.replacement) {
+        replacementId = incoming.id;
+        await moveUnit(tx, ownerId, unit, "WRITTEN_OFF", event("REPLACED_BY_SUPPLIER", REPLACED_BY_SUPPLIER_REASON));
+      } else await moveUnit(tx, ownerId, unit, unitRule.to, event(input.action));
+      results.push({ id, status: unit.status, loss: null, replacedBy: input.replacement ? incoming.id : null });
+    }
+    await tx.inventoryItem.update({ where: { id: locked.id }, data: counters });
+    const replacement = replacementId ? await tx.inventoryUnit.findUniqueOrThrow({ where: { id: replacementId } }) : null;
+    return { result: {
+      variant: await viewVariant(tx, ownerId, locked.id), movements: movements.map(movementView),
+      loss: rule.to === null && withoutCost < input.unitIds.length ? { unitCost: input.unitIds.length === 1 ? lossTotal.toString() : null, total: lossTotal.toString() } : null,
+      writeOffWithoutCost: rule.to === null && withoutCost > 0, units: results, replacement: replacement ? unitView(replacement) : null,
+      warnings: input.replacement ? imeiWarnings([input.replacement]) : [],
+    } };
+  }
+
+  /** Creates one variant of a QUANTITY or UNIT reference, with its commercial terms when it has a price; the warranty follows the kind. */
+  async function insertVariant(tx: Tx, ownerId: string, product: { id: string; name: string; kind?: string }, input: VariantInput) {
     await identityFree(tx, ownerId, { sku: input.sku, barcode: input.barcode ?? null });
     const item = await tx.inventoryItem.create({ data: {
       userId: ownerId, productId: product.id, name: checkedName(product.name, input.attributes), sku: input.sku, barcode: input.barcode ?? null,
-      minimumStock: input.minimumStock, condition: input.condition, warrantyDays: input.warrantyDays ?? defaultWarrantyDays("QUANTITY", input.condition), ...attributeColumns(input.attributes),
+      minimumStock: input.minimumStock, condition: input.condition, warrantyDays: input.warrantyDays ?? defaultWarrantyDays((product.kind ?? "QUANTITY") as InventoryKind, input.condition), ...attributeColumns(input.attributes),
     } });
     if (input.price != null) await tx.itemCommercialTerms.create({ data: { itemId: item.id, userId: ownerId, unitSalePrice: BigInt(input.price), referenceUnitCost: input.cost == null ? null : BigInt(input.cost) } });
     return item.id;
@@ -248,7 +353,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const page = ids.slice(0, PAGE_SIZE).map(row => row.id);
         const rows = await tx.inventoryProduct.findMany({ where: { ownerId, id: { in: page } }, include: productInclude });
         const byId = new Map(rows.map(row => [row.id, row]));
-        return { products: page.map(id => productView(byId.get(id)!)), page: query.page, pageSize: PAGE_SIZE, hasMore: ids.length > PAGE_SIZE };
+        return { products: await viewProducts(tx, ownerId, page.map(id => byId.get(id)!)), page: query.page, pageSize: PAGE_SIZE, hasMore: ids.length > PAGE_SIZE };
       });
     },
     getProduct(ownerId: string, id: string) {
@@ -266,15 +371,16 @@ export function makeInventoryV2Repository(database = prisma) {
           entry.variantIds.push(row.set.inventoryItemId);
           models.set(row.modelId, entry);
         }
-        return { product: productView(product), compatibleModels: [...models.values()].map(model => ({ ...model, variantIds: model.variantIds.sort() })) };
+        return { product: (await viewProducts(tx, ownerId, [product]))[0]!, compatibleModels: [...models.values()].map(model => ({ ...model, variantIds: model.variantIds.sort() })) };
       });
     },
     createProduct(ownerId: string, input: z.infer<typeof createProductSchema>) {
       return write(ownerId, input.operationId, "INVENTORY_PRODUCT_CREATE", ownerId, input, "standard", async tx => {
         await category(tx, ownerId, input.categoryId);
-        const product = await tx.inventoryProduct.create({ data: { ownerId, name: input.name, kind: "QUANTITY", categoryId: input.categoryId ?? null, brand: input.brand ?? null, description: input.description ?? null } });
+        // I-5a: a UNIT reference (phones by IMEI) gets its variant's default warranty from the condition (new 180, else 30).
+        const product = await tx.inventoryProduct.create({ data: { ownerId, name: input.name, kind: input.kind ?? "QUANTITY", categoryId: input.categoryId ?? null, brand: input.brand ?? null, description: input.description ?? null } });
         const variantId = await insertVariant(tx, ownerId, product, input.variant);
-        return { result: { product: productView(await loadProduct(tx, ownerId, product.id)), variantId } };
+        return { result: { product: await productResult(tx, ownerId, product.id), variantId } };
       });
     },
     updateProduct(ownerId: string, id: string, input: z.infer<typeof updateProductSchema>) {
@@ -303,7 +409,7 @@ export function makeInventoryV2Repository(database = prisma) {
           ...(input.primaryImageId !== undefined ? { primaryImageId: input.primaryImageId } : {}), version: { increment: 1 },
         } });
         for (const rename of renames) await tx.inventoryItem.update({ where: { id: rename.id }, data: { name: rename.name } });
-        return { result: { product: productView(await loadProduct(tx, ownerId, id)) } };
+        return { result: { product: await productResult(tx, ownerId, id) } };
       });
     },
     archiveProduct(ownerId: string, id: string, input: z.infer<typeof archiveProductSchema>) {
@@ -318,7 +424,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const stock = locked.reduce((total, item) => total + item.stock, 0), damagedStock = locked.reduce((total, item) => total + item.damagedStock, 0), atSupplierStock = locked.reduce((total, item) => total + item.atSupplierStock, 0);
         if (stock + damagedStock + atSupplierStock > 0) fail("PRODUCT_HAS_STOCK", { stock, damagedStock, atSupplierStock });
         await tx.inventoryProduct.update({ where: { id }, data: { status: "ARCHIVED", archivedAt: new Date(), version: { increment: 1 } } });
-        return { result: { product: productView(await loadProduct(tx, ownerId, id)) } };
+        return { result: { product: await productResult(tx, ownerId, id) } };
       });
     },
 
@@ -328,10 +434,10 @@ export function makeInventoryV2Repository(database = prisma) {
         const [product] = await lockProducts(tx, ownerId, [productId]);
         if (!product) fail("PRODUCT_NOT_FOUND");
         if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
-        if (product!.kind !== "QUANTITY") fail("KIND_NOT_SUPPORTED");
+        if (product!.kind !== "QUANTITY" && product!.kind !== "UNIT") fail("KIND_NOT_SUPPORTED");
         const variantId = await insertVariant(tx, ownerId, product!, input.variant);
         await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
-        return { result: { product: productView(await loadProduct(tx, ownerId, productId)), variantId } };
+        return { result: { product: await productResult(tx, ownerId, productId), variantId } };
       });
     },
     updateVariant(ownerId: string, id: string, input: z.infer<typeof updateVariantSchema>) {
@@ -352,8 +458,7 @@ export function makeInventoryV2Repository(database = prisma) {
           const terms = { unitSalePrice: BigInt(input.terms.price), referenceUnitCost: input.terms.cost === null ? null : BigInt(input.terms.cost) };
           await tx.itemCommercialTerms.upsert({ where: { itemId: id }, create: { itemId: id, userId: ownerId, ...terms }, update: terms });
         }
-        const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: item.productId }, select: { primaryImage: { select: { storagePath: true } } } });
-        return { result: { variant: variantView(await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: variantInclude }), product.primaryImage?.storagePath ?? null) } };
+        return { result: { variant: await viewVariant(tx, ownerId, id) } };
       });
     },
 
@@ -424,7 +529,7 @@ export function makeInventoryV2Repository(database = prisma) {
               after: { id: row.id, modelId: row.modelId, status: row.status, copiedFrom: { compatibilityId: source.id, setId: source.setId, inventoryItemId: source.set.inventoryItemId }, groupedInto: targetId } });
           }
         }
-        return { result: { product: productView(await loadProduct(tx, ownerId, targetId)), moved: [...ids].sort(), archivedProducts: archived,
+        return { result: { product: await productResult(tx, ownerId, targetId), moved: [...ids].sort(), archivedProducts: archived,
           compatibilities: { copied, conflicts } }, events };
       });
     },
@@ -460,7 +565,12 @@ export function makeInventoryV2Repository(database = prisma) {
            WHERE i."userId" = ${ownerId} AND m.type = 'OUT' AND m.bucket <> 'AVAILABLE'
              AND m."createdAt" >= (date_trunc('month', now() AT TIME ZONE 'America/Bogota') AT TIME ZONE 'America/Bogota') AT TIME ZONE 'UTC'`;
         const n = (value: bigint | undefined) => Number(value ?? 0);
-        return { products: n(row?.products), variants: n(row?.variants), valueAtCost: row?.valueAtCost ?? "0", valueAtPrice: row?.valueAtPrice ?? "0",
+        // I-5a: units of active UNIT references per status (available, reserved, damaged… as the buckets count them).
+        const unitRows = await tx.$queryRaw<{ status: UnitStatus; count: bigint }[]>`
+          SELECT u.status::text AS status, count(*) AS count FROM inventory_units u
+            JOIN inventory_items i ON i.id = u."itemId" AND i."userId" = u."ownerId" JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+           WHERE u."ownerId" = ${ownerId} AND p.status = 'ACTIVE' GROUP BY u.status`;
+        return { units: unitCounts(unitRows.map(unit => ({ status: unit.status, count: Number(unit.count) }))), products: n(row?.products), variants: n(row?.variants), valueAtCost: row?.valueAtCost ?? "0", valueAtPrice: row?.valueAtPrice ?? "0",
           withoutCost: n(row?.withoutCost), withoutPrice: n(row?.withoutPrice), lowStock: n(row?.lowStock), outOfStock: n(row?.outOfStock),
           damagedUnits: n(row?.damagedUnits), damagedValueAtCost: row?.damagedValueAtCost ?? "0", atSupplierUnits: n(row?.atSupplierUnits),
           lossesThisMonth: losses?.lossesThisMonth ?? "0", writeOffsThisMonth: n(losses?.writeOffsThisMonth), writeOffsWithoutCostThisMonth: n(losses?.writeOffsWithoutCost) };
@@ -473,6 +583,15 @@ export function makeInventoryV2Repository(database = prisma) {
         const sql = searchSql(ownerId, q, limit);
         if (!sql) return { exact: null, products: [] };
         const hits = await tx.$queryRaw<{ productId: string; exact: boolean; relevance: number; available: boolean; variantIds: string[] }[]>(sql);
+        // I-5a (contract 6): an exact IMEI or serial of one of the owner's units goes straight to its variant and unit.
+        const serial = q.trim(), code = serial.replace(/[\s-]/g, "");
+        const unit = serial ? await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: code }, { imei2: code }, { serial }], item: { product: { status: "ACTIVE" } } },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, imei1: true, imei2: true, status: true, item: { select: { productId: true, stock: true } } } }) : null;
+        if (unit) {
+          const hit = hits.find(entry => entry.productId === unit.item.productId);
+          if (hit) { hit.exact = true; hit.variantIds = [unit.itemId, ...hit.variantIds.filter(id => id !== unit.itemId)]; hits.splice(hits.indexOf(hit), 1); hits.unshift(hit); }
+          else { hits.unshift({ productId: unit.item.productId, exact: true, relevance: 0, available: unit.item.stock > 0, variantIds: [unit.itemId] }); if (hits.length > limit) hits.pop(); }
+        }
         const products = await tx.inventoryProduct.findMany({ where: { ownerId, id: { in: hits.map(hit => hit.productId) } }, include: productInclude });
         const byId = new Map(products.map(product => [product.id, productView(product)]));
         const raw = q.trim(), sku = raw.toUpperCase();
@@ -488,7 +607,8 @@ export function makeInventoryV2Repository(database = prisma) {
           return { id: product.id, name: product.name, category: product.category, brand: product.brand, imagePath: product.primaryImage?.imagePath ?? null,
             exact: hit.exact, relevance: hit.relevance, available: hit.available, variantCount: product.summary.variantCount, variants };
         });
-        return { exact: exacts[0] ?? null, products: groups };
+        const unitExact = unit ? { productId: unit.item.productId, variantId: unit.itemId, matchedBy: unit.imei1 === code || unit.imei2 === code ? "IMEI" as const : "SERIAL" as const, unitId: unit.id, unitStatus: unit.status } : null;
+        return { exact: unitExact ?? exacts[0] ?? null, products: groups };
       });
     },
 
@@ -504,7 +624,10 @@ export function makeInventoryV2Repository(database = prisma) {
         const [locked] = await lockItems(tx, ownerId, [itemId]);
         if (!locked) fail("VARIANT_NOT_FOUND");
         const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: locked!.productId }, select: { kind: true, status: true, primaryImage: { select: { storagePath: true } } } });
+        // I-5a: on a UNIT variant the action takes the chosen units (contract 4, column «Unidad»).
+        if (product.kind === "UNIT") return unitBucketAction(tx, ownerId, locked!, input);
         if (product.kind !== "QUANTITY") fail("KIND_NOT_SUPPORTED");
+        if (input.unitIds || input.replacement) fail("UNITS_NOT_ALLOWED");
         const terms = await tx.itemCommercialTerms.findUnique({ where: { itemId } });
         const plan = planBucketAction({ stock: locked!.stock, damagedStock: locked!.damagedStock, atSupplierStock: locked!.atSupplierStock }, input.action, input.quantity, terms?.referenceUnitCost ?? null);
         if ("error" in plan) return fail(plan.error!, { bucket: plan.bucket, available: plan.available });
@@ -523,11 +646,133 @@ export function makeInventoryV2Repository(database = prisma) {
         const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: variantInclude });
         return { result: {
           variant: variantView(item, product.primaryImage?.storagePath ?? null),
-          movements: movements.map(movement => ({ id: movement.id, type: movement.type, bucket: movement.bucket, quantity: movement.quantity, previousStock: movement.previousStock,
-            resultingStock: movement.resultingStock, transferId: movement.transferId, createdAt: movement.createdAt.toISOString() })),
+          movements: movements.map(movementView),
           loss: plan.loss ? { unitCost: plan.loss.unitCost.toString(), total: plan.loss.total.toString() } : null,
           writeOffWithoutCost: plan.writeOff && !plan.loss,
+          // I-5a: the same shape as an action by unit (no units on a QUANTITY variant).
+          units: [] as { id: string; status: string; loss: string | null; replacedBy: string | null }[], replacement: null as ReturnType<typeof unitView> | null, warnings: [] as ReturnType<typeof imeiWarnings>,
         } };
+      });
+    },
+
+    // ---- I-5a: units with IMEI (contract 3.4, 8 and 9.5) ----
+    /**
+     * Receives phones into a UNIT variant: one unit per IMEI, each AVAILABLE with its event and its IN of 1 (stock = AVAILABLE units).
+     * A 15-digit IMEI whose Luhn digit fails is accepted with a warning. An IMEI or serial already in the account is rejected with
+     * the product it belongs to. Account money lock, identity lock (IMEI uniqueness), receipt, then the item FOR UPDATE.
+     */
+    receiveUnits(ownerId: string, itemId: string, input: z.infer<typeof receiveUnitsSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_UNIT_RECEIVE", itemId, input, "money", async tx => {
+        const [locked] = await lockItems(tx, ownerId, [itemId]);
+        if (!locked) fail("VARIANT_NOT_FOUND");
+        const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, select: { condition: true, product: { select: { kind: true, status: true } } } });
+        if (item.product.kind !== "UNIT") fail("UNIT_KIND_REQUIRED");
+        if (item.product.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
+        if (locked!.stock + input.units.length > 2147483647) fail("BUCKET_LIMIT");
+        await identifiersFree(tx, ownerId, input.units);
+        const reason = input.reason ?? "Ingreso de equipos";
+        let stock = locked!.stock;
+        const created: LockedUnit[] = [], movements: MovementRow[] = [];
+        for (const entry of input.units) {
+          const unit = await insertUnit(tx, ownerId, itemId, { ...entry, condition: entry.condition ?? item.condition }, { action: "RECEIVED", reason, operationId: input.operationId, actorId: ownerId });
+          movements.push(await tx.inventoryMovement.create({ data: unitMovement(itemId, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1, reason, actorUserId: ownerId, origin: "MANUAL" }) }));
+          stock += 1; created.push(unit);
+        }
+        await tx.inventoryItem.update({ where: { id: itemId }, data: { stock } });
+        const rows = await tx.inventoryUnit.findMany({ where: { ownerId, id: { in: created.map(unit => unit.id) } } });
+        const byId = new Map(rows.map(row => [row.id, row]));
+        return { result: { variant: await viewVariant(tx, ownerId, itemId), units: created.map(unit => unitView(byId.get(unit.id)!)), movements: movements.map(movementView), warnings: imeiWarnings(input.units) } };
+      });
+    },
+    /**
+     * Converts a QUANTITY reference to UNIT (contract 8): every variant listed with its stockVersion and as many IMEIs as its available
+     * stock, its damaged and at-supplier buckets at 0, and no confirmed sale waiting for delivery. Per variant with stock, an OUT of the
+     * whole stock («Conversión a equipos con IMEI») and then one IN of 1 per new unit, so each unit enters with its movement and the
+     * stock ends equal to the AVAILABLE units. A variant whose warranty is 0 gets the UNIT default (new 180, else 30).
+     */
+    convertProduct(ownerId: string, productId: string, input: z.infer<typeof convertProductSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_CONVERT", productId, input, "money", async tx => {
+        const [product] = await lockProducts(tx, ownerId, [productId]);
+        if (!product) fail("PRODUCT_NOT_FOUND");
+        if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
+        if (product!.version !== input.expectedVersion) fail("VERSION_CONFLICT");
+        if (product!.kind === "UNIT") fail("PRODUCT_ALREADY_UNIT");
+        if (product!.kind !== "QUANTITY") fail("KIND_NOT_SUPPORTED");
+        const members = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId }, select: { id: true }, orderBy: { id: "asc" } });
+        const listed = input.variants.map(variant => variant.itemId).sort();
+        if (members.length !== listed.length || members.some((member, index) => member.id !== listed[index])) fail("CONVERSION_VARIANTS_MISMATCH", { itemIds: members.map(member => member.id) });
+        const locked = await lockItems(tx, ownerId, listed);
+        const lockedById = new Map(locked.map(item => [item.id, item]));
+        const versions = await tx.inventoryItem.findMany({ where: { id: { in: listed } }, select: { id: true, stockVersion: true, condition: true, warrantyDays: true } });
+        const stale = input.variants.filter(variant => versions.find(row => row.id === variant.itemId)!.stockVersion !== variant.expectedStockVersion).map(variant => variant.itemId).sort();
+        if (stale.length) fail("VERSION_CONFLICT", { itemIds: stale });
+        const buckets = locked.filter(item => item.damagedStock > 0 || item.atSupplierStock > 0).map(item => item.id).sort();
+        if (buckets.length) fail("CONVERSION_HAS_DAMAGED", { itemIds: buckets });
+        const counts = input.variants.filter(variant => variant.units.length !== lockedById.get(variant.itemId)!.stock)
+          .map(variant => ({ itemId: variant.itemId, stock: lockedById.get(variant.itemId)!.stock, units: variant.units.length }));
+        if (counts.length) fail("UNITS_COUNT_MISMATCH", { variants: counts });
+        const open = await tx.saleLine.findMany({ where: { inventoryItemId: { in: listed }, sale: { userId: ownerId, status: "CONFIRMED" } }, select: { saleId: true }, distinct: ["saleId"] });
+        if (open.length) fail("VARIANT_HAS_OPEN_SALES", { saleIds: open.map(line => line.saleId).sort() });
+        await identifiersFree(tx, ownerId, input.variants.flatMap(variant => variant.units));
+        const reason = "Conversión a equipos con IMEI";
+        for (const variant of [...input.variants].sort((a, b) => a.itemId.localeCompare(b.itemId))) {
+          const stock = lockedById.get(variant.itemId)!.stock;
+          if (stock > 0) await tx.inventoryMovement.create({ data: { itemId: variant.itemId, key: input.operationId, type: "OUT", quantity: stock, previousStock: stock, resultingStock: 0, delta: -stock,
+            reason, actorUserId: ownerId, origin: "MANUAL" } });
+        }
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { kind: "UNIT", version: { increment: 1 } } });
+        const warnings = [];
+        for (const variant of [...input.variants].sort((a, b) => a.itemId.localeCompare(b.itemId))) {
+          const row = versions.find(entry => entry.id === variant.itemId)!;
+          let stock = 0;
+          for (const entry of variant.units) {
+            const unit = await insertUnit(tx, ownerId, variant.itemId, { ...entry, condition: entry.condition ?? row.condition }, { action: "CONVERTED", reason, operationId: input.operationId, actorId: ownerId });
+            await tx.inventoryMovement.create({ data: unitMovement(variant.itemId, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1, reason, actorUserId: ownerId, origin: "MANUAL" }) });
+            stock += 1;
+          }
+          await tx.inventoryItem.update({ where: { id: variant.itemId }, data: { stock, ...(row.warrantyDays === 0 ? { warrantyDays: defaultWarrantyDays("UNIT", row.condition) } : {}) } });
+          warnings.push(...imeiWarnings(variant.units));
+        }
+        return { result: { product: await productResult(tx, ownerId, productId), warnings } };
+      });
+    },
+    /** Units of a variant (GET, never writes), newest first, 50 a page, with an optional status filter and the counts per status. */
+    listUnits(ownerId: string, itemId: string, query: z.infer<typeof unitListSchema>) {
+      return read(async tx => {
+        const item = await tx.inventoryItem.findFirst({ where: { id: itemId, userId: ownerId }, select: { id: true, name: true, sku: true, productId: true, product: { select: { kind: true } } } });
+        if (!item) fail("VARIANT_NOT_FOUND");
+        const rows = await tx.inventoryUnit.findMany({ where: { ownerId, itemId, ...(query.status ? { status: query.status } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          skip: (query.page - 1) * 50, take: 51, include: { saleLines: { where: { releasedAt: null }, select: { saleId: true } } } });
+        const counts = (await unitCountsFor(tx, ownerId, [itemId])).get(itemId)!;
+        return { variant: { id: item!.id, name: item!.name, sku: item!.sku, productId: item!.productId, kind: item!.product.kind }, counts,
+          units: rows.slice(0, 50).map(row => ({ ...unitView(row), saleId: row.saleLines[0]?.saleId ?? null })), page: query.page, pageSize: 50, hasMore: rows.length > 50 };
+      });
+    },
+    /** Exact IMEI (either slot) or serial among the owner's units (GET). Another account's units are never read. */
+    lookupUnit(ownerId: string, q: string) {
+      return read(async tx => {
+        const imei = q.replace(/[\s-]/g, "");
+        const row = await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: imei }, { imei2: imei }, { serial: q }] }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          include: { item: { select: { id: true, name: true, sku: true, product: { select: { id: true, name: true, kind: true } } } }, saleLines: { where: { releasedAt: null }, select: { saleId: true } } } });
+        if (!row) return { unit: null };
+        return { unit: { ...unitView(row), matchedBy: row.imei1 === imei || row.imei2 === imei ? "IMEI" : "SERIAL", saleId: row.saleLines[0]?.saleId ?? null,
+          variant: { id: row.item.id, name: row.item.name, sku: row.item.sku }, product: row.item.product } };
+      });
+    },
+    /** One unit with its whole history (events in order) and the sales it was in (GET). */
+    getUnit(ownerId: string, unitId: string) {
+      return read(async tx => {
+        const row = await tx.inventoryUnit.findFirst({ where: { id: unitId, ownerId }, include: {
+          item: { select: { id: true, name: true, sku: true, product: { select: { id: true, name: true, kind: true } } } },
+          events: { orderBy: { unitVersion: "asc" } },
+          saleLines: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { saleId: true, saleLineId: true, releasedAt: true, releaseKind: true, returnId: true, createdAt: true } },
+        } });
+        if (!row) fail("UNIT_NOT_FOUND");
+        const unit = row!;
+        return { unit: { ...unitView(unit), variant: { id: unit.item.id, name: unit.item.name, sku: unit.item.sku }, product: unit.item.product,
+          events: unit.events.map(event => ({ version: event.unitVersion, action: event.action, fromStatus: event.fromStatus, toStatus: event.toStatus, reason: event.reason,
+            operationId: event.operationId, saleId: event.saleId, createdAt: event.createdAt.toISOString() })),
+          sales: unit.saleLines.map(line => ({ saleId: line.saleId, saleLineId: line.saleLineId, releasedAt: line.releasedAt?.toISOString() ?? null, releaseKind: line.releaseKind, returnId: line.returnId, createdAt: line.createdAt.toISOString() })) } };
       });
     },
 
