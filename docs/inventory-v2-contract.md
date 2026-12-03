@@ -1,6 +1,6 @@
 # Contrato de Inventario v2
 
-Fecha: 2026-11-30 (v2, tras el diagnóstico I-0), revisado 2026-12-01 con las correcciones del planificador. Estado: **listo para aprobar**. Todas las decisiones de negocio están cerradas (sección 1) y las contradicciones técnicas del diagnóstico `docs/inventory-v2-diagnosis.md` quedan resueltas (sección 1.2). En el repo: `docs/inventory-v2-contract.md` (rama `i-0`), que sustituye al borrador `docs/inventario-v2-contrato.md`. **I-1 implementada el 2026-12-01** en la rama `i-1`, sin publicar (sección 9.1).
+Fecha: 2026-11-30 (v2, tras el diagnóstico I-0), revisado 2026-12-01 con las correcciones del planificador. Estado: **listo para aprobar**. Todas las decisiones de negocio están cerradas (sección 1) y las contradicciones técnicas del diagnóstico `docs/inventory-v2-diagnosis.md` quedan resueltas (sección 1.2). En el repo: `docs/inventory-v2-contract.md` (rama `i-0`), que sustituye al borrador `docs/inventario-v2-contrato.md`. **I-1 implementada el 2026-12-01** en la rama `i-1`, sin publicar (sección 9.1). **I-5a implementada el 2026-12-03** en la rama `i-5a` (sección 9.5).
 
 Objetivo: que el inventario sea la **fuente única** de cada cosa que se vende (ficha, categoría, foto, precio, oferta, costo, stock, garantía) y quede listo para un negocio de celulares y accesorios: celulares por IMEI, accesorios por cantidad, forros con muchos diseños y precios por referencia, servicios sin stock, productos dañados y garantías. Principio del dueño: «lo más centrado posible para que no haya desorden».
 
@@ -199,7 +199,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1. **Implementada 2026-12-02** en la rama `i-2`, sin migración (sección 9.2) |
 | I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5. **Implementada 2026-12-02** en la rama `i-3` (sección 9.3) |
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2. **Implementada 2026-12-02** en la rama `i-4`; migración `20261202100000_inventory_damaged_buckets` no aplicada ([runbook](despliegue-i-4.md)). Ver 9.4 |
-| I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada |
+| I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada. **I-5a (esquema y API) implementada 2026-12-03** en la rama `i-5a`; migración `20261203100000_inventory_units` no aplicada ([runbook](despliegue-i-5a.md)). Ver 9.5. I-5b: interfaz |
 | I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
 | I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
 
@@ -418,6 +418,74 @@ Las acciones siguen el orden de bloqueo: `lockAccountForMoney`, `inventory-ident
 - `test:inventory-damaged-postgres` (nuevo): migración sobre 10 000 artículos y 100 000 movimientos en 1,2 a 2,1 s; la consulta previa del runbook antes y después; las CHECK; el `INSERT` de la API publicada; cada transición; saldo insuficiente; pérdida con y sin costo; devolución dañada; suma por cubo igual al libro; reintentos; aislamiento.
 - `test:inventory-v2-schema-postgres` aplica ahora las migraciones posteriores a I-1 antes de comparar la deriva.
 - Frontend: `verify-inventory-v2-ui` (cubos, pérdida, historial), `test:inventory-browser` (bloque 8b y móvil) y `test:sale-detail-browser` (el aviso de la devolución).
+
+### 9.5 I-5a implementada (celulares por IMEI: esquema y API)
+
+Implementada el 03/12/2026 en la rama `i-5a`, sobre `main` en `bc899d3` (I-4). **Una migración aditiva**, `20261203100000_inventory_units`, que el dueño aplica con el [runbook](despliegue-i-5a.md) antes del push. Sin interfaz (I-5b). Ensayo: `npm.cmd run test:inventory-units-postgres`.
+
+Código: `src/services/inventory-units.ts` (reglas puras: Luhn, identificadores repetidos, columna «Unidad» de la sección 4), `src/repositories/inventory-units.ts` (bloqueo, transición con su evento, alta, IMEI tomado), `src/services/sale-units.ts` (elegir, apartar, entregar, cancelar y devolver por unidad, y sus mensajes) y los cambios en `inventory-v2.repository.ts`, `sale.service.ts` y sus rutas.
+
+#### Esquema
+
+| Objeto | Qué hace |
+| --- | --- |
+| Tipo `InventoryUnitStatus` | `AVAILABLE`, `RESERVED`, `SOLD`, `DAMAGED`, `IN_REPAIR`, `AT_SUPPLIER`, `WRITTEN_OFF`. |
+| `inventory_units` | Un equipo: dueño, variante, IMEI 1 (14 a 16 dígitos), IMEI 2 y serial opcionales, condición, costo de compra opcional (BigInt), nota, estado y `version`. Únicos por dueño: IMEI 1, IMEI 2 y serial (índices) y un IMEI contra el otro hueco (trigger). FK `(itemId, ownerId)` → `inventory_items(id, userId)`; `UNIQUE (id, ownerId)` e `(id, itemId)` para las FK de los demás. |
+| `inventory_unit_events` | Historial inmutable: `unitVersion` (sin huecos, único por unidad), acción, de qué estado a cuál, motivo, `operationId`, venta y actor. FK `(unitId, ownerId)` y `(saleId, ownerId)` → `"Sale"(id, userId)`. |
+| `sale_line_units` | Qué unidades lleva cada línea de venta, con copia de IMEI, serial y costo de la unidad; abierta hasta la cancelación o la devolución (`releasedAt`, `releaseKind`, `returnId`, una sola vez). FK `(saleId, ownerId)`, `saleLineId`, `(saleId, itemId)` → `"SaleLine"(saleId, inventoryItemId)`, `(unitId, ownerId)`, `(unitId, itemId)` y `returnId`. Índice único parcial: una unidad en una sola línea abierta. |
+| `inventory_movements.unitId` | FK `(unitId, itemId)` → `inventory_units(id, itemId)` (diagnóstico 3.10). CHECK: con unidad, cantidad 1 y tipo `IN`, `OUT` o `TRANSFER`. |
+| Triggers | `inventory_unit_guard` (unidad solo de una referencia `UNIT`, entra `AVAILABLE` con versión 1, IMEI único en los dos huecos, identidad inmutable, versión +1 por cambio de estado); `inventory_unit_event_guard` (solo `INSERT`; continúa la cadena por las transiciones permitidas); `inventory_unit_history` (diferido: cada versión y estado tienen su evento); `inventory_unit_counters` en unidades, artículos y referencias (diferido: en una variante `UNIT`, `stock` = `AVAILABLE`, `damagedStock` = `DAMAGED` + `IN_REPAIR`, `atSupplierStock` = `AT_SUPPLIER`; una variante de otro tipo no tiene unidades); `inventory_movement_unit_guard` (un movimiento de una variante `UNIT` nombra su unidad); `inventory_product_kind_guard` (una referencia `UNIT` con unidades sigue `UNIT`); `sale_line_unit_guard` (línea de la misma venta y artículo, IMEI copiado de la unidad, solo se libera una vez, nada se borra). |
+| Tipo `UNIT` | Ya existía en `InventoryProductKind` desde I-1; I-5a lo admite en la API. |
+
+Transiciones permitidas: nada → `AVAILABLE`; `AVAILABLE` → `RESERVED`, `SOLD`, `DAMAGED`; `RESERVED` → `SOLD`, `AVAILABLE`; `SOLD` → `AVAILABLE`, `DAMAGED`; `DAMAGED`/`IN_REPAIR` → `AVAILABLE`, `AT_SUPPLIER`, `WRITTEN_OFF` o entre sí; `AT_SUPPLIER` → `AVAILABLE`, `WRITTEN_OFF`. `WRITTEN_OFF` es final.
+
+#### API
+
+Todas privadas, con `Cache-Control: private, no-store`. Las escrituras de inventario siguen las reglas de 9.2 (Zod estricto, `operationId`, recibo en `compatibility_operations`, `{ result: { result, idempotent } }`) y toman `lockAccountForMoney` → `inventory-identity-v1` → recibo → referencia → artículo → unidades `FOR UPDATE` por `id`. Las de venta, el orden de siempre (dinero → cliente → venta → artículos) con las unidades al final.
+
+| Ruta | Entrada | Salida | Errores |
+| --- | --- | --- | --- |
+| `POST /inventory/products` (cambia) | + `kind` (`UNIT` o `QUANTITY`; omitido = `QUANTITY`) | La variante `UNIT` recibe la garantía de su condición: nueva 180, usada o reacondicionada 30 | — |
+| `POST /inventory/products/:id/variants` (cambia) | — | También en referencias `UNIT` (garantía igual) | `KIND_NOT_SUPPORTED` solo para `SERVICE` |
+| `POST /inventory/variants/:id/units` (nueva) | `units[]` (1 a 100: `imei1`, `imei2?`, `serial?`, `condition?`, `purchaseCost?`, `note?`), `reason?` | `variant`, `units`, `movements` (un `IN` de 1 por unidad), `warnings` (`IMEI_CHECK_DIGIT`) | 400 `IMEI_REPEATED`, `SERIAL_REPEATED`; 404 `VARIANT_NOT_FOUND`; 409 `IMEI_TAKEN`/`SERIAL_TAKEN` (con `productId`, `productName`, `variantId`, `variantName`), `UNIT_KIND_REQUIRED`, `PRODUCT_ARCHIVED`, `BUCKET_LIMIT` |
+| `POST /inventory/products/:id/convert` (nueva) | `expectedVersion`, `kind: "UNIT"`, `variants[]` (todas: `itemId`, `expectedStockVersion`, `units[]`) | `product`, `warnings` | 404 `PRODUCT_NOT_FOUND`; 409 `VERSION_CONFLICT`, `PRODUCT_ARCHIVED`, `PRODUCT_ALREADY_UNIT`, `KIND_NOT_SUPPORTED`, `CONVERSION_VARIANTS_MISMATCH`, `CONVERSION_HAS_DAMAGED`, `UNITS_COUNT_MISMATCH` (con `variants`), `VARIANT_HAS_OPEN_SALES` (con `saleIds`), `IMEI_TAKEN`, `SERIAL_TAKEN` |
+| `POST /inventory/variants/:id/buckets` (cambia) | + `unitIds` (tantos como `quantity`), `replacement?` (solo `RETURN_FROM_SUPPLIER` con un equipo) | + `units` (`id`, `status`, `loss`, `replacedBy`), `replacement`, `warnings`; `movements[].unitId` | 400 `UNITS_NOT_ALLOWED` (en `QUANTITY`); 404 `UNIT_NOT_FOUND`; 409 `UNITS_REQUIRED`, `UNIT_WRONG_STATE` (con `unitIds` y `expected`), `IMEI_TAKEN` |
+| `GET /inventory/variants/:id/units` (nueva) | `status?`, `page` | `variant`, `counts` por estado, `units` (50 por página, con `saleId` si está en una venta abierta), `hasMore` | 404 `VARIANT_NOT_FOUND`; 400 `INVALID_INVENTORY_QUERY` |
+| `GET /inventory/units/lookup?q=` (nueva) | IMEI o serial exacto | `unit` con `matchedBy`, `variant`, `product`, `saleId`; o `null` | — |
+| `GET /inventory/units/:id` (nueva) | — | El equipo con `events` (en orden) y `sales` | 404 `UNIT_NOT_FOUND` |
+| `GET /inventory/search` (cambia) | — | Un IMEI o serial exacto da `exact` con `matchedBy` `IMEI`/`SERIAL`, `unitId` y `unitStatus` | — |
+| `GET /inventory/products`, `/products/:id`, `/summary` (cambian) | — | `units` por variante (`available`, `reserved`, `sold`, `damaged`, `inRepair`, `atSupplier`, `writtenOff`; `null` fuera de `UNIT`), `summary.reservedUnits`; el resumen gana `units` | — |
+| `POST /sales/:id/confirm` (cambia) | + `units[]` (`inventoryItemId`, `unitIds`) | Con `deliverImmediately` las unidades pasan a `SOLD`; si no, a `RESERVED`. Las líneas traen `units` | 409 `UNITS_REQUIRED` (con `lines`), `UNIT_NOT_AVAILABLE` (con `unitIds`); 404 `UNIT_NOT_FOUND`; 400 `UNITS_NOT_ALLOWED`, `UNIT_REPEATED` |
+| `POST /orders/:id/convert-to-sale` (cambia) | + `units[]`, solo con `mode: CONFIRMED` | Unidades `RESERVED` | Los mismos |
+| `POST /sales/:id/deliver` (cambia) | — | `RESERVED` → `SOLD` | — |
+| `POST /sales/:id/cancel` (cambia) | — | `RESERVED` → `AVAILABLE`, un `IN` de 1 por unidad | — |
+| `POST /sales/:id/returns` (cambia) | + `lines[].units[]` (`unitId`, `disposition`: `RESELLABLE`/`DAMAGED`) | Revendible `SOLD` → `AVAILABLE` (`IN` disponible); dañada `SOLD` → `DAMAGED` (`IN` al cubo averiado, como I-4) | 409 `UNITS_REQUIRED`, `UNIT_RETURN_UNSUPPORTED`; 400 `RETURN_UNITS_MISMATCH`, `UNITS_NOT_ALLOWED`; 404 `UNIT_NOT_FOUND` |
+| `GET /sales`, `/sales/:id` (cambian) | — | `lines[].units` (`unitId`, `imei1`, `imei2`, `serial`, `releasedAt`, `releaseKind`, `returnId`), nunca el costo | — |
+| `POST /inventory/items/:id/movements` y lotes INV1 (cambian) | — | — | 409 `UNIT_TRACKED` en una variante `UNIT` |
+
+Cada código lleva `message` en español; ninguno llega en crudo a la pantalla.
+
+#### Interpretaciones
+
+1. **IMEI:** 14 a 16 dígitos (15 = IMEI con dígito Luhn, 16 = IMEISV, 14 = sin dígito); se quitan espacios y guiones. Solo el de 15 se valida con Luhn y, si falla, avisa (`warnings`) sin bloquear ni pedir confirmación. IMEI 1 e IMEI 2 comparten el espacio de unicidad. IMEI 1 es obligatorio en cada equipo.
+2. **IMEI repetido:** se rechaza aunque la unidad esté vendida o dada de baja (un equipo recomprado a un cliente se gestionará con su flujo propio). El error nombra la referencia y la variante. Otra cuenta puede registrar el mismo IMEI y nunca sabe que existe en otra.
+3. **Unidades al vender:** se envían por artículo (`inventoryItemId`), porque una venta tiene una línea por artículo. Se eligen al confirmar o al convertir; el borrador no las lleva. La conversión de pedidos sigue creando una venta confirmada (F2a-3c): las unidades quedan `RESERVED`.
+4. **Un movimiento por unidad:** cada equipo que entra, sale o cambia de cubo tiene su fila de cantidad 1 con `unitId` y clave `<operationId>:<unitId>` (la segunda fila de un traslado, `…:2`). Las líneas `QUANTITY` siguen con una fila por línea.
+5. **Conversión `QUANTITY` → `UNIT`:** es por referencia (el tipo vive en la referencia) e incluye todas sus variantes, cada una con tantos IMEI como su stock disponible y sus otros cubos en 0. Escribe un `OUT` de todo el stock («Conversión a equipos con IMEI») y un `IN` de 1 por unidad nueva, así cada unidad entra con su movimiento. La garantía 0 pasa a la de `UNIT`. Se rechaza con ventas confirmadas sin entregar, porque su cancelación no tendría unidad que devolver.
+6. **Devoluciones de ventas anteriores a la conversión:** una línea vendida antes de convertir no tiene unidades: su devolución responde `UNIT_RETURN_UNSUPPORTED`. **Decisión pendiente del dueño** si se necesita (p. ej. registrar el IMEI del equipo devuelto en ese momento).
+7. **Averiados por unidad:** `quantity` debe ser igual al número de `unitIds`. `IN_REPAIR` cuenta como averiado; ninguna acción de I-4 lleva a él (queda para el taller, F4). Reparar, enviar al proveedor y dar de baja aceptan `DAMAGED` o `IN_REPAIR`.
+8. **Reposición del proveedor:** `RETURN_FROM_SUPPLIER` con `replacement` es un `TRANSFER` cuya salida (en proveedor) nombra la unidad vieja y cuya entrada (disponible) nombra la nueva. La vieja queda `WRITTEN_OFF` con el evento `REPLACED_BY_SUPPLIER` y el motivo «Reemplazada por el proveedor»; no es una pérdida. La nueva hereda la condición y el costo de la vieja salvo que se indiquen.
+9. **Pérdida por unidad:** el costo de la unidad y, si no tiene, el costo de referencia; `loss.unitCost` solo cuando la acción es de un equipo.
+10. **Valor a costo del resumen:** sigue con el costo de referencia (como en I-3 e I-4), también para las variantes `UNIT`.
+11. **Movimientos manuales, lotes y la hoja:** una variante `UNIT` no admite entradas, salidas, ajustes ni lotes (`UNIT_TRACKED`); su stock cambia con sus equipos. El lote falla al aplicarse, no en la vista previa.
+12. **Búsqueda:** la clave de búsqueda no incluye IMEI ni serial (una coincidencia parcial de un IMEI no tiene sentido y la clave crecería con cada equipo); la búsqueda rápida y `GET /units/lookup` los encuentran por coincidencia exacta.
+13. **Privacidad:** IMEI, serial y costo no están en ninguna tabla ni respuesta de la tienda o de los pedidos; la venta muestra IMEI y serial, nunca el costo de la unidad.
+
+#### Pruebas
+
+- API: `inventory-units.test.ts` (Luhn, identificadores repetidos, columna «Unidad», garantía, elección y devolución por unidad, esquemas), rutas nuevas en `inventory-v2.routes.test.ts`, el resumen con unidades y el detalle de venta con unidades (`customer-sales.test.ts`).
+- `test:inventory-units-postgres` (nuevo): ver [estado](estado.md).
+- `test:inventory-damaged-postgres` aplica las migraciones posteriores a I-4 antes de comparar la deriva.
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 
