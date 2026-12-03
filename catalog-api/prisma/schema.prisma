@@ -113,6 +113,8 @@ model User {
   dueDateChanges ReceivableDueDateChange[]
   inventoryProducts InventoryProduct[]
   inventoryCategories InventoryCategory[]
+  inventoryUnits InventoryUnit[]
+  inventoryUnitActions InventoryUnitEvent[]
 
   @@index([createdAt])
 
@@ -209,6 +211,7 @@ model InventoryItem {
   publications InventoryPublication[]
   catalogProducts Product[]
   compatibilitySet CompatibilitySet?
+  units InventoryUnit[]
 
   @@unique([id, userId])
   @@unique([userId, sku])
@@ -360,8 +363,12 @@ model InventoryMovement {
   /// Supplier as free text until F2c, on rows of the AT_SUPPLIER bucket.
   supplierName String? @db.VarChar(120)
   supplierNote String? @db.VarChar(300)
+  /// I-5a (migration 20261203100000_inventory_units): the unit this row moves, required on a variant of a UNIT reference (trigger
+  /// inventory_movement_unit_guard), then of quantity 1. FK (unitId, itemId): the unit is of the same item, so of the same owner.
+  unitId String?
   createdAt DateTime @default(now())
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  unit InventoryUnit? @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
   actor User? @relation("InventoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
   batchRow InventoryBatchRow? @relation(fields: [batchId, batchRowId], references: [batchId, rowId], onDelete: Restrict)
   sale Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
@@ -373,7 +380,110 @@ model InventoryMovement {
   @@index([saleId, saleLineId])
   @@index([saleId, saleMovementRole, createdAt])
   @@index([transferId])
+  @@index([unitId])
   @@map("inventory_movements")
+}
+
+// ---- Inventario v2, I-5a: units with IMEI (docs/inventory-v2-contract.md 3.4 and 9.5). Migration 20261203100000_inventory_units. ----
+
+enum InventoryUnitStatus {
+  AVAILABLE
+  RESERVED
+  SOLD
+  DAMAGED
+  IN_REPAIR
+  AT_SUPPLIER
+  WRITTEN_OFF
+}
+
+/// One phone of a UNIT variant. IMEI (either slot) and serial unique per owner; identity never changes (trigger inventory_unit_guard).
+/// For its variant: stock = AVAILABLE units, damagedStock = DAMAGED + IN_REPAIR, atSupplierStock = AT_SUPPLIER (deferred check).
+model InventoryUnit {
+  id String @id @default(uuid())
+  ownerId String
+  itemId String
+  imei1 String @db.VarChar(16)
+  imei2 String? @db.VarChar(16)
+  serial String? @db.VarChar(64)
+  condition InventoryItemCondition
+  /// Purchase cost of this unit (COP); the loss of a write-off uses it before the reference cost.
+  purchaseCost BigInt?
+  note String? @db.VarChar(300)
+  status InventoryUnitStatus @default(AVAILABLE)
+  /// One step per status change, matched by one event (inventory_unit_history).
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  events InventoryUnitEvent[]
+  movements InventoryMovement[]
+  saleLines SaleLineUnit[] @relation("SaleLineUnitOwner")
+  saleLinesOfItem SaleLineUnit[] @relation("SaleLineUnitItem")
+
+  @@unique([id, ownerId])
+  @@unique([id, itemId])
+  @@unique([ownerId, imei1])
+  @@unique([ownerId, imei2])
+  @@unique([ownerId, serial])
+  @@index([itemId, status])
+  @@map("inventory_units")
+}
+
+/// Immutable history of a unit: one event per status change, gapless by unitVersion, along the allowed transitions.
+model InventoryUnitEvent {
+  id String @id @default(uuid())
+  ownerId String
+  unitId String
+  unitVersion Int
+  action String @db.VarChar(40)
+  fromStatus InventoryUnitStatus?
+  toStatus InventoryUnitStatus
+  reason String @db.VarChar(300)
+  /// The operationId of the sale or inventory operation that made the change.
+  operationId String
+  saleId String?
+  actorId String
+  createdAt DateTime @default(now())
+  unit InventoryUnit @relation(fields: [unitId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  sale Sale? @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@unique([unitId, unitVersion])
+  @@index([saleId])
+  @@index([ownerId, createdAt])
+  @@map("inventory_unit_events")
+}
+
+/// The units a sale line carries, chosen on confirming, with a copy of their IMEI and serial. Open until the sale is cancelled or the
+/// unit comes back in a return (releasedAt, releaseKind, returnId, set once). A unit is in at most one open line (partial unique index).
+model SaleLineUnit {
+  id String @id @default(uuid())
+  ownerId String
+  saleId String
+  saleLineId String
+  itemId String
+  unitId String
+  imei1 String @db.VarChar(16)
+  imei2 String? @db.VarChar(16)
+  serial String? @db.VarChar(64)
+  unitCost BigInt?
+  releasedAt DateTime?
+  /// CANCELLED | RETURNED_RESELLABLE | RETURNED_DAMAGED
+  releaseKind String? @db.VarChar(30)
+  returnId String?
+  createdAt DateTime @default(now())
+  sale Sale @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  saleLine SaleLine @relation("SaleLineUnitLine", fields: [saleLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lineOfItem SaleLine @relation("SaleLineUnitLineItem", fields: [saleId, itemId], references: [saleId, inventoryItemId], onDelete: Restrict, onUpdate: Restrict)
+  unit InventoryUnit @relation("SaleLineUnitOwner", fields: [unitId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  unitOfItem InventoryUnit @relation("SaleLineUnitItem", fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+  saleReturn SaleReturn? @relation(fields: [returnId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([saleLineId, unitId])
+  @@index([saleId])
+  @@index([unitId])
+  @@map("sale_line_units")
 }
 
 model Sale {
@@ -419,6 +529,8 @@ model Sale {
   creditEntries CustomerCreditEntry[]
   receiptTargets CustomerReceipt[]
   dueDateChanges ReceivableDueDateChange[]
+  unitEvents InventoryUnitEvent[]
+  lineUnits SaleLineUnit[]
   @@unique([id, userId])
   @@index([userId, createdAt, id])
   @@index([userId, status, createdAt])
@@ -445,6 +557,8 @@ model SaleLine {
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   movements InventoryMovement[]
   returns SaleReturnLine[]
+  units SaleLineUnit[] @relation("SaleLineUnitLine")
+  unitsOfItem SaleLineUnit[] @relation("SaleLineUnitLineItem")
   @@unique([saleId, inventoryItemId])
   @@index([inventoryItemId])
 }
@@ -477,6 +591,7 @@ model SaleReturn {
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
   lines SaleReturnLine[]
+  units SaleLineUnit[]
   @@index([userId, saleId])
 }
 
