@@ -67,3 +67,12 @@ test("sale bodies: units optional (older bodies unchanged), never on a draft con
   assert.equal(returnSaleSchema.safeParse({ ...base, reason: "Devolución", lines: [{ saleLineId: uuid(3), receivedQuantity: 1, resellableQuantity: 1, damagedQuantity: 0, units: [{ unitId: uuid(4), disposition: "LOST" }] }] }).success, false);
   assert.equal(convertProductSchema.safeParse({ operationId: uuid(1), expectedVersion: 1, kind: "UNIT", variants: [{ itemId: uuid(3), expectedStockVersion: 1, units: [] }] }).success, true, "a variant with 0 in stock converts without IMEIs");
 });
+
+test("returns of a line sold before the conversion: only new units with their IMEI (I-5b)", () => {
+  const line = { saleLineId: uuid(20), receivedQuantity: 1, resellableQuantity: 1, damagedQuantity: 0 };
+  assert.throws(() => checkReturnUnits({ ...line, units: [{ unitId: uuid(1), disposition: "RESELLABLE" }] }, [], true), /RETURN_UNITS_MISMATCH/);
+  assert.doesNotThrow(() => checkReturnUnits({ ...line, units: [{ newUnit: { imei1: "356938035643809" }, disposition: "RESELLABLE" }] }, [], true));
+  assert.throws(() => checkReturnUnits({ ...line, units: [{ newUnit: { imei1: "356938035643809" }, disposition: "RESELLABLE" }] }, [uuid(1)], false), /RETURN_UNITS_MISMATCH/, "a line with units takes only its own");
+  assert.throws(() => checkReturnUnits({ ...line, receivedQuantity: 2, resellableQuantity: 2, units: [{ newUnit: { imei1: "356938035643809" }, disposition: "RESELLABLE" }, { newUnit: { imei1: "356938035643809" }, disposition: "RESELLABLE" }] }, [], true), /IMEI_REPEATED/);
+  assert.equal(returnSaleSchema.safeParse({ operationId: uuid(1), requestId: uuid(2), expectedVersion: 1, reason: "Devolución", lines: [{ ...line, units: [{ newUnit: { imei1: "35693803564380A" }, disposition: "RESELLABLE" }] }] }).success, false, "an IMEI of digits");
+});

@@ -11,7 +11,8 @@ import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, PaymentError, recor
 import { checkCreditLimit, defaultTermDays } from "./receivables.service";
 import { dateValue, dueDateFor } from "./receivables";
 import { lockUnits, UnitOperationError } from "../repositories/inventory-units";
-import { cancelLineUnits, checkReturnUnits, deliverSaleUnits, openUnitIds, planUnitPicks, returnLineUnits, saleLineUnitsInclude, sellLineUnits, takeUnits } from "./sale-units";
+import { lockInventoryIdentity } from "../repositories/inventory.repository";
+import { cancelLineUnits, checkReturnUnits, newReturnUnitsFree, deliverSaleUnits, openUnitIds, planUnitPicks, returnLineUnits, saleLineUnitsInclude, sellLineUnits, takeUnits } from "./sale-units";
 
 /** A second key for an order that already has a sale (F2a-4): the message stays the code; saleId is the owner's sale. */
 export class OrderAlreadyConvertedError extends Error {
@@ -36,6 +37,8 @@ export function makeSaleService(database = prisma) {
   // content (any requestId) replays it; same key with other content is a conflict.
   async function begin(tx: any, userId: string, saleId: string, input: { operationId: string; requestId?: string; customerId?: string }, type: string) {
     await lockAccountForMoney(tx, userId);
+    // I-5b: a return that registers phones (their IMEI) takes the per-owner identity lock (step 2, before any row), like an inventory entry.
+    if ((input as { lines?: { units?: object[] }[] }).lines?.some(line => line.units?.some(unit => "newUnit" in unit))) await lockInventoryIdentity(tx, userId);
     // F2-2: a delivery that links a customer takes it before the sale (rows by kind: customer -> sale).
     if (input.customerId) await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} AND "ownerId" = ${userId} FOR SHARE`;
     await tx.$queryRaw`SELECT id FROM "Sale" WHERE id = ${saleId} AND "userId" = ${userId} FOR UPDATE`;
@@ -234,10 +237,12 @@ export function makeSaleService(database = prisma) {
       for (const { line, saleLine } of rows) {
         const unitLine = items.get(saleLine.inventoryItemId)?.product?.kind === "UNIT";
         if (!unitLine) { if (line.units?.length) throw new UnitOperationError("UNITS_NOT_ALLOWED", { saleLineId: line.saleLineId }); continue; }
-        if (!(saleLine.units ?? []).length) throw new UnitOperationError("UNIT_RETURN_UNSUPPORTED", { saleLineId: line.saleLineId });
-        checkReturnUnits(line, openUnitIds([saleLine]));
+        // I-5b: a line sold before its variant had units (none recorded) registers each returned phone with its IMEI.
+        checkReturnUnits(line, openUnitIds([saleLine]), !(saleLine.units ?? []).length);
       }
-      const units = await lockUnits(tx, userId, rows.flatMap(row => (row.line.units ?? []).map(unit => unit.unitId)));
+      const newUnits = rows.flatMap(row => (row.line.units ?? []).flatMap(unit => "newUnit" in unit ? [unit.newUnit] : []));
+      if (newUnits.length) await newReturnUnitsFree(tx, userId, newUnits);
+      const units = await lockUnits(tx, userId, rows.flatMap(row => (row.line.units ?? []).flatMap(unit => "unitId" in unit ? [unit.unitId] : [])));
       const ret = await tx.saleReturn.create({ data: { saleId, userId, operationId: input.operationId, reason: input.reason } });
       for (const { line, saleLine } of rows) { await tx.saleReturnLine.create({ data: { returnId: ret.id, saleLineId: line.saleLineId, receivedQuantity: line.receivedQuantity, resellableQuantity: line.resellableQuantity, damagedQuantity: line.damagedQuantity } }); returned.set(saleLine.id, (returned.get(saleLine.id) ?? 0) + line.receivedQuantity);
         if (line.units?.length) { const item = items.get(saleLine.inventoryItemId); if (!item) throw new Error("ITEM_NOT_FOUND"); await returnLineUnits(tx, userId, { saleId, saleLineId: saleLine.id, returnId: ret.id, operationId: input.operationId, reason: input.reason, item, returned: line.units, units }); continue; }

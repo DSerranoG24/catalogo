@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { unitInputSchema } from "./inventory-v2.schema";
 const money = z.preprocess(v => typeof v === "number" && Number.isSafeInteger(v) ? String(v) : v, z.string().refine(v => /^\d+$/.test(v) && BigInt(v) <= 9223372036854775807n, "COP entero válido"));
 const quantity = z.number().int().positive().max(2147483647);
 const uuid = z.uuid();
@@ -52,7 +53,11 @@ export const transitionSaleSchema = z.object({ operationId: uuid, requestId: uui
 export const deliverSaleSchema = transitionSaleSchema.extend({ ...paymentFields, customerId: uuid.optional(), ...creditFields }).strict();
 export const cancelSaleSchema = transitionSaleSchema.extend({ reason: z.string().trim().min(3).max(300), refundNow: refundInputSchema.optional() }).strict();
 /** I-5a: on a UNIT line, each returned unit and whether it can be sold again; the counts match the line's quantities. */
-export const returnedUnitSchema = z.object({ unitId: uuid, disposition: z.enum(["RESELLABLE", "DAMAGED"]) }).strict();
+export const returnedUnitSchema = z.union([
+  z.object({ unitId: uuid, disposition: z.enum(["RESELLABLE", "DAMAGED"]) }).strict(),
+  // I-5b: a line sold before its variant had units has none recorded: the returned phone is registered with its IMEI.
+  z.object({ newUnit: unitInputSchema, disposition: z.enum(["RESELLABLE", "DAMAGED"]) }).strict(),
+]);
 export const returnLineSchema = z.object({ saleLineId: uuid, receivedQuantity: quantity, resellableQuantity: z.number().int().min(0), damagedQuantity: z.number().int().min(0),
   units: z.array(returnedUnitSchema).min(1).max(100).optional() }).strict().superRefine((v, ctx) => { if (v.resellableQuantity + v.damagedQuantity !== v.receivedQuantity) ctx.addIssue({ code: "custom", message: "La disposición debe coincidir con la cantidad recibida.", path: ["resellableQuantity"] }); });
 export const returnSaleSchema = transitionSaleSchema.extend({ reason: z.string().trim().min(3).max(300), lines: z.array(returnLineSchema).min(1).max(100), refundNow: refundInputSchema.optional() }).strict();

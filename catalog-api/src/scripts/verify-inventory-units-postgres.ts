@@ -340,6 +340,29 @@ async function main() {
   assert.equal(await statusOf(u3), "SOLD");
   passed("Cancel: RESERVED → AVAILABLE with its IN and the line released; returns: without units UNITS_REQUIRED, counts that do not match RETURN_UNITS_MISMATCH; resellable SOLD → AVAILABLE, damaged SOLD → DAMAGED into the damaged bucket; the detail shows each IMEI and its return, never the cost; a returned unit can be sold again");
 
+  // I-5b: a sale delivered before its variant had units (the tablet's open sale, delivered now), returned after the conversion:
+  // the returned phone is registered with its IMEI, here damaged.
+  stage = "LEGACY_RETURN";
+  const legacyOpen = json<{ version: number }>(await sales.get(ownerA, openSale.id));
+  const legacyDelivered = json<{ version: number; lines: { id: string }[] }>(await sales.transition(ownerA, openSale.id, { ...op(), expectedVersion: legacyOpen.version, payments: [{ method: "CASH", amount: openSale.total }] }));
+  const tabletNow = (await v2.getProduct(ownerA, tablet)).product;
+  const tabletImei = imei();
+  await v2.convertProduct(ownerA, tablet, { ...op(), expectedVersion: tabletNow.version, kind: "UNIT", variants: [{ itemId: tablet, expectedStockVersion: tabletNow.variants[0]!.stockVersion, units: [{ imei1: tabletImei }] }] });
+  const legacyLine = legacyDelivered.lines[0]!.id;
+  const legacyReturn = (units: unknown[]) => sales.returnSale(ownerA, openSale.id, { ...op(), expectedVersion: legacyDelivered.version, reason: "Llegó con la pantalla rota",
+    lines: [{ saleLineId: legacyLine, receivedQuantity: 1, resellableQuantity: 0, damagedQuantity: 1, units: units as never }] });
+  await expectCode(sales.returnSale(ownerA, openSale.id, { ...op(), expectedVersion: legacyDelivered.version, reason: "Pantalla rota", lines: [{ saleLineId: legacyLine, receivedQuantity: 1, resellableQuantity: 0, damagedQuantity: 1 }] }), "UNITS_REQUIRED");
+  await expectCode(legacyReturn([{ unitId: u1, disposition: "DAMAGED" }]), "RETURN_UNITS_MISMATCH");
+  await expectCode(legacyReturn([{ newUnit: { imei1: tabletImei }, disposition: "DAMAGED" }]), "IMEI_TAKEN", { imei: tabletImei });
+  const returnedImei = imei();
+  const legacyReturned = json<{ lines: { units: { imei1: string; releaseKind: string | null }[] }[] }>(await legacyReturn([{ newUnit: { imei1: returnedImei, serial: "TAB-RET-1" }, disposition: "DAMAGED" }]));
+  assert.deepEqual(legacyReturned.lines[0]!.units.map(unit => [unit.imei1, unit.releaseKind]), [[returnedImei, "RETURNED_DAMAGED"]], "the line now shows the returned phone's IMEI");
+  const returnedUnit = await db.inventoryUnit.findFirstOrThrow({ where: { ownerId: ownerA, imei1: returnedImei }, include: { events: { orderBy: { unitVersion: "asc" } } } });
+  assert.deepEqual([returnedUnit.status, returnedUnit.events.map(event => [event.action, event.saleId])], ["DAMAGED", [["RECEIVED", openSale.id], ["SALE_RETURN_DAMAGED", openSale.id]]]);
+  const tabletAfter = await db.inventoryItem.findUniqueOrThrow({ where: { id: tablet } });
+  assert.deepEqual([tabletAfter.stock, tabletAfter.damagedStock], [1, 1], "the converted phone available, the returned one damaged");
+  passed("Return of a line sold before the conversion: without units UNITS_REQUIRED, an existing unit RETURN_UNITS_MISMATCH, a taken IMEI IMEI_TAKEN; with the returned phone's IMEI it is registered (RECEIVED in that sale), enters the damaged bucket and the line shows it");
+
   stage = "ORDER_CONVERSION";
   const catalog = await db.catalog.create({ data: { userId: ownerA, name: "Tienda", slug: `t-${runId.slice(0, 8)}` } });
   const storeProduct = await db.product.create({ data: { catalogId: catalog.id, name: "iPhone 13", slug: `p-${runId.slice(0, 8)}`, price: 2500000, inventoryItemId: iphone } });

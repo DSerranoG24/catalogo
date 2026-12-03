@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
-import { lockUnits, moveUnit, unitMovement, UnitOperationError, type LockedUnit } from "../repositories/inventory-units";
+import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, UnitOperationError, type LockedUnit, type NewUnit } from "../repositories/inventory-units";
+import { repeatedIdentifier } from "./inventory-units";
 
 /**
  * Inventario v2, I-5a (docs/inventory-v2-contract.md 1.2 #2 and 5.1): the units of the UNIT lines of a sale. The unit is chosen on
@@ -92,19 +93,37 @@ export async function cancelLineUnits(tx: Tx, userId: string, input: { saleId: s
   await tx.inventoryItem.update({ where: { id: input.item.id }, data: { stock: { increment: input.unitIds.length }, stockVersion: { increment: 1 } } });
 }
 
-export type ReturnedUnit = { unitId: string; disposition: "RESELLABLE" | "DAMAGED" };
+type NewUnitInput = Omit<NewUnit, "condition"> & { condition?: string };
+export type ReturnedUnit = { unitId: string; disposition: "RESELLABLE" | "DAMAGED" } | { newUnit: NewUnitInput; disposition: "RESELLABLE" | "DAMAGED" };
+const unitIdOf = (unit: ReturnedUnit) => "unitId" in unit ? unit.unitId : null;
 /**
  * The units of a return line must be open units of that line, as many as received, and as many resellable and damaged as the line
  * says (RETURN_UNITS_MISMATCH). Without them on a UNIT line: UNITS_REQUIRED.
  */
-export function checkReturnUnits(line: { saleLineId: string; receivedQuantity: number; resellableQuantity: number; damagedQuantity: number; units?: ReturnedUnit[] }, open: string[]) {
-  if (!line.units?.length) throw new UnitOperationError("UNITS_REQUIRED", { lines: [{ saleLineId: line.saleLineId, quantity: line.receivedQuantity, chosen: 0 }] });
-  const ids = line.units.map(unit => unit.unitId);
+export function checkReturnUnits(line: { saleLineId: string; receivedQuantity: number; resellableQuantity: number; damagedQuantity: number; units?: ReturnedUnit[] }, open: string[], legacy = false) {
+  if (!line.units?.length) throw new UnitOperationError("UNITS_REQUIRED", { lines: [{ saleLineId: line.saleLineId, quantity: line.receivedQuantity, chosen: 0 }], legacy });
   const resellable = line.units.filter(unit => unit.disposition === "RESELLABLE").length;
-  if (new Set(ids).size !== ids.length || ids.length !== line.receivedQuantity || resellable !== line.resellableQuantity || ids.length - resellable !== line.damagedQuantity)
+  if (line.units.length !== line.receivedQuantity || resellable !== line.resellableQuantity || line.units.length - resellable !== line.damagedQuantity)
     throw new UnitOperationError("RETURN_UNITS_MISMATCH", { saleLineId: line.saleLineId });
+  // I-5b: a line sold before its variant had units takes only new units (their IMEI); any other line, only its own open units.
+  if (legacy !== line.units.every(unit => !("unitId" in unit))) throw new UnitOperationError("RETURN_UNITS_MISMATCH", { saleLineId: line.saleLineId, legacy });
+  if (legacy) {
+    const repeated = repeatedIdentifier(line.units.map(unit => (unit as { newUnit: NewUnitInput }).newUnit));
+    if (repeated) throw new UnitOperationError(repeated.kind === "IMEI" ? "IMEI_REPEATED" : "SERIAL_REPEATED", repeated.kind === "IMEI" ? { imei: repeated.value } : { serial: repeated.value });
+    return;
+  }
+  const ids = line.units.map(unit => unitIdOf(unit)!);
+  if (new Set(ids).size !== ids.length) throw new UnitOperationError("RETURN_UNITS_MISMATCH", { saleLineId: line.saleLineId });
   const foreign = ids.filter(id => !open.includes(id)).sort();
   if (foreign.length) throw new UnitOperationError("UNIT_NOT_FOUND", { unitIds: foreign });
+}
+
+/** The IMEIs and serials of the new units of a return must be free in the account (IMEI_TAKEN / SERIAL_TAKEN, with the product). */
+export async function newReturnUnitsFree(tx: Tx, userId: string, units: NewUnitInput[]) {
+  const all = repeatedIdentifier(units);
+  if (all) throw new UnitOperationError(all.kind === "IMEI" ? "IMEI_REPEATED" : "SERIAL_REPEATED", all.kind === "IMEI" ? { imei: all.value } : { serial: all.value });
+  const taken = await identifierTaken(tx, userId, units);
+  if (taken) throw taken;
 }
 
 /**
@@ -113,18 +132,33 @@ export function checkReturnUnits(line: { saleLineId: string; receivedQuantity: n
  * Updates the item's counters in place.
  */
 export async function returnLineUnits(tx: Tx, userId: string, input: { saleId: string; saleLineId: string; returnId: string; operationId: string; reason: string;
-  item: { id: string; stock: number; damagedStock: number }; returned: ReturnedUnit[]; units: Map<string, LockedUnit> }) {
+  item: { id: string; stock: number; damagedStock: number; condition?: string }; returned: ReturnedUnit[]; units: Map<string, LockedUnit> }) {
   let resellable = 0, damaged = 0;
-  for (const entry of [...input.returned].sort((a, b) => a.unitId < b.unitId ? -1 : 1)) {
+  const existing = input.returned.filter((entry): entry is Extract<ReturnedUnit, { unitId: string }> => "unitId" in entry).sort((a, b) => a.unitId < b.unitId ? -1 : 1);
+  // I-5b: a phone returned on a line sold before the variant had units is registered now (AVAILABLE, «RECEIVED» in this sale), joins
+  // the line with its IMEI and comes back like any other: resellable stays AVAILABLE, damaged goes to DAMAGED.
+  const created: { unitId: string; disposition: "RESELLABLE" | "DAMAGED" }[] = [];
+  for (const entry of input.returned) {
+    if (!("newUnit" in entry)) continue;
+    const unit = await insertUnit(tx, userId, input.item.id, { ...entry.newUnit, condition: entry.newUnit.condition ?? input.item.condition ?? "USED" },
+      { action: "RECEIVED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: userId });
+    await tx.saleLineUnit.create({ data: { ownerId: userId, saleId: input.saleId, saleLineId: input.saleLineId, itemId: input.item.id, unitId: unit.id, imei1: unit.imei1, imei2: unit.imei2, serial: unit.serial, unitCost: unit.purchaseCost } });
+    input.units.set(unit.id, { ...unit, status: "SOLD", fresh: true } as LockedUnit);
+    created.push({ unitId: unit.id, disposition: entry.disposition });
+  }
+  for (const entry of [...existing, ...created]) {
     const unit = input.units.get(entry.unitId);
     if (!unit || unit.status !== "SOLD") throw new UnitOperationError("UNIT_NOT_AVAILABLE", { unitIds: [entry.unitId] });
+    const fresh = (unit as LockedUnit & { fresh?: boolean }).fresh === true;
+    if (fresh) unit.status = "AVAILABLE";
     const toDamaged = entry.disposition === "DAMAGED";
     const previous = toDamaged ? input.item.damagedStock : input.item.stock;
     await tx.inventoryMovement.create({ data: unitMovement(input.item.id, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", bucket: toDamaged ? "DAMAGED" : "AVAILABLE",
       previousStock: previous, resultingStock: previous + 1, reason: input.reason, actorUserId: userId, origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId,
       saleMovementRole: toDamaged ? "SALE_RETURN_DAMAGED" : "SALE_RETURN_RESELLABLE" }) });
     if (toDamaged) { input.item.damagedStock += 1; damaged += 1; } else { input.item.stock += 1; resellable += 1; }
-    await moveUnit(tx, userId, unit, toDamaged ? "DAMAGED" : "AVAILABLE", { action: toDamaged ? "SALE_RETURN_DAMAGED" : "SALE_RETURN_RESELLABLE", reason: input.reason,
+    // A unit registered in this return already is AVAILABLE: only a damaged one changes status.
+    if (!fresh || toDamaged) await moveUnit(tx, userId, unit, toDamaged ? "DAMAGED" : "AVAILABLE", { action: toDamaged ? "SALE_RETURN_DAMAGED" : "SALE_RETURN_RESELLABLE", reason: input.reason,
       operationId: input.operationId, saleId: input.saleId, actorId: userId });
     await tx.saleLineUnit.updateMany({ where: { saleLineId: input.saleLineId, unitId: unit.id, releasedAt: null },
       data: { releasedAt: new Date(), releaseKind: toDamaged ? "RETURNED_DAMAGED" : "RETURNED_RESELLABLE", returnId: input.returnId } });
@@ -146,5 +180,9 @@ export const SALE_UNIT_ERRORS: Record<string, [number, string]> = {
   UNIT_NOT_FOUND: [404, "No encontramos uno de los equipos elegidos en ese producto."],
   UNIT_NOT_AVAILABLE: [409, "Ese equipo ya no está disponible: otra venta lo tomó o cambió de estado. Elige otro."],
   RETURN_UNITS_MISMATCH: [400, "Indica por cada equipo devuelto si se puede revender o está dañado; deben coincidir con las cantidades de la devolución."],
-  UNIT_RETURN_UNSUPPORTED: [409, "Esta línea se vendió antes de registrar los equipos por IMEI: no se puede devolver como unidad."],
+  UNIT_RETURN_UNSUPPORTED: [409, "Esta línea se vendió antes de registrar los equipos por IMEI: indica el IMEI de cada equipo devuelto."],
+  IMEI_TAKEN: [409, "Ese IMEI ya está registrado en tu inventario."],
+  SERIAL_TAKEN: [409, "Ese serial ya está registrado en tu inventario."],
+  IMEI_REPEATED: [400, "Repetiste un IMEI en la devolución."],
+  SERIAL_REPEATED: [400, "Repetiste un serial en la devolución."],
 };

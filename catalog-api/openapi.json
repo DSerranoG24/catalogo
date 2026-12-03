@@ -2706,7 +2706,7 @@
             }
           }
         },
-        "description": "Valor devuelto = (unitPrice − unitDiscount) × receivedQuantity, revendible o dañado. Lo pagado por encima del nuevo total va al saldo a favor (con cliente) o queda por devolver (sin cliente; refundNow lo devuelve). El stock sigue igual que antes. I-5a: en una línea UNIT, lines[].units [{unitId, disposition: RESELLABLE|DAMAGED}] por cada equipo recibido (las cantidades deben coincidir): revendible SOLD → AVAILABLE, dañado SOLD → DAMAGED (al cubo averiado). Errores: UNITS_REQUIRED, RETURN_UNITS_MISMATCH (400), UNITS_NOT_ALLOWED (400), UNIT_NOT_FOUND (404), UNIT_NOT_AVAILABLE, UNIT_RETURN_UNSUPPORTED (línea vendida antes de registrar equipos)."
+        "description": "Valor devuelto = (unitPrice − unitDiscount) × receivedQuantity, revendible o dañado. Lo pagado por encima del nuevo total va al saldo a favor (con cliente) o queda por devolver (sin cliente; refundNow lo devuelve). El stock sigue igual que antes. I-5a: en una línea UNIT, lines[].units [{unitId, disposition: RESELLABLE|DAMAGED}] por cada equipo recibido (las cantidades deben coincidir): revendible SOLD → AVAILABLE, dañado SOLD → DAMAGED (al cubo averiado). Errores: UNITS_REQUIRED, RETURN_UNITS_MISMATCH (400), UNITS_NOT_ALLOWED (400), UNIT_NOT_FOUND (404), UNIT_NOT_AVAILABLE, IMEI_TAKEN, SERIAL_TAKEN. I-5b: una línea vendida antes de que la variante fuera UNIT (sin equipos registrados) recibe units [{newUnit: {imei1, imei2?, serial?, condition?, purchaseCost?, note?}, disposition}]: el equipo devuelto se registra con su IMEI y entra revendible o averiado."
       }
     },
     "/api/sales/{id}/payments": {
@@ -7160,26 +7160,106 @@
                   "maxItems": 100,
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "properties": {
-                      "unitId": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "unitId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "disposition": {
+                            "type": "string",
+                            "enum": [
+                              "RESELLABLE",
+                              "DAMAGED"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "unitId",
+                          "disposition"
+                        ],
+                        "additionalProperties": false
                       },
-                      "disposition": {
-                        "type": "string",
-                        "enum": [
-                          "RESELLABLE",
-                          "DAMAGED"
-                        ]
+                      {
+                        "type": "object",
+                        "properties": {
+                          "newUnit": {
+                            "type": "object",
+                            "properties": {
+                              "imei1": {
+                                "type": "string"
+                              },
+                              "imei2": {
+                                "type": [
+                                  "null",
+                                  "string"
+                                ]
+                              },
+                              "serial": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[!-~]{1,64}$"
+                                  }
+                                ]
+                              },
+                              "condition": {
+                                "type": "string",
+                                "enum": [
+                                  "NEW",
+                                  "USED",
+                                  "REFURBISHED"
+                                ]
+                              },
+                              "purchaseCost": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^\\d{1,19}$"
+                                  }
+                                ]
+                              },
+                              "note": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "maxLength": 300
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "imei1"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "disposition": {
+                            "type": "string",
+                            "enum": [
+                              "RESELLABLE",
+                              "DAMAGED"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "newUnit",
+                          "disposition"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "unitId",
-                      "disposition"
-                    ],
-                    "additionalProperties": false
+                    ]
                   }
                 }
               },
