@@ -18,6 +18,8 @@ import { cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, ledger
 import StatusPill from "./StatusPill";
 import { legacyReturnLine, normalizeImei, unitReturnLine, checkUnitRows, type UnitRow } from "@/lib/inventory-units-ui.mjs";
 import { Smartphone } from "lucide-react";
+import WarrantyClaims from "./WarrantyClaims";
+import { warrantyLabel, warrantyOf } from "@/lib/warranty-ui.mjs";
 
 type Mode = null | "charge" | "pay" | "deliver" | "cancel" | "return" | "refund" | "credit" | "dueDate" | "terms" | { void: string } | { replace: string };
 type ReplaceMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD";
@@ -297,11 +299,15 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
           <span className="text-right font-bold text-[var(--vy-text)]">{formatPesos(line.lineTotal)}</span>
           <span className="text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(line.unitPrice)}{line.unitDiscount !== "0" ? ` · desc. ${formatPesos(line.unitDiscount)} c/u` : ""} · SKU {line.sku}</span>
           {b.returned > 0 && <span className="col-span-2 text-xs font-semibold text-[#B93815]">Devueltas {b.returned} de {b.sold}</span>}
+          {/* I-6: the warranty of a delivered line by quantity (a phone shows its own below). */}
+          {["DELIVERED", "RETURNED"].includes(sale.status) && !(line.units ?? []).length && (() => { const label = warrantyLabel(warrantyOf(line));
+            return <span data-line-warranty={label.tone} className={`col-span-2 text-xs font-semibold ${label.tone === "ok" ? "text-[#067647]" : label.tone === "out" ? "text-[#B42318]" : "text-[var(--vy-text-muted)]"}`}>{label.text}</span>; })()}
           {/* I-5b: the phones of the line (IMEI), and whether they came back. Never the unit's cost. */}
           {(line.units ?? []).length > 0 && <ul data-line-imeis className="col-span-2 mt-1 flex flex-wrap gap-1">{line.units!.map(unit => <li key={unit.unitId} data-line-imei={unit.imei1}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold ${unit.releaseKind ? "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]" : "bg-[#E8EFFE] text-[var(--vy-blue-700)]"}`}>
             <Smartphone aria-hidden="true" className="size-3.5" /><span className="font-mono">IMEI {unit.imei1}</span>{unit.serial ? ` · ${unit.serial}` : ""}
-            {unit.releaseKind && ` · ${({ CANCELLED: "venta cancelada", RETURNED_RESELLABLE: "devuelto revendible", RETURNED_DAMAGED: "devuelto dañado" } as Record<string, string>)[unit.releaseKind] ?? ""}`}</li>)}</ul>}
+            {unit.releaseKind && ` · ${({ CANCELLED: "venta cancelada", RETURNED_RESELLABLE: "devuelto revendible", RETURNED_DAMAGED: "devuelto dañado", WARRANTY_EXCHANGED: "cambiado por garantía" } as Record<string, string>)[unit.releaseKind] ?? ""}`}
+            {!unit.releaseKind && ["DELIVERED", "RETURNED"].includes(sale.status) && <span data-unit-warranty> · {warrantyLabel(warrantyOf(line, unit.unitId)).text}</span>}</li>)}</ul>}
         </li>; })}
       </ul>
     </section>
@@ -338,6 +344,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         </li>)}</ol>}
     </section>}
 
+    <WarrantyClaims sale={sale} onChanged={text => { setMessage(text); reload(); onChanged(saleId); }} />
     {sale.returns.length > 0 && <section aria-labelledby="sale-returns-title" className="space-y-2">
       <h3 id="sale-returns-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Devoluciones</h3>
       <ol className="space-y-2">{sale.returns.map((ret, index) => <li key={ret.id} className="rounded-2xl border border-[var(--vy-border)] bg-white p-3 text-sm">

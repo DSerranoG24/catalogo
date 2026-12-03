@@ -119,7 +119,11 @@ export function parseLookup(value) {
   if (r.unit === null) return null;
   const unit = parseUnit(r.unit);
   if (!object(r.unit.variant) || !object(r.unit.product)) invalid("la búsqueda del IMEI");
-  return { ...unit, matchedBy: r.unit.matchedBy, variant: { id: r.unit.variant.id, name: r.unit.variant.name, sku: r.unit.variant.sku }, product: { id: r.unit.product.id, name: r.unit.product.name, kind: r.unit.product.kind } };
+  // I-6: a sold phone brings its sale and its warranty (null before I-6 or without one).
+  const w = r.unit.warranty;
+  const warranty = object(w) && text(w.saleId) && text(w.endsOn) ? { saleId: w.saleId, endsOn: w.endsOn.slice(0, 10), inWarranty: w.inWarranty === true } : null;
+  return { ...unit, matchedBy: r.unit.matchedBy, variant: { id: r.unit.variant.id, name: r.unit.variant.name, sku: r.unit.variant.sku }, product: { id: r.unit.product.id, name: r.unit.product.name, kind: r.unit.product.kind },
+    saleId: text(r.unit.saleId) ? r.unit.saleId : warranty?.saleId ?? null, warranty };
 }
 /** «Negro · Nuevo · 128 GB…»: the line of a unit in a selector. */
 export const unitLine = (unit, conditions) => [unit.imei1, conditions[unit.condition] ?? unit.condition, unit.serial ? `Serial ${unit.serial}` : null].filter(Boolean).join(" · ");

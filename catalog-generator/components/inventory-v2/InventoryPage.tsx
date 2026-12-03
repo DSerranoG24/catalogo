@@ -10,7 +10,8 @@ import FitAmount from "@/components/common/FitAmount";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
 import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel,
   type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
-import { inBusiness } from "@/lib/inventory-units-ui.mjs";
+import { inBusiness, parseLookup, UNIT_STATUS } from "@/lib/inventory-units-ui.mjs";
+import { formatDay } from "@/lib/fiado-ui.mjs";
 import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
 import { Notice, Pill, Thumb, focus, primary, secondary } from "./shared";
@@ -63,6 +64,8 @@ export default function InventoryPage() {
   const [list, setList] = useState<{ key: string; products: Product[]; hasMore: boolean; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
   const [selected, setSelected] = useState<Map<string, Product>>(new Map());
   const [notice, setNotice] = useState("");
+  // I-6: a sold phone found by IMEI: its sale and its warranty, with a link to the sale's detail.
+  const [sold, setSold] = useState<{ imei: string; status: string; saleId: string | null; warranty: { endsOn: string; inWarranty: boolean } | null } | null>(null);
   const [dialog, setDialog] = useState<null | "new" | "categories" | { group: number }>(null);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -103,7 +106,10 @@ export default function InventoryPage() {
     try {
       const found = parseSearch(await apiRequest<unknown>(`/inventory/search?${new URLSearchParams({ q: text, limit: "5" })}`));
       // I-5b: an exact IMEI or serial opens the ficha on that phone («Equipos», with its history).
-      if (found.exact) { open(found.exact.productId, found.exact.variantId, found.exact.unitId); setNotice({ BARCODE: "Código de barras encontrado.", SKU: "SKU encontrado.", IMEI: "IMEI encontrado.", SERIAL: "Serial encontrado." }[found.exact.matchedBy]); }
+      setSold(null);
+      if (found.exact) { open(found.exact.productId, found.exact.variantId, found.exact.unitId); setNotice({ BARCODE: "Código de barras encontrado.", SKU: "SKU encontrado.", IMEI: "IMEI encontrado.", SERIAL: "Serial encontrado." }[found.exact.matchedBy]);
+        if (found.exact.unitId) { const unit = await apiRequest<unknown>(`/inventory/units/lookup?q=${encodeURIComponent(text)}`).then(parseLookup).catch(() => null);
+          if (unit && (unit.saleId || unit.warranty)) setSold({ imei: unit.imei1, status: unit.status, saleId: unit.saleId, warranty: unit.warranty }); } }
       else setNotice(found.count ? "" : "Ningún producto coincide con esa búsqueda.");
     } catch (cause) { const failure = inventoryFailure(cause); setNotice(`${failure.title}. ${failure.detail}`); }
   }
@@ -128,6 +134,11 @@ export default function InventoryPage() {
       </div>
     </div>
     <p role="status" data-inventory-notice className="text-sm font-medium text-[var(--vy-blue-700)] empty:hidden">{notice}</p>
+    {sold && <div data-sold-unit className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--vy-border)] bg-white px-4 py-3 text-sm">
+      <span><strong className="font-mono">{sold.imei}</strong> · {UNIT_STATUS[sold.status as keyof typeof UNIT_STATUS]?.label ?? sold.status}
+        {sold.warranty ? <span className={sold.warranty.inWarranty ? "font-semibold text-[#067647]" : "font-semibold text-[#B42318]"}> · {sold.warranty.inWarranty ? `En garantía hasta ${formatDay(sold.warranty.endsOn)}` : `Garantía vencida (${formatDay(sold.warranty.endsOn)})`}</span> : <span className="text-[var(--vy-text-muted)]"> · Sin garantía registrada</span>}</span>
+      {sold.saleId && <Link href={`/dashboard/ventas/historial?venta=${sold.saleId}`} className={`font-semibold text-[var(--vy-blue-600)] underline ${focus}`}>Ver la venta</Link>}
+    </div>}
 
     {summary !== "unavailable" && <section aria-labelledby="inventory-figures" className={`grid grid-cols-1 gap-4 ${summary?.buckets ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
       <h2 id="inventory-figures" className="sr-only">Cifras del inventario</h2>

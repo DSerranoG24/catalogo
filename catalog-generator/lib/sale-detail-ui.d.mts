@@ -1,6 +1,6 @@
 import type { DisplayStatus, Sale } from "./sales-ui.mjs";
 
-export type HistoryFilter = "all" | DisplayStatus;
+export type HistoryFilter = "all" | DisplayStatus | "OPEN_CLAIM";
 export type PaymentStage = "PENDING_ORDER" | "PAID" | "BALANCE_DUE" | "REFUND_DUE" | "SETTLED";
 export type MoneyMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD" | "OTHER";
 export type LedgerEntry = { id: string; kind: "PAYMENT" | "CREDIT_USE" | "EXCESS_TO_CREDIT" | "SALE_REFUND" | "REVERSAL" | "RECEIPT_ALLOCATION"; amount: string; method: MoneyMethod | null;

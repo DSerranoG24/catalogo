@@ -21,7 +21,8 @@ export function checkUnitRows(rows: UnitRow[], parseCost: (text: string) => bigi
 export function unitsBody(rows: UnitRow[], parseCost: (text: string) => bigint | null): Record<string, string>[];
 export function parseUnitList(value: unknown): { variant: { id: string; name: string; sku: string; kind: string }; counts: UnitCounts; units: Unit[]; page: number; hasMore: boolean };
 export function parseUnitDetail(value: unknown): UnitDetail;
-export function parseLookup(value: unknown): (Unit & { matchedBy: "IMEI" | "SERIAL"; variant: { id: string; name: string; sku: string }; product: { id: string; name: string; kind: string } }) | null;
+export function parseLookup(value: unknown): (Unit & { matchedBy: "IMEI" | "SERIAL"; variant: { id: string; name: string; sku: string }; product: { id: string; name: string; kind: string };
+  warranty: { saleId: string; endsOn: string; inWarranty: boolean } | null }) | null;
 export function unitLine(unit: { imei1: string; condition: string; serial: string | null }, conditions: Record<string, string>): string;
 export function shortImei(imei: string): string;
 export function inBusiness(units: UnitCounts | null): number;

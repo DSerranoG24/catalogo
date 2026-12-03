@@ -2,7 +2,9 @@ export type RawSaleStatus = "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | 
 export type DisplayStatus = RawSaleStatus | "PARTIALLY_RETURNED";
 export type SaleLine = { id: string; inventoryItemId: string; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null;
   /** I-5b: the phones of a UNIT line (IMEI and serial), open until cancelled or returned. */
-  units?: { unitId: string; imei1: string; imei2: string | null; serial: string | null; releasedAt: string | null; releaseKind: string | null; returnId: string | null }[] };
+  units?: { unitId: string; imei1: string; imei2: string | null; serial: string | null; releasedAt: string | null; releaseKind: string | null; returnId: string | null }[];
+  /** I-6: the warranties written at delivery (per unit for phones). */
+  warranties?: import("./warranty-ui.mjs").Warranty[] };
 export type SaleReturnLine = { id?: string; saleLineId: string; receivedQuantity: number; resellableQuantity: number; damagedQuantity: number };
 export type SaleReturn = { id: string; reason: string; createdAt?: string; lines: SaleReturnLine[] };
 export type Sale = {
@@ -16,6 +18,8 @@ export type Sale = {
   paymentMode?: "TRACKED" | "LEGACY"; payments?: unknown;
   /** F2-2: term fixed on confirming and due date fixed at delivery (a DATE as ISO, Bogotá day). */
   paymentTermDays?: number | null; paymentDueDate?: string | null;
+  /** I-6: the sale's warranty claims with their history (detail only). */
+  warrantyClaims?: import("./warranty-ui.mjs").Claim[];
 };
 export type DraftLine = { inventoryItemId: string; itemName: string; sku: string; unitPrice: string | null; stock: number | null; quantity: string; unitDiscount: string };
 export type Failure = { title: string; detail: string; action: "reload" | "refreshPrices" | "retry" | "login" | null };

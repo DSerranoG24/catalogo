@@ -1,0 +1,13 @@
+import type { Sale } from "./sales-ui.mjs";
+export type Warranty = { unitId: string | null; days: number; startsOn: string; endsOn: string; claimId: string | null };
+export type ClaimEvent = { version: number; action: string; fromStatus: string | null; toStatus: string; reason: string; createdAt: string };
+export type Claim = { id: string; saleLineId: string; itemId: string; unitId: string | null; customerReason: string; outOfWarranty: boolean; outOfWarrantyReason: string | null;
+  status: "OPEN" | "EXCHANGED" | "REJECTED" | "CLOSED" | "IN_SERVICE"; resolutionReason: string | null; replacementUnitId: string | null; version: number; createdAt: string; events: ClaimEvent[] };
+export type WarrantyLabel = { tone: "ok" | "out" | "muted"; text: string; active: boolean };
+export type ClaimTarget = { key: string; saleLineId: string; unitId: string | null; itemId: string; label: string; warranty: WarrantyLabel; busy: boolean };
+export function warrantyLabel(warranty: { endsOn: string } | null, today?: string): WarrantyLabel;
+export function warrantyOf(line: { warranties?: Warranty[] }, unitId?: string | null): Warranty | null;
+export const CLAIM_STATUS: Record<Claim["status"], { label: string; tone: "ok" | "low" | "out" | "muted" }>;
+export const CLAIM_EVENTS: Record<string, string>;
+export function claimTargets(sale: Sale, claims?: Claim[], today?: string): ClaimTarget[];
+export function claimBody(target: ClaimTarget | null, reason: string, confirmOut: boolean, outReason: string): { errors: string[]; body?: Record<string, unknown> };

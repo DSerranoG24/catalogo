@@ -220,6 +220,23 @@ const ERRORS = {
   IMEI_TAKEN: { title: "Ese IMEI ya está registrado", detail: "Está en otro equipo de tu inventario. Revisa el número.", action: null },
   SERIAL_TAKEN: { title: "Ese serial ya está registrado", detail: "Está en otro equipo de tu inventario. Revisa el número.", action: null },
   IMEI_REPEATED: { title: "Hay un IMEI repetido", detail: "Cada equipo devuelto lleva su propio IMEI.", action: null },
+  // Warranty claims (I-6).
+  CLAIM_SALE_NOT_DELIVERED: { title: "La venta no está entregada", detail: "Solo se reclaman productos entregados.", action: "reload" },
+  CLAIM_LINE_NOT_FOUND: { title: "No encontramos ese producto en la venta", detail: "Recarga la venta.", action: "reload" },
+  CLAIM_LINE_RETURNED: { title: "Ese producto ya se devolvió", detail: "Una línea devuelta completa no admite reclamos.", action: "reload" },
+  CLAIM_UNIT_REQUIRED: { title: "Elige el equipo del reclamo", detail: "En un celular el reclamo es de un equipo (IMEI).", action: null },
+  CLAIM_UNIT_NOT_IN_SALE: { title: "Ese equipo ya no está en la venta", detail: "Recarga la venta.", action: "reload" },
+  CLAIM_ALREADY_OPEN: { title: "Ya hay un reclamo abierto para ese producto", detail: "Resuélvelo antes de abrir otro.", action: "reload" },
+  OUT_OF_WARRANTY_CONFIRMATION_REQUIRED: { title: "La garantía no está vigente", detail: "Confirma que abres el reclamo fuera de plazo y escribe el motivo.", action: null },
+  CLAIM_NOT_FOUND: { title: "No encontramos ese reclamo", detail: "Recarga la venta.", action: "reload" },
+  CLAIM_NOT_OPEN: { title: "Ese reclamo ya se resolvió", detail: "Recarga la venta para ver su estado.", action: "reload" },
+  CLAIM_NOT_RESOLVED: { title: "El reclamo aún no está resuelto", detail: "Resuélvelo con un cambio o un rechazo antes de cerrarlo.", action: null },
+  CLAIM_VERSION_CONFLICT: { title: "El reclamo cambió", detail: "Recarga la venta antes de seguir.", action: "reload" },
+  REPLACEMENT_UNIT_REQUIRED: { title: "Elige el equipo nuevo", detail: "Un cambio de celular entrega otro equipo con su IMEI.", action: null },
+  REPLACEMENT_UNIT_NOT_FOUND: { title: "No encontramos ese equipo", detail: "Elige otro equipo del mismo producto.", action: null },
+  REPLACEMENT_UNIT_NOT_AVAILABLE: { title: "Ese equipo ya no está disponible", detail: "Otra venta lo tomó. Elige otro.", action: null },
+  EXCHANGE_NO_STOCK: { title: "No hay unidades para el cambio", detail: "No queda ese producto disponible. Registra una entrada en Inventario o rechaza el reclamo.", action: null },
+  CLAIM_UNIT_CHANGED: { title: "El equipo del reclamo ya no está en la venta", detail: "Se devolvió o se cambió. Recarga la venta.", action: "reload" },
 };
 
 /** Maps an API or network failure to a Spanish message and a clear next action. */

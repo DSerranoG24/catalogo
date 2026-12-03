@@ -60,6 +60,17 @@ export default function HistoryPanel() {
       cause => { if (active) setRecent({ revision, sales: null, error: describeFailure(cause) }); });
     return () => { active = false; };
   }, [revision]);
+  // I-6: «Con reclamo abierto» asks the server (GET /sales?claim=open); with a customer chosen, only theirs.
+  const [claimed, setClaimed] = useState<{ key: string; sales: Sale[] | null; error: Failure | null } | null>(null);
+  const claimKey = `${revision}`;
+  useEffect(() => {
+    if (filter !== "OPEN_CLAIM") return;
+    let active = true;
+    apiRequest<unknown>("/sales?claim=open").then(parseSaleList).then(list => { if (active) setClaimed({ key: claimKey, sales: list, error: null }); },
+      cause => { if (active) setClaimed({ key: claimKey, sales: null, error: describeFailure(cause) }); });
+    return () => { active = false; };
+  }, [filter, claimKey]);
+  const claimedSales = filter === "OPEN_CLAIM" && claimed?.key === claimKey ? claimed.sales : null;
   const recentLoading = recent?.revision !== revision;
   const recentError = recentLoading ? null : recent?.error ?? null;
   const byId = useMemo(() => new Map((lastSales ?? []).map(sale => [sale.id, sale])), [lastSales]);
@@ -105,9 +116,9 @@ export default function HistoryPanel() {
       sale => setPages(current => current ? { ...current, sales: current.sales.map(row => row.id === sale.id ? sale : row) } : current), () => undefined);
   }, [reloadRecent]);
 
-  const source = customer ? pages?.sales ?? null : lastSales;
+  const source = filter === "OPEN_CLAIM" ? (claimedSales ? claimedSales.filter(sale => !customer || sale.customerId === customer.id) : null) : customer ? pages?.sales ?? null : lastSales;
   const visible = source ? filterSales(source, filter) : null;
-  const listLoading = customer ? pagesLoading && !pages : recentLoading && !lastSales;
+  const listLoading = filter === "OPEN_CLAIM" ? !claimedSales && !claimed?.error : customer ? pagesLoading && !pages : recentLoading && !lastSales;
   const listError = customer ? pagesError : recentError ? `${recentError.title}. ${recentError.detail}` : "";
   // The sheet (mobile) has its own close button; the side panel shows the detail's.
   const today = bogotaToday();

@@ -15,8 +15,9 @@ const METHODS = ["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD", "OTHER"]
 export const isSaleId = uuidText;
 
 /** Status filter of Historial: every display status, including «Devuelta parcialmente». */
-export const HISTORY_FILTERS = ["all", "DRAFT", "CONFIRMED", "DELIVERED", "PARTIALLY_RETURNED", "RETURNED", "CANCELLED"];
-export const FILTER_LABELS = { all: "Todos los estados", DRAFT: "Borrador", CONFIRMED: "Confirmada", DELIVERED: "Entregada", PARTIALLY_RETURNED: "Devuelta parcialmente", RETURNED: "Devuelta", CANCELLED: "Cancelada" };
+// I-6: «Con reclamo abierto» (OPEN_CLAIM) reads GET /sales?claim=open; the others filter the sales already read.
+export const HISTORY_FILTERS = ["all", "DRAFT", "CONFIRMED", "DELIVERED", "PARTIALLY_RETURNED", "RETURNED", "CANCELLED", "OPEN_CLAIM"];
+export const FILTER_LABELS = { all: "Todos los estados", DRAFT: "Borrador", CONFIRMED: "Confirmada", DELIVERED: "Entregada", PARTIALLY_RETURNED: "Devuelta parcialmente", RETURNED: "Devuelta", CANCELLED: "Cancelada", OPEN_CLAIM: "Con reclamo abierto" };
 /** Status pills in the panel palette (text on background ≥ 4.5:1), without the old green. */
 export const VY_STATUS_TONES = {
   DRAFT: "border-[#CBD5E6] bg-[#F1F4FA] text-[#4A5878]",
@@ -64,10 +65,10 @@ export function rowMoney(sale) {
 
 /** Historial filters, applied to the sales already read (status is the display status: «Devuelta parcialmente» included). */
 export function filterSales(sales, status) {
-  return status === "all" ? sales : sales.filter(sale => displayStatus(sale) === status);
+  return status === "all" || status === "OPEN_CLAIM" ? sales : sales.filter(sale => displayStatus(sale) === status);
 }
 /** API status of GET /customers/:id/sales for a display filter (a partial return is a DELIVERED sale with returns). */
-export function apiStatusOf(filter) { return filter === "PARTIALLY_RETURNED" ? "DELIVERED" : filter; }
+export function apiStatusOf(filter) { return filter === "PARTIALLY_RETURNED" ? "DELIVERED" : filter === "OPEN_CLAIM" ? "all" : filter; }
 
 /**
  * What the detail offers for this sale (only operations of the F2a-2b API; the server checks them again):
