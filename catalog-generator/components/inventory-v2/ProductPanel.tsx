@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, Minus, Plus, Store, Tag, Upload, X } from "lucide-react";
+import { Archive, Minus, Plus, Smartphone, Store, Tag, Upload, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
@@ -11,9 +11,14 @@ import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, m
   type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog, VariantFields, emptyVariant, variantBody, type VariantDraft } from "./dialogs";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
+import { ConvertDialog, UnitsTab } from "./units";
 
-const TABS = [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Existencias" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }] as const;
-type TabId = typeof TABS[number]["id"];
+// I-5b: a UNIT product shows «Equipos» where a QUANTITY one shows «Existencias» (same tab id: the link and the tests keep working).
+const TAB_SETS = {
+  QUANTITY: [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Existencias" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }],
+  UNIT: [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Equipos" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }],
+} as const;
+type TabId = "variants" | "stock" | "card" | "movements";
 const toneText = { ok: "text-[var(--vy-text)]", low: "text-[#B93815]", out: "text-[#B42318]" } as const;
 
 /** History of one variant (published route GET /inventory/items/:id/movements), paginated by 24; `limit` shows only the latest. */
@@ -56,12 +61,12 @@ function MovementList({ itemId, revision, limit }: { itemId: string; revision: n
  * Ficha of one reference (I-3, design docs/diseno/inventario.png): tabs Variantes, Existencias, Ficha and Movimientos.
  * Side panel on desktop, bottom sheet on mobile. Every write goes through useSafeCommand.
  */
-export default function ProductPanel({ productId, variantId, categories, onClose, onChanged, inSheet = false }: {
-  productId: string; variantId: string | null; categories: Category[]; onClose: () => void; onChanged: (message?: string) => void; inSheet?: boolean;
+export default function ProductPanel({ productId, variantId, unitId = null, categories, onClose, onChanged, inSheet = false }: {
+  productId: string; variantId: string | null; unitId?: string | null; categories: Category[]; onClose: () => void; onChanged: (message?: string) => void; inSheet?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ revision: number; product: Product | null; models: CompatibleModel[]; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
-  const [tab, setTab] = useState<TabId>(variantId ? "stock" : "variants");
+  const [tab, setTab] = useState<TabId>(variantId || unitId ? "stock" : "variants");
   const [currentId, setCurrentId] = useState<string | null>(variantId);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
@@ -70,6 +75,7 @@ export default function ProductPanel({ productId, variantId, categories, onClose
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
   const [movement, setMovement] = useState({ type: "IN", quantity: "1", reason: "" });
+  const [convert, setConvert] = useState<number | null>(null);
   const reload = useCallback(() => setRevision(value => value + 1), []);
   const command = useInventoryCommand(reload);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -94,6 +100,8 @@ export default function ProductPanel({ productId, variantId, categories, onClose
 
   const selected = product.variants.filter(row => checked.has(row.id));
   const archived = product.status === "ARCHIVED";
+  const unitKind = product.kind === "UNIT";
+  const TABS = unitKind ? TAB_SETS.UNIT : TAB_SETS.QUANTITY;
   function onTabKey(event: KeyboardEvent, index: number) {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : null;
     if (next === null) return;
@@ -162,7 +170,14 @@ export default function ProductPanel({ productId, variantId, categories, onClose
       {bulk && <BulkPriceDialog open onOpenChange={setBulk} product={product} variants={selected} onReload={reload} onDone={text => { setBulk(false); setChecked(new Set()); changed(text); }} />}
     </div>}
 
-    {tab === "stock" && variant && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
+    {tab === "stock" && variant && unitKind && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
+      {product.variants.length > 1 && <label htmlFor="units-variant" className={label}>Variante<select id="units-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
+        {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
+      <UnitsTab key={variant.id} product={product} variant={variant} focusUnitId={unitId} revision={revision} onChanged={changed} />
+      <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Últimos movimientos</h3>
+      <MovementList key={`m-${variant.id}`} itemId={variant.id} revision={revision} limit={5} />
+    </div>}
+    {tab === "stock" && variant && !unitKind && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
       {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#ECFDF3] p-4">
@@ -207,6 +222,8 @@ export default function ProductPanel({ productId, variantId, categories, onClose
         <details className="rounded-2xl border border-[var(--vy-border)] p-3 [&_section]:border-0 [&_section]:p-0"><summary className={`min-h-11 cursor-pointer py-2 font-semibold ${focus}`}>Compatibilidades de {variantLabel(variant, product)}</summary>
           <InventoryCompatibilities key={`compatibility-${variant.id}`} itemId={variant.id} /></details>
       </section>
+      {/* I-5b: a product by quantity can become one by unit (phones with their IMEI). */}
+      {!archived && product.kind === "QUANTITY" && <button type="button" data-open-convert onClick={() => setConvert(Date.now())} className={`${secondary} w-full`}><Smartphone aria-hidden="true" className="size-4" />Convertir a por unidad (IMEI)</button>}
       {!archived && <button type="button" data-archive onClick={() => void command.send({ action: "archive", resourceId: product.id, path: `/inventory/products/${product.id}/archive`, label: "Archivando…", body: { expectedVersion: product.version } }, () => changed("Producto archivado."))}
         className={`${secondary} w-full text-[#B42318]`}><Archive aria-hidden="true" className="size-4" />Archivar producto</button>}
       {command.failure?.code === "PRODUCT_HAS_STOCK" && <p className="text-sm text-[#7A271A]">Tiene {String((command.failure.details as { stock?: number })?.stock ?? "")} unidades en existencia.</p>}
@@ -223,6 +240,7 @@ export default function ProductPanel({ productId, variantId, categories, onClose
       {publish && variant && <InventoryPublicationPanel item={{ id: variant.id, name: variant.name, sku: variant.sku, stock: variant.stock, commercialTerms: variant.price ? { unitSalePrice: variant.price } : null }} />}
     </Sheet>
     {bucket && <BucketActionDialog key={`${bucket.variant.id}:${bucket.action}:${bucket.nonce}`} variant={bucket.variant} action={bucket.action} onClose={() => setBucket(null)} onDone={text => { setBucket(null); changed(text); }} />}
+    {convert !== null && <ConvertDialog key={convert} product={product} onClose={() => setConvert(null)} onDone={text => { setConvert(null); setTab("stock"); changed(text); }} />}
     {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}
   </section>;
 }

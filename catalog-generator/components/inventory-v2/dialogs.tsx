@@ -8,6 +8,7 @@ import { parseAmountText, formatPesos } from "@/lib/pos-ui.mjs";
 import { BUCKETS, BUCKET_ACTIONS, CONDITIONS, bucketAvailable, lossPreview, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
   type BucketAction, type Category, type Condition, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { field, focus, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
+import { unitWarranty } from "@/lib/inventory-units-ui.mjs";
 
 const money = (text: string) => { const value = parseAmountText(text); return value === null ? null : value.toString(); };
 const errorsView = (errors: string[]) => errors.length ? <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul> : null;
@@ -47,21 +48,29 @@ export function VariantFields({ id, draft, onChange }: { id: string; draft: Vari
 }
 
 // ---- Agregar producto ----
-export function NewProductDialog({ open, onOpenChange, categories, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; categories: Category[]; onCreated: (productId: string) => void }) {
+export function NewProductDialog({ open, onOpenChange, categories, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; categories: Category[]; onCreated: (productId: string, kind: "QUANTITY" | "UNIT") => void }) {
   const [name, setName] = useState(""), [categoryId, setCategoryId] = useState(""), [brand, setBrand] = useState(""), [draft, setDraft] = useState(emptyVariant), [errors, setErrors] = useState<string[]>([]);
+  // I-5b: «Por cantidad» (accessories) or «Por unidad (IMEI)» (phones). The warranty of a UNIT variant comes from its condition.
+  const [kind, setKind] = useState<"QUANTITY" | "UNIT">("QUANTITY");
   const command = useInventoryCommand();
   function submit() {
     const variant = variantBody(draft), problems = [...(name.trim() ? [] : ["Escribe el nombre del producto."]), ...variant.errors];
     setErrors(problems);
     if (problems.length || !variant.body) return;
     void command.send({ action: "productCreate", resourceId: "new", path: "/inventory/products", label: "Creando producto…",
-      body: { name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, variant: variant.body } }, reply => {
+      body: { name: name.trim(), ...(kind === "UNIT" ? { kind } : {}), categoryId: categoryId || null, brand: brand.trim() || null, variant: variant.body } }, reply => {
       const result = writeResult(reply) as { product: { id: string } };
-      setName(""); setCategoryId(""); setBrand(""); setDraft(emptyVariant()); onCreated(result.product.id);
+      setName(""); setCategoryId(""); setBrand(""); setDraft(emptyVariant()); setKind("QUANTITY"); onCreated(result.product.id, kind);
     });
   }
   return <Sheet open={open} onOpenChange={onOpenChange} title="Agregar producto" description="Un producto con su primera variante. Después puedes agregar más diseños, colores o capacidades.">
     <form data-new-product onSubmit={event => { event.preventDefault(); submit(); }} className="space-y-4">
+      <fieldset className="grid gap-2 sm:grid-cols-2"><legend className="mb-1 text-sm font-bold">¿Cómo se controla?</legend>
+        {([["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."]] as const).map(([value, title, hint]) =>
+          <label key={value} data-kind-option={value} className={`flex min-h-14 cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm ${kind === value ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : "border-[var(--vy-border)] bg-white"}`}>
+            <input type="radio" name="new-product-kind" value={value} checked={kind === value} onChange={() => setKind(value)} className="mt-0.5 size-4" />
+            <span><span className="block font-semibold">{title}</span><span className="block text-[var(--vy-text-muted)]">{hint}</span></span></label>)}
+      </fieldset>
       <div className="grid gap-3 sm:grid-cols-2">
         <label htmlFor="new-product-name" className={`${label} sm:col-span-2`}>Nombre del producto<input id="new-product-name" maxLength={160} value={name} onChange={e => setName(e.target.value)} placeholder="Forro iPhone 13 Pro" className={field} /></label>
         <label htmlFor="new-product-category" className={label}>Categoría<select id="new-product-category" value={categoryId} onChange={e => setCategoryId(e.target.value)} className={panelSelect}>
@@ -70,7 +79,9 @@ export function NewProductDialog({ open, onOpenChange, categories, onCreated }: 
       </div>
       <fieldset className="space-y-3 rounded-2xl border border-[var(--vy-border)] p-3 sm:p-4"><legend className="px-1 text-sm font-bold">Primera variante</legend>
         <VariantFields id="new-product" draft={draft} onChange={setDraft} /></fieldset>
-      <p className="text-sm text-[var(--vy-text-muted)]">Se crea por cantidad, sin existencias. Cárgalas después con una entrada.</p>
+      <p data-new-product-hint className="text-sm text-[var(--vy-text-muted)]">{kind === "UNIT"
+        ? `Garantía: ${unitWarranty(draft.condition)} días (${draft.condition === "NEW" ? "nuevo" : "usado o reacondicionado"}); puedes cambiarla en la ficha. Se crea sin equipos: regístralos después con su IMEI.`
+        : "Se crea por cantidad, sin existencias. Cárgalas después con una entrada."}</p>
       {errorsView(errors)}{command.failureView}
       {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
       <button type="submit" data-submit-product disabled={Boolean(command.busy)} className={`${primary} w-full`}><Plus aria-hidden="true" className="size-5" />Crear producto</button>

@@ -16,6 +16,8 @@ import { addPaymentRow, amountText, formatPesos, parseAmountText, payExactly, pa
 import { cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, ledgerRows, reasonError, replaceMethodError, voidedMethod, REFUND_METHOD_LABELS, REFUND_METHODS, refundMethod, salePayments, STAGE_LABELS,
   type SalePayments } from "@/lib/sale-detail-ui.mjs";
 import StatusPill from "./StatusPill";
+import { legacyReturnLine, normalizeImei, unitReturnLine, checkUnitRows, type UnitRow } from "@/lib/inventory-units-ui.mjs";
+import { Smartphone } from "lucide-react";
 
 type Mode = null | "charge" | "pay" | "deliver" | "cancel" | "return" | "refund" | "credit" | "dueDate" | "terms" | { void: string } | { replace: string };
 type ReplaceMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD";
@@ -53,6 +55,11 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   const [method, setMethod] = useState("CASH"), [methodNote, setMethodNote] = useState("");
   const [amount, setAmount] = useState("");
   const [returnRows, setReturnRows] = useState<ReturnRows>({});
+  // I-5b: a UNIT line returns phone by phone (resellable or damaged); a line sold before the conversion asks the returned phone's IMEI.
+  const [unitMarks, setUnitMarks] = useState<Record<string, Record<string, string>>>({});
+  type LegacyRow = UnitRow & { disposition: "RESELLABLE" | "DAMAGED" };
+  const [legacyRows, setLegacyRows] = useState<Record<string, LegacyRow[]>>({});
+  const legacySeq = useRef(0);
   const [formError, setFormError] = useState<string[]>([]);
   const [replaceMethod, setReplaceMethod] = useState<ReplaceMethod>("CASH"), [replaceReceived, setReplaceReceived] = useState("");
   const [linkCustomer, setLinkCustomer] = useState<TicketCustomer | null>(null);
@@ -84,7 +91,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   useEffect(() => { if (modeState) formHeading.current?.focus(); }, [modeState]);
 
   function setMode(next: Mode) {
-    setModeState(next); setRows([]); setReason(""); setRefundNow("later"); setMethod("CASH"); setMethodNote(""); setFormError([]); setReturnRows({}); command.clearFailure(); setMessage("");
+    setModeState(next); setRows([]); setReason(""); setRefundNow("later"); setMethod("CASH"); setMethodNote(""); setFormError([]); setReturnRows({}); setUnitMarks({}); setLegacyRows({}); command.clearFailure(); setMessage("");
     setLinkCustomer(null);
     setDueDate(next === "dueDate" && loaded ? dayOf(loaded.sale.paymentDueDate) ?? "" : "");
     setTermText(next === "terms" && loaded ? String(loaded.sale.paymentTermDays ?? defaultTerm ?? "") : "");
@@ -95,10 +102,21 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     else if (next === "credit" && loaded?.payments.customerCredit) setAmount(amountText(loaded.payments.customerCredit));
     else setAmount("");
   }
+  // A line that was sold before its variant had phones: the server answered UNITS_REQUIRED with legacy; ask for each returned IMEI.
+  const legacyFailure = command.failure?.code === "UNITS_REQUIRED" && (command.failure.details as { legacy?: boolean } | undefined)?.legacy === true ? command.failure : null;
+  useEffect(() => {
+    if (!legacyFailure) return;
+    const ids = ((legacyFailure.details as { lines?: { saleLineId?: string }[] }).lines ?? []).flatMap(line => line.saleLineId ? [line.saleLineId] : []);
+    setLegacyRows(current => { const next = { ...current };
+      for (const id of ids) if (!next[id]) { const row = returnRows[id] ?? { resellable: "0", damaged: "0" }; const good = Number(row.resellable) || 0, bad = Number(row.damaged) || 0;
+        next[id] = [...Array(good).fill("RESELLABLE"), ...Array(bad).fill("DAMAGED")].map(disposition => ({ key: `l${++legacySeq.current}`, imei1: "", imei2: "", serial: "", cost: "", disposition })); }
+      return next; });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only when that failure arrives.
+  }, [legacyFailure]);
   async function send(next: Omit<SafeCommand, "withRequestId">, done: string) {
     setMessage("");
     await command.run({ ...next, withRequestId: true }, () => {
-      setModeState(null); setRows([]); setReason(""); setFormError([]); setReturnRows({});
+      setModeState(null); setRows([]); setReason(""); setFormError([]); setReturnRows({}); setUnitMarks({}); setLegacyRows({});
       setMessage(done); reload(); onChanged(saleId);
     });
   }
@@ -184,7 +202,20 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
           : "Venta cancelada. Las unidades volvieron al inventario.");
   }
   function submitReturn() {
-    const built = buildReturn(sale, returnRows, reason), errors = [...built.errors];
+    // I-5b: lines with phones (marked one by one) and lines sold before the conversion (IMEI of each returned phone) build their own
+    // part; the other lines keep their quantities.
+    const unitLines = sale.lines.filter(line => (line.units ?? []).some(unit => unit.releasedAt === null)).map(line => unitReturnLine(line.id, unitMarks[line.id] ?? {})).filter(Boolean);
+    const legacyErrors: string[] = [];
+    const legacyLines = Object.entries(legacyRows).map(([lineId, list]) => {
+      const checks = checkUnitRows(list, parseAmountText);
+      if (list.some(row => !normalizeImei(row.imei1))) legacyErrors.push("Escribe el IMEI de cada equipo devuelto.");
+      else if (checks.some(check => check.errors.length)) legacyErrors.push(...new Set(checks.flatMap(check => check.errors)));
+      return legacyReturnLine(lineId, list, parseAmountText);
+    }).filter(Boolean);
+    const quantityRows = Object.fromEntries(Object.entries(returnRows).filter(([lineId]) => !legacyRows[lineId] && !sale.lines.find(line => line.id === lineId)?.units?.length));
+    const built = buildReturn(sale, quantityRows, reason);
+    const errors = [...built.errors.filter(error => !(error.startsWith("Indica al menos") && (unitLines.length || legacyLines.length))), ...legacyErrors];
+    built.lines = [...built.lines, ...(unitLines as typeof built.lines), ...(legacyLines as typeof built.lines)];
     let refund: { method: string; methodNote?: string } | undefined;
     if (tracked && !sale.customerId && refundNow === "now") { const chosen = refundInput(); if (chosen.error) errors.push(chosen.error); else refund = chosen.value; }
     if (errors.length) { setFormError(errors); return; }
@@ -266,6 +297,11 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
           <span className="text-right font-bold text-[var(--vy-text)]">{formatPesos(line.lineTotal)}</span>
           <span className="text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(line.unitPrice)}{line.unitDiscount !== "0" ? ` · desc. ${formatPesos(line.unitDiscount)} c/u` : ""} · SKU {line.sku}</span>
           {b.returned > 0 && <span className="col-span-2 text-xs font-semibold text-[#B93815]">Devueltas {b.returned} de {b.sold}</span>}
+          {/* I-5b: the phones of the line (IMEI), and whether they came back. Never the unit's cost. */}
+          {(line.units ?? []).length > 0 && <ul data-line-imeis className="col-span-2 mt-1 flex flex-wrap gap-1">{line.units!.map(unit => <li key={unit.unitId} data-line-imei={unit.imei1}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold ${unit.releaseKind ? "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]" : "bg-[#E8EFFE] text-[var(--vy-blue-700)]"}`}>
+            <Smartphone aria-hidden="true" className="size-3.5" /><span className="font-mono">IMEI {unit.imei1}</span>{unit.serial ? ` · ${unit.serial}` : ""}
+            {unit.releaseKind && ` · ${({ CANCELLED: "venta cancelada", RETURNED_RESELLABLE: "devuelto revendible", RETURNED_DAMAGED: "devuelto dañado" } as Record<string, string>)[unit.releaseKind] ?? ""}`}</li>)}</ul>}
         </li>; })}
       </ul>
     </section>
@@ -378,6 +414,29 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
       <p className="text-sm text-[var(--vy-text-muted)]">Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado pasa a averiados.</p>
       {sale.lines.filter(line => balances.get(line.id)!.pending > 0).map(line => {
         const row = returnRows[line.id] ?? { resellable: "0", damaged: "0" }, pending = balances.get(line.id)!.pending;
+        const open = (line.units ?? []).filter(unit => unit.releasedAt === null);
+        // I-5b: phone by phone, each «no vuelve», «revendible» or «dañado».
+        if (open.length) return <fieldset key={line.id} data-return-units={line.sku} className="grid min-w-0 gap-2">
+          <legend className="mb-1 text-sm"><span className="break-words font-semibold">{line.itemName}</span> · equipo por equipo</legend>
+          {open.map(unit => { const value = unitMarks[line.id]?.[unit.unitId] ?? "";
+            return <label key={unit.unitId} data-return-unit={unit.imei1} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-[var(--vy-border)] p-2 text-sm">
+              <span className="min-w-0 font-mono font-semibold"><Smartphone aria-hidden="true" className="mr-1 inline size-4 text-[var(--vy-blue-600)]" />{unit.imei1}</span>
+              <select value={value} aria-label={`Devolución del equipo ${unit.imei1}`} onChange={event => { setUnitMarks(current => ({ ...current, [line.id]: { ...(current[line.id] ?? {}), [unit.unitId]: event.target.value } })); setFormError([]); }} className={panelSelect}>
+                <option value="">No vuelve</option><option value="RESELLABLE">Revendible</option><option value="DAMAGED">Dañado</option></select></label>; })}
+        </fieldset>;
+        const legacy = legacyRows[line.id];
+        if (legacy) { const setLegacy = (next: LegacyRow[]) => { setLegacyRows(current => ({ ...current, [line.id]: next })); setFormError([]); command.clearFailure(); };
+          return <fieldset key={line.id} data-return-legacy={line.sku} className="grid min-w-0 gap-2 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3">
+            <legend className="px-1 text-sm"><span className="break-words font-semibold">{line.itemName}</span> · pendiente {pending}</legend>
+            <p className="text-sm text-[#7A2E0E]">Se vendió antes de registrar los equipos por IMEI. Escribe el IMEI de cada equipo devuelto: entra registrado como revendible o averiado.</p>
+            {legacy.map((entry, index) => <div key={entry.key} data-legacy-row={index} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-2">
+              <label className="grid min-w-0 gap-1 text-sm font-medium">IMEI {index + 1}<input inputMode="numeric" maxLength={24} value={entry.imei1} onChange={event => setLegacy(legacy.map(other => other.key === entry.key ? { ...other, imei1: event.target.value } : other))} className={`${field} font-mono`} /></label>
+              <select value={entry.disposition} aria-label={`Estado del equipo ${index + 1}`} onChange={event => setLegacy(legacy.map(other => other.key === entry.key ? { ...other, disposition: event.target.value as LegacyRow["disposition"] } : other))} className={panelSelect}>
+                <option value="RESELLABLE">Revendible</option><option value="DAMAGED">Dañado</option></select>
+              <button type="button" aria-label={`Quitar el equipo ${index + 1}`} onClick={() => setLegacy(legacy.filter(other => other.key !== entry.key))} className={`min-h-11 rounded-xl px-2 text-sm font-semibold text-[#B42318] ${focus}`}>Quitar</button>
+            </div>)}
+            {legacy.length < pending && <button type="button" onClick={() => setLegacy([...legacy, { key: `l${++legacySeq.current}`, imei1: "", imei2: "", serial: "", cost: "", disposition: "RESELLABLE" }])} className={`min-h-11 justify-self-start rounded-xl px-2 text-sm font-semibold text-[var(--vy-blue-600)] ${focus}`}>+ Otro equipo</button>}
+          </fieldset>; }
         const set = (patch: Partial<typeof row>) => { setReturnRows(current => ({ ...current, [line.id]: { ...row, ...patch } })); setFormError([]); };
         return <div key={line.id} className="grid min-w-0 gap-2">
           <p className="text-sm"><span className="break-words font-semibold">{line.itemName}</span> · pendiente {pending}</p>

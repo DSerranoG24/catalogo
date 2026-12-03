@@ -55,6 +55,10 @@ export function conversionFailure(error) {
     return { kind: "alreadyConverted", message: ALREADY_CONVERTED, saleId: saleIdFrom(details.saleId) };
   }
   if (code === "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION") return { kind: "priceConfirmation" };
+  // I-5b: a phone of the order needs its unit (IMEI): the panel asks for them and sends again; one taken meanwhile asks again.
+  const details = typeof error?.details === "object" && error.details !== null ? error.details : {};
+  if (code === "UNITS_REQUIRED" && Array.isArray(details.lines)) return { kind: "unitsRequired", lines: details.lines.filter(line => typeof line?.inventoryItemId === "string" && Number.isSafeInteger(line?.quantity)).map(line => ({ inventoryItemId: line.inventoryItemId, quantity: line.quantity })) };
+  if (code === "UNIT_NOT_AVAILABLE") return { kind: "unitTaken", message: "Uno de los equipos elegidos ya no está disponible: otra venta lo tomó. Elige otro.", unitIds: Array.isArray(details.unitIds) ? details.unitIds.filter(id => typeof id === "string") : [] };
   if (status === null) return { kind: "message", message: `No se pudo conectar con el servidor. ${RETRY}` };
   if (status === 401) return { kind: "message", message: "Tu sesión expiró. Inicia sesión de nuevo para convertir el pedido." };
   if (code && MESSAGES[code]) return { kind: "message", message: MESSAGES[code] };
@@ -66,9 +70,10 @@ export function conversionFailure(error) {
  * Sends one conversion. `send(path, body)` resolves with the API reply or throws its error (ApiError has status, code
  * and details). A new requestId on every transmission; the operationId only changes after a definitive answer.
  */
-export async function convertOrder({ keys, send, orderId, mode, acceptPriceDifference, newId = () => crypto.randomUUID() }) {
+export async function convertOrder({ keys, send, orderId, mode, acceptPriceDifference, units, newId = () => crypto.randomUUID() }) {
   // A confirmed conversion records its payments: an advance of 0 (F2a-3c); it is charged in the sale's detail.
-  const intent = { mode, acceptPriceDifference, ...(mode === "CONFIRMED" ? { payments: [] } : {}) };
+  // I-5b: with the phones chosen for its UNIT lines (only when confirming); they are part of the intention.
+  const intent = { mode, acceptPriceDifference, ...(mode === "CONFIRMED" ? { payments: [] } : {}), ...(mode === "CONFIRMED" && units?.length ? { units } : {}) };
   const fingerprint = JSON.stringify({ orderId, ...intent });
   const operationId = keys.keyFor(fingerprint, newId);
   try {

@@ -206,7 +206,7 @@ function read(url) {
   }
   if (p === "/api/inventory/categories") return { result: { categories: [...categories].sort((a, b) => a.position - b.position).map(categoryView) } };
   if (p === "/api/inventory/products") {
-    if ([...q.keys()].some(k => !["q", "categoryId", "condition", "lowStock", "outOfStock", "damaged", "noPrice", "compatibleModelId", "status", "page"].includes(k))) throw new Fail(400, "INVALID_INVENTORY_QUERY");
+    if ([...q.keys()].some(k => !["q", "categoryId", "condition", "lowStock", "outOfStock", "damaged", "noPrice", "compatibleModelId", "status", "page", "kind"].includes(k))) throw new Fail(400, "INVALID_INVENTORY_QUERY");
     const term = q.get("q") ?? "", page = Number(q.get("page") ?? 1);
     let rows = visible().filter(x => x.status === "ACTIVE").filter(x => {
       const vs = variantsOf(x).filter(v => (!term || matches(v, term)) && (!q.get("condition") || v.condition === q.get("condition")) && (!q.get("lowStock") || (v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock))
@@ -285,12 +285,13 @@ try {
     await waitText("Aún no tienes productos.");
     const header = await text();
     for (const part of ["Inventario", "Tus productos, precios y existencias", "Importar / Exportar", "Agregar producto", "Productos", "Valor a costo", "Stock bajo", "Averiados"]) assert.ok(header.includes(part), part);
-    for (const absent of ["Editar en hoja de cálculo", "Celulares", "Servicios", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Stock bajo", "Agotados", "Averiados", "Sin precio", "Usados"]);
+    for (const absent of ["Editar en hoja de cálculo", "Servicios", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
+    // I-5b: «Celulares» (UNIT) and «Accesorios» (QUANTITY); «Servicios» stays hidden until I-7.
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Celulares", "Accesorios", "Stock bajo", "Agotados", "Averiados", "Sin precio", "Usados"]);
     assert.equal(await evaluate(`document.querySelector('[data-import-export]').getAttribute('href')`), "/dashboard/inventario/lotes");
-    assert.equal(await evaluate(`document.querySelector('#inventory-search').placeholder`), "Busca por modelo («13 pro»), nombre, diseño o código");
+    assert.equal(await evaluate(`document.querySelector('#inventory-search').placeholder`), "Busca por modelo («13 pro»), nombre, diseño, código o IMEI");
     assert.equal(await evaluate(`document.querySelector('aside nav[aria-label="Principal"] a[href="/dashboard/inventario"]')?.getAttribute('aria-current')`), "page");
-    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Stock bajo, Agotados, Averiados, Sin precio, Usados; Celulares, Servicios and the spreadsheet link hidden");
+    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Celulares, Accesorios (I-5b), Stock bajo, Agotados, Averiados, Sin precio, Usados; Servicios and the spreadsheet link hidden");
 
     // 2. Loaded list, grouped by reference, paginated.
     empty = false;

@@ -10,6 +10,8 @@ import OrderCustomerReview from "./OrderCustomerReview";
 import { canReviewOrderCustomer } from "@/lib/order-customer-review.mjs";
 import OrderPrivacyActions from "./OrderPrivacyActions";
 import { ConversionKeys, convertOrder, HISTORY_PATH, saleHref } from "@/lib/order-conversion.mjs";
+import UnitPicker, { type UnitNeed } from "@/components/sell/UnitPicker";
+import type { PickedUnit } from "@/lib/inventory-units-ui.mjs";
 
 type OrderItem = { productName: string; quantity: number; unitPrice: number; subtotal: number };
 // F2a-3c: «Confirmar y entregar» is no longer offered; a confirmed sale is charged and delivered from its detail.
@@ -54,6 +56,9 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
   const [priceConfirmationId, setPriceConfirmationId] = useState("");
   // F2a-4: the operationId of a conversion survives retries until a definitive answer; «ya se convirtió» opens the sale.
   const conversionKeys = useRef(new ConversionKeys());
+  // I-5b: an order with phones asks for their units (IMEI) before converting; `picker` keeps the order and the price choice.
+  const [picker, setPicker] = useState<{ order: CustomerOrder; acceptPriceDifference: boolean; needs: UnitNeed[]; notice?: string; nonce: number } | null>(null);
+  const pickerSeq = useRef(0);
   const [alreadyConverted, setAlreadyConverted] = useState<{ orderId: string; message: string; saleId: string | null } | null>(null);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -92,10 +97,11 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
     }
   }
 
-  async function convert(order: CustomerOrder, acceptPriceDifference = false) {
+  async function convert(order: CustomerOrder, acceptPriceDifference = false, picks?: Map<string, PickedUnit[]>) {
     setConvertingId(order.id); setError(""); setAlreadyConverted(null);
+    const units = picks ? [...picks].map(([inventoryItemId, chosen]) => ({ inventoryItemId, unitIds: chosen.map(unit => unit.id) })) : undefined;
     try {
-      const outcome = await convertOrder<ConvertedSale>({ keys: conversionKeys.current, orderId: order.id, mode: conversionMode, acceptPriceDifference,
+      const outcome = await convertOrder<ConvertedSale>({ keys: conversionKeys.current, orderId: order.id, mode: conversionMode, acceptPriceDifference, units,
         send: (path, body) => apiRequest<{ sale: ConvertedSale; idempotent: boolean }>(path, { method: "POST", body: JSON.stringify(body) }) });
       if (outcome.ok) {
         setOrders(current => current.map(value => value.id === order.id ? { ...value, convertedSale: outcome.sale } : value));
@@ -105,6 +111,10 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
       }
       const { failure } = outcome;
       if (failure.kind === "priceConfirmation") setPriceConfirmationId(order.id);
+      else if (failure.kind === "unitsRequired") setPicker({ order, acceptPriceDifference, needs: failure.lines.map(line => ({ itemId: line.inventoryItemId, quantity: line.quantity, picked: picks?.get(line.inventoryItemId) })), nonce: ++pickerSeq.current });
+      else if (failure.kind === "unitTaken" && picks) setPicker({ order, acceptPriceDifference, notice: failure.message, nonce: ++pickerSeq.current,
+        needs: [...picks].map(([itemId, chosen]) => ({ itemId, quantity: chosen.length, picked: chosen.filter(unit => !failure.unitIds.includes(unit.id)) })) });
+      else if (failure.kind === "unitTaken") setError(failure.message);
       else if (failure.kind === "alreadyConverted") {
         setConversionOrderId(""); setPriceConfirmationId("");
         setAlreadyConverted({ orderId: order.id, message: failure.message, saleId: failure.saleId });
@@ -182,6 +192,8 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
         <span className="text-sm text-[#435047]">Página {cursors.length}</span>
         <Button variant="secondary" disabled={loading || !nextCursor} onClick={() => { if (nextCursor) { setError(""); setLoading(true); setCursors(current => [...current, nextCursor]); } }}>Más antiguos</Button>
       </nav>}
+      {picker && <UnitPicker key={picker.nonce} needs={picker.needs} notice={picker.notice} onClose={() => setPicker(null)}
+        onConfirm={picks => { const { order, acceptPriceDifference } = picker; setPicker(null); void convert(order, acceptPriceDifference, picks); }} />}
     </section>
   );
 }

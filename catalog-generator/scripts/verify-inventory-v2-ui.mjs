@@ -57,7 +57,9 @@ assert.throws(() => parseProductPage({ result: { products: [{ ...forro, variants
 assert.deepEqual(parseInventorySummary({ result: { products: 2, variants: 5, valueAtCost: "1840000", valueAtPrice: "2790000", withoutCost: 1, withoutPrice: 0, lowStock: 1, outOfStock: 2 } }).valueAtCost, "1840000");
 assert.throws(() => parseInventorySummary({ result: { products: 2 } }), /cifras/);
 assert.equal(parseCategories({ result: { categories: [{ id: "c", name: "Accesorios", icon: null, position: 0, version: 1, productCount: 3 }] } })[0].productCount, 3);
-assert.deepEqual(parseSearch({ result: { exact: { productId: "p", variantId: "v", matchedBy: "BARCODE" }, products: [{}] } }), { exact: { productId: "p", variantId: "v", matchedBy: "BARCODE" }, count: 1 });
+assert.deepEqual(parseSearch({ result: { exact: { productId: "p", variantId: "v", matchedBy: "BARCODE" }, products: [{}] } }), { exact: { productId: "p", variantId: "v", matchedBy: "BARCODE", unitId: null }, count: 1 });
+// I-5b: an exact IMEI names its unit.
+assert.deepEqual(parseSearch({ result: { exact: { productId: "p", variantId: "v", matchedBy: "IMEI", unitId: "u" }, products: [{}] } }).exact, { productId: "p", variantId: "v", matchedBy: "IMEI", unitId: "u" });
 assert.throws(() => parseSearch({ result: { exact: { productId: "p" }, products: [] } }));
 assert.deepEqual(writeResult({ result: { result: { product: 1 }, idempotent: false } }), { product: 1 });
 console.log("PASS reply validators");

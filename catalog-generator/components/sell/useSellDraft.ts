@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { describeFailure, parseSale, type Failure, type Sale } from "@/lib/sales-ui.mjs";
 
-export type TicketLine = { itemId: string; name: string; sku: string; price: string; quantity: number; unitDiscount: string };
+/** I-5b: `kind` (UNIT asks for its phones) and the phones chosen for the line; neither is part of the server draft. */
+export type TicketLine = { itemId: string; name: string; sku: string; price: string; quantity: number; unitDiscount: string; kind?: string; units?: { id: string; imei1: string; condition: string }[] };
 export type TicketCustomer = { id: string; fullName: string; phone: string };
 type Wanted = { lines: { inventoryItemId: string; quantity: number; unitDiscount: string }[]; customerId: string | null };
 export type DraftState = "empty" | "saving" | "saved" | "error";

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, CircleCheck, CreditCard, Minus, Plus, ShieldCheck, ShoppingCart, Tag, Trash2, Zap } from "lucide-react";
+import { ArrowRight, CircleCheck, CreditCard, Minus, Plus, ShieldCheck, ShoppingCart, Smartphone, Tag, Trash2, Zap } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { useSafeCommand } from "@/components/common/useSafeCommand";
 import { Sheet, AmountInput } from "@/components/expenses/Sheet";
@@ -15,6 +15,9 @@ import { CreditLimitNotice, FiadoNeedsCustomer, FiadoTerm } from "./FiadoParts";
 import PaymentBox from "./PaymentBox";
 import ProductGrid, { ProductSearch, Thumb } from "./ProductGrid";
 import VenderHeader from "./VenderHeader";
+import UnitPicker, { type UnitNeed } from "./UnitPicker";
+import { CONDITIONS } from "@/lib/inventory-v2-ui.mjs";
+import { dropUnits, isImei, linesNeedingUnits, normalizeImei, parseLookup, saleUnitsBody, UNIT_STATUS, type PickedUnit } from "@/lib/inventory-units-ui.mjs";
 import { useSellDraft, type TicketLine } from "./useSellDraft";
 
 type Done = { kind: "delivered" | "confirmed"; saleId: string; total: string; change: bigint; paid: string | null; balance: string | null;
@@ -49,6 +52,9 @@ export default function SellPanel() {
   const [fiadoTerm, setFiadoTerm] = useState<number | null>(null);
   const [term, setTerm] = useState("");
   const command = useSafeCommand(describeFailure);
+  // I-5b: the phones of the UNIT lines are chosen before confirming; `picker` holds what to do once they are chosen.
+  const [picker, setPicker] = useState<{ needs: UnitNeed[]; deliver: boolean; confirmLimit: boolean; notice?: string; nonce: number } | null>(null);
+  const lastCharge = useRef<{ deliver: boolean; confirmLimit: boolean }>({ deliver: true, confirmLimit: false }), pickerSeq = useRef(0);
   const search = useRef<HTMLInputElement>(null), newSale = useRef<HTMLButtonElement>(null);
   const rowKey = useRef(0);
 
@@ -123,12 +129,34 @@ export default function SellPanel() {
   const units = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   function edit(next: (current: TicketLine[]) => TicketLine[]) { setDone(null); setMessage(""); command.clearFailure(); setLines(next); }
-  function addItem(item: PosItem) {
+  function addItem(item: PosItem, unit?: PickedUnit) {
     if (item.price === null) return;
-    edit(current => current.some(line => line.itemId === item.id) ? current.map(line => line.itemId === item.id ? { ...line, quantity: line.quantity + 1 } : line)
-      : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, quantity: 1, unitDiscount: "0" }]);
+    edit(current => current.some(line => line.itemId === item.id) ? current.map(line => line.itemId === item.id ? { ...line, kind: item.kind, quantity: line.quantity + 1, ...(unit ? { units: [...(line.units ?? []), unit] } : {}) } : line)
+      : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, quantity: 1, unitDiscount: "0", kind: item.kind, ...(unit ? { units: [unit] } : {}) }]);
   }
-  const step = (itemId: string, delta: number) => edit(current => current.flatMap(line => line.itemId !== itemId ? [line] : line.quantity + delta <= 0 ? [] : [{ ...line, quantity: line.quantity + delta }]));
+  // Fewer units of a UNIT line drop its last chosen phones.
+  const step = (itemId: string, delta: number) => edit(current => current.flatMap(line => line.itemId !== itemId ? [line] : line.quantity + delta <= 0 ? []
+    : [{ ...line, quantity: line.quantity + delta, ...(line.units && line.units.length > line.quantity + delta ? { units: line.units.slice(0, line.quantity + delta) } : {}) }]));
+  const unpick = (itemId: string, unitId: string) => edit(current => current.map(line => line.itemId === itemId ? { ...line, units: (line.units ?? []).filter(unit => unit.id !== unitId) } : line));
+
+  /**
+   * I-5b: Enter in the search with an IMEI (what a reader sends) adds that exact phone to the ticket. Another text keeps filtering.
+   * Only an AVAILABLE phone is added; the message says why another one is not.
+   */
+  async function scanImei() {
+    const text = normalizeImei(query);
+    if (!isImei(text)) return;
+    try {
+      const unit = parseLookup(await apiRequest<unknown>(`/inventory/units/lookup?q=${encodeURIComponent(text)}`));
+      if (!unit) { setMessage(`Ningún equipo de tu inventario tiene el IMEI ${text}.`); return; }
+      if (unit.status !== "AVAILABLE") { setMessage(`El equipo ${unit.imei1} está ${UNIT_STATUS[unit.status].label.toLowerCase()}: no se puede vender.`); return; }
+      if (lines.some(line => line.units?.some(row => row.id === unit.id))) { setMessage(`El equipo ${unit.imei1} ya está en el ticket.`); return; }
+      const found = parsePosItems(await apiRequest<unknown>(`/inventory/items?page=1&q=${encodeURIComponent(unit.variant.sku)}`)).find(item => item.id === unit.variant.id);
+      if (!found || found.price === null) { setMessage(`${unit.variant.name} no tiene precio: configúralo en Inventario.`); return; }
+      addItem({ ...found, kind: "UNIT" }, { id: unit.id, imei1: unit.imei1, condition: unit.condition });
+      setQuery(""); setMessage(`Agregado: ${unit.variant.name} · IMEI ${unit.imei1}.`);
+    } catch (cause) { const failure = describeFailure(cause); setMessage(`${failure.title}. ${failure.detail}`); }
+  }
   const remove = (itemId: string) => edit(current => current.filter(line => line.itemId !== itemId));
   const addRow = (button: MethodButton) => { if (total !== null) setRows(current => addPaymentRow(current, button, total, credit, `p${++rowKey.current}`)); };
   const changeRow = (key: string, patch: Partial<PaymentRow>) => setRows(current => current.map(row => row.key === key ? { ...row, ...patch } : row));
@@ -139,16 +167,25 @@ export default function SellPanel() {
    * Saves the draft, then one confirm call (with payments, and delivery for «Cobrar y entregar»). With fiado it also
    * sends the term and, at delivery, creditAmount; `confirmLimit` (after the limit notice) adds confirmCreditLimit.
    */
-  async function charge(deliver: boolean, confirmLimit = false) {
+  async function charge(deliver: boolean, confirmLimit = false, ready?: TicketLine[]) {
     setMessage("");
+    lastCharge.current = { deliver, confirmLimit };
     let saved;
     try { saved = await draft.flush(); } catch { return; }
     if (!saved || !draft.lines.length) return;
+    // I-5b: a line whose kind is unknown (a draft opened from Historial) learns it; a UNIT line without its phones opens the selector.
+    let ticket = ready ?? lines;
+    if (!ready && ticket.some(line => !line.kind)) {
+      const known = await Promise.all(ticket.map(async line => line.kind ? line : { ...line, kind: (parsePosItems(await apiRequest<unknown>(`/inventory/items?page=1&q=${encodeURIComponent(line.sku)}`).catch(() => null)).find(item => item.id === line.itemId)?.kind ?? "QUANTITY") }));
+      ticket = known; setLines(known);
+    }
+    const needs = linesNeedingUnits(ticket);
+    if (needs.length) { setPicker({ needs: needs.map(line => ({ itemId: line.itemId, quantity: line.quantity, name: line.name, picked: line.units })), deliver, confirmLimit, nonce: ++pickerSeq.current }); return; }
     const checked = validatePayments(saved.total, rows, credit, paymentOptions);
     if ((deliver ? !checked.canDeliver : !checked.canConfirmLater) || termBlocked) return;
     const fiado = checked.status.fiado;
     const change = totalChange(rows), body = { expectedVersion: saved.version, deliverImmediately: deliver, ...paymentsBody(rows, { deliver }),
-      ...(fiado > ZERO && termDays !== null ? { paymentTermDays: termDays } : {}), ...(confirmLimit && deliver && fiado > ZERO ? { confirmCreditLimit: true } : {}) };
+      ...(fiado > ZERO && termDays !== null ? { paymentTermDays: termDays } : {}), ...(confirmLimit && deliver && fiado > ZERO ? { confirmCreditLimit: true } : {}), ...saleUnitsBody(ticket) };
     await command.run({ action: deliver ? "chargeAndDeliver" : "confirmLater", resourceId: saved.id, path: `/sales/${saved.id}/confirm`, method: "POST", body, withRequestId: true,
       label: deliver ? "Cobrando y entregando…" : "Confirmando venta…" }, reply => {
       const result = (reply as { result?: { payments?: { paid?: string; balance?: string } } } | null)?.result;
@@ -167,6 +204,25 @@ export default function SellPanel() {
   async function saveDraft() {
     try { await draft.flush(); } catch { return; }
     draft.reset(); setRows([]); setMessage("Borrador guardado. Lo encuentras en Historial.");
+  }
+  // I-5b: a phone another sale took (409 UNIT_NOT_AVAILABLE) leaves the ticket and the selector opens again to choose another.
+  const taken = command.failure?.code === "UNIT_NOT_AVAILABLE" ? command.failure : null;
+  useEffect(() => {
+    if (!taken) return;
+    const ids = ((taken.details as { unitIds?: string[] } | undefined)?.unitIds ?? []);
+    const next = dropUnits(lines, ids);
+    setLines(next);
+    const needs = linesNeedingUnits(next);
+    if (needs.length) setPicker({ needs: needs.map(line => ({ itemId: line.itemId, quantity: line.quantity, name: line.name, picked: line.units })), ...lastCharge.current, nonce: ++pickerSeq.current,
+      notice: "Uno de los equipos elegidos ya no está disponible: otra venta lo tomó o cambió de estado. Elige otro." });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a new failure of this kind arrives.
+  }, [taken]);
+  function pickUnits(picks: Map<string, PickedUnit[]>) {
+    if (!picker) return;
+    const next = lines.map(line => picks.has(line.itemId) ? { ...line, units: picks.get(line.itemId) } : line);
+    const { deliver, confirmLimit } = picker;
+    setPicker(null); command.clearFailure(); setLines(next);
+    void charge(deliver, confirmLimit, next);
   }
   function startNew() { setDone(null); setMessage(""); command.clearFailure(); setSheetOpen(false); search.current?.focus(); void fetchItems(querySeq.current); }
   function recover() {
@@ -209,6 +265,12 @@ export default function SellPanel() {
               <div className="min-w-0">
                 <p className="break-words font-semibold text-[var(--vy-text)]">{line.name}</p>
                 <p className="text-xs text-[var(--vy-text-muted)]">{formatPesos(line.price)} c/u · descuento {formatPesos(line.unitDiscount)}</p>
+                {line.kind === "UNIT" && <div data-line-units className="mt-1 flex flex-wrap gap-1">
+                  {(line.units ?? []).map(unit => <span key={unit.id} data-line-unit={unit.imei1} className="inline-flex items-center gap-1 rounded-lg bg-[#E8EFFE] px-2 py-0.5 text-xs font-semibold text-[var(--vy-blue-700)]">
+                    <Smartphone aria-hidden="true" className="size-3.5" /><span className="font-mono">{unit.imei1}</span> · {CONDITIONS[unit.condition as keyof typeof CONDITIONS] ?? unit.condition}
+                    <button type="button" disabled={busy} onClick={() => unpick(line.itemId, unit.id)} aria-label={`Cambiar el equipo ${unit.imei1}`} className={`ml-0.5 rounded px-1 hover:bg-white ${focus}`}>×</button></span>)}
+                  {(line.units?.length ?? 0) < line.quantity && <span className="text-xs text-[var(--vy-text-muted)]">{line.quantity - (line.units?.length ?? 0) === 1 ? "Falta elegir 1 equipo" : `Faltan ${line.quantity - (line.units?.length ?? 0)} equipos`}: se eligen al cobrar o escaneando el IMEI.</span>}
+                </div>}
                 {stock !== undefined && line.quantity > stock && <p data-line-short className="text-xs font-semibold text-[#B42318]">{stock === 0 ? "Agotado" : `Solo quedan ${stock}`}: ajusta la cantidad o quita el producto.</p>}
                 <details className="mt-1 text-xs"><summary className={`min-h-6 cursor-pointer font-semibold text-[var(--vy-blue-600)] ${focus}`}>Descuento por unidad</summary>
                   <label htmlFor={`${prefix}-discount-${line.itemId}`} className="sr-only">Descuento por unidad de {line.name}</label>
@@ -265,7 +327,7 @@ export default function SellPanel() {
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_27rem] lg:items-start">
       <section aria-labelledby="sell-products" className="min-w-0 space-y-4 rounded-3xl bg-white/70 p-3 sm:p-5">
         <h2 id="sell-products" className="sr-only">Productos</h2>
-        <ProductSearch ref={search} value={query} onChange={setQuery} />
+        <ProductSearch ref={search} value={query} onChange={setQuery} onEnter={() => void scanImei()} />
         {itemsError && <p role="alert" className="rounded-2xl bg-[#FEF3F2] px-4 py-3 text-sm text-[#B42318]">{itemsError} <button type="button" onClick={reloadItems} className={`ml-2 font-semibold underline ${focus}`}>Reintentar</button></p>}
         {!items && !itemsError && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando productos…</p>}
         {items && items.length === 0 && <p className="text-sm text-[var(--vy-text-muted)]">{query.trim() ? "Ningún producto coincide con la búsqueda." : "Aún no tienes productos en el inventario."}</p>}
@@ -288,5 +350,6 @@ export default function SellPanel() {
       </button>
     </div>
     <Sheet open={sheetOpen} onOpenChange={setSheetOpen} title="Ticket de la venta">{ticket("sheet")}</Sheet>
+    {picker && <UnitPicker key={picker.nonce} needs={picker.needs} notice={picker.notice} onClose={() => setPicker(null)} onConfirm={pickUnits} />}
   </main>;
 }

@@ -158,7 +158,9 @@ export function parsePosItems(value) {
     if (!raw || typeof raw.id !== "string" || typeof raw.name !== "string" || typeof raw.sku !== "string" || !Number.isSafeInteger(raw.stock)) throw new Error("No se pudo validar la lista de productos.");
     const price = raw.commercialTerms?.unitSalePrice;
     return { id: raw.id, name: raw.name, sku: raw.sku, stock: raw.stock, minimumStock: Number.isSafeInteger(raw.minimumStock) ? raw.minimumStock : 0,
-      price: typeof price === "string" && /^[0-9]+$/.test(price) ? price : null };
+      price: typeof price === "string" && /^[0-9]+$/.test(price) ? price : null,
+      // I-5b: UNIT (a phone by IMEI) asks for its units before confirming; an older API sends no kind (QUANTITY).
+      kind: ["UNIT", "QUANTITY", "SERVICE"].includes(raw.kind) ? raw.kind : "QUANTITY" };
   });
 }
 /** GET /customers/:id/credit → balance as a decimal string. */

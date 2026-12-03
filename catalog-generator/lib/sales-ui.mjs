@@ -209,6 +209,17 @@ const ERRORS = {
   REFUND_EXCEEDS_DUE: { title: "Devolverías más de lo pendiente", detail: "El dinero por devolver cambió. Recarga la venta y revisa el importe.", action: "reload" },
   REFUND_REQUIRES_NO_CUSTOMER: { title: "La venta tiene cliente", detail: "Con cliente, el dinero queda como saldo a favor; devuélveselo desde su saldo a favor.", action: "reload" },
   CREDIT_ENTRY_NOT_FOUND: { title: "Movimiento no encontrado", detail: "Recarga para ver el saldo a favor actual del cliente.", action: "reload" },
+  // Phones by IMEI (I-5a API, I-5b screens).
+  UNITS_REQUIRED: { title: "Elige los equipos", detail: "Cada celular de la venta necesita su equipo (IMEI): elige uno por cada unidad.", action: null },
+  UNIT_NOT_AVAILABLE: { title: "Ese equipo ya no está disponible", detail: "Otra venta lo tomó o cambió de estado. Elige otro equipo.", action: null },
+  UNIT_NOT_FOUND: { title: "No encontramos ese equipo", detail: "Puede que sea de otro producto. Elige de nuevo.", action: null },
+  UNIT_REPEATED: { title: "Elegiste el mismo equipo dos veces", detail: "Cada unidad vendida es un equipo distinto.", action: null },
+  UNITS_NOT_ALLOWED: { title: "Ese producto no lleva equipos", detail: "Solo los productos por unidad se venden con IMEI.", action: null },
+  RETURN_UNITS_MISMATCH: { title: "Revisa los equipos devueltos", detail: "Marca cada equipo devuelto como revendible o dañado.", action: null },
+  UNIT_RETURN_UNSUPPORTED: { title: "Falta el IMEI del equipo devuelto", detail: "Esta línea se vendió antes de registrar equipos: escribe el IMEI de cada equipo devuelto.", action: null },
+  IMEI_TAKEN: { title: "Ese IMEI ya está registrado", detail: "Está en otro equipo de tu inventario. Revisa el número.", action: null },
+  SERIAL_TAKEN: { title: "Ese serial ya está registrado", detail: "Está en otro equipo de tu inventario. Revisa el número.", action: null },
+  IMEI_REPEATED: { title: "Hay un IMEI repetido", detail: "Cada equipo devuelto lleva su propio IMEI.", action: null },
 };
 
 /** Maps an API or network failure to a Spanish message and a clear next action. */

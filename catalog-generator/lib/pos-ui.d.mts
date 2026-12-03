@@ -3,7 +3,7 @@ export type MethodButton = { id: "CASH" | "TRANSFER" | "CARD" | "FIADO" | "CREDI
 export type PaymentRow = { key: string; method: PaymentMethod; amount: string; received: string };
 export type PaymentStatus = { total: bigint; paid: bigint; remaining: bigint; excess: bigint; complete: boolean; fiado: bigint };
 export type Availability = { tone: "out" | "low" | "ok"; label: string };
-export type PosItem = { id: string; name: string; sku: string; stock: number; minimumStock: number; price: string | null };
+export type PosItem = { id: string; name: string; sku: string; stock: number; minimumStock: number; price: string | null; kind: "UNIT" | "QUANTITY" | "SERVICE" };
 export const PAYMENT_METHODS: PaymentMethod[];
 export const TRANSFER_METHODS: PaymentMethod[];
 export const METHOD_LABELS: Record<PaymentMethod, string>;

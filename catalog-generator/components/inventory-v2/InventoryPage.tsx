@@ -8,19 +8,21 @@ import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import FitAmount from "@/components/common/FitAmount";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
-import { KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel,
+import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel,
   type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { inBusiness } from "@/lib/inventory-units-ui.mjs";
 import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
 import { Notice, Pill, Thumb, focus, primary, secondary } from "./shared";
 
-type Chip = "all" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used";
-// Celulares, Accesorios y Servicios (kinds UNIT and SERVICE) are hidden until their phases. Averiados since I-4.
+type Chip = "all" | "phones" | "accessories" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used";
+// Celulares (UNIT) and Accesorios (QUANTITY) since I-5b; Servicios stays hidden until I-7. Averiados since I-4.
 const CHIPS: { id: Chip; text: string; tone: string }[] = [
-  { id: "all", text: "Todos", tone: "text-[var(--vy-text)]" }, { id: "lowStock", text: "Stock bajo", tone: "text-[#B93815]" }, { id: "outOfStock", text: "Agotados", tone: "text-[#B42318]" },
+  { id: "all", text: "Todos", tone: "text-[var(--vy-text)]" }, { id: "phones", text: "Celulares", tone: "text-[var(--vy-text)]" }, { id: "accessories", text: "Accesorios", tone: "text-[var(--vy-text)]" },
+  { id: "lowStock", text: "Stock bajo", tone: "text-[#B93815]" }, { id: "outOfStock", text: "Agotados", tone: "text-[#B42318]" },
   { id: "damaged", text: "Averiados", tone: "text-[#B42318]" }, { id: "noPrice", text: "Sin precio", tone: "text-[var(--vy-text)]" }, { id: "used", text: "Usados", tone: "text-[#5925DC]" },
 ];
-const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
+const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, phones: { kind: "UNIT" }, accessories: { kind: "QUANTITY" }, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
 const CHIP_TONES = { ok: "border-[var(--vy-border)] bg-white", low: "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]", out: "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" } as const;
 const BAR = { ok: "bg-[var(--vy-blue-600)]", low: "bg-[#F79009]", out: "bg-[#B42318]" } as const;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -37,6 +39,8 @@ function VariantChip({ variant, product }: { variant: Variant; product: Product 
   const tone = stockTone(variant);
   return <span data-variant-chip={tone} className={`inline-flex max-w-full items-center gap-1 rounded-xl border px-2.5 py-1 text-sm ${CHIP_TONES[tone]}`}>
     <span className="truncate">{variantLabel(variant, product)}</span><span aria-hidden="true">·</span>
+    {/* I-5b: a phone's variant shows its condition, as in the design («Negro · Nuevo · $ 1.450.000 · 4»). */}
+    {product.kind === "UNIT" && <><span className={`rounded-md px-1.5 text-xs font-semibold ${variant.condition === "NEW" ? "bg-[var(--vy-surface-soft)]" : "bg-[#FFF6ED] text-[#B93815]"}`}>{CONDITIONS[variant.condition]}</span><span aria-hidden="true">·</span></>}
     <strong className="whitespace-nowrap">{variant.price ? shortPesos(variant.price) : "Sin precio"}</strong><span aria-hidden="true">·</span>
     <span className="whitespace-nowrap">{variant.stock}<span className="sr-only"> en stock</span></span>
   </span>;
@@ -50,7 +54,7 @@ function VariantChip({ variant, product }: { variant: Variant; product: Product 
  */
 export default function InventoryPage() {
   const params = useSearchParams(), router = useRouter(), pathname = usePathname();
-  const openId = params.get("producto"), openVariant = params.get("variante");
+  const openId = params.get("producto"), openVariant = params.get("variante"), openUnit = params.get("equipo");
   const desktop = useMediaQuery("(min-width: 1024px)"), phone = !useMediaQuery("(min-width: 640px)");
   const [revision, setRevision] = useState(0);
   const [summary, setSummary] = useState<InventorySummary | null | "unavailable">(null);
@@ -89,7 +93,7 @@ export default function InventoryPage() {
     const text = next.toString();
     router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false });
   }, [params, pathname, router]);
-  const open = (productId: string | null, variantId: string | null = null) => navigate({ producto: productId, variante: variantId });
+  const open = (productId: string | null, variantId: string | null = null, unitId: string | null = null) => navigate({ producto: productId, variante: variantId, equipo: unitId });
 
   /** Enter (also what a barcode reader sends): an exact SKU or barcode opens that variant; otherwise the list filters now. */
   async function submitSearch() {
@@ -98,7 +102,8 @@ export default function InventoryPage() {
     if (!text) return;
     try {
       const found = parseSearch(await apiRequest<unknown>(`/inventory/search?${new URLSearchParams({ q: text, limit: "5" })}`));
-      if (found.exact) { open(found.exact.productId, found.exact.variantId); setNotice(found.exact.matchedBy === "BARCODE" ? "Código de barras encontrado." : "SKU encontrado."); }
+      // I-5b: an exact IMEI or serial opens the ficha on that phone («Equipos», with its history).
+      if (found.exact) { open(found.exact.productId, found.exact.variantId, found.exact.unitId); setNotice({ BARCODE: "Código de barras encontrado.", SKU: "SKU encontrado.", IMEI: "IMEI encontrado.", SERIAL: "Serial encontrado." }[found.exact.matchedBy]); }
       else setNotice(found.count ? "" : "Ningún producto coincide con esa búsqueda.");
     } catch (cause) { const failure = inventoryFailure(cause); setNotice(`${failure.title}. ${failure.detail}`); }
   }
@@ -109,7 +114,7 @@ export default function InventoryPage() {
   const products = current?.products ?? list?.products ?? [];
   const loading = !current;
   const filtered = Boolean(q || categoryId || chip !== "all");
-  const panel = openId ? <ProductPanel key={`${openId}:${openVariant ?? ""}`} productId={openId} variantId={openVariant} categories={categories} onClose={() => open(null)} onChanged={changed} inSheet={!desktop} /> : null;
+  const panel = openId ? <ProductPanel key={`${openId}:${openVariant ?? ""}:${openUnit ?? ""}`} productId={openId} variantId={openVariant} unitId={openUnit} categories={categories} onClose={() => open(null)} onChanged={changed} inSheet={!desktop} /> : null;
 
   return <main className="vy-theme mx-auto w-full max-w-7xl space-y-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4">
     <div className="flex flex-wrap items-center justify-between gap-4">
@@ -147,7 +152,7 @@ export default function InventoryPage() {
         <Search aria-hidden="true" className="size-5 shrink-0 text-[var(--vy-text-muted)]" />
         <label htmlFor="inventory-search" className="sr-only">Buscar productos o escanear un código</label>
         <input id="inventory-search" ref={search} maxLength={160} value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" enterKeyHint="search"
-          placeholder="Busca por modelo («13 pro»), nombre, diseño o código" className="min-h-11 w-full min-w-0 bg-transparent text-[var(--vy-text)] outline-none placeholder:text-[var(--vy-text-subtle)]" />
+          placeholder="Busca por modelo («13 pro»), nombre, diseño, código o IMEI" className="min-h-11 w-full min-w-0 bg-transparent text-[var(--vy-text)] outline-none placeholder:text-[var(--vy-text-subtle)]" />
         <button type="button" onClick={() => { search.current?.focus(); search.current?.select(); setNotice("Escanea el código: el lector lo escribe y pulsa Enter."); }} className={`hidden min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#E8EFFE] px-3 text-sm font-semibold text-[var(--vy-blue-700)] sm:inline-flex ${focus}`}><ScanLine aria-hidden="true" className="size-5" />Escanear</button>
       </form>
       <label htmlFor="inventory-category" className="sr-only">Categoría</label>
@@ -193,14 +198,15 @@ export default function InventoryPage() {
             </div>
             <div className="col-start-2 @3xl:col-start-auto"><p className="font-bold whitespace-nowrap">{priceRange(product)}</p>{margin && <p className="text-sm font-semibold text-[#067647]">{margin}</p>}</div>
             <div className="col-start-2 @3xl:col-start-auto">
-              <p><strong className="text-lg">{bar.stock}</strong> <span className="text-sm text-[var(--vy-text-muted)]">disp.</span></p>
+              <p><strong className="text-lg">{bar.stock}</strong> <span className="text-sm text-[var(--vy-text-muted)]">{product.kind === "UNIT" ? (bar.stock === 1 ? "equipo" : "equipos") : "disp."}</span></p>
               <div aria-hidden="true" className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-[#E6EEFF]"><div className={`h-full rounded-full ${BAR[bar.tone]}`} style={{ width: `${bar.width}%` }} /></div>
-              {bar.minimum > 0 && <p className="text-xs text-[var(--vy-text-muted)]">Mínimo {bar.minimum}</p>}
+              {product.kind === "UNIT" ? <p data-row-imeis className="text-xs text-[var(--vy-text-muted)]">{plural(product.variants.reduce((total, variant) => total + inBusiness(variant.units), 0), "IMEI registrado", "IMEI registrados")}{product.summary.reservedUnits ? ` · ${plural(product.summary.reservedUnits, "apartado", "apartados")}` : ""}</p>
+                : bar.minimum > 0 && <p className="text-xs text-[var(--vy-text-muted)]">Mínimo {bar.minimum}</p>}
               {(product.summary.damagedStock > 0 || product.summary.atSupplierStock > 0) && <p data-row-damaged className="text-xs font-semibold text-[#B42318]">{[product.summary.damagedStock ? plural(product.summary.damagedStock, "averiado", "averiados") : "", product.summary.atSupplierStock ? `${product.summary.atSupplierStock} en proveedor` : ""].filter(Boolean).join(" · ")}</p>}
             </div>
             <div className="col-start-2 flex flex-wrap items-center gap-2 @3xl:col-start-auto"><Pill tone={status.tone}>{status.label}</Pill>
               <span className="text-xs text-[var(--vy-text-muted)]">{plural(product.variants.length, "variante", "variantes")}</span>
-              {phone && single && product.status === "ACTIVE" && <span className="ml-auto flex gap-2" data-quick-row>
+              {phone && single && product.status === "ACTIVE" && product.kind !== "UNIT" && <span className="ml-auto flex gap-2" data-quick-row>
                 <button type="button" aria-label={`Restar una unidad de ${product.name}`} disabled={single.stock <= 0} onClick={() => setQuick({ variant: single, direction: "OUT", nonce: Date.now() })} className={`${secondary} size-11 p-0`}><Minus aria-hidden="true" className="size-5" /></button>
                 <button type="button" aria-label={`Sumar una unidad a ${product.name}`} onClick={() => setQuick({ variant: single, direction: "IN", nonce: Date.now() })} className={`${secondary} size-11 p-0`}><Plus aria-hidden="true" className="size-5" /></button>
               </span>}
@@ -222,7 +228,7 @@ export default function InventoryPage() {
     </div>}
 
     <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title="Ficha del producto">{!desktop && panel}</Sheet>
-    <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={id => { setDialog(null); changed("Producto creado. Registra una entrada para cargar existencias."); open(id); }} />
+    <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={(id, kind) => { setDialog(null); changed(kind === "UNIT" ? "Producto creado. Registra sus equipos con el IMEI en la pestaña Equipos." : "Producto creado. Registra una entrada para cargar existencias."); open(id); }} />
     <CategoriesDialog open={dialog === "categories"} onOpenChange={value => setDialog(value ? "categories" : null)} onChanged={refresh} />
     {dialog && typeof dialog === "object" && <GroupDialog key={dialog.group} open onOpenChange={value => { if (!value) setDialog(null); }} products={[...selected.values()].map(product => products.find(row => row.id === product.id) ?? product)}
       onDone={(id, message) => { setDialog(null); setSelected(new Map()); changed(message); open(id); }} />}

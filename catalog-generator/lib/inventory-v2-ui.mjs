@@ -12,7 +12,10 @@ const nullable = (value, check) => value === null || check(value);
 const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 export const CONDITIONS = { NEW: "Nuevo", USED: "Usado", REFURBISHED: "Reacondicionado" };
-export const KINDS = { QUANTITY: "Por cantidad", UNIT: "Por unidad", SERVICE: "Servicio" };
+export const KINDS = { QUANTITY: "Por cantidad", UNIT: "Por unidad · IMEI", SERVICE: "Servicio" };
+const UNIT_COUNT_KEYS = ["available", "reserved", "sold", "damaged", "inRepair", "atSupplier", "writtenOff"];
+/** I-5b: units per status of a UNIT variant; null for other kinds or an API before I-5a. */
+const parseUnitCounts = raw => object(raw) && UNIT_COUNT_KEYS.every(key => int(raw[key])) ? Object.fromEntries(UNIT_COUNT_KEYS.map(key => [key, raw[key]])) : null;
 
 function parseVariant(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !text(raw.sku) || !nullable(raw.barcode, text) || !Array.isArray(raw.attributes)
@@ -23,7 +26,7 @@ function parseVariant(raw) {
     condition: raw.condition, warrantyDays: raw.warrantyDays, stock: raw.stock, minimumStock: raw.minimumStock,
     // I-4 buckets; an API before I-4 has none (0).
     damagedStock: int(raw.damagedStock) ? raw.damagedStock : 0, atSupplierStock: int(raw.atSupplierStock) ? raw.atSupplierStock : 0, dataVersion: raw.dataVersion, stockVersion: raw.stockVersion,
-    price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null };
+    price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null, units: parseUnitCounts(raw.units) };
 }
 export function parseProduct(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !(raw.kind in KINDS) || !["ACTIVE", "ARCHIVED"].includes(raw.status) || !int(raw.version)
@@ -35,7 +38,8 @@ export function parseProduct(raw) {
     category: raw.category ? { id: raw.category.id, name: raw.category.name } : null,
     primaryImage: raw.primaryImage ? { id: raw.primaryImage.id, imageUrl: text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null } : null,
     summary: { variantCount: summary.variantCount, stock: summary.stock, minPrice: summary.minPrice, maxPrice: summary.maxPrice, withoutPrice: summary.withoutPrice,
-      damagedStock: int(summary.damagedStock) ? summary.damagedStock : 0, atSupplierStock: int(summary.atSupplierStock) ? summary.atSupplierStock : 0 },
+      damagedStock: int(summary.damagedStock) ? summary.damagedStock : 0, atSupplierStock: int(summary.atSupplierStock) ? summary.atSupplierStock : 0,
+      reservedUnits: int(summary.reservedUnits) ? summary.reservedUnits : 0 },
     variants: raw.variants.map(parseVariant) };
 }
 /** GET /inventory/products → { products, page, hasMore }. */
@@ -78,8 +82,9 @@ export function parseSearch(value) {
   const result = value?.result;
   if (!object(result) || !Array.isArray(result.products)) invalid("la búsqueda");
   const exact = result.exact;
-  if (exact !== null && !(object(exact) && text(exact.productId) && text(exact.variantId) && ["SKU", "BARCODE"].includes(exact.matchedBy))) invalid("la búsqueda");
-  return { exact: exact ? { productId: exact.productId, variantId: exact.variantId, matchedBy: exact.matchedBy } : null, count: result.products.length };
+  // I-5b: an exact IMEI or serial of a unit also names the unit.
+  if (exact !== null && !(object(exact) && text(exact.productId) && text(exact.variantId) && ["SKU", "BARCODE", "IMEI", "SERIAL"].includes(exact.matchedBy))) invalid("la búsqueda");
+  return { exact: exact ? { productId: exact.productId, variantId: exact.variantId, matchedBy: exact.matchedBy, unitId: text(exact.unitId) ? exact.unitId : null } : null, count: result.products.length };
 }
 /** The body of a v2 write: { result: { result, idempotent } }. */
 export function writeResult(value) {
@@ -255,6 +260,22 @@ const ERRORS = {
   VARIANT_ALREADY_IN_PRODUCT: { title: "Alguna variante ya pertenece a ese producto", detail: "Quítala de la selección.", action: "reload" },
   VARIANT_NAME_TOO_LONG: { title: "El nombre queda muy largo", detail: "El nombre del producto y sus atributos no pueden pasar de 160 caracteres.", action: null },
   IDEMPOTENCY_CONFLICT: { title: "Esta operación ya se registró con otros datos", detail: "Recarga antes de volver a intentarlo.", action: "reload" },
+  // I-5b: phones by IMEI.
+  IMEI_TAKEN: { title: "Ese IMEI ya está registrado", detail: "Está en otro equipo de tu inventario. Revisa el número.", action: null },
+  SERIAL_TAKEN: { title: "Ese serial ya está registrado", detail: "Está en otro equipo de tu inventario. Revisa el número.", action: null },
+  IMEI_REPEATED: { title: "Hay un IMEI repetido en la lista", detail: "Cada equipo lleva su propio IMEI.", action: null },
+  SERIAL_REPEATED: { title: "Hay un serial repetido en la lista", detail: "Cada equipo lleva su propio serial.", action: null },
+  UNIT_KIND_REQUIRED: { title: "Este producto es por cantidad", detail: "Sus existencias se cargan con una entrada. Para registrar equipos con IMEI, conviértelo a por unidad.", action: "reload" },
+  UNITS_REQUIRED: { title: "Elige los equipos", detail: "Esta acción se hace equipo por equipo: elige cuáles.", action: null },
+  UNITS_NOT_ALLOWED: { title: "Este producto no lleva equipos", detail: "Solo los productos por unidad se manejan con IMEI.", action: "reload" },
+  UNIT_NOT_FOUND: { title: "No encontramos ese equipo", detail: "Recarga la lista de equipos.", action: "reload" },
+  UNIT_WRONG_STATE: { title: "Algún equipo cambió de estado", detail: "Recarga la lista de equipos y elige de nuevo.", action: "reload" },
+  PRODUCT_ALREADY_UNIT: { title: "El producto ya es por unidad", detail: "Recarga la ficha.", action: "reload" },
+  CONVERSION_VARIANTS_MISMATCH: { title: "Las variantes del producto cambiaron", detail: "Recarga la ficha y vuelve a empezar la conversión.", action: "reload" },
+  UNITS_COUNT_MISMATCH: { title: "Faltan o sobran IMEI", detail: "Registra un IMEI por cada unidad disponible de cada variante. Si las existencias cambiaron, recarga.", action: "reload" },
+  CONVERSION_HAS_DAMAGED: { title: "Hay unidades averiadas o en el proveedor", detail: "Repáralas, recíbelas o dalas de baja (pestaña Existencias) antes de pasar a por unidad.", action: null },
+  VARIANT_HAS_OPEN_SALES: { title: "Hay ventas por entregar con este producto", detail: "Entrégalas o cancélalas en Historial antes de pasar a por unidad: al cancelarlas no habría equipo que devolver.", action: null },
+  UNIT_TRACKED: { title: "Este producto es por unidad", detail: "Sus existencias cambian al registrar, vender o marcar equipos, no con entradas o salidas.", action: "reload" },
   INVALID_INVENTORY_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },
   INVENTORY_UNAVAILABLE: { title: "El servidor no pudo completar la acción", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },
 };

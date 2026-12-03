@@ -8,12 +8,12 @@ import { focus } from "./CustomerField";
 
 const TONES = { out: "bg-[#FEF3F2] text-[#B42318]", low: "bg-[#FFF6ED] text-[#B93815]", ok: "text-[var(--vy-blue-700)]" } as const;
 
-export const ProductSearch = forwardRef<HTMLInputElement, { value: string; onChange: (value: string) => void }>(function ProductSearch({ value, onChange }, ref) {
+export const ProductSearch = forwardRef<HTMLInputElement, { value: string; onChange: (value: string) => void; onEnter?: () => void }>(function ProductSearch({ value, onChange, onEnter }, ref) {
   return <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl border border-[var(--vy-field-border)] bg-white px-4 focus-within:border-[var(--vy-blue-600)] focus-within:ring-4 focus-within:ring-[#0450E5]/25">
     <Search aria-hidden="true" className="size-5 shrink-0 text-[var(--vy-text-muted)]" />
-    <label htmlFor="sell-search" className="sr-only">Buscar producto por nombre o SKU (F1)</label>
-    <input ref={ref} id="sell-search" type="search" value={value} maxLength={160} autoComplete="off" placeholder="Buscar por nombre o SKU"
-      onChange={event => onChange(event.target.value)} className="min-h-12 w-full min-w-0 bg-transparent text-[var(--vy-text)] outline-none placeholder:text-[var(--vy-text-subtle)]" />
+    <label htmlFor="sell-search" className="sr-only">Buscar producto por nombre o SKU, o escanear un IMEI (F1)</label>
+    <input ref={ref} id="sell-search" type="search" value={value} maxLength={160} autoComplete="off" placeholder="Buscar por nombre o SKU, o escanear IMEI"
+      onChange={event => onChange(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && onEnter) { event.preventDefault(); onEnter(); } }} className="min-h-12 w-full min-w-0 bg-transparent text-[var(--vy-text)] outline-none placeholder:text-[var(--vy-text-subtle)]" />
     <kbd aria-hidden="true" className="hidden shrink-0 rounded-md border border-[var(--vy-border)] px-1.5 text-xs font-semibold text-[var(--vy-text-muted)] sm:inline">F1</kbd>
   </div>;
 });

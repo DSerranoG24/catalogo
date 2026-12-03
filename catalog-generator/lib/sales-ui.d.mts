@@ -1,6 +1,8 @@
 export type RawSaleStatus = "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | "RETURNED";
 export type DisplayStatus = RawSaleStatus | "PARTIALLY_RETURNED";
-export type SaleLine = { id: string; inventoryItemId: string; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null };
+export type SaleLine = { id: string; inventoryItemId: string; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null;
+  /** I-5b: the phones of a UNIT line (IMEI and serial), open until cancelled or returned. */
+  units?: { unitId: string; imei1: string; imei2: string | null; serial: string | null; releasedAt: string | null; releaseKind: string | null; returnId: string | null }[] };
 export type SaleReturnLine = { id?: string; saleLineId: string; receivedQuantity: number; resellableQuantity: number; damagedQuantity: number };
 export type SaleReturn = { id: string; reason: string; createdAt?: string; lines: SaleReturnLine[] };
 export type Sale = {
