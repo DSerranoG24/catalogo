@@ -199,7 +199,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | I-2 | API de referencias, variantes, categorías, búsqueda y precio masivo. No aplica ofertas; las sobrescrituras de la tienda siguen intactas | I-1. **Implementada 2026-12-02** en la rama `i-2`, sin migración (sección 9.2) |
 | I-3 | Interfaz de Inventario nueva (R5): lista agrupada, ficha lateral, variantes, búsqueda, escaneo; retiro de la cuadrícula y exportar/importar | I-2 + maqueta R5. **Implementada 2026-12-02** en la rama `i-3` (sección 9.3) |
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2. **Implementada 2026-12-02** en la rama `i-4`; migración `20261202100000_inventory_damaged_buckets` no aplicada ([runbook](despliegue-i-4.md)). Ver 9.4 |
-| I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada. **I-5a (esquema y API) implementada 2026-12-03** en la rama `i-5a`; migración `20261203100000_inventory_units` no aplicada ([runbook](despliegue-i-5a.md)). Ver 9.5. I-5b: interfaz |
+| I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada. **I-5a (esquema y API) implementada 2026-12-03** en la rama `i-5a`; migración `20261203100000_inventory_units` no aplicada ([runbook](despliegue-i-5a.md)). Ver 9.5. **I-5b (interfaz) implementada 2026-12-03** en la rama `i-5b`, sin migración (9.6) |
 | I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5 |
 | I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
 
@@ -472,7 +472,7 @@ Cada código lleva `message` en español; ninguno llega en crudo a la pantalla.
 3. **Unidades al vender:** se envían por artículo (`inventoryItemId`), porque una venta tiene una línea por artículo. Se eligen al confirmar o al convertir; el borrador no las lleva. La conversión de pedidos sigue creando una venta confirmada (F2a-3c): las unidades quedan `RESERVED`.
 4. **Un movimiento por unidad:** cada equipo que entra, sale o cambia de cubo tiene su fila de cantidad 1 con `unitId` y clave `<operationId>:<unitId>` (la segunda fila de un traslado, `…:2`). Las líneas `QUANTITY` siguen con una fila por línea.
 5. **Conversión `QUANTITY` → `UNIT`:** es por referencia (el tipo vive en la referencia) e incluye todas sus variantes, cada una con tantos IMEI como su stock disponible y sus otros cubos en 0. Escribe un `OUT` de todo el stock («Conversión a equipos con IMEI») y un `IN` de 1 por unidad nueva, así cada unidad entra con su movimiento. La garantía 0 pasa a la de `UNIT`. Se rechaza con ventas confirmadas sin entregar, porque su cancelación no tendría unidad que devolver.
-6. **Devoluciones de ventas anteriores a la conversión:** una línea vendida antes de convertir no tiene unidades: su devolución responde `UNIT_RETURN_UNSUPPORTED`. **Decisión pendiente del dueño** si se necesita (p. ej. registrar el IMEI del equipo devuelto en ese momento).
+6. **Devoluciones de ventas anteriores a la conversión:** resuelto en I-5b (9.6): la devolución pide el IMEI del equipo devuelto y lo registra.
 7. **Averiados por unidad:** `quantity` debe ser igual al número de `unitIds`. `IN_REPAIR` cuenta como averiado; ninguna acción de I-4 lleva a él (queda para el taller, F4). Reparar, enviar al proveedor y dar de baja aceptan `DAMAGED` o `IN_REPAIR`.
 8. **Reposición del proveedor:** `RETURN_FROM_SUPPLIER` con `replacement` es un `TRANSFER` cuya salida (en proveedor) nombra la unidad vieja y cuya entrada (disponible) nombra la nueva. La vieja queda `WRITTEN_OFF` con el evento `REPLACED_BY_SUPPLIER` y el motivo «Reemplazada por el proveedor»; no es una pérdida. La nueva hereda la condición y el costo de la vieja salvo que se indiquen.
 9. **Pérdida por unidad:** el costo de la unidad y, si no tiene, el costo de referencia; `loss.unitCost` solo cuando la acción es de un equipo.
@@ -486,6 +486,59 @@ Cada código lleva `message` en español; ninguno llega en crudo a la pantalla.
 - API: `inventory-units.test.ts` (Luhn, identificadores repetidos, columna «Unidad», garantía, elección y devolución por unidad, esquemas), rutas nuevas en `inventory-v2.routes.test.ts`, el resumen con unidades y el detalle de venta con unidades (`customer-sales.test.ts`).
 - `test:inventory-units-postgres` (nuevo): ver [estado](estado.md).
 - `test:inventory-damaged-postgres` aplica las migraciones posteriores a I-4 antes de comparar la deriva.
+
+### 9.6 I-5b implementada (celulares por IMEI: interfaz)
+
+Implementada el 03/12/2026 en la rama `i-5b`, sobre `main` en `35316ef` (I-5a publicada). **Sin migración.** Diseño: [R5 · Celulares por IMEI](diseno/README.md#r5--celulares-por-imei-i-5b). Código: `catalog-generator/components/inventory-v2/units.tsx`, `components/sell/UnitPicker.tsx`, `lib/inventory-units-ui.mjs` y los cambios en Inventario, Vender, Pedidos y el detalle de la venta.
+
+#### Cambios de API (dos commits aparte, sin migración)
+
+| Ruta | Cambio |
+| --- | --- |
+| `POST /sales/:id/returns` | Una línea `UNIT` sin equipos registrados (vendida antes de la conversión) acepta `units: [{ newUnit: { imei1, imei2?, serial?, condition?, purchaseCost?, note? }, disposition }]` en lugar de responder `UNIT_RETURN_UNSUPPORTED`. El equipo se registra (evento `RECEIVED` en esa venta), se une a la línea con su IMEI y entra revendible (`AVAILABLE`) o averiado (`DAMAGED`, con su movimiento al cubo averiado). Sin esos equipos: `UNITS_REQUIRED` con `legacy: true`; equipos existentes en esa línea: `RETURN_UNITS_MISMATCH`; IMEI tomado: `IMEI_TAKEN`. Toma `inventory-identity-v1` después del bloqueo de dinero y antes de la venta. Sin migración: el evento, la transición `AVAILABLE` → `DAMAGED` y la fila de `sale_line_units` (insertada abierta y liberada en la misma transacción) ya los admite el esquema de I-5a. Etapa `LEGACY_RETURN` de `test:inventory-units-postgres`. |
+| `GET /inventory/products` | Filtro `kind` (`UNIT`, `QUANTITY`, `SERVICE`) para los chips «Celulares» y «Accesorios». |
+| `GET /inventory/items` | Cada artículo trae `kind` (nuevo, opcional): Vender sabe qué líneas piden equipos. |
+
+#### Qué hace la interfaz
+
+| Lugar | Comportamiento | API |
+| --- | --- | --- |
+| Inventario | Chips «Celulares» y «Accesorios»; fila de celular con «n equipos · n IMEI registrados» y la condición en los chips. Un IMEI exacto en el buscador abre la ficha en ese equipo. | `GET /products?kind=`, `GET /search` |
+| Agregar producto | «Por cantidad» o «Por unidad (IMEI)»; la garantía se explica según la condición (la rellena el servidor). | `POST /products` con `kind` |
+| Ficha · Equipos | Cifras por estado, «Registrar equipos», las seis acciones por equipo, la lista con estado y filtro, y el historial de cada equipo. | `GET /variants/:id/units`, `GET /units/:id`, `POST /variants/:id/units`, `POST /variants/:id/buckets` |
+| Ficha · Ficha | «Convertir a por unidad (IMEI)» en productos por cantidad. | `POST /products/:id/convert` |
+| Vender | Escanear un IMEI agrega ese equipo; al cobrar o confirmar, la hoja «Elige los equipos» completa los que falten; `UNIT_NOT_AVAILABLE` quita el equipo tomado y vuelve a abrir la hoja con el aviso. | `GET /units/lookup`, `GET /variants/:id/units?status=AVAILABLE`, `POST /sales/:id/confirm` con `units` |
+| Pedidos | Convertir un pedido con celular: la respuesta `UNITS_REQUIRED` abre la misma hoja y se reenvía con los equipos. | `POST /orders/:id/convert-to-sale` con `units` |
+| Detalle de la venta | IMEI de cada línea; devolución equipo por equipo; la de una línea anterior a la conversión pide el IMEI del equipo devuelto. | `GET /sales/:id`, `POST /sales/:id/returns` |
+
+Todas las escrituras usan `useSafeCommand` (una `operationId` por intención, la misma al reintentar). Ningún código aparece en crudo: los de equipos tienen su texto en `inventory-v2-ui.mjs`, `sales-ui.mjs` y `order-conversion.mjs`.
+
+#### Diferencias con la maqueta
+
+| Maqueta | Implementado | Por qué |
+| --- | --- | --- |
+| Chip «Servicios» | Oculto | Servicios llegan en I-7. |
+| «5 equipos · 5 IMEI registrados» | «n equipos» (disponibles) · «n IMEI registrados» (los que siguen en el negocio: disponibles, apartados, averiados y en proveedor) · «n apartados» | La maqueta no distingue apartados; un vendido o dado de baja ya no está en el negocio. |
+| Pestañas Variantes, Existencias, Ficha, Movimientos | «Equipos» en lugar de «Existencias» para productos por unidad | Sus existencias son equipos; las entradas y salidas manuales no aplican (`UNIT_TRACKED`). |
+| «Guardar cambios» al pie de la ficha | Sin cambios respecto a I-3 | Cada bloque guarda con su versión. |
+| La maqueta no muestra Vender, Pedidos ni el detalle de la venta con equipos | Hojas y chips con el estilo de R5 | Sin maqueta propia; siguen los componentes de Vender y Historial. |
+
+#### Interpretaciones
+
+1. **Conversión de pedidos sin cambiar su API:** los pedidos privados no traen el artículo de inventario de cada línea; el primer envío confirmado sin equipos recibe `UNITS_REQUIRED` (con artículos y cantidades) y la hoja se abre con esos datos. No se crea nada en ese primer envío.
+2. **Líneas de Vender sin tipo** (un borrador abierto desde Historial): el tipo se lee de `GET /inventory/items` antes de confirmar.
+3. **Equipos elegidos en Vender** viven en el ticket del navegador, no en el borrador del servidor (que solo guarda cantidades); al restar una unidad se suelta el último equipo elegido.
+4. **El selector** muestra los 50 equipos disponibles más recientes por línea; los demás se eligen escaneando su IMEI en el buscador de Vender.
+5. **Devolución de una línea anterior:** se envía primero con cantidades; si el servidor responde `UNITS_REQUIRED` con `legacy`, el formulario pasa a pedir un IMEI por equipo devuelto, con su estado (revendible o dañado) prellenado desde las cantidades.
+6. **Reposición del proveedor:** se hace de un equipo a la vez; el equipo nuevo hereda la condición y el costo del anterior (regla de la API).
+7. **Pérdida antes de dar de baja:** la suma del costo de cada equipo o, si no tiene, del costo de referencia; los que no tienen ninguno se cuentan aparte.
+8. **IMEI y costo:** solo en el panel privado; el detalle de la venta muestra IMEI y serial, nunca el costo del equipo.
+
+#### Pruebas
+
+- `scripts/verify-inventory-units-ui.mjs` (en `npm test`): Luhn, filas de escaneo, validadores, líneas de Vender, devoluciones, errores en español y la conversión de pedidos.
+- `npm.cmd run test:units-browser` (nuevo, 11 bloques): crear un producto por unidad, registrar equipos (escaneo, repetido, Luhn, IMEI tomado), la pestaña Equipos, averiados por equipo y la reposición, la conversión con un rechazo, buscar por IMEI, Vender (escanear, selector y `UNIT_NOT_AVAILABLE`), un pedido con equipos, la devolución por equipo y la de una venta anterior, y móvil a 375 px.
+- `test:inventory-browser` espera ahora los chips «Celulares» y «Accesorios» y el buscador con IMEI.
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 

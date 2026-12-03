@@ -377,7 +377,7 @@ Referencia visual: [`inventario.png`](inventario.png). Contrato: [sección 9.3](
 - Cabecera con icono azul, «Inventario · Tus productos, precios y existencias», «Importar / Exportar» (→ `/dashboard/inventario/lotes`) y «Agregar producto».
 - Tres cifras de `GET /inventory/summary`: Productos (azul, «n variantes»), Valor a costo (verde, «Precio de venta: $X»; el monto nunca se parte, `FitAmount`) y Stock bajo (naranja, «n agotados»). Averiados, oculta hasta I-4. Si la ruta falla, la sección se oculta.
 - Búsqueda: «Busca por modelo («13 pro»), nombre, diseño o código», con «Escanear» (pone el foco; el lector escribe y pulsa Enter). Selector de categoría y botón «Categorías».
-- Chips: Todos, Stock bajo · n, Agotados · n, Sin precio, Usados. Celulares, Accesorios, Servicios y Averiados, ocultos hasta sus fases.
+- Chips: Todos, Stock bajo · n, Agotados · n, Sin precio, Usados. Averiados desde I-4; Celulares y Accesorios desde I-5b (ver abajo); Servicios, oculto hasta I-7.
 - Lista agrupada por referencia: casilla (para agrupar), foto, nombre, tipo, categoría · marca, variantes en chips «diseño · precio · stock» (borde naranja si está baja, rojo si está agotada; hasta 6 y «+n»), rango de precio y margen en verde, unidades con barra frente al mínimo, estado. Con la lista a 48 rem o más, cuatro columnas; más angosta (ficha abierta), dos líneas.
 - Con productos marcados, una barra flotante «n productos seleccionados · Agrupar en una referencia».
 
@@ -388,3 +388,21 @@ Referencia visual: [`inventario.png`](inventario.png). Contrato: [sección 9.3](
 **`/dashboard/inventario/hoja`:** aviso «La hoja de cálculo ya no se edita aquí» con enlace a Importar / Exportar.
 
 **Pruebas:** `scripts/verify-inventory-v2-ui.mjs` (en `npm test`) y `npm.cmd run test:inventory-browser` (`INVENTORY_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
+
+### R5 · Celulares por IMEI (I-5b)
+
+Contrato: [sección 9.6](../inventory-v2-contract.md#96-i-5b-implementada-celulares-por-imei-interfaz). Código: `components/inventory-v2/units.tsx`, `components/sell/UnitPicker.tsx` y `lib/inventory-units-ui.mjs`.
+
+- **Chips:** «Celulares» (`kind=UNIT`) y «Accesorios» (`kind=QUANTITY`) después de «Todos», como en la maqueta. «Servicios» sigue oculto hasta I-7.
+- **Fila de un producto por unidad:** pastilla «Por unidad · IMEI»; las variantes en chips «diseño · condición · precio · stock» (la condición con fondo naranja si no es nueva); «n equipos» en lugar de «n disp.» y debajo «n IMEI registrados · n apartados». Sin − / + en móvil.
+- **Agregar producto:** dos opciones, «Por cantidad» y «Por unidad (IMEI)»; con la segunda, la nota dice la garantía según la condición («180 días (nuevo)» o «30 días (usado o reacondicionado)»).
+- **Ficha de un producto por unidad:** la pestaña «Existencias» se llama «Equipos». Muestra cuatro cifras (Disponibles, Apartados, Averiados, En proveedor), el botón principal «Registrar equipos», las seis acciones de averiados, el filtro por estado y la lista de equipos (IMEI en monoespaciada, IMEI 2, serial, condición, costo y estado: Disponible, Apartado, Vendido, Averiado, En proveedor, Dado de baja), cada uno con «Historial» y, si está en una venta, «Ver la venta».
+- **Registrar equipos:** un campo de escaneo con el foco fijo; cada Enter del lector agrega una fila numerada con su IMEI (editable) y, desplegable, IMEI 2, serial y costo. Las filas con error se ven en rojo con el motivo (IMEI repetido en la lista, formato, serial con espacios); el aviso de Luhn va en naranja y no bloquea. Si el IMEI ya existe, el mensaje dice en qué producto.
+- **Averiados por equipo:** el diálogo lista los equipos en el estado que la acción toma, con casillas. «Vuelve del proveedor» pregunta «Reparado» o «Reposición»; la reposición pide el IMEI nuevo con el mismo campo de escaneo. La baja muestra la pérdida antes de confirmar.
+- **Convertir a por unidad:** en la pestaña Ficha de un producto por cantidad; explica los requisitos, pide un campo de escaneo por variante con «n de N IMEI» y explica cada rechazo (averiados, ventas por entregar con su enlace, IMEI faltantes o tomados).
+- **Buscar por IMEI:** el mismo buscador; un IMEI exacto abre la ficha en «Equipos» con el historial de ese equipo (`?producto=…&variante=…&equipo=…`).
+- **Vender:** el buscador acepta un IMEI (Enter): agrega ese equipo al ticket. Bajo cada línea de celular, chips azules «IMEI · condición» (con × para cambiarlo) o «Falta elegir n equipos». Al cobrar o confirmar, la hoja «Elige los equipos» lista los disponibles por línea con IMEI y condición, con su propio campo de escaneo, y exige tantos como la cantidad. Si otro vendedor tomó uno, la hoja se abre de nuevo con el aviso en rojo.
+- **Pedidos:** convertir un pedido con un celular abre la misma hoja.
+- **Detalle de la venta:** chips «IMEI …» bajo cada línea (grises y con «devuelto revendible», «devuelto dañado» o «venta cancelada» si ya salió). La devolución de una línea con equipos es equipo por equipo («No vuelve», «Revendible», «Dañado»); la de una línea vendida antes de registrar equipos pide el IMEI de cada equipo devuelto en un recuadro naranja.
+
+**Pruebas:** `scripts/verify-inventory-units-ui.mjs` (en `npm test`) y `npm.cmd run test:units-browser` (`UNITS_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
