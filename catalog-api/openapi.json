@@ -661,7 +661,7 @@
             "description": "Respuesta de la API"
           },
           "400": {
-            "description": "INVALID_SALE_INPUT o datos de líneas inválidos; PRICE_NOT_EDITABLE o SERVICE_PRICE_OUT_OF_RANGE (I-7)"
+            "description": "INVALID_SALE_INPUT o datos de líneas inválidos; PRICE_NOT_EDITABLE o SERVICE_PRICE_OUT_OF_RANGE (I-7); DISCOUNT_REASON_REQUIRED, PRICE_ABOVE_LIST o DISCOUNT_NOT_FOR_SERVICE (V-1)"
           },
           "401": {
             "description": "Sesión requerida"
@@ -696,7 +696,7 @@
             }
           }
         },
-        "description": "I-7: lines[].unitPrice (opcional, entero 0..1e12 como cadena) solo en un servicio (SERVICE): es el precio cobrado y la línea guarda listPrice (el precio de lista copiado de sus términos). En un producto: PRICE_NOT_EDITABLE. Fuera de rango: SERVICE_PRICE_OUT_OF_RANGE. Cada línea de la respuesta trae listPrice (null salvo en servicios)."
+        "description": "I-7: lines[].unitPrice (opcional, entero 0..1e12 como cadena) solo en un servicio (SERVICE): es el precio cobrado y la línea guarda listPrice (el precio de lista copiado de sus términos). En un producto: PRICE_NOT_EDITABLE. Fuera de rango: SERVICE_PRICE_OUT_OF_RANGE. Cada línea de la respuesta trae listPrice (null salvo en servicios). V-1: en un producto, cada línea envía unitDiscount o finalUnitPrice (uno de los dos; el precio por unidad tras la rebaja, entero como cadena); el servidor guarda unitDiscount = precio de lista − finalUnitPrice. finalUnitPrice mayor que el de lista: PRICE_ABOVE_LIST. Toda rebaja de un producto exige discountReason (3 a 200 caracteres; DISCOUNT_REASON_REQUIRED); discountReasonCode opcional (NEGOTIATION, FREQUENT_CUSTOMER, PRODUCT_DETAIL u OTHER; uno rápido sin texto guarda su etiqueta). En un servicio no se admiten: DISCOUNT_NOT_FOR_SERVICE. Cada línea trae discountReason y discountReasonCode (null sin rebaja). La respuesta trae warnings [{code: BELOW_COST, saleLineId, inventoryItemId, unitCost, finalUnitPrice}] para cada producto vendido por debajo de su costo de referencia: se acepta igual."
       }
     },
     "/api/customers": {
@@ -5838,12 +5838,28 @@
                 },
                 "unitPrice": {
                   "type": "string"
+                },
+                "finalUnitPrice": {
+                  "type": "string"
+                },
+                "discountReason": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 200
+                },
+                "discountReasonCode": {
+                  "type": "string",
+                  "enum": [
+                    "NEGOTIATION",
+                    "FREQUENT_CUSTOMER",
+                    "PRODUCT_DETAIL",
+                    "OTHER"
+                  ]
                 }
               },
               "required": [
                 "inventoryItemId",
-                "quantity",
-                "unitDiscount"
+                "quantity"
               ],
               "additionalProperties": false
             }

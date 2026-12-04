@@ -27,6 +27,10 @@ const SPANISH: Record<string, [number, string]> = {
   // I-7: the price is editable only on a service line, a whole number from 0 to 1.000.000.000.000.
   PRICE_NOT_EDITABLE: [400, "Solo el precio de un servicio se puede cambiar en la venta; los productos usan su precio y el descuento."],
   SERVICE_PRICE_OUT_OF_RANGE: [400, "El precio del servicio debe ser un valor entero entre $ 0 y $ 1.000.000.000.000."],
+  // V-1: a price cut on a product needs its reason; the final price never exceeds the list price; a service changes its price instead.
+  DISCOUNT_REASON_REQUIRED: [400, "Indica el motivo de la rebaja (de 3 a 200 caracteres). Si no ves el campo del motivo, recarga la página."],
+  PRICE_ABOVE_LIST: [400, "El precio final no puede ser mayor que el precio de lista."],
+  DISCOUNT_NOT_FOR_SERVICE: [400, "El precio de un servicio se cambia directamente; la rebaja con motivo es para productos."],
 };
 
 export function makeSalesRouter(service = makeSaleService(), authentication = authenticate, money = makeSaleMoneyService(), warranties = makeWarrantyService()) {

@@ -150,7 +150,7 @@ async function main() {
     return json<{ id: string; version: number; total: string; lines: { inventoryItemId: string; unitPrice: string; listPrice: string | null; lineTotal: string }[] }>(
       await sales.updateDraft(owner, created.id, { operationId: randomUUID(), expectedVersion: created.version, lines: lines as never }));
   };
-  const priced = await draft(ownerA, [{ inventoryItemId: service, quantity: 3, unitDiscount: "0", unitPrice: "150000" }, { inventoryItemId: cable, quantity: 1, unitDiscount: "2000" }]);
+  const priced = await draft(ownerA, [{ inventoryItemId: service, quantity: 3, unitDiscount: "0", unitPrice: "150000" }, { inventoryItemId: cable, quantity: 1, unitDiscount: "2000", discountReason: "Cliente frecuente" }]); // V-1: a cut carries its reason
   const serviceLine = priced.lines.find(line => line.inventoryItemId === service)!, cableLine = priced.lines.find(line => line.inventoryItemId === cable)!;
   assert.deepEqual([serviceLine.listPrice, serviceLine.unitPrice, serviceLine.lineTotal], ["120000", "150000", "450000"], "edited price next to the list price");
   assert.deepEqual([cableLine.listPrice, cableLine.unitPrice, cableLine.lineTotal], [null, "18000", "16000"], "a product keeps its price and discount");

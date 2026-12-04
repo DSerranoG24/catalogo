@@ -4,7 +4,7 @@ import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { z } from "zod";
-import { createInternalSale, updateInternalSaleDraft, saleCustomerInclude, findActiveSaleCustomer, orderBuyerSnapshots, captureCustomer } from "./sale-customer";
+import { createInternalSale, updateInternalSaleDraft, withPriceWarnings, saleCustomerInclude, findActiveSaleCustomer, orderBuyerSnapshots, captureCustomer } from "./sale-customer";
 import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
 import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, convertOrderToSaleSchema } from "../schemas/sales.schema";
 import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, PaymentError, recordPayments, reversedIds, saleMoneyState, settleSale } from "./sale-payment";
@@ -148,7 +148,8 @@ export function makeSaleService(database = prisma) {
     async list(userId: string, query: { claim?: "open" } = {}) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); return attachPayments(tx, userId, await tx.sale.findMany({ where: { userId, ...(query.claim === "open" ? { warrantyClaims: { some: { ownerId: userId, status: { in: ["OPEN", "IN_SERVICE"] } } } } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, include: saleCustomerInclude(userId) }), false); }); },
     // I-6: the detail adds the sale's warranty claims with their history.
     async get(userId: string, saleId: string) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const sale = (await attachPayments(tx, userId, [await own(tx, userId, saleId)], true))[0];
-      return { ...sale, warrantyClaims: await claimsOfSale(tx, userId, saleId) }; }); },
+      // V-1: BELOW_COST warnings of the lines (a restored ticket shows them again).
+      return { ...withPriceWarnings(sale), warrantyClaims: await claimsOfSale(tx, userId, saleId) }; }); },
     create: (userId: string, input: z.infer<typeof createSaleSchema>) => createInternalSale(userId, input, database),
     updateDraft: (userId: string, saleId: string, input: z.infer<typeof updateDraftSaleSchema>) => updateInternalSaleDraft(userId, saleId, input, database),
     async confirm(userId: string, saleId: string, input: z.input<typeof confirmSaleSchema>) { return database.$transaction(async tx => {

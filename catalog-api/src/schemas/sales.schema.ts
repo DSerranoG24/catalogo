@@ -6,8 +6,22 @@ const uuid = z.uuid();
 export const saleOperationStatusSchema = z.enum(["PREPARED", "SUCCEEDED", "REJECTED", "ABANDONED"]);
 export const saleMovementRoleSchema = z.enum(["SALE_CONFIRMATION", "SALE_CANCELLATION", "SALE_RETURN_RESELLABLE", "SALE_RETURN_DAMAGED"]);
 export const saleOperationSchema = z.object({ operationId: uuid, requestId: uuid, expectedSaleVersion: z.number().int().positive().nullable(), status: saleOperationStatusSchema, requestHash: z.string().regex(/^[a-f0-9]{64}$/), responseSnapshot: z.unknown().nullable() }).strict();
-/** I-7: unitPrice only on a service line (the price charged, 0 to 1e12); omitted on products, so earlier bodies keep their hash. */
-export const saleLineInputSchema = z.object({ inventoryItemId: uuid, quantity, unitDiscount: money, unitPrice: money.optional() }).strict();
+/** V-1: the quick reasons of a price cut; OTHER is a typed text. */
+export const DISCOUNT_REASON_CODES = ["NEGOTIATION", "FREQUENT_CUSTOMER", "PRODUCT_DETAIL", "OTHER"] as const;
+export const DISCOUNT_REASON_LABELS: Record<(typeof DISCOUNT_REASON_CODES)[number], string> = {
+  NEGOTIATION: "Negociación con el cliente", FREQUENT_CUSTOMER: "Cliente frecuente", PRODUCT_DETAIL: "Producto con detalle", OTHER: "Otro" };
+/**
+ * I-7: unitPrice only on a service line (the price charged, 0 to 1e12); omitted on products, so earlier bodies keep their hash.
+ * V-1: a product line sends either unitDiscount (as before) or finalUnitPrice (the price per unit after the cut; the server turns it
+ * into unitDiscount = list price − final price). A cut needs discountReason (3 to 200 characters, DISCOUNT_REASON_REQUIRED) and may
+ * name the quick reason chosen (discountReasonCode). Bodies without the new fields parse and hash as before.
+ */
+export const saleLineInputSchema = z.object({ inventoryItemId: uuid, quantity, unitDiscount: money.optional(), unitPrice: money.optional(),
+  finalUnitPrice: money.optional(), discountReason: z.string().trim().min(3).max(200).optional(), discountReasonCode: z.enum(DISCOUNT_REASON_CODES).optional() }).strict()
+  .superRefine((v, ctx) => {
+    if ((v.unitDiscount === undefined) === (v.finalUnitPrice === undefined)) ctx.addIssue({ code: "custom", path: ["unitDiscount"], message: "Envía el descuento por unidad o el precio final, uno de los dos." });
+    if (v.finalUnitPrice !== undefined && v.unitPrice !== undefined) ctx.addIssue({ code: "custom", path: ["finalUnitPrice"], message: "El precio final es de productos; un servicio cambia su precio." });
+  });
 export const createSaleSchema = z.object({ operationId: uuid, requestId: uuid, customerId: uuid.nullable().optional(), customerName: z.string().trim().max(160).optional(), customerPhone: z.string().trim().max(40).optional() }).strict();
 export const updateDraftSaleSchema = z.object({ operationId: uuid, expectedVersion: z.number().int().positive(), lines: z.array(saleLineInputSchema).min(1).max(100), customerId: uuid.nullable().optional(), customerName: z.string().trim().max(160).nullable().optional(), customerPhone: z.string().trim().max(40).nullable().optional() }).strict();
 // ---- Payments of a sale (F2a-2b, docs/sales-payments-cartera-contract.md). Amounts: COP integers as strings, 1..1e12. ----

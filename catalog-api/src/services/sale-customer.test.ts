@@ -97,7 +97,8 @@ function fixture() {
         if (failLine) throw new Error("TEST_LINE_FAILURE");
         const data = args.data; assert.ok(data.saleId && data.inventoryItemId);
         const line: SaleLine = { id: randomUUID(), saleId: data.saleId, inventoryItemId: data.inventoryItemId, quantity: data.quantity, itemName: data.itemName, sku: data.sku,
-          unitPrice: BigInt(String(data.unitPrice)), unitCost: data.unitCost == null ? null : BigInt(String(data.unitCost)), unitDiscount: BigInt(String(data.unitDiscount ?? 0)), lineTotal: BigInt(String(data.lineTotal)), commercialTermsVersion: data.commercialTermsVersion, listPrice: data.listPrice == null ? null : BigInt(String(data.listPrice)) };
+          unitPrice: BigInt(String(data.unitPrice)), unitCost: data.unitCost == null ? null : BigInt(String(data.unitCost)), unitDiscount: BigInt(String(data.unitDiscount ?? 0)), lineTotal: BigInt(String(data.lineTotal)), commercialTermsVersion: data.commercialTermsVersion, listPrice: data.listPrice == null ? null : BigInt(String(data.listPrice)),
+          discountReason: data.discountReason ?? null, discountReasonCode: data.discountReasonCode ?? null };
         lines.push(line); return line;
       },
     };
@@ -243,4 +244,27 @@ test("sales HTTP serializes monetary values, protects ownership and returns cont
     assert.equal(archived.status, 409); assert.equal((await archived.json()).error, "CUSTOMER_ARCHIVED");
     const invalid = await post({ ...createInput(), customerNameSnapshot: "forged" }); assert.equal(invalid.status, 400);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+test("V-1: a final price becomes the cut, needs a reason, never exceeds the list price and warns below cost", async () => {
+  const f = fixture(); const sale = await f.service.create(owner, createInput());
+  const line = (extra: Record<string, unknown>) => ({ operationId: randomUUID(), expectedVersion: 1, lines: [{ inventoryItemId: itemId, quantity: 2, ...extra }] });
+  await assert.rejects(updateInternalSaleDraft(owner, sale.id, line({ finalUnitPrice: "90" }), f.database), /DISCOUNT_REASON_REQUIRED/);
+  await assert.rejects(updateInternalSaleDraft(owner, sale.id, line({ unitDiscount: "10" }), f.database), /DISCOUNT_REASON_REQUIRED/, "a direct cut also needs its reason");
+  await assert.rejects(updateInternalSaleDraft(owner, sale.id, line({ finalUnitPrice: "101", discountReason: "Negociación" }), f.database), /PRICE_ABOVE_LIST/);
+  await assert.rejects(updateInternalSaleDraft(owner, sale.id, line({ finalUnitPrice: "90", discountReasonCode: "OTHER" }), f.database), /DISCOUNT_REASON_REQUIRED/, "«Otro» needs its text");
+  assert.equal(f.lines.length, 0, "nothing written");
+  const cut = await updateInternalSaleDraft(owner, sale.id, line({ finalUnitPrice: "90", discountReasonCode: "FREQUENT_CUSTOMER" }), f.database);
+  assert.deepEqual([cut.lines[0]!.unitPrice, cut.lines[0]!.unitDiscount, cut.lines[0]!.lineTotal, cut.lines[0]!.discountReason, cut.lines[0]!.discountReasonCode],
+    [100n, 10n, 180n, "Cliente frecuente", "FREQUENT_CUSTOMER"]);
+  assert.deepEqual(cut.warnings, []);
+  const low = await updateInternalSaleDraft(owner, sale.id, { ...line({ finalUnitPrice: "15", discountReason: "  Se raya la caja  ", discountReasonCode: "OTHER" }), expectedVersion: 2 }, f.database);
+  assert.deepEqual([low.lines[0]!.unitDiscount, low.lines[0]!.discountReason], [85n, "Se raya la caja"]);
+  assert.deepEqual(low.warnings.map(w => [w.code, w.unitCost, w.finalUnitPrice]), [["BELOW_COST", 20n, 15n]], "accepted, with the warning");
+  const none = await updateInternalSaleDraft(owner, sale.id, { ...line({ finalUnitPrice: "100", discountReason: "Sin rebaja" }), expectedVersion: 3 }, f.database);
+  assert.deepEqual([none.lines[0]!.unitDiscount, none.lines[0]!.discountReason], [0n, null], "no cut, no reason kept");
+  assert.equal(updateDraftSaleSchema.safeParse(line({ unitDiscount: "1", finalUnitPrice: "1" })).success, false, "one of the two");
+  assert.equal(updateDraftSaleSchema.safeParse(line({})).success, false, "one of the two");
+  assert.equal(updateDraftSaleSchema.safeParse(line({ finalUnitPrice: "9", discountReason: "ab" })).success, false, "3 characters at least");
+  assert.equal(updateDraftSaleSchema.safeParse(line({ finalUnitPrice: "9", discountReason: "x".repeat(201) })).success, false, "200 at most");
 });

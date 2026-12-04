@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
-import { createSaleSchema, updateDraftSaleSchema } from "../schemas/sales.schema";
+import { createSaleSchema, DISCOUNT_REASON_CODES, DISCOUNT_REASON_LABELS, updateDraftSaleSchema } from "../schemas/sales.schema";
 import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
 import { saleLineUnitsInclude, saleLineWarrantiesInclude } from "./sale-units";
 
@@ -79,7 +79,7 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
     const previous = await tx.saleOperation.findFirst({ where: { saleId, userId, id: input.operationId } });
     if (previous) {
       if (previous.type !== "UPDATE_DRAFT" || !isSameSaleCommand(previous.requestHash, input)) throw new Error("IDEMPOTENCY_CONFLICT");
-      return sale;
+      return withPriceWarnings(sale);
     }
     if (sale.status !== "DRAFT") throw new Error("INVALID_TRANSITION");
     if (sale.version !== input.expectedVersion) throw new Error("VERSION_CONFLICT");
@@ -101,18 +101,43 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
       if (!item?.commercialTerms) throw new Error("PRICE_REQUIRED");
       const service = (item as { product?: { kind?: string } }).product?.kind === "SERVICE";
       if (line.unitPrice !== undefined && !service) throw new Error("PRICE_NOT_EDITABLE");
+      // V-1: a service keeps I-7 (its price is edited directly); the final price and the reason are for products.
+      if (service && (line.finalUnitPrice !== undefined || line.discountReason !== undefined || line.discountReasonCode !== undefined)) throw new Error("DISCOUNT_NOT_FOR_SERVICE");
       const listPrice = service ? item.commercialTerms.unitSalePrice : null;
-      const price = service && line.unitPrice !== undefined ? BigInt(line.unitPrice) : item.commercialTerms.unitSalePrice, discount = BigInt(line.unitDiscount);
+      const price = service && line.unitPrice !== undefined ? BigInt(line.unitPrice) : item.commercialTerms.unitSalePrice;
+      if (line.finalUnitPrice !== undefined && BigInt(line.finalUnitPrice) > price) throw new Error("PRICE_ABOVE_LIST");
+      const discount = line.finalUnitPrice !== undefined ? price - BigInt(line.finalUnitPrice) : BigInt(line.unitDiscount ?? "0");
       if (service && (price > SERVICE_PRICE_MAX || listPrice! > SERVICE_PRICE_MAX)) throw new Error("SERVICE_PRICE_OUT_OF_RANGE");
       if (discount > price) throw new Error("INVALID_DISCOUNT");
+      // V-1: every cut on a product carries its reason, copied on the line. A quick reason without text takes its label.
+      const reason = !service && discount > 0n ? discountReasonOf(line) : null;
       const lineTotal = (price - discount) * BigInt(line.quantity);
       subtotal += price * BigInt(line.quantity); discountTotal += discount * BigInt(line.quantity);
       await tx.saleLine.create({ data: { saleId, inventoryItemId: item.id, quantity: line.quantity, itemName: item.name, sku: item.sku,
-        unitPrice: price, unitCost: item.commercialTerms.referenceUnitCost, unitDiscount: discount, lineTotal, commercialTermsVersion: item.commercialTerms.version, ...(service ? { listPrice } : {}) } });
+        unitPrice: price, unitCost: item.commercialTerms.referenceUnitCost, unitDiscount: discount, lineTotal, commercialTermsVersion: item.commercialTerms.version, ...(service ? { listPrice } : {}),
+        ...(reason ? { discountReason: reason.text, discountReasonCode: reason.code } : {}) } });
     }
     const updated = await tx.sale.update({ where: { id: saleId, userId }, data: { ...customer, subtotal, discountTotal, total: subtotal - discountTotal, version: { increment: 1 } }, include: saleCustomerInclude(userId) });
     await tx.saleOperation.create({ data: { id: input.operationId, requestId: input.operationId, saleId, userId, type: "UPDATE_DRAFT",
       expectedSaleVersion: input.expectedVersion, requestHash: saleCommandHash(input), status: "SUCCEEDED", completedAt: new Date() } });
-    return updated;
+    return withPriceWarnings(updated);
   });
 }
+
+type ReasonInput = { discountReason?: string; discountReasonCode?: (typeof DISCOUNT_REASON_CODES)[number] };
+function discountReasonOf(line: ReasonInput) {
+  const code = line.discountReasonCode ?? null;
+  const text = line.discountReason ?? (code && code !== "OTHER" ? DISCOUNT_REASON_LABELS[code] : undefined);
+  if (!text) throw new Error("DISCOUNT_REASON_REQUIRED");
+  return { text, code };
+}
+
+/**
+ * V-1: a product line whose final price (unitPrice − unitDiscount) is below its reference cost is accepted; the answer says so
+ * (BELOW_COST, with that cost) so Vender can show it. Service lines have no stock cost to compare.
+ */
+export function priceWarnings(lines: { id: string; inventoryItemId: string; unitPrice: bigint; unitDiscount: bigint; unitCost: bigint | null; listPrice?: bigint | null }[]) {
+  return lines.filter(line => line.listPrice == null && line.unitCost !== null && line.unitPrice - line.unitDiscount < line.unitCost)
+    .map(line => ({ code: "BELOW_COST" as const, saleLineId: line.id, inventoryItemId: line.inventoryItemId, unitCost: line.unitCost!, finalUnitPrice: line.unitPrice - line.unitDiscount }));
+}
+export const withPriceWarnings = <T extends { lines: Parameters<typeof priceWarnings>[0] }>(sale: T) => ({ ...sale, warnings: priceWarnings(sale.lines) });
