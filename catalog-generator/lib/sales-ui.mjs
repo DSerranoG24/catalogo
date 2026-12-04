@@ -50,7 +50,8 @@ export function parseQuantityInput(raw) {
 function validLine(l) {
   return object(l) && uuid(l.id) && uuid(l.inventoryItemId) && Number.isSafeInteger(l.quantity) && l.quantity > 0
     && typeof l.itemName === "string" && typeof l.sku === "string"
-    && moneyText(l.unitPrice) && moneyText(l.unitDiscount) && moneyText(l.lineTotal) && (l.unitCost === null || l.unitCost === undefined || moneyText(l.unitCost)) && (l.listPrice === null || l.listPrice === undefined || moneyText(l.listPrice));
+    && moneyText(l.unitPrice) && moneyText(l.unitDiscount) && moneyText(l.lineTotal) && (l.unitCost === null || l.unitCost === undefined || moneyText(l.unitCost)) && (l.listPrice === null || l.listPrice === undefined || moneyText(l.listPrice))
+    && (l.discountReason === null || l.discountReason === undefined || typeof l.discountReason === "string") && (l.discountReasonCode === null || l.discountReasonCode === undefined || typeof l.discountReasonCode === "string");
 }
 function validReturn(r) {
   return object(r) && uuid(r.id) && typeof r.reason === "string" && optionalDate(r.createdAt) && Array.isArray(r.lines)
@@ -166,6 +167,12 @@ const ERRORS = {
   IDEMPOTENCY_CONFLICT: { title: "Operación ya registrada con otros datos", detail: "Recarga la venta antes de repetir la acción.", action: "reload" },
   PRICE_REQUIRED: { title: "Falta la ficha comercial", detail: "Un artículo no tiene precio configurado. Configúralo en Inventario.", action: null },
   INVALID_DISCOUNT: { title: "Descuento no válido", detail: "El descuento unitario no puede superar el precio.", action: null },
+  // V-1: the price cut with its reason; I-7: the price of a service.
+  DISCOUNT_REASON_REQUIRED: { title: "Falta el motivo de la rebaja", detail: "Toca el precio de la línea rebajada y elige o escribe el motivo.", action: null },
+  PRICE_ABOVE_LIST: { title: "Precio final no válido", detail: "El precio final no puede ser mayor que el precio de lista. Toca el precio y corrígelo.", action: null },
+  DISCOUNT_NOT_FOR_SERVICE: { title: "Rebaja no válida", detail: "El precio de un servicio se cambia directamente en su línea.", action: null },
+  PRICE_NOT_EDITABLE: { title: "Precio no editable", detail: "Solo el precio de un servicio se cambia directamente; a un producto se le hace una rebaja con motivo.", action: null },
+  SERVICE_PRICE_OUT_OF_RANGE: { title: "Precio del servicio no válido", detail: "Escribe un valor entero entre $ 0 y $ 1.000.000.000.000.", action: null },
   ITEM_NOT_FOUND: { title: "Artículo no disponible", detail: "Un artículo ya no está en tu inventario. Quítalo del borrador.", action: null },
   RETURN_LINE_DUPLICATE: { title: "Línea repetida", detail: "Cada línea solo puede aparecer una vez por devolución.", action: null },
   RETURN_LINE_NOT_FOUND: { title: "Línea no encontrada", detail: "Recarga la venta e intenta de nuevo.", action: "reload" },

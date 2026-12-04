@@ -3,15 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { describeFailure, parseSale, type Failure, type Sale } from "@/lib/sales-ui.mjs";
+import { cutFields, lineCut, sameCut, type DiscountReasonCode, type TicketCut } from "@/lib/price-cut-ui.mjs";
 
 /**
  * I-5b: `kind` (UNIT asks for its phones) and the phones chosen for the line; neither is part of the server draft.
  * I-7: a SERVICE line's `price` is its list price and `chargedPrice` the price typed in the ticket (sent as unitPrice).
+ * V-1: a product line's `cut` (final price and reason) is sent as finalUnitPrice and discountReason; `unitDiscount` stays "0" except
+ * on a draft saved before V-1 with a discount and no reason, which keeps it as it was.
  */
 export type TicketLine = { itemId: string; name: string; sku: string; price: string; quantity: number; unitDiscount: string; kind?: string; chargedPrice?: string;
-  imageUrl?: string | null; units?: { id: string; imei1: string; condition: string }[] };
+  cut?: TicketCut; imageUrl?: string | null; units?: { id: string; imei1: string; condition: string }[] };
 export type TicketCustomer = { id: string; fullName: string; phone: string };
-type Wanted = { lines: { inventoryItemId: string; quantity: number; unitDiscount: string; unitPrice?: string }[]; customerId: string | null };
+type Wanted = { lines: { inventoryItemId: string; quantity: number; unitDiscount?: string; unitPrice?: string; finalUnitPrice?: string; discountReason?: string; discountReasonCode?: string }[];
+  customerId: string | null };
 export type DraftState = "empty" | "saving" | "saved" | "error";
 
 const STORAGE_KEY = "vitrinaya-sell-draft";
@@ -23,11 +27,11 @@ function draftFromUrl() {
   return id && UUID.test(id) ? id : null;
 }
 const wantedOf = (lines: TicketLine[], customer: TicketCustomer | null): Wanted =>
-  ({ lines: lines.map(line => ({ inventoryItemId: line.itemId, quantity: line.quantity, unitDiscount: line.unitDiscount,
+  ({ lines: lines.map(line => ({ inventoryItemId: line.itemId, quantity: line.quantity, ...(line.kind === "SERVICE" ? { unitDiscount: line.unitDiscount } : cutFields(line)),
     ...(line.kind === "SERVICE" && line.chargedPrice !== undefined ? { unitPrice: line.chargedPrice } : {}) })), customerId: customer?.id ?? null });
 const sameLines = (sale: Sale, wanted: Wanted) => sale.lines.length === wanted.lines.length && wanted.lines.every(line => {
   const saved = sale.lines.find(row => row.inventoryItemId === line.inventoryItemId);
-  return saved && saved.quantity === line.quantity && saved.unitDiscount === line.unitDiscount && (line.unitPrice === undefined || saved.unitPrice === line.unitPrice);
+  return saved && saved.quantity === line.quantity && sameCut(saved, line) && (line.unitPrice === undefined || saved.unitPrice === line.unitPrice);
 });
 /** True when the saved draft is exactly the ticket on screen: only then are its totals shown as valid. */
 export const isSynced = (sale: Sale | null, lines: TicketLine[], customer: TicketCustomer | null) =>
@@ -70,8 +74,12 @@ export function useSellDraft() {
       if (found.status !== "DRAFT") { localStorage.removeItem(STORAGE_KEY); return; }
       adopt(found);
       // A line with a list price is a service (I-7): its list price stays as the reference and the saved price is the charged one.
-      setLines(found.lines.map(line => ({ itemId: line.inventoryItemId, name: line.itemName, sku: line.sku, quantity: line.quantity, unitDiscount: line.unitDiscount,
-        ...(line.listPrice != null ? { kind: "SERVICE", price: line.listPrice, chargedPrice: line.unitPrice } : { price: line.unitPrice }) })));
+      // V-1: a product line's cut comes back with its reason; one saved before V-1 (no reason) keeps its discount until it is edited.
+      setLines(found.lines.map(line => { const cut = lineCut(line);
+        return { itemId: line.inventoryItemId, name: line.itemName, sku: line.sku, quantity: line.quantity,
+          ...(line.listPrice != null ? { kind: "SERVICE", price: line.listPrice, chargedPrice: line.unitPrice, unitDiscount: line.unitDiscount }
+            : cut?.reason ? { price: line.unitPrice, unitDiscount: "0", cut: { finalPrice: cut.finalPrice, reason: cut.reason, reasonCode: (cut.reasonCode ?? "OTHER") as DiscountReasonCode } }
+            : { price: line.unitPrice, unitDiscount: line.unitDiscount }) }; }));
       setCustomer(found.customerId && found.customer ? { id: found.customerId, fullName: found.customer.fullName, phone: found.customer.phone ?? "" } : null);
       setState(found.lines.length ? "saved" : "empty");
     }, () => { if (active) localStorage.removeItem(STORAGE_KEY); }).finally(() => { if (active) setRestoring(false); });

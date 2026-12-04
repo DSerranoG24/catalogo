@@ -7,7 +7,7 @@ import { apiRequest, ApiError } from "@/lib/api";
 import { useSafeCommand } from "@/components/common/useSafeCommand";
 import { Sheet, AmountInput } from "@/components/expenses/Sheet";
 import { describeFailure, parseSale } from "@/lib/sales-ui.mjs";
-import { addPaymentRow, amountText, formatPesos, parseAmountText, parseCreditBalance, parsePosItems, payExactly, paymentsBody, totalChange, validatePayments,
+import { addPaymentRow, amountText, formatPesos, parseCreditBalance, parsePosItems, payExactly, paymentsBody, totalChange, validatePayments,
   type MethodButton, type PaymentRow } from "@/lib/pos-ui.mjs";
 import { applySoldGroups, groupsFromItems, parseSellCategories, parseSellProducts, parseSellSearch, servicePrice, variantsOf, type SellGroup, type SellVariant } from "@/lib/sell-catalog.mjs";
 import { dayOf, formatDay, parseReceivableSettings, parseTerm, TERM_ERROR } from "@/lib/fiado-ui.mjs";
@@ -20,6 +20,8 @@ import UnitPicker, { type UnitNeed } from "./UnitPicker";
 import { CONDITIONS } from "@/lib/inventory-v2-ui.mjs";
 import { dropUnits, isImei, linesNeedingUnits, normalizeImei, parseLookup, saleUnitsBody, UNIT_STATUS, type PickedUnit } from "@/lib/inventory-units-ui.mjs";
 import { useSellDraft, type TicketLine } from "./useSellDraft";
+import PriceCutEditor, { BelowCostNotice, PriceButton } from "./PriceCut";
+import { belowCostWarning, type TicketCut } from "@/lib/price-cut-ui.mjs";
 
 type Done = { kind: "delivered" | "confirmed"; saleId: string; total: string; change: bigint; paid: string | null; balance: string | null;
   /** F2-4a: part left on credit (delivered) or to collect when it is delivered on credit (confirmed), and its due date. */
@@ -156,6 +158,12 @@ export default function SellPanel() {
     if (item.price === null) return;
     edit(current => current.some(line => line.itemId === item.id) ? current.map(line => line.itemId === item.id ? { ...line, kind: item.kind, quantity: line.quantity + 1, ...(unit ? { units: [...(line.units ?? []), unit] } : {}) } : line)
       : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, quantity: 1, unitDiscount: "0", kind: item.kind, imageUrl: item.imageUrl ?? null, ...(unit ? { units: [unit] } : {}) }]);
+  }
+  /** V-1: the product line whose «Precio final» is open; «Aplicar» puts the cut (or none) on the line and the draft saves it. */
+  const [cutOpen, setCutOpen] = useState<string | null>(null);
+  function applyCut(itemId: string, cut: TicketCut | null) {
+    setCutOpen(null);
+    edit(current => current.map(line => line.itemId === itemId ? { ...line, unitDiscount: "0", cut: cut ?? undefined } : line));
   }
   /** I-7: a service's price is editable in the ticket (whole pesos, 0 to 1e12); the server saves it next to the list price. */
   const [priceErrors, setPriceErrors] = useState<Record<string, string>>({});
@@ -321,7 +329,13 @@ export default function SellPanel() {
                   <div className="max-w-40"><AmountInput id={`${prefix}-price-${line.itemId}`} value={amountText(line.chargedPrice ?? line.price)} onChange={value => setCharged(line.itemId, value)} placeholder="0" /></div>
                   <p className="text-xs text-[var(--vy-text-muted)]">Precio de lista {formatPesos(line.price)}{line.unitDiscount !== "0" ? ` · descuento ${formatPesos(line.unitDiscount)}` : ""}</p>
                   {priceErrors[line.itemId] && <p role="alert" className="text-xs font-semibold text-[#B42318]">{priceErrors[line.itemId]}</p>}
-                </div> : <p className="text-xs text-[var(--vy-text-muted)]">{formatPesos(line.price)} c/u · descuento {formatPesos(line.unitDiscount)}</p>}
+                </div> : <div data-product-price className="mt-0.5">
+                  <PriceButton id={`${prefix}-cut-${line.itemId}`} name={line.name} price={line.price} cut={line.cut} legacyDiscount={line.unitDiscount} open={cutOpen === line.itemId} disabled={busy}
+                    onToggle={() => setCutOpen(current => current === line.itemId ? null : line.itemId)} />
+                  {cutOpen === line.itemId && <PriceCutEditor key={`${line.itemId}:${line.cut?.finalPrice ?? ""}`} id={`${prefix}-cut-${line.itemId}`} line={line}
+                    unitCost={sale?.lines.find(row => row.inventoryItemId === line.itemId)?.unitCost ?? null} onApply={cut => applyCut(line.itemId, cut)} onClose={() => setCutOpen(null)} />}
+                  {saved && cutOpen !== line.itemId && (() => { const warning = belowCostWarning(sale, saved.id); return warning ? <BelowCostNotice unitCost={warning.unitCost} /> : null; })()}
+                </div>}
                 {line.kind === "UNIT" && <div data-line-units className="mt-1 flex flex-wrap gap-1">
                   {(line.units ?? []).map(unit => <span key={unit.id} data-line-unit={unit.imei1} className="inline-flex items-center gap-1 rounded-lg bg-[#E8EFFE] px-2 py-0.5 text-xs font-semibold text-[var(--vy-blue-700)]">
                     <Smartphone aria-hidden="true" className="size-3.5" /><span className="font-mono">{unit.imei1}</span> · {CONDITIONS[unit.condition as keyof typeof CONDITIONS] ?? unit.condition}
@@ -329,11 +343,6 @@ export default function SellPanel() {
                   {(line.units?.length ?? 0) < line.quantity && <span className="text-xs text-[var(--vy-text-muted)]">{line.quantity - (line.units?.length ?? 0) === 1 ? "Falta elegir 1 equipo" : `Faltan ${line.quantity - (line.units?.length ?? 0)} equipos`}: se eligen al cobrar o escaneando el IMEI.</span>}
                 </div>}
                 {stock !== undefined && line.quantity > stock && <p data-line-short className="text-xs font-semibold text-[#B42318]">{stock === 0 ? "Agotado" : `Solo quedan ${stock}`}: ajusta la cantidad o quita el producto.</p>}
-                <details className="mt-1 text-xs"><summary className={`min-h-6 cursor-pointer font-semibold text-[var(--vy-blue-600)] ${focus}`}>Descuento por unidad</summary>
-                  <label htmlFor={`${prefix}-discount-${line.itemId}`} className="sr-only">Descuento por unidad de {line.name}</label>
-                  <div className="mt-1 max-w-40"><AmountInput id={`${prefix}-discount-${line.itemId}`} value={line.unitDiscount === "0" ? "" : amountText(line.unitDiscount)} placeholder="0"
-                    onChange={value => { const parsed = value ? parseAmountText(value) : ZERO; if (parsed !== null) edit(current => current.map(row => row.itemId === line.itemId ? { ...row, unitDiscount: parsed.toString() } : row)); }} /></div>
-                </details>
               </div>
               <button type="button" disabled={busy} onClick={() => remove(line.itemId)} aria-label={`Quitar ${line.name} del ticket`} className={`grid size-11 place-items-center rounded-xl text-[var(--vy-text-muted)] hover:bg-[var(--vy-surface-soft)] ${focus}`}><Trash2 aria-hidden="true" className="size-5" /></button>
               <span className="col-start-2 flex items-center gap-1">
@@ -349,7 +358,7 @@ export default function SellPanel() {
         <span className="text-2xl font-bold text-[var(--vy-text)]">Total</span>
         <span data-ticket-total className="text-3xl font-bold tracking-tight text-[var(--vy-blue-600)] sm:text-4xl">{total !== null ? formatPesos(total) : lines.length ? "Calculando…" : formatPesos(0)}</span>
       </div>
-      {sale && synced && sale.discountTotal !== "0" && <p className="-mt-2 text-right text-sm text-[var(--vy-text-muted)]">Subtotal {formatPesos(sale.subtotal)} · Descuento {formatPesos(sale.discountTotal)}</p>}
+      {sale && synced && sale.discountTotal !== "0" && <p data-ticket-discount className="-mt-2 text-right text-sm text-[var(--vy-text-muted)]">Subtotal {formatPesos(sale.subtotal)} · Rebajas {formatPesos(sale.discountTotal)}</p>}
       {lines.length > 0 && <PaymentBox idPrefix={prefix} rows={rows} status={check?.status ?? null} credit={credit} disabled={busy || total === null} onAdd={addRow} onChange={changeRow} onRemove={removeRow} onPayTotal={payTotal} fiado={fiadoOn} />}
       {hasFiado && check?.needsCustomer && <FiadoNeedsCustomer searchId={`${prefix}-customer-q`} />}
       {hasFiado && <FiadoTerm idPrefix={prefix} term={term} onChange={value => { setTerm(value); command.clearFailure(); }}

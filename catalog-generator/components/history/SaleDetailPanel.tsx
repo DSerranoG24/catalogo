@@ -12,6 +12,7 @@ import { CreditLimitNotice, FiadoNeedsCustomer, FiadoTerm } from "@/components/s
 import type { TicketCustomer } from "@/components/sell/useSellDraft";
 import { bogotaToday, dayOf, dueDateError, fiadoOf, formatDay, parseReceivableSettings, parseTerm, TERM_ERROR } from "@/lib/fiado-ui.mjs";
 import { buildReturn, buyerName, describeFailure, displayStatus, formatDate, lineBalances, parseSale, type ReturnRows, type Sale } from "@/lib/sales-ui.mjs";
+import { cutText, lineCut } from "@/lib/price-cut-ui.mjs";
 import { addPaymentRow, amountText, formatPesos, parseAmountText, payExactly, paymentsBody, totalChange, validatePayments, type MethodButton, type PaymentRow } from "@/lib/pos-ui.mjs";
 import { cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, ledgerRows, reasonError, replaceMethodError, voidedMethod, REFUND_METHOD_LABELS, REFUND_METHODS, refundMethod, salePayments, STAGE_LABELS,
   type SalePayments } from "@/lib/sale-detail-ui.mjs";
@@ -297,7 +298,13 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         {sale.lines.map(line => { const b = balances.get(line.id)!; return <li key={line.id} data-detail-line={line.sku} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 p-3 text-sm">
           <span className="min-w-0 break-words font-semibold text-[var(--vy-text)]">{line.itemName}</span>
           <span className="text-right font-bold text-[var(--vy-text)]">{formatPesos(line.lineTotal)}</span>
-          <span className="text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(line.unitPrice)}{line.unitDiscount !== "0" ? ` · desc. ${formatPesos(line.unitDiscount)} c/u` : ""} · SKU {line.sku}</span>
+          {(() => { const cut = lineCut(line);
+            // V-1: a product sold below its list price shows the cut and its reason (a discount saved before V-1 has none).
+            return cut ? <>
+              <span className="col-span-2 text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(cut.finalPrice)} · SKU {line.sku}</span>
+              <span data-detail-cut className="col-span-2 text-xs font-semibold text-[var(--vy-text)]">{cutText(cut.listPrice, cut.finalPrice)}</span>
+              <span data-detail-reason className="col-span-2 break-words text-xs text-[var(--vy-text-muted)]">{cut.reason ? `Motivo: ${cut.reason}` : "Sin motivo registrado"}</span>
+            </> : <span className="text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(line.unitPrice)}{line.unitDiscount !== "0" ? ` · desc. ${formatPesos(line.unitDiscount)} c/u` : ""} · SKU {line.sku}</span>; })()}
           {b.returned > 0 && <span className="col-span-2 text-xs font-semibold text-[#B93815]">Devueltas {b.returned} de {b.sold}</span>}
           {/* I-6: the warranty of a delivered line by quantity (a phone shows its own below). */}
           {["DELIVERED", "RETURNED"].includes(sale.status) && !(line.units ?? []).length && (() => { const label = warrantyLabel(warrantyOf(line));

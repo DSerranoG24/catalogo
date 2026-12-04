@@ -13,6 +13,7 @@ import { parseCustomerSales, parseCustomerSearch, type HistoryCustomer } from "@
 import { apiStatusOf, FILTER_LABELS, filterSales, HISTORY_FILTERS, rowMoney, saleIdFrom, salePayments, type HistoryFilter } from "@/lib/sale-detail-ui.mjs";
 import { bogotaToday, fiadoOf, formatDay } from "@/lib/fiado-ui.mjs";
 import { formatPesos } from "@/lib/pos-ui.mjs";
+import { hasCut } from "@/lib/price-cut-ui.mjs";
 import SaleDetailPanel, { MissingSale } from "./SaleDetailPanel";
 import StatusPill from "./StatusPill";
 import { useMediaQuery } from "./useMediaQuery";
@@ -184,7 +185,11 @@ export default function HistoryPanel() {
                     : <span className={money.balance !== "0" ? "text-[#B93815]" : undefined}>Saldo <strong>{formatPesos(money.balance)}</strong>{fiado?.dueDate ? <span data-row-due> · vence {formatDay(fiado.dueDate)}</span> : null}</span>}
                   {fiado?.overdue && <span data-row-overdue className="rounded-full border border-[#FECDCA] bg-[#FEF3F2] px-2 py-0.5 text-xs font-bold text-[#B42318]">Vencido</span>}</span>
                   : <span data-row-legacy className="rounded-full bg-[var(--vy-surface-soft)] px-2 py-0.5 text-xs text-[var(--vy-text-muted)]">sin registro de pagos</span>}
-                <StatusPill status={displayStatus(sale)} />
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {/* V-1: some product was sold below its list price; the detail shows each cut and its reason. */}
+                  {hasCut(sale) && <span data-row-cut className="rounded-full border border-[#FEDF89] bg-[#FFFAEB] px-2 py-0.5 text-xs font-bold text-[#B54708]">Con rebaja</span>}
+                  <StatusPill status={displayStatus(sale)} />
+                </span>
               </span>
             </button>
           </li>;

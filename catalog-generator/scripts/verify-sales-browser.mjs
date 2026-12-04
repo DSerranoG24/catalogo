@@ -148,7 +148,7 @@ try {
     await open(delivered);
     assert.equal(await evaluate(`document.activeElement?.id`), "sale-detail-title");
     const detail = await evaluate(`${panel}.innerText.replace(/\\s+/g,' ')`);
-    for (const part of ["Cargador USB-C", "3 × $ 45.000", "Funda", "desc. $ 2.000 c/u", "Pago no registrado (venta anterior al registro de pagos).", "Registrar devolución"]) assert.ok(detail.includes(part), part);
+    for (const part of ["Cargador USB-C", "3 × $ 45.000", "Funda", "rebaja $ 2.000", "Sin motivo registrado", "Pago no registrado (venta anterior al registro de pagos).", "Registrar devolución"]) assert.ok(detail.includes(part), part);
     checks.push("Click opens the detail at the right with the lines saved in the sale (price, discount) and focus on its heading; LEGACY: «Pago no registrado»");
 
     // Partial return: capped at the pending units on screen, 409 RETURN_EXCEEDS_SOLD, then the rest → RETURNED.

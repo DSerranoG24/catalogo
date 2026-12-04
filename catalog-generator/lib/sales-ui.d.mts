@@ -2,6 +2,8 @@ export type RawSaleStatus = "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | 
 export type DisplayStatus = RawSaleStatus | "PARTIALLY_RETURNED";
 export type SaleLine = { id: string; inventoryItemId: string; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null;
   /** I-7: the list price of a service line (its unitPrice is the charged price); null or absent on products. */ listPrice?: string | null;
+  /** V-1: why a product line's price was cut (null without a cut, or on a discount saved before V-1) and the quick reason chosen. */
+  discountReason?: string | null; discountReasonCode?: string | null;
   /** I-5b: the phones of a UNIT line (IMEI and serial), open until cancelled or returned. */
   units?: { unitId: string; imei1: string; imei2: string | null; serial: string | null; releasedAt: string | null; releaseKind: string | null; returnId: string | null }[];
   /** I-6: the warranties written at delivery (per unit for phones). */
@@ -21,6 +23,8 @@ export type Sale = {
   paymentTermDays?: number | null; paymentDueDate?: string | null;
   /** I-6: the sale's warranty claims with their history (detail only). */
   warrantyClaims?: import("./warranty-ui.mjs").Claim[];
+  /** V-1: BELOW_COST per product line sold below its reference cost (PATCH /sales/:id and GET /sales/:id); accepted, only shown. */
+  warnings?: { code: string; saleLineId: string; inventoryItemId: string; unitCost: string; finalUnitPrice: string }[];
 };
 export type DraftLine = { inventoryItemId: string; itemName: string; sku: string; unitPrice: string | null; stock: number | null; quantity: string; unitDiscount: string };
 export type Failure = { title: string; detail: string; action: "reload" | "refreshPrices" | "retry" | "login" | null };
