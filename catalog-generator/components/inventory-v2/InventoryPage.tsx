@@ -16,14 +16,15 @@ import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
 import { Notice, Pill, Thumb, focus, primary, secondary } from "./shared";
 
-type Chip = "all" | "phones" | "accessories" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used";
-// Celulares (UNIT) and Accesorios (QUANTITY) since I-5b; Servicios stays hidden until I-7. Averiados since I-4.
+type Chip = "all" | "phones" | "accessories" | "services" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used";
+// Celulares (UNIT) and Accesorios (QUANTITY) since I-5b; Servicios (SERVICE) since I-7. Averiados since I-4.
 const CHIPS: { id: Chip; text: string; tone: string }[] = [
   { id: "all", text: "Todos", tone: "text-[var(--vy-text)]" }, { id: "phones", text: "Celulares", tone: "text-[var(--vy-text)]" }, { id: "accessories", text: "Accesorios", tone: "text-[var(--vy-text)]" },
+  { id: "services", text: "Servicios", tone: "text-[var(--vy-text)]" },
   { id: "lowStock", text: "Stock bajo", tone: "text-[#B93815]" }, { id: "outOfStock", text: "Agotados", tone: "text-[#B42318]" },
   { id: "damaged", text: "Averiados", tone: "text-[#B42318]" }, { id: "noPrice", text: "Sin precio", tone: "text-[var(--vy-text)]" }, { id: "used", text: "Usados", tone: "text-[#5925DC]" },
 ];
-const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, phones: { kind: "UNIT" }, accessories: { kind: "QUANTITY" }, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
+const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, phones: { kind: "UNIT" }, accessories: { kind: "QUANTITY" }, services: { kind: "SERVICE" }, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
 const CHIP_TONES = { ok: "border-[var(--vy-border)] bg-white", low: "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]", out: "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" } as const;
 const BAR = { ok: "bg-[var(--vy-blue-600)]", low: "bg-[#F79009]", out: "bg-[#B42318]" } as const;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -208,16 +209,16 @@ export default function InventoryPage() {
               </div>
             </div>
             <div className="col-start-2 @3xl:col-start-auto"><p className="font-bold whitespace-nowrap">{priceRange(product)}</p>{margin && <p className="text-sm font-semibold text-[#067647]">{margin}</p>}</div>
-            <div className="col-start-2 @3xl:col-start-auto">
+            {product.kind === "SERVICE" ? <div data-row-service className="col-start-2 text-sm text-[var(--vy-text-muted)] @3xl:col-start-auto">Sin existencias</div> : <div className="col-start-2 @3xl:col-start-auto">
               <p><strong className="text-lg">{bar.stock}</strong> <span className="text-sm text-[var(--vy-text-muted)]">{product.kind === "UNIT" ? (bar.stock === 1 ? "equipo" : "equipos") : "disp."}</span></p>
               <div aria-hidden="true" className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-[#E6EEFF]"><div className={`h-full rounded-full ${BAR[bar.tone]}`} style={{ width: `${bar.width}%` }} /></div>
               {product.kind === "UNIT" ? <p data-row-imeis className="text-xs text-[var(--vy-text-muted)]">{plural(product.variants.reduce((total, variant) => total + inBusiness(variant.units), 0), "IMEI registrado", "IMEI registrados")}{product.summary.reservedUnits ? ` · ${plural(product.summary.reservedUnits, "apartado", "apartados")}` : ""}</p>
                 : bar.minimum > 0 && <p className="text-xs text-[var(--vy-text-muted)]">Mínimo {bar.minimum}</p>}
               {(product.summary.damagedStock > 0 || product.summary.atSupplierStock > 0) && <p data-row-damaged className="text-xs font-semibold text-[#B42318]">{[product.summary.damagedStock ? plural(product.summary.damagedStock, "averiado", "averiados") : "", product.summary.atSupplierStock ? `${product.summary.atSupplierStock} en proveedor` : ""].filter(Boolean).join(" · ")}</p>}
-            </div>
+            </div>}
             <div className="col-start-2 flex flex-wrap items-center gap-2 @3xl:col-start-auto"><Pill tone={status.tone}>{status.label}</Pill>
               <span className="text-xs text-[var(--vy-text-muted)]">{plural(product.variants.length, "variante", "variantes")}</span>
-              {phone && single && product.status === "ACTIVE" && product.kind !== "UNIT" && <span className="ml-auto flex gap-2" data-quick-row>
+              {phone && single && product.status === "ACTIVE" && product.kind === "QUANTITY" && <span className="ml-auto flex gap-2" data-quick-row>
                 <button type="button" aria-label={`Restar una unidad de ${product.name}`} disabled={single.stock <= 0} onClick={() => setQuick({ variant: single, direction: "OUT", nonce: Date.now() })} className={`${secondary} size-11 p-0`}><Minus aria-hidden="true" className="size-5" /></button>
                 <button type="button" aria-label={`Sumar una unidad a ${product.name}`} onClick={() => setQuick({ variant: single, direction: "IN", nonce: Date.now() })} className={`${secondary} size-11 p-0`}><Plus aria-hidden="true" className="size-5" /></button>
               </span>}
@@ -239,7 +240,7 @@ export default function InventoryPage() {
     </div>}
 
     <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title="Ficha del producto">{!desktop && panel}</Sheet>
-    <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={(id, kind) => { setDialog(null); changed(kind === "UNIT" ? "Producto creado. Registra sus equipos con el IMEI en la pestaña Equipos." : "Producto creado. Registra una entrada para cargar existencias."); open(id); }} />
+    <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={(id, kind) => { setDialog(null); changed(kind === "UNIT" ? "Producto creado. Registra sus equipos con el IMEI en la pestaña Equipos." : kind === "SERVICE" ? "Servicio creado. Ya aparece en Vender con su precio de lista." : "Producto creado. Registra una entrada para cargar existencias."); open(id); }} />
     <CategoriesDialog open={dialog === "categories"} onOpenChange={value => setDialog(value ? "categories" : null)} onChanged={refresh} />
     {dialog && typeof dialog === "object" && <GroupDialog key={dialog.group} open onOpenChange={value => { if (!value) setDialog(null); }} products={[...selected.values()].map(product => products.find(row => row.id === product.id) ?? product)}
       onDone={(id, message) => { setDialog(null); setSelected(new Map()); changed(message); open(id); }} />}

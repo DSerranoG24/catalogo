@@ -7,8 +7,9 @@ import { apiRequest, ApiError } from "@/lib/api";
 import { useSafeCommand } from "@/components/common/useSafeCommand";
 import { Sheet, AmountInput } from "@/components/expenses/Sheet";
 import { describeFailure, parseSale } from "@/lib/sales-ui.mjs";
-import { addPaymentRow, amountText, applySoldLines, formatPesos, parseAmountText, parseCreditBalance, parsePosItems, payExactly, paymentsBody, totalChange, validatePayments,
-  type MethodButton, type PaymentRow, type PosItem } from "@/lib/pos-ui.mjs";
+import { addPaymentRow, amountText, formatPesos, parseAmountText, parseCreditBalance, parsePosItems, payExactly, paymentsBody, totalChange, validatePayments,
+  type MethodButton, type PaymentRow } from "@/lib/pos-ui.mjs";
+import { applySoldGroups, groupsFromItems, parseSellCategories, parseSellProducts, parseSellSearch, servicePrice, variantsOf, type SellGroup, type SellVariant } from "@/lib/sell-catalog.mjs";
 import { dayOf, formatDay, parseReceivableSettings, parseTerm, TERM_ERROR } from "@/lib/fiado-ui.mjs";
 import CustomerField, { focus } from "./CustomerField";
 import { CreditLimitNotice, FiadoNeedsCustomer, FiadoTerm } from "./FiadoParts";
@@ -38,7 +39,10 @@ export default function SellPanel() {
   const draft = useSellDraft();
   const { lines, setLines, customer, setCustomer, sale, synced } = draft;
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<PosItem[] | null>(null);
+  // I-7: cards by reference (GET /inventory/products, or GET /search while searching); an API before I-7 falls back to /inventory/items.
+  const [items, setItems] = useState<SellGroup[] | null>(null);
+  const [categories, setCategories] = useState<{ id: string; name: string }[]>([]), [categoryId, setCategoryId] = useState("");
+  const legacy = useRef(false), categoryRef = useRef("");
   const [itemsError, setItemsError] = useState("");
   const [itemsRevision, setItemsRevision] = useState(0);
   const [creditOf, setCreditOf] = useState<{ customerId: string; balance: string } | null>(null);
@@ -58,15 +62,26 @@ export default function SellPanel() {
   const search = useRef<HTMLInputElement>(null), newSale = useRef<HTMLButtonElement>(null);
   const rowKey = useRef(0);
 
-  // Products: the first 24 matches of GET /inventory/items (name or SKU), reloaded after each sale (stock changes).
+  // Cards: GET /inventory/products (or GET /inventory/search while typing; /inventory/items with an older API), reloaded after each sale.
   // Each read carries a sequence number: only the newest answer is shown, so a slow read started before a sale can
   // never put the stock from before the sale back on the cards.
   const itemsSeq = useRef(0), querySeq = useRef(query);
   useEffect(() => { querySeq.current = query; }, [query]);
   const fetchItems = useCallback(async (term: string) => {
-    const seq = ++itemsSeq.current;
+    const seq = ++itemsSeq.current, text = term.trim(), category = categoryRef.current;
+    const legacyItems = async () => groupsFromItems(parsePosItems(await apiRequest<unknown>(`/inventory/items?page=1&q=${encodeURIComponent(text)}`)));
     try {
-      const found = parsePosItems(await apiRequest<unknown>(`/inventory/items?page=1&q=${encodeURIComponent(term.trim())}`));
+      let found: SellGroup[];
+      if (legacy.current) found = await legacyItems();
+      else {
+        try {
+          found = text ? parseSellSearch(await apiRequest<unknown>(`/inventory/search?${new URLSearchParams({ q: text, limit: "24" })}`)).groups.filter(group => !category || group.categoryId === category)
+            : parseSellProducts(await apiRequest<unknown>(`/inventory/products?${new URLSearchParams({ page: "1", ...(category ? { categoryId: category } : {}) })}`)).groups;
+        } catch (cause) {
+          if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
+          legacy.current = true; found = await legacyItems();
+        }
+      }
       if (seq === itemsSeq.current) { setItems(found); setItemsError(""); setOnline(true); }
     } catch (cause) {
       if (seq === itemsSeq.current) { setItemsError(cause instanceof Error ? cause.message : "No se pudieron cargar los productos."); setOnline(cause instanceof ApiError); }
@@ -77,6 +92,13 @@ export default function SellPanel() {
     return () => clearTimeout(timer);
   }, [query, itemsRevision, fetchItems]);
   const reloadItems = useCallback(() => setItemsRevision(value => value + 1), []);
+  // I-7: the owner's categories as chips (hidden with an API without them).
+  useEffect(() => {
+    let active = true;
+    apiRequest<unknown>("/inventory/categories").then(parseSellCategories).then(list => { if (active) setCategories(list); }, () => undefined);
+    return () => { active = false; };
+  }, []);
+  function chooseCategory(id: string) { categoryRef.current = id; setCategoryId(id); reloadItems(); }
 
   const todaySeq = useRef(0);
   const loadToday = useCallback(() => {
@@ -117,7 +139,8 @@ export default function SellPanel() {
   useEffect(() => { if (done) newSale.current?.focus(); }, [done]);
 
   const quantities = useMemo(() => new Map(lines.map(line => [line.itemId, line.quantity])), [lines]);
-  const stockOf = useMemo(() => new Map((items ?? []).map(item => [item.id, item.stock])), [items]);
+  // Stock facts of the ticket: products only (a service is never out of stock).
+  const stockOf = useMemo(() => new Map(variantsOf(items ?? []).filter(item => item.kind !== "SERVICE").map(item => [item.id, item.stock])), [items]);
   const busy = command.busy !== null;
   const total = synced && sale ? sale.total : null;
   const fiadoOn = fiadoTerm !== null;
@@ -129,10 +152,39 @@ export default function SellPanel() {
   const units = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   function edit(next: (current: TicketLine[]) => TicketLine[]) { setDone(null); setMessage(""); command.clearFailure(); setLines(next); }
-  function addItem(item: PosItem, unit?: PickedUnit) {
+  function addItem(item: Pick<SellVariant, "id" | "name" | "sku" | "price" | "kind"> & { imageUrl?: string | null }, unit?: PickedUnit) {
     if (item.price === null) return;
     edit(current => current.some(line => line.itemId === item.id) ? current.map(line => line.itemId === item.id ? { ...line, kind: item.kind, quantity: line.quantity + 1, ...(unit ? { units: [...(line.units ?? []), unit] } : {}) } : line)
-      : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, quantity: 1, unitDiscount: "0", kind: item.kind, ...(unit ? { units: [unit] } : {}) }]);
+      : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, quantity: 1, unitDiscount: "0", kind: item.kind, imageUrl: item.imageUrl ?? null, ...(unit ? { units: [unit] } : {}) }]);
+  }
+  /** I-7: a service's price is editable in the ticket (whole pesos, 0 to 1e12); the server saves it next to the list price. */
+  const [priceErrors, setPriceErrors] = useState<Record<string, string>>({});
+  function setCharged(itemId: string, value: string) {
+    const parsed = servicePrice(value);
+    setPriceErrors(current => ({ ...current, [itemId]: parsed.error ?? "" }));
+    if (parsed.price !== undefined) edit(current => current.map(line => line.itemId === itemId ? { ...line, chargedPrice: parsed.price } : line));
+  }
+  /**
+   * I-7: Enter in the search (what a barcode reader sends): an exact SKU, barcode, IMEI or serial adds that variant (or phone) to the ticket
+   * without a click. Other text keeps filtering by model, design or name. An API before I-7 only knows IMEIs (I-5b).
+   */
+  async function scanCode() {
+    const text = query.trim();
+    if (!text) return;
+    if (legacy.current) { await scanImei(); return; }
+    try {
+      const found = parseSellSearch(await apiRequest<unknown>(`/inventory/search?${new URLSearchParams({ q: text, limit: "24" })}`));
+      const variant = found.exact ? variantsOf(found.groups).find(row => row.id === found.exact!.variantId) : null;
+      if (!found.exact) { setMessage(found.groups.length ? "" : "Ningún producto coincide con ese código."); return; }
+      if (!variant) { await scanImei(); return; }
+      if (found.exact.unitId) {
+        if (lines.some(line => line.units?.some(row => row.id === found.exact!.unitId))) { setMessage("Ese equipo ya está en el ticket."); return; }
+        await scanImei(); return;
+      }
+      if (variant.price === null) { setMessage(`${variant.name} no tiene precio: configúralo en Inventario.`); return; }
+      if (variant.kind !== "SERVICE" && variant.stock <= (lines.find(line => line.itemId === variant.id)?.quantity ?? 0)) { setMessage(`${variant.name}: agotado.`); return; }
+      addItem(variant); setQuery(""); setMessage(`Agregado: ${variant.name}.`);
+    } catch (cause) { const failure = describeFailure(cause); setMessage(`${failure.title}. ${failure.detail}`); }
   }
   // Fewer units of a UNIT line drop its last chosen phones.
   const step = (itemId: string, delta: number) => edit(current => current.flatMap(line => line.itemId !== itemId ? [line] : line.quantity + delta <= 0 ? []
@@ -195,7 +247,7 @@ export default function SellPanel() {
       draft.reset(); setRows([]); if (fiadoTerm !== null) setTerm(String(fiadoTerm));
       // The cards and «Ventas hoy» change now, without a reload: the confirmed lines are applied to the stock on
       // screen at once, then the product list and the summary are read again (newest answer wins).
-      itemsSeq.current++; setItems(current => current ? applySoldLines(current, confirmed.lines) : current);
+      itemsSeq.current++; setItems(current => current ? applySoldGroups(current, confirmed.lines) : current);
       if (confirmed.status !== "DRAFT") setTodaySales(current => current === null ? current : (BigInt(current) + BigInt(confirmed.total)).toString());
       todaySeq.current++;
       void fetchItems(querySeq.current); void loadToday();
@@ -261,10 +313,15 @@ export default function SellPanel() {
           {lines.map(line => {
             const saved = synced ? sale?.lines.find(row => row.inventoryItemId === line.itemId) : null, stock = stockOf.get(line.itemId);
             return <li key={line.itemId} data-ticket-line={line.sku} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-3">
-              <Thumb name={line.name} size="sm" />
+              <Thumb name={line.name} size="sm" url={line.imageUrl ?? null} />
               <div className="min-w-0">
                 <p className="break-words font-semibold text-[var(--vy-text)]">{line.name}</p>
-                <p className="text-xs text-[var(--vy-text-muted)]">{formatPesos(line.price)} c/u · descuento {formatPesos(line.unitDiscount)}</p>
+                {line.kind === "SERVICE" ? <div data-service-price className="mt-1 space-y-1">
+                  <label htmlFor={`${prefix}-price-${line.itemId}`} className="text-xs font-semibold text-[var(--vy-text)]">Precio cobrado (c/u)</label>
+                  <div className="max-w-40"><AmountInput id={`${prefix}-price-${line.itemId}`} value={amountText(line.chargedPrice ?? line.price)} onChange={value => setCharged(line.itemId, value)} placeholder="0" /></div>
+                  <p className="text-xs text-[var(--vy-text-muted)]">Precio de lista {formatPesos(line.price)}{line.unitDiscount !== "0" ? ` · descuento ${formatPesos(line.unitDiscount)}` : ""}</p>
+                  {priceErrors[line.itemId] && <p role="alert" className="text-xs font-semibold text-[#B42318]">{priceErrors[line.itemId]}</p>}
+                </div> : <p className="text-xs text-[var(--vy-text-muted)]">{formatPesos(line.price)} c/u · descuento {formatPesos(line.unitDiscount)}</p>}
                 {line.kind === "UNIT" && <div data-line-units className="mt-1 flex flex-wrap gap-1">
                   {(line.units ?? []).map(unit => <span key={unit.id} data-line-unit={unit.imei1} className="inline-flex items-center gap-1 rounded-lg bg-[#E8EFFE] px-2 py-0.5 text-xs font-semibold text-[var(--vy-blue-700)]">
                     <Smartphone aria-hidden="true" className="size-3.5" /><span className="font-mono">{unit.imei1}</span> · {CONDITIONS[unit.condition as keyof typeof CONDITIONS] ?? unit.condition}
@@ -327,11 +384,15 @@ export default function SellPanel() {
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_27rem] lg:items-start">
       <section aria-labelledby="sell-products" className="min-w-0 space-y-4 rounded-3xl bg-white/70 p-3 sm:p-5">
         <h2 id="sell-products" className="sr-only">Productos</h2>
-        <ProductSearch ref={search} value={query} onChange={setQuery} onEnter={() => void scanImei()} />
+        <ProductSearch ref={search} value={query} onChange={setQuery} onEnter={() => void scanCode()} />
+        {categories.length > 0 && <div role="group" aria-label="Categorías" data-sell-categories className="flex gap-2 overflow-x-auto pb-1">
+          {[{ id: "", name: "Todos" }, ...categories].map(category => <button key={category.id || "all"} type="button" aria-pressed={categoryId === category.id} data-sell-category={category.name} onClick={() => chooseCategory(category.id)}
+            className={`min-h-11 shrink-0 rounded-2xl border px-4 text-sm font-semibold ${categoryId === category.id ? "border-[var(--vy-blue-600)] bg-[var(--vy-blue-600)] text-white" : "border-[var(--vy-border)] bg-white text-[var(--vy-text)] hover:border-[var(--vy-blue-600)]"} ${focus}`}>{category.name}</button>)}
+        </div>}
         {itemsError && <p role="alert" className="rounded-2xl bg-[#FEF3F2] px-4 py-3 text-sm text-[#B42318]">{itemsError} <button type="button" onClick={reloadItems} className={`ml-2 font-semibold underline ${focus}`}>Reintentar</button></p>}
         {!items && !itemsError && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando productos…</p>}
         {items && items.length === 0 && <p className="text-sm text-[var(--vy-text-muted)]">{query.trim() ? "Ningún producto coincide con la búsqueda." : "Aún no tienes productos en el inventario."}</p>}
-        {items && <ProductGrid items={items} quantities={quantities} disabled={busy || Boolean(done)} onAdd={addItem} onStep={(item, delta) => delta > 0 ? addItem(item) : step(item.id, -1)} />}
+        {items && <ProductGrid groups={items} quantities={quantities} disabled={busy || Boolean(done)} onAdd={variant => addItem(variant)} onStep={(variant, delta) => delta > 0 ? addItem(variant) : step(variant.id, -1)} />}
       </section>
       <aside aria-label="Ticket de la venta" className="hidden rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:block">{ticket("desk")}</aside>
     </div>

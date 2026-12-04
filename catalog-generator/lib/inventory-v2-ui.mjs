@@ -101,6 +101,8 @@ export function stockTone(variant) {
 /** Status pill of a reference, the most urgent first. */
 export function productStatus(product) {
   if (product.status === "ARCHIVED") return { tone: "muted", label: "Archivado" };
+  // I-7: a service has no stock: never «Agotado» nor «Stock bajo».
+  if (product.kind === "SERVICE") return product.summary.withoutPrice > 0 ? { tone: "muted", label: "Sin precio" } : { tone: "ok", label: "Servicio" };
   const tones = product.variants.map(stockTone);
   if (tones.length && tones.every(tone => tone === "out")) return { tone: "out", label: "Agotado" };
   if (tones.some(tone => tone !== "ok")) return { tone: "low", label: "Stock bajo" };

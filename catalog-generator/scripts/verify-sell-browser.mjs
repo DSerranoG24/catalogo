@@ -96,6 +96,8 @@ function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { emailVerifiedAt: now(), hasLocalPassword: true } };
   // F2-4a: an API without fiado has no receivables settings; Vender then never offers «Fiado» (see verify-fiado-browser).
+  // I-7: this API only knows /inventory/items: Vender's grid by reference (products, categories) gets a 404 and falls back to it.
+  if (p === "/api/inventory/products" || p === "/api/inventory/categories") throw new Fail(404, "NOT_FOUND");
   if (p === "/api/receivables/settings") throw new Fail(404, "NOT_FOUND");
   if (failReadsAfterConfirm && (p === "/api/inventory/items" || p === "/api/dashboard/summary")) throw new Fail(500, "SERVER_ERROR");
   if (p === "/api/inventory/items") {

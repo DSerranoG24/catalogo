@@ -50,7 +50,7 @@ export function parseQuantityInput(raw) {
 function validLine(l) {
   return object(l) && uuid(l.id) && uuid(l.inventoryItemId) && Number.isSafeInteger(l.quantity) && l.quantity > 0
     && typeof l.itemName === "string" && typeof l.sku === "string"
-    && moneyText(l.unitPrice) && moneyText(l.unitDiscount) && moneyText(l.lineTotal) && (l.unitCost === null || l.unitCost === undefined || moneyText(l.unitCost));
+    && moneyText(l.unitPrice) && moneyText(l.unitDiscount) && moneyText(l.lineTotal) && (l.unitCost === null || l.unitCost === undefined || moneyText(l.unitCost)) && (l.listPrice === null || l.listPrice === undefined || moneyText(l.listPrice));
 }
 function validReturn(r) {
   return object(r) && uuid(r.id) && typeof r.reason === "string" && optionalDate(r.createdAt) && Array.isArray(r.lines)

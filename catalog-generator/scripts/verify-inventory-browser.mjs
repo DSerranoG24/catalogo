@@ -91,10 +91,11 @@ function mutate(method, url, body) {
     categories.splice(categories.indexOf(c), 1); return { deleted: { id: c.id } };
   });
   if (method === "POST" && p === "/api/inventory/products") return writeOnce(body, () => {
-    assert.ok(!("kind" in body), "no kind in I-3");
+    // I-3 sends no kind for a product by quantity; I-7 sends kind SERVICE for a service.
+    assert.ok(!("kind" in body) || body.kind === "SERVICE", "kind only for a service");
     if (body.categoryId && !categories.some(c => c.id === body.categoryId)) throw new Fail(404, "CATEGORY_NOT_FOUND");
     free(body.variant.sku, body.variant.barcode);
-    const created = product(body.name, { brand: body.brand ?? null, categoryId: body.categoryId ?? null });
+    const created = product(body.name, { brand: body.brand ?? null, categoryId: body.categoryId ?? null, ...(body.kind ? { kind: body.kind } : {}) });
     const v = newVariant(created, body.variant); return { product: view(created), variantId: v.id };
   });
   if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)$/)) && method === "PATCH") return writeOnce(body, () => {
@@ -211,7 +212,7 @@ function read(url) {
     let rows = visible().filter(x => x.status === "ACTIVE").filter(x => {
       const vs = variantsOf(x).filter(v => (!term || matches(v, term)) && (!q.get("condition") || v.condition === q.get("condition")) && (!q.get("lowStock") || (v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock))
         && (!q.get("outOfStock") || v.stock === 0) && (!q.get("damaged") || v.damagedStock > 0) && (!q.get("noPrice") || !v.price));
-      return vs.length && (!q.get("categoryId") || (q.get("categoryId") === "none" ? !x.categoryId : x.categoryId === q.get("categoryId")));
+      return vs.length && (!q.get("kind") || x.kind === q.get("kind")) && (!q.get("categoryId") || (q.get("categoryId") === "none" ? !x.categoryId : x.categoryId === q.get("categoryId")));
     }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     const slice = rows.slice((page - 1) * PAGE, page * PAGE);
     return { result: { products: slice.map(view), page, pageSize: PAGE, hasMore: rows.length > page * PAGE } };
@@ -285,13 +286,13 @@ try {
     await waitText("Aún no tienes productos.");
     const header = await text();
     for (const part of ["Inventario", "Tus productos, precios y existencias", "Importar / Exportar", "Agregar producto", "Productos", "Valor a costo", "Stock bajo", "Averiados"]) assert.ok(header.includes(part), part);
-    for (const absent of ["Editar en hoja de cálculo", "Servicios", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
-    // I-5b: «Celulares» (UNIT) and «Accesorios» (QUANTITY); «Servicios» stays hidden until I-7.
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Celulares", "Accesorios", "Stock bajo", "Agotados", "Averiados", "Sin precio", "Usados"]);
+    for (const absent of ["Editar en hoja de cálculo", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
+    // I-5b: «Celulares» (UNIT) and «Accesorios» (QUANTITY); I-7: «Servicios» (SERVICE).
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Celulares", "Accesorios", "Servicios", "Stock bajo", "Agotados", "Averiados", "Sin precio", "Usados"]);
     assert.equal(await evaluate(`document.querySelector('[data-import-export]').getAttribute('href')`), "/dashboard/inventario/lotes");
     assert.equal(await evaluate(`document.querySelector('#inventory-search').placeholder`), "Busca por modelo («13 pro»), nombre, diseño, código o IMEI");
     assert.equal(await evaluate(`document.querySelector('aside nav[aria-label="Principal"] a[href="/dashboard/inventario"]')?.getAttribute('aria-current')`), "page");
-    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Celulares, Accesorios (I-5b), Stock bajo, Agotados, Averiados, Sin precio, Usados; Servicios and the spreadsheet link hidden");
+    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Celulares, Accesorios (I-5b), Servicios (I-7), Stock bajo, Agotados, Averiados, Sin precio, Usados; the spreadsheet link hidden");
 
     // 2. Loaded list, grouped by reference, paginated.
     empty = false;
@@ -507,6 +508,26 @@ try {
     await click(inPanel("[data-submit-variant]"), "Agregar variante");
     await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===2`, "segunda variante");
     checks.push("New reference «Vidrio templado 9H» with its first variant (design, SKU, price, cost, minimum) opens in the ficha; «Agregar variante» refuses a repeated SKU in Spanish and adds «iPhone 14»");
+
+    // 9b. I-7: a service (kind SERVICE): no stock, never out of stock; the «Servicios» chip lists it.
+    await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
+    await waitFor(`${dialog}?.querySelector('[data-kind-option="SERVICE"]')`, "opción Servicio");
+    await click(`${dialog}.querySelector('[data-kind-option="SERVICE"] input')`, "Servicio");
+    await waitFor(`${dialog}.querySelector('[data-new-product-hint]').textContent.includes("no lleva existencias")`, "nota del servicio");
+    await fill("#new-product-name", "Cambio de pantalla"); await fill("#new-product-sku", "SERV-PANT"); await fill("#new-product-price", "80000");
+    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear servicio");
+    await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Cambio de pantalla"`, "ficha del servicio");
+    assert.equal(last("/inventory/products").body.kind, "SERVICE");
+    await waitText("Servicio creado. Ya aparece en Vender con su precio de lista.");
+    await tab("Existencias");
+    await waitFor(`${panel}.querySelector('[data-service-stock]')`, "un servicio no lleva existencias");
+    assert.equal(await evaluate(`Boolean(${panel}.querySelector('[data-movement-form], [data-quick]'))`), false, "no stock actions for a service");
+    await click(`document.querySelector('[data-chip="services"]')`, "chip Servicios");
+    await waitFor(`document.querySelectorAll('[data-product-row]').length===1`, "solo el servicio");
+    const serviceRow = (await evaluate(`document.querySelector('[data-product-row]').innerText`)).replace(/\s+/g, " ");
+    assert.ok(serviceRow.includes("Sin existencias") && serviceRow.includes("Servicio") && !serviceRow.includes("Agotado"), serviceRow);
+    await click(`document.querySelector('[data-chip="all"]')`, "chip Todos");
+    checks.push("I-7: «Agregar producto» › «Servicio» sends kind SERVICE with the list price; its Existencias tab says it has no stock (no movements or quick ±); the «Servicios» chip (kind=SERVICE) lists it with «Sin existencias» and «Servicio», never «Agotado»");
 
     // 10. Group three products into one reference, with a compatibility conflict.
     await click(button("Cerrar la ficha del producto") + `??document.querySelector('[aria-label="Cerrar la ficha del producto"]')`, "Cerrar");

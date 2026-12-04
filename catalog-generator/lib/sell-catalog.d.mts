@@ -1,0 +1,13 @@
+export type SellVariant = { id: string; productId: string; name: string; sku: string; label: string; condition: string; price: string | null; stock: number; minimumStock: number;
+  kind: "QUANTITY" | "UNIT" | "SERVICE"; imageUrl: string | null };
+export type SellGroup = { id: string; name: string; kind: "QUANTITY" | "UNIT" | "SERVICE"; imageUrl: string | null; categoryId: string | null; variants: SellVariant[] };
+export type SellExact = { productId: string; variantId: string; matchedBy: string; unitId: string | null };
+export function parseSellProducts(value: unknown): { groups: SellGroup[]; hasMore: boolean };
+export function parseSellSearch(value: unknown): { exact: SellExact | null; groups: SellGroup[] };
+export function groupsFromItems(items: { id: string; name: string; sku: string; stock: number; minimumStock: number; price: string | null; kind?: string; imageUrl?: string | null }[]): SellGroup[];
+export function groupPrice(group: SellGroup): string | null;
+export function chipText(variant: SellVariant): string;
+export function variantsOf(groups: SellGroup[]): SellVariant[];
+export function applySoldGroups(groups: SellGroup[], lines: { inventoryItemId: string; quantity: number }[]): SellGroup[];
+export function parseSellCategories(value: unknown): { id: string; name: string; icon: string | null }[];
+export function servicePrice(input: string): { price: string; error?: undefined } | { error: string; price?: undefined };

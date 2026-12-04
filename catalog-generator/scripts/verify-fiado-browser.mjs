@@ -143,6 +143,8 @@ function mutate(method, url, body) {
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { emailVerifiedAt: now(), hasLocalPassword: true } };
+  // I-7: this API only knows /inventory/items: Vender's grid by reference (products, categories) gets a 404 and falls back to it.
+  if (p === "/api/inventory/products" || p === "/api/inventory/categories") throw new Fail(404, "NOT_FOUND");
   if (p === "/api/receivables/settings") { if (!fiadoOn) throw new Fail(404, "NOT_FOUND"); return { result: { defaultTermDays: 30, version: 0, updatedAt: null } }; }
   if (p === "/api/inventory/items") return { success: true, result: { items: items.map(i => ({ id: i.id, name: i.name, sku: i.sku, stock: i.stock, minimumStock: 0, dataVersion: 1, stockVersion: 1,
     commercialTerms: { unitSalePrice: i.price, referenceUnitCost: null, currency: "COP", version: 1 } })), total: items.length, page: 1 } };

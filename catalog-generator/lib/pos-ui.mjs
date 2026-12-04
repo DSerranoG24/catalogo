@@ -160,7 +160,7 @@ export function parsePosItems(value) {
     return { id: raw.id, name: raw.name, sku: raw.sku, stock: raw.stock, minimumStock: Number.isSafeInteger(raw.minimumStock) ? raw.minimumStock : 0,
       price: typeof price === "string" && /^[0-9]+$/.test(price) ? price : null,
       // I-5b: UNIT (a phone by IMEI) asks for its units before confirming; an older API sends no kind (QUANTITY).
-      kind: ["UNIT", "QUANTITY", "SERVICE"].includes(raw.kind) ? raw.kind : "QUANTITY" };
+      kind: ["UNIT", "QUANTITY", "SERVICE"].includes(raw.kind) ? raw.kind : "QUANTITY", imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : null };
   });
 }
 /** GET /customers/:id/credit → balance as a decimal string. */

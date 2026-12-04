@@ -15,6 +15,7 @@ import { ConvertDialog, UnitsTab } from "./units";
 
 // I-5b: a UNIT product shows «Equipos» where a QUANTITY one shows «Existencias» (same tab id: the link and the tests keep working).
 const TAB_SETS = {
+  SERVICE: [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Existencias" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }],
   QUANTITY: [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Existencias" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }],
   UNIT: [{ id: "variants", text: "Variantes" }, { id: "stock", text: "Equipos" }, { id: "card", text: "Ficha" }, { id: "movements", text: "Movimientos" }],
 } as const;
@@ -101,7 +102,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const selected = product.variants.filter(row => checked.has(row.id));
   const archived = product.status === "ARCHIVED";
   const unitKind = product.kind === "UNIT";
-  const TABS = unitKind ? TAB_SETS.UNIT : TAB_SETS.QUANTITY;
+  const service = product.kind === "SERVICE";
+  const TABS = unitKind ? TAB_SETS.UNIT : service ? TAB_SETS.SERVICE : TAB_SETS.QUANTITY;
   function onTabKey(event: KeyboardEvent, index: number) {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : null;
     if (next === null) return;
@@ -162,7 +164,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
             onChange={event => setChecked(current => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} className="size-5" /></td>
           <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span></button></td>
           <td className="py-2 text-right"><span className="block font-semibold">{row.price ? formatPesos(row.price) : "Sin precio"}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.cost ? formatPesos(row.cost) : "—"}</span></td>
-          <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td></tr>)}</tbody></table>
+          {service ? <td className="py-2 pl-3 text-right text-[var(--vy-text-muted)]">—</td> : <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td>}</tr>)}</tbody></table>
       {selected.length > 0 && <div data-selection-bar className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E8EFFE] p-3">
         <span className="flex items-center gap-2 font-semibold text-[var(--vy-blue-700)]"><Tag aria-hidden="true" className="size-5" />{selected.length} {selected.length === 1 ? "seleccionada" : "seleccionadas"}</span>
         <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Cambiar precio</button>
@@ -177,7 +179,11 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Últimos movimientos</h3>
       <MovementList key={`m-${variant.id}`} itemId={variant.id} revision={revision} limit={5} />
     </div>}
-    {tab === "stock" && variant && !unitKind && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
+    {tab === "stock" && variant && service && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" data-service-stock className="space-y-2 rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm">
+      <p className="font-semibold">Un servicio no lleva existencias.</p>
+      <p className="text-[var(--vy-text-muted)]">No se agota ni registra entradas, salidas o ajustes. En Vender se cobra en cualquier cantidad y su precio de lista se puede cambiar en cada venta.</p>
+    </div>}
+    {tab === "stock" && variant && !unitKind && !service && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
       {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#ECFDF3] p-4">

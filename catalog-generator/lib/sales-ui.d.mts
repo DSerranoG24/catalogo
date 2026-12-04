@@ -1,6 +1,7 @@
 export type RawSaleStatus = "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | "RETURNED";
 export type DisplayStatus = RawSaleStatus | "PARTIALLY_RETURNED";
 export type SaleLine = { id: string; inventoryItemId: string; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null;
+  /** I-7: the list price of a service line (its unitPrice is the charged price); null or absent on products. */ listPrice?: string | null;
   /** I-5b: the phones of a UNIT line (IMEI and serial), open until cancelled or returned. */
   units?: { unitId: string; imei1: string; imei2: string | null; serial: string | null; releasedAt: string | null; releaseKind: string | null; returnId: string | null }[];
   /** I-6: the warranties written at delivery (per unit for phones). */

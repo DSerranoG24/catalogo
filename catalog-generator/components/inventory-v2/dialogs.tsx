@@ -48,25 +48,27 @@ export function VariantFields({ id, draft, onChange }: { id: string; draft: Vari
 }
 
 // ---- Agregar producto ----
-export function NewProductDialog({ open, onOpenChange, categories, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; categories: Category[]; onCreated: (productId: string, kind: "QUANTITY" | "UNIT") => void }) {
+export function NewProductDialog({ open, onOpenChange, categories, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; categories: Category[]; onCreated: (productId: string, kind: "QUANTITY" | "UNIT" | "SERVICE") => void }) {
   const [name, setName] = useState(""), [categoryId, setCategoryId] = useState(""), [brand, setBrand] = useState(""), [draft, setDraft] = useState(emptyVariant), [errors, setErrors] = useState<string[]>([]);
   // I-5b: «Por cantidad» (accessories) or «Por unidad (IMEI)» (phones). The warranty of a UNIT variant comes from its condition.
-  const [kind, setKind] = useState<"QUANTITY" | "UNIT">("QUANTITY");
+  // I-7: «Servicio» (no stock, never out of stock; its price is a list price, editable when selling).
+  const [kind, setKind] = useState<"QUANTITY" | "UNIT" | "SERVICE">("QUANTITY");
   const command = useInventoryCommand();
   function submit() {
     const variant = variantBody(draft), problems = [...(name.trim() ? [] : ["Escribe el nombre del producto."]), ...variant.errors];
     setErrors(problems);
     if (problems.length || !variant.body) return;
     void command.send({ action: "productCreate", resourceId: "new", path: "/inventory/products", label: "Creando producto…",
-      body: { name: name.trim(), ...(kind === "UNIT" ? { kind } : {}), categoryId: categoryId || null, brand: brand.trim() || null, variant: variant.body } }, reply => {
+      body: { name: name.trim(), ...(kind !== "QUANTITY" ? { kind } : {}), categoryId: categoryId || null, brand: brand.trim() || null, variant: variant.body } }, reply => {
       const result = writeResult(reply) as { product: { id: string } };
       setName(""); setCategoryId(""); setBrand(""); setDraft(emptyVariant()); setKind("QUANTITY"); onCreated(result.product.id, kind);
     });
   }
   return <Sheet open={open} onOpenChange={onOpenChange} title="Agregar producto" description="Un producto con su primera variante. Después puedes agregar más diseños, colores o capacidades.">
     <form data-new-product onSubmit={event => { event.preventDefault(); submit(); }} className="space-y-4">
-      <fieldset className="grid gap-2 sm:grid-cols-2"><legend className="mb-1 text-sm font-bold">¿Cómo se controla?</legend>
-        {([["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."]] as const).map(([value, title, hint]) =>
+      <fieldset className="grid gap-2 sm:grid-cols-3"><legend className="mb-1 text-sm font-bold">¿Cómo se controla?</legend>
+        {([["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."],
+          ["SERVICE", "Servicio", "Reparaciones o instalaciones: sin existencias."]] as const).map(([value, title, hint]) =>
           <label key={value} data-kind-option={value} className={`flex min-h-14 cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm ${kind === value ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : "border-[var(--vy-border)] bg-white"}`}>
             <input type="radio" name="new-product-kind" value={value} checked={kind === value} onChange={() => setKind(value)} className="mt-0.5 size-4" />
             <span><span className="block font-semibold">{title}</span><span className="block text-[var(--vy-text-muted)]">{hint}</span></span></label>)}
@@ -81,6 +83,7 @@ export function NewProductDialog({ open, onOpenChange, categories, onCreated }: 
         <VariantFields id="new-product" draft={draft} onChange={setDraft} /></fieldset>
       <p data-new-product-hint className="text-sm text-[var(--vy-text-muted)]">{kind === "UNIT"
         ? `Garantía: ${unitWarranty(draft.condition)} días (${draft.condition === "NEW" ? "nuevo" : "usado o reacondicionado"}); puedes cambiarla en la ficha. Se crea sin equipos: regístralos después con su IMEI.`
+        : kind === "SERVICE" ? "Un servicio no lleva existencias ni se agota. Su precio es el de lista: al vender puedes cobrar otro."
         : "Se crea por cantidad, sin existencias. Cárgalas después con una entrada."}</p>
       {errorsView(errors)}{command.failureView}
       {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
