@@ -257,7 +257,7 @@ Si se pierde la respuesta, «Reintentar» reenvía la misma `operationId` con un
 - Ocultos hasta su fase: atajo F2 y recibos (F5b). Los chips de categoría y el icono del lector llegaron con [I-7](#vender-con-variantes-categorías-escáner-y-servicios-i-7). La insignia de pedidos nuevos en «Pedidos» no se muestra.
 - **Fotos (desde I-7):** las tarjetas y las líneas del ticket muestran la foto firmada (`imageUrl`) de la variante o de su referencia; sin foto, la inicial del producto en un mosaico azul.
 - **Un solo dato de disponibilidad**, en vez de la pastilla «Stock: n» más «n disponibles».
-- En el ticket, cada línea ocupa dos filas (nombre y papelera; cantidad y subtotal), para caber en la columna de 22 a 27 rem; el descuento por unidad es plegable.
+- En el ticket, cada línea ocupa dos filas (nombre y papelera; cantidad y subtotal), para caber en la columna de 22 a 27 rem. Desde [V-1](#precio-rebajado-con-motivo-v-1), el precio del producto se toca para rebajarlo con motivo (ya no hay desplegable «Descuento por unidad»).
 - «Guardar borrador» y «Confirmar, entregar después» son dos botones secundarios lado a lado, no enlaces de texto, para tener objetivos de 44 px.
 - El método «Transferencia» elige Nequi, Daviplata o banco dentro de su fila.
 
@@ -442,3 +442,23 @@ Contrato: [sección 9.8](../inventory-v2-contract.md#98-i-7-implementada-vender-
 - Sigue sin la pastilla «Stock: n»: un solo dato de disponibilidad.
 
 **Pruebas:** `scripts/verify-sell-catalog.mjs` (en `npm test`) y `npm.cmd run test:sell-v2-browser` (`SELL_V2_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px: `1440-variantes`, `1440-ticket-mixto`, `1440-venta-mixta`, `375-variantes`, `375-ticket-mixto`). `test:inventory-browser` cubre el alta de un servicio y el chip «Servicios».
+
+## Precio rebajado con motivo (V-1)
+
+Contrato: [sección 15 del contrato de ventas](../sales-contract.md#15-precio-rebajado-con-motivo-v-1). Código: `components/sell/PriceCut.tsx`, `components/sell/SellPanel.tsx`, `components/sell/useSellDraft.ts` y `lib/price-cut-ui.mjs`; en Historial, `components/history/HistoryPanel.tsx` y `SaleDetailPanel.tsx`.
+
+| Bloque | Qué muestra | Depende de |
+| --- | --- | --- |
+| Precio de la línea (producto) | «$ 65.000 c/u» como botón azul subrayado con un lápiz; con rebaja, el precio final. Su nombre accesible dice el producto y el precio. Los servicios siguen con «Precio cobrado (c/u)» (I-7) | — |
+| Editor «Precio final (c/u)» | Se abre bajo el precio, dentro de la línea: campo de monto con el precio actual, «Precio de lista $ X», la vista previa «$ 65.000 → $ 60.000 · rebaja $ 5.000» y, si hay rebaja, «Motivo de la rebaja (obligatorio)» con cuatro chips (`aria-pressed`): «Negociación con el cliente», «Cliente frecuente», «Producto con detalle» y «Otro», que abre un texto de hasta 200 caracteres con contador. Botones «Aplicar», «Quitar rebaja» (si la hay) y «Cancelar». Los errores van en rojo en el editor: «Elige el motivo de la rebaja.», «Escribe el motivo de la rebaja (de 3 a 200 caracteres).» y «El precio final no puede ser mayor que el de lista ($ X).» | Nada se envía hasta «Aplicar»; después, `PATCH /sales/:id` con `finalUnitPrice`, `discountReason` y `discountReasonCode` |
+| Línea con rebaja | Bajo el precio, «$ 65.000 → $ 60.000 · rebaja $ 5.000» y «Motivo: …». Un borrador anterior a V-1 con descuento y sin motivo dice en rojo «Sin motivo: toca el precio para indicarlo.» | La línea guardada |
+| Aviso de costo | Naranja (`#B93815`) con triángulo: «Por debajo del costo ($ 50.000)». En el editor, mientras se escribe (con el costo de referencia que devolvió el servidor para esa línea); en la línea, con el aviso `BELOW_COST` de la respuesta. No bloquea el cobro | `warnings` de `PATCH`/`GET /sales/:id` |
+| Totales | Como antes, del servidor; la nota bajo el total dice «Subtotal $ X · Rebajas $ Y» | `PATCH /sales/:id` |
+| Historial | La pastilla ámbar «Con rebaja» junto al estado de la venta | `GET /sales` (líneas) |
+| Detalle de la venta | En cada línea rebajada: «1 × $ precio final · SKU», «$ 65.000 → $ 60.000 · rebaja $ 5.000» y «Motivo: …» («Sin motivo registrado» en las anteriores a V-1) | `GET /sales/:id` |
+
+**Móvil (375 px):** el editor va dentro de la hoja del ticket, en la columna de la línea; los chips se reparten en varias filas. Sin desplazamiento horizontal.
+
+**Diferencias con la maqueta:** la maqueta no tiene rebajas; el editor sigue su estilo (bordes redondeados, azul de selección y el naranja de los avisos).
+
+**Pruebas:** `scripts/verify-price-cut-ui.mjs` (en `npm test`) y `npm.cmd run test:price-cut-browser` (`PRICE_CUT_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px: `1440-editor-rebaja`, `1440-ticket-rebaja`, `1440-historial-rebaja`, `375-editor-rebaja` y `375-ticket-rebaja`).

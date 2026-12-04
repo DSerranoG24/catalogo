@@ -1,12 +1,12 @@
 # Contrato de Ventas — implementación vigente
 
-Versión 2.1, 24 de noviembre de 2026. Describe lo que hace el código del repositorio, no una propuesta. Donde el código y la versión 1.1 (17 de noviembre, diseño previo) difieren, manda el código; las diferencias están en la [sección 12](#12-diferencias-con-la-versión-11), y los cambios respecto a la 2.0 en la [sección 14](#14-cambios-de-la-versión-21). No autoriza migraciones, despliegues ni operaciones en producción.
+Versión 2.2, 4 de diciembre de 2026 (V-1: precio rebajado con motivo, [sección 15](#15-precio-rebajado-con-motivo-v-1)); antes, 2.1 del 24 de noviembre. Describe lo que hace el código del repositorio, no una propuesta. Donde el código y la versión 1.1 (17 de noviembre, diseño previo) difieren, manda el código; las diferencias están en la [sección 12](#12-diferencias-con-la-versión-11), y los cambios respecto a la 2.0 en la [sección 14](#14-cambios-de-la-versión-21). No autoriza migraciones, despliegues ni operaciones en producción.
 
 Código: [rutas](../catalog-api/src/routes/sales.routes.ts), [servicio](../catalog-api/src/services/sale.service.ts), [borradores y clientes](../catalog-api/src/services/sale-customer.ts), [hash de operaciones](../catalog-api/src/services/sale-operation-hash.ts), [esquemas Zod](../catalog-api/src/schemas/sales.schema.ts), [conversión de pedidos](../catalog-api/src/controllers/order.controller.ts) y [Prisma](../catalog-api/prisma/schema.prisma).
 
 ## 1. Alcance
 
-Módulo privado de ventas presenciales por cuenta, sobre la única bodega implícita (los artículos de inventario del propietario). Incluye borradores, ficha comercial, descuento fijo por unidad, confirmación (opcionalmente con entrega inmediata), entrega, cancelación de ventas confirmadas con compensación de stock, **devoluciones parciales y acumulativas** de ventas entregadas y conversión explícita de un pedido del catálogo en venta.
+Módulo privado de ventas presenciales por cuenta, sobre la única bodega implícita (los artículos de inventario del propietario). Incluye borradores, ficha comercial, descuento fijo por unidad (desde V-1, el precio final con su motivo obligatorio), confirmación (opcionalmente con entrega inmediata), entrega, cancelación de ventas confirmadas con compensación de stock, **devoluciones parciales y acumulativas** de ventas entregadas y conversión explícita de un pedido del catálogo en venta.
 
 No incluye pagos, saldos ni cartera, reembolsos, facturación electrónica, impuestos (no hay `taxMode`), reservas, varias bodegas, cantidades fraccionarias, entregas parciales, FIFO ni valorización contable.
 
@@ -16,7 +16,7 @@ No incluye pagos, saldos ni cartera, reembolsos, facturación electrónica, impu
 2. Un borrador no reserva ni modifica stock.
 3. Confirmar descuenta todas las líneas en una transacción. Si una línea no tiene stock o cambió su ficha comercial, no se escribe nada.
 4. Entregar no descuenta otra vez. Confirmar con `deliverImmediately: true` hace ambas cosas en el mismo commit.
-5. Precios, descuentos, subtotales y totales los calcula el servidor; el cliente solo envía cantidades y descuento unitario.
+5. Precios, descuentos, subtotales y totales los calcula el servidor; el cliente solo envía cantidades y el descuento unitario o, desde V-1, el precio final por unidad con su motivo (sección 15).
 6. Después de confirmar no se editan líneas ni instantáneas. Entrega, cancelación y devolución cambian estado y añaden movimientos; no reescriben importes.
 7. Las correcciones físicas son movimientos de inventario vinculados a la venta y su línea.
 8. **Solo se cancela una venta `CONFIRMED`.** Una venta entregada se corrige únicamente con devoluciones.
@@ -56,6 +56,7 @@ La base de datos aplica la misma máquina de estados con el trigger `sale_status
 - Pesos COP enteros en `BIGINT`; en JSON, cadenas decimales (`"200"`). `currency` siempre `COP`.
 - La ficha comercial (`item_commercial_terms`) aporta precio de venta, costo de referencia opcional y versión. Sin ficha, el borrador responde `PRICE_REQUIRED`.
 - El descuento unitario cumple `0 <= descuento <= precio` (`INVALID_DISCOUNT`). Un neto cero es válido y no implica cobro.
+- V-1: en un producto, toda rebaja (`unitDiscount > 0`) lleva su motivo, copiado en la línea; un precio final por encima del de lista se rechaza. Detalle en la [sección 15](#15-precio-rebajado-con-motivo-v-1).
 
 Por línea y por venta:
 
@@ -87,7 +88,7 @@ Siguen dependiendo del servicio: que `subtotal`/`discountTotal` coincidan con la
 | Tabla | Campos relevantes |
 | --- | --- |
 | `"Sale"` | `id`, `userId`, `status`, `version`, `currency`, `subtotal`, `discountTotal`, `total`, fechas `confirmedAt`/`deliveredAt`/`cancelledAt`/`returnedAt`. Cliente: `customerId?` (cliente del mismo propietario) e instantáneas `customerNameSnapshot`, `customerPhoneSnapshot`, `customerEmailSnapshot`; además `customerName`/`customerPhone` heredados. `sourceOrderId?` único: como máximo una venta por pedido. `returnedAt` solo se fija cuando la venta queda devuelta por completo. |
-| `"SaleLine"` | `saleId`, `inventoryItemId`, `quantity`, instantáneas de nombre, SKU, precio, costo, descuento y total, `commercialTermsVersion`. Una línea por artículo (`UNIQUE (saleId, inventoryItemId)`). No tiene `userId`; la propiedad se hereda de la venta. |
+| `"SaleLine"` | `saleId`, `inventoryItemId`, `quantity`, instantáneas de nombre, SKU, precio, costo, descuento y total, `commercialTermsVersion`; desde I-7, `listPrice` (solo servicios) y desde V-1, `discountReason` y `discountReasonCode` (motivo de la rebaja). Una línea por artículo (`UNIQUE (saleId, inventoryItemId)`). No tiene `userId`; la propiedad se hereda de la venta. |
 | `"SaleOperation"` | `id` (= `operationId`), `requestId`, `saleId`, `userId`, `type` (texto: `CREATE`, `UPDATE_DRAFT`, `CONFIRM`, `DELIVER`, `CANCEL`, `RETURN`, `ORDER_CONVERSION`), `status`, `expectedSaleVersion`, `requestHash`, `responseSnapshot`, `completedAt`. `UNIQUE (userId, requestId)`. |
 | `"SaleReturn"` | `saleId`, `userId`, `operationId` único, `reason`, `createdAt`. **Una por cada devolución**: una venta puede tener varias. |
 | `"SaleReturnLine"` | `returnId`, `saleLineId`, `receivedQuantity`, `resellableQuantity`, `damagedQuantity`. Una fila por línea dentro de cada devolución (`UNIQUE (returnId, saleLineId)`); la misma línea vendida puede aparecer en varias devoluciones. |
@@ -104,7 +105,7 @@ Rutas privadas bajo `/api`, con cookie HttpOnly y proxy same-origin, `Cache-Cont
 | `GET /sales` | — | Las **50** ventas más recientes (`createdAt`, `id` descendente), con líneas y cliente. Sin filtros ni paginación. |
 | `GET /sales/:id` | — | Venta con líneas y cliente. |
 | `POST /sales` | `operationId`, `requestId`, `customerId?` o `customerName?`/`customerPhone?` | Borrador vacío (versión 1). |
-| `PATCH /sales/:id` | `operationId`, `expectedVersion`, `lines[1..100]` (`inventoryItemId`, `quantity`, `unitDiscount`), cliente opcional | Borrador recalculado. |
+| `PATCH /sales/:id` | `operationId`, `expectedVersion`, `lines[1..100]` (`inventoryItemId`, `quantity`, y `unitDiscount` o `finalUnitPrice` con `discountReason` y `discountReasonCode?`; `unitPrice?` en servicios), cliente opcional | Borrador recalculado, con `warnings` (V-1, `BELOW_COST`). |
 | `POST /sales/:id/confirm` | `operationId`, `requestId`, `expectedVersion`, `deliverImmediately` (por defecto `false`) | Venta confirmada o entregada, **con `lines` y `returns`**. |
 | `POST /sales/:id/deliver` | `operationId`, `requestId`, `expectedVersion` | Venta entregada, con `lines` y `returns`. |
 | `POST /sales/:id/cancel` | `operationId`, `requestId`, `expectedVersion`, `reason` | Venta cancelada, con `lines` y `returns`. |
@@ -112,7 +113,7 @@ Rutas privadas bajo `/api`, con cookie HttpOnly y proxy same-origin, `Cache-Cont
 | `POST /orders/:orderId/convert-to-sale` | Ver [sección 9](#9-conversión-de-pedidos) | `{ success, sale, idempotent }`; `sale` con `lines` y `returns`. |
 
 Errores:
-- `400`: `INVALID_SALE_INPUT` (Zod), `ITEM_NOT_FOUND`, `PRICE_REQUIRED`, `INVALID_DISCOUNT`, `RETURN_LINE_DUPLICATE` (la misma línea dos veces en una devolución) y `RETURN_LINE_NOT_FOUND` (línea que no es de la venta).
+- `400`: `INVALID_SALE_INPUT` (Zod), `ITEM_NOT_FOUND`, `PRICE_REQUIRED`, `INVALID_DISCOUNT`, `PRICE_NOT_EDITABLE` y `SERVICE_PRICE_OUT_OF_RANGE` (I-7), `DISCOUNT_REASON_REQUIRED`, `PRICE_ABOVE_LIST` y `DISCOUNT_NOT_FOR_SERVICE` (V-1, con mensaje en español), `RETURN_LINE_DUPLICATE` (la misma línea dos veces en una devolución) y `RETURN_LINE_NOT_FOUND` (línea que no es de la venta).
 - `401`: sin sesión, o `AUTH_REQUIRED` con la cuenta cerrada.
 - `404`: `NOT_FOUND` (venta ausente o ajena) y `CUSTOMER_NOT_FOUND`.
 - `409`: `VERSION_CONFLICT`, `INVALID_TRANSITION`, `STOCK_INSUFFICIENT`, `PRICE_CHANGED`, `IDEMPOTENCY_CONFLICT`, `RETURN_EXCEEDS_SOLD` y `CUSTOMER_ARCHIVED`; en la conversión, además, `ORDER_ALREADY_CONVERTED`.
@@ -232,3 +233,47 @@ Corrigen lo encontrado en la prueba en producción del 24/11/2026. Migración `2
 | La conversión descontaba stock sin bloquear artículos; una segunda clave del mismo pedido daba 500. | Bloquea artículos por id y lee el saldo tras bloquear; `409 ORDER_ALREADY_CONVERTED`. |
 | Sin regla de rol frente a tipo de movimiento. | `inventory_movements_sale_role_type_check`. |
 | Las respuestas de confirmar, entregar, cancelar y devolver no incluían líneas. | Incluyen `lines` y `returns`. |
+
+## 15. Precio rebajado con motivo (V-1)
+
+Rama `v-1`, migración `20261206100000_sale_line_discount_reason` ([runbook](despliegue-v-1.md)). Al vender, el precio de un producto se puede bajar escribiendo su precio final; la rebaja y su motivo quedan copiados en la línea.
+
+### 15.1 Entrada de una línea (`PATCH /sales/:id`)
+
+| Campo | Regla |
+| --- | --- |
+| `unitDiscount` | Como antes: el descuento por unidad, entero como cadena. Ahora es opcional: cada línea envía **`unitDiscount` o `finalUnitPrice`, uno de los dos** (`INVALID_SALE_INPUT` si llegan los dos o ninguno). Los cuerpos anteriores (siempre con `unitDiscount`) se validan y se resumen igual: su `requestHash` no cambia. |
+| `finalUnitPrice` | Solo en productos. El precio por unidad tras la rebaja; el servidor guarda `unitDiscount = precio de lista − finalUnitPrice` (el precio de lista es el de la ficha comercial vigente, como siempre). Mayor que el de lista: `PRICE_ABOVE_LIST`. Igual al de lista: no hay rebaja. Cero es válido (neto cero). |
+| `discountReason` | Texto de 3 a 200 caracteres (se recortan los espacios de los extremos). **Obligatorio en toda rebaja de un producto**, venga de `finalUnitPrice` o de `unitDiscount` (`DISCOUNT_REASON_REQUIRED`). Sin rebaja, se descarta: la línea queda sin motivo. |
+| `discountReasonCode` | Opcional: `NEGOTIATION` («Negociación con el cliente»), `FREQUENT_CUSTOMER` («Cliente frecuente»), `PRODUCT_DETAIL` («Producto con detalle») u `OTHER`. Un código rápido sin texto guarda su etiqueta; `OTHER` exige el texto. |
+
+Las **líneas de servicio siguen como en I-7**: su precio se cambia con `unitPrice` y no llevan motivo; `finalUnitPrice`, `discountReason` o `discountReasonCode` en un servicio responden `DISCOUNT_NOT_FOR_SERVICE`. Los pedidos convertidos siguen con descuento 0.
+
+### 15.2 Lo que guarda la línea y lo que responde
+
+- La línea conserva como copia el precio de lista (`unitPrice`), la rebaja (`unitDiscount`), el motivo (`discountReason`) y el código (`discountReasonCode`). El precio final es `unitPrice − unitDiscount`; `lineTotal` y los totales de la venta se calculan como en la sección 4.
+- **Aviso de costo:** si el precio final de un producto queda por debajo de su costo de referencia copiado (`unitCost`), la línea se acepta y la respuesta trae `warnings: [{ code: "BELOW_COST", saleLineId, inventoryItemId, unitCost, finalUnitPrice }]` (importes como cadenas). `PATCH /sales/:id`, su reintento y `GET /sales/:id` lo calculan desde las líneas guardadas; `GET /sales` no lo trae. Un producto sin costo o un servicio nunca lo da.
+- Confirmar, entregar, cancelar y devolver no cambian: la rebaja de una venta confirmada no se edita (fuera de alcance). Confirmar no vuelve a exigir el motivo: un borrador guardado antes de V-1 con descuento y sin motivo se confirma como antes; si se edita, el servidor lo pide.
+- El reintento con la misma `operationId` y el mismo cuerpo devuelve el borrador sin escribir nada; con otro motivo, `IDEMPOTENCY_CONFLICT`.
+
+### 15.3 Base de datos
+
+| Regla | Detalle |
+| --- | --- |
+| `SaleLine_discount_reason_check` | `discountReason` nulo, o de 3 a 200 caracteres sin los espacios de los extremos, con `unitDiscount > 0` y en una línea sin `listPrice` (nunca un servicio). |
+| `SaleLine_discount_reason_code_check` | `discountReasonCode` nulo, o uno de los cuatro códigos y con `discountReason`. |
+
+**Ninguna regla de la base exige el motivo**: la API publicada antes de V-1 guarda descuentos sin él y debe seguir funcionando mientras se reemplaza; las líneas anteriores quedan sin motivo. La obligación es del servidor nuevo.
+
+### 15.4 Interfaz
+
+Vender: el precio de cada producto se toca y abre «Precio final (c/u)» con el de lista como referencia; debajo de la línea, «$ 65.000 → $ 60.000 · rebaja $ 5.000» y «Motivo: …». El motivo es obligatorio (chips «Negociación con el cliente», «Cliente frecuente», «Producto con detalle» y «Otro», que abre un texto). Bajo el costo, el aviso naranja «Por debajo del costo ($ X)», que no bloquea. Sustituye al desplegable «Descuento por unidad». Nada llega al borrador hasta «Aplicar», así que el autoguardado nunca envía una rebaja sin motivo. Detalle de la venta: la rebaja y su motivo por línea («Sin motivo registrado» en las anteriores a V-1). Historial: «Con rebaja» en la venta. Ver el [README de diseño](diseno/README.md#precio-rebajado-con-motivo-v-1).
+
+### 15.5 Fuera de alcance
+
+Rebaja al total de la venta; cambiar la rebaja de una venta confirmada o entregada; ofertas (fase de Catálogo); reportes de rebajas; límites configurables.
+
+### 15.6 Pruebas
+
+- `npm.cmd run test:price-cut-postgres` (PostgreSQL local, guarda primero): migración con la consulta previa antes y después y sin deriva; el `INSERT` y el descuento sin motivo de la API publicada; precio final convertido en rebaja; motivo obligatorio; precio sobre la lista; aviso de costo; servicios; reglas de la base; reintento idempotente; mensajes HTTP; aislamiento entre cuentas.
+- API: `src/services/sale-customer.test.ts` (reglas con un doble de Prisma). Frontend: `scripts/verify-price-cut-ui.mjs` (en `npm test`) y `npm.cmd run test:price-cut-browser`.
