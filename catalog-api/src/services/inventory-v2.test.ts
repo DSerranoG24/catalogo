@@ -67,7 +67,7 @@ test("schemas: strict bodies, attributes unique, cost needs a price, only QUANTI
   assert.equal(parsed.variant.minimumStock, 0);
   assert.equal(parsed.variant.warrantyDays, undefined, "filled by the rule when absent");
   assert.equal(createProductSchema.safeParse({ operationId, name: "x", variant: { ...variant, kind: "UNIT" } }).success, false, "no kind in I-2");
-  assert.equal(createProductSchema.safeParse({ operationId, name: "x", kind: "SERVICE", variant }).success, false, "no kind in I-2");
+  assert.equal(createProductSchema.safeParse({ operationId, name: "x", kind: "BUNDLE", variant }).success, false, "only QUANTITY, UNIT (I-5a) and SERVICE (I-7)");
   assert.equal(createProductSchema.safeParse({ operationId, name: "x", variant: { ...variant, price: null, cost: "1" } }).success, false, "cost needs a price");
   assert.equal(createProductSchema.safeParse({ operationId, name: "x", variant: { ...variant, attributes: [{ name: "Color", value: "a" }, { name: "color", value: "b" }] } }).success, false);
   assert.equal(createProductSchema.safeParse({ operationId, name: "x", variant: { ...variant, barcode: "con espacio" } }).success, false);

@@ -336,8 +336,10 @@ export function makeInventoryV2Repository(database = prisma) {
       return read(async tx => {
         const variantFilters: Prisma.Sql[] = [];
         if (query.condition) variantFilters.push(Prisma.sql`i.condition = ${query.condition}::"InventoryItemCondition"`);
-        if (query.lowStock) variantFilters.push(Prisma.sql`i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock"`);
-        if (query.outOfStock) variantFilters.push(Prisma.sql`i.stock = 0`);
+        // I-7: a service has no stock: never low nor out of stock.
+        const notService = Prisma.sql`NOT EXISTS (SELECT 1 FROM inventory_products sp WHERE sp.id = i."productId" AND sp.kind = 'SERVICE')`;
+        if (query.lowStock) variantFilters.push(Prisma.sql`i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock" AND ${notService}`);
+        if (query.outOfStock) variantFilters.push(Prisma.sql`i.stock = 0 AND ${notService}`);
         if (query.damaged) variantFilters.push(Prisma.sql`i."damagedStock" > 0`);
         if (query.noPrice) variantFilters.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM item_commercial_terms t WHERE t."itemId" = i.id)`);
         if (query.compatibleModelId) variantFilters.push(Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
@@ -436,7 +438,6 @@ export function makeInventoryV2Repository(database = prisma) {
         const [product] = await lockProducts(tx, ownerId, [productId]);
         if (!product) fail("PRODUCT_NOT_FOUND");
         if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
-        if (product!.kind !== "QUANTITY" && product!.kind !== "UNIT") fail("KIND_NOT_SUPPORTED");
         const variantId = await insertVariant(tx, ownerId, product!, input.variant);
         await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
         return { result: { product: await productResult(tx, ownerId, productId), variantId } };
@@ -551,8 +552,8 @@ export function makeInventoryV2Repository(database = prisma) {
                  coalesce(sum(i.stock::numeric * t."unitSalePrice") FILTER (WHERE t."itemId" IS NOT NULL), 0)::text AS "valueAtPrice",
                  count(i.id) FILTER (WHERE i.stock > 0 AND t."referenceUnitCost" IS NULL) AS "withoutCost",
                  count(i.id) FILTER (WHERE i.stock > 0 AND t."itemId" IS NULL) AS "withoutPrice",
-                 count(i.id) FILTER (WHERE i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock") AS "lowStock",
-                 count(i.id) FILTER (WHERE i.id IS NOT NULL AND i.stock = 0) AS "outOfStock",
+                 count(i.id) FILTER (WHERE p.kind <> 'SERVICE' AND i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock") AS "lowStock",
+                 count(i.id) FILTER (WHERE p.kind <> 'SERVICE' AND i.id IS NOT NULL AND i.stock = 0) AS "outOfStock",
                  coalesce(sum(i."damagedStock"), 0) AS "damagedUnits",
                  coalesce(sum(i."damagedStock"::numeric * t."referenceUnitCost") FILTER (WHERE t."referenceUnitCost" IS NOT NULL), 0)::text AS "damagedValueAtCost",
                  coalesce(sum(i."atSupplierStock"), 0) AS "atSupplierUnits"
@@ -603,10 +604,11 @@ export function makeInventoryV2Repository(database = prisma) {
           const variants = hit.variantIds.map(id => product.variants.find(variant => variant.id === id)!).filter(Boolean).map(variant => {
             const matchedBy = variant.sku === sku ? "SKU" as const : variant.barcode !== null && variant.barcode === raw ? "BARCODE" as const : null;
             if (matchedBy) exacts.push({ productId: product.id, variantId: variant.id, matchedBy });
-            return { id: variant.id, name: variant.name, sku: variant.sku, attributes: variant.attributes, condition: variant.condition, price: variant.price,
+            return { id: variant.id, name: variant.name, sku: variant.sku, attributes: variant.attributes, condition: variant.condition, price: variant.price, minimumStock: variant.minimumStock,
               available: variant.stock, damaged: variant.damagedStock, imagePath: variant.imagePath, exact: matchedBy !== null };
           });
-          return { id: product.id, name: product.name, category: product.category, brand: product.brand, imagePath: product.primaryImage?.imagePath ?? null,
+          // I-7: kind tells Vender a service (no stock, editable price) and a phone (its unit).
+          return { id: product.id, name: product.name, kind: product.kind, category: product.category, brand: product.brand, imagePath: product.primaryImage?.imagePath ?? null,
             exact: hit.exact, relevance: hit.relevance, available: hit.available, variantCount: product.summary.variantCount, variants };
         });
         const unitExact = unit ? { productId: unit.item.productId, variantId: unit.itemId, matchedBy: unit.imei1 === code || unit.imei2 === code ? "IMEI" as const : "SERIAL" as const, unitId: unit.id, unitStatus: unit.status } : null;

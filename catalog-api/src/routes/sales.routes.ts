@@ -24,6 +24,9 @@ const SPANISH: Record<string, [number, string]> = {
   VOID_REQUIRES_REPLACEMENT: [409, "En una venta entregada, anula el pago y registra el pago correcto (anular y reemplazar)."],
   REPLACEMENT_AMOUNT_MISMATCH: [409, "El pago que reemplaza debe ser por el mismo monto que el pago anulado."],
   PAYMENTS_REQUIRED: [400, "Indica cómo se pagó la venta: envía los pagos (un anticipo de 0 es payments: [])."],
+  // I-7: the price is editable only on a service line, a whole number from 0 to 1.000.000.000.000.
+  PRICE_NOT_EDITABLE: [400, "Solo el precio de un servicio se puede cambiar en la venta; los productos usan su precio y el descuento."],
+  SERVICE_PRICE_OUT_OF_RANGE: [400, "El precio del servicio debe ser un valor entero entre $ 0 y $ 1.000.000.000.000."],
 };
 
 export function makeSalesRouter(service = makeSaleService(), authentication = authenticate, money = makeSaleMoneyService(), warranties = makeWarrantyService()) {

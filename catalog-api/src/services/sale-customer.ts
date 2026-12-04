@@ -16,6 +16,8 @@ export const saleCustomerInclude = (userId: string) => ({
   customer: { where: { ownerId: userId }, select: { id: true, fullName: true, phone: true, email: true, archivedAt: true, creditLimit: true } },
 } satisfies Prisma.SaleInclude);
 
+/** I-7: the highest price a service line may charge (contract 1.2 #3). */
+export const SERVICE_PRICE_MAX = 1_000_000_000_000n;
 const emptySnapshot = { customerId: null, customerNameSnapshot: null, customerPhoneSnapshot: null, customerEmailSnapshot: null };
 
 export async function findActiveSaleCustomer(tx: Prisma.TransactionClient, userId: string, customerId: string) {
@@ -89,19 +91,24 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
     } else if (!sale.customerId) {
       customer = { customerName: input.customerName, customerPhone: input.customerPhone };
     }
-    const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: input.lines.map(line => line.inventoryItemId) } }, include: { commercialTerms: true } });
+    // I-7: the reference's kind: a service's price is editable (its list price is copied), a product's is the terms' price.
+    const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: input.lines.map(line => line.inventoryItemId) } }, include: { commercialTerms: true, product: { select: { kind: true } } } });
     if (items.length !== input.lines.length) throw new Error("ITEM_NOT_FOUND");
     await tx.saleLine.deleteMany({ where: { saleId } });
     let subtotal = 0n, discountTotal = 0n;
     for (const line of input.lines) {
       const item = items.find(item => item.id === line.inventoryItemId);
       if (!item?.commercialTerms) throw new Error("PRICE_REQUIRED");
-      const price = item.commercialTerms.unitSalePrice, discount = BigInt(line.unitDiscount);
+      const service = (item as { product?: { kind?: string } }).product?.kind === "SERVICE";
+      if (line.unitPrice !== undefined && !service) throw new Error("PRICE_NOT_EDITABLE");
+      const listPrice = service ? item.commercialTerms.unitSalePrice : null;
+      const price = service && line.unitPrice !== undefined ? BigInt(line.unitPrice) : item.commercialTerms.unitSalePrice, discount = BigInt(line.unitDiscount);
+      if (service && (price > SERVICE_PRICE_MAX || listPrice! > SERVICE_PRICE_MAX)) throw new Error("SERVICE_PRICE_OUT_OF_RANGE");
       if (discount > price) throw new Error("INVALID_DISCOUNT");
       const lineTotal = (price - discount) * BigInt(line.quantity);
       subtotal += price * BigInt(line.quantity); discountTotal += discount * BigInt(line.quantity);
       await tx.saleLine.create({ data: { saleId, inventoryItemId: item.id, quantity: line.quantity, itemName: item.name, sku: item.sku,
-        unitPrice: price, unitCost: item.commercialTerms.referenceUnitCost, unitDiscount: discount, lineTotal, commercialTermsVersion: item.commercialTerms.version } });
+        unitPrice: price, unitCost: item.commercialTerms.referenceUnitCost, unitDiscount: discount, lineTotal, commercialTermsVersion: item.commercialTerms.version, ...(service ? { listPrice } : {}) } });
     }
     const updated = await tx.sale.update({ where: { id: saleId, userId }, data: { ...customer, subtotal, discountTotal, total: subtotal - discountTotal, version: { increment: 1 } }, include: saleCustomerInclude(userId) });
     await tx.saleOperation.create({ data: { id: input.operationId, requestId: input.operationId, saleId, userId, type: "UPDATE_DRAFT",

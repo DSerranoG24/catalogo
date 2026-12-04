@@ -29,6 +29,7 @@
     "test:inventory-damaged-postgres": "node dist/scripts/verify-inventory-damaged-postgres.js",
     "test:inventory-units-postgres": "node dist/scripts/verify-inventory-units-postgres.js",
     "test:warranties-postgres": "node dist/scripts/verify-warranties-postgres.js",
+    "test:services-postgres": "node dist/scripts/verify-services-postgres.js",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

@@ -661,7 +661,7 @@
             "description": "Respuesta de la API"
           },
           "400": {
-            "description": "INVALID_SALE_INPUT o datos de líneas inválidos"
+            "description": "INVALID_SALE_INPUT o datos de líneas inválidos; PRICE_NOT_EDITABLE o SERVICE_PRICE_OUT_OF_RANGE (I-7)"
           },
           "401": {
             "description": "Sesión requerida"
@@ -695,7 +695,8 @@
               }
             }
           }
-        }
+        },
+        "description": "I-7: lines[].unitPrice (opcional, entero 0..1e12 como cadena) solo en un servicio (SERVICE): es el precio cobrado y la línea guarda listPrice (el precio de lista copiado de sus términos). En un producto: PRICE_NOT_EDITABLE. Fuera de rango: SERVICE_PRICE_OUT_OF_RANGE. Cada línea de la respuesta trae listPrice (null salvo en servicios)."
       }
     },
     "/api/customers": {
@@ -3890,7 +3891,7 @@
           }
         ],
         "summary": "Crear referencia con su primera variante",
-        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price. I-5a: kind UNIT (celulares por IMEI) o QUANTITY (omitido = QUANTITY); la garantía por defecto de una variante UNIT sale de su condición: nueva 180 días, usada o reacondicionada 30.",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price. I-5a: kind UNIT (celulares por IMEI) o QUANTITY (omitido = QUANTITY); la garantía por defecto de una variante UNIT sale de su condición: nueva 180 días, usada o reacondicionada 30. I-7: kind SERVICE crea un servicio: sin existencias ni movimientos (SERVICE_NO_STOCK), nunca agotado; su precio es de lista y se puede cambiar al vender.",
         "requestBody": {
           "required": true,
           "content": {
@@ -4233,7 +4234,7 @@
           }
         ],
         "summary": "Búsqueda rápida",
-        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}.",
+        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}. I-7: cada grupo trae kind (QUANTITY, UNIT o SERVICE) y cada variante minimumStock; Vender agrega sin clics la variante exacta (código de barras, SKU o IMEI).",
         "responses": {
           "200": {
             "description": "{result:{exact:{productId,variantId,matchedBy}|null, products:[{id,name,category,brand,imageUrl,exact,relevance,available,variantCount,variants:[{id,name,sku,attributes,condition,price,available,imageUrl,exact}]}]}}"
@@ -5833,6 +5834,9 @@
                   "maximum": 2147483647
                 },
                 "unitDiscount": {
+                  "type": "string"
+                },
+                "unitPrice": {
                   "type": "string"
                 }
               },
@@ -8233,7 +8237,8 @@
             "type": "string",
             "enum": [
               "QUANTITY",
-              "UNIT"
+              "UNIT",
+              "SERVICE"
             ]
           },
           "categoryId": {

@@ -48,8 +48,8 @@ test("routes validate strictly before touching the repository and never cache", 
     for (const [path, method, body] of [
       ["/categories", "POST", { ...op(), name: "" }],
       ["/categories/not-a-uuid", "PATCH", { ...op(), expectedVersion: 1, name: "X" }],
-      // I-5a accepts UNIT and QUANTITY; SERVICE comes in I-7.
-      ["/products", "POST", { ...op(), name: "Forro", kind: "SERVICE", variant: { sku: "A" } }],
+      // QUANTITY, UNIT (I-5a) and SERVICE (I-7); nothing else.
+      ["/products", "POST", { ...op(), name: "Forro", kind: "BUNDLE", variant: { sku: "A" } }],
       ["/products", "POST", { ...op(), name: "Forro", variant: { sku: "A", price: "12.5" } }],
       ["/prices", "POST", { ...op(), items: [{ itemId: itemA, expectedTermsVersion: 1 }], change: { mode: "PERCENT", percent: "abc" } }],
       [`/products/${productId}/group`, "POST", { ...op(), expectedVersion: 1, variants: [{ itemId: itemA, expectedDataVersion: 1 }, { itemId: itemA, expectedDataVersion: 1 }] }],

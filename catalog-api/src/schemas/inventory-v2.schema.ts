@@ -51,8 +51,8 @@ export const updateVariantSchema = z.object({
 export const createProductSchema = z.object({
   ...operation,
   name: text(160),
-  // I-5a: UNIT (phones by IMEI) or QUANTITY. Omitted = QUANTITY, so earlier bodies keep their receipt hash. SERVICE comes in I-7.
-  kind: z.enum(["QUANTITY", "UNIT"]).optional(),
+  // I-5a: UNIT (phones by IMEI) or QUANTITY; I-7: SERVICE (no stock, list price). Omitted = QUANTITY, so earlier bodies keep their hash.
+  kind: z.enum(["QUANTITY", "UNIT", "SERVICE"]).optional(),
   categoryId: z.uuid().nullable().optional(),
   brand: optionalText(80).optional(),
   description: optionalText(2000).optional(),

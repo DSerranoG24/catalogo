@@ -112,7 +112,9 @@ export function makeSaleService(database = prisma) {
       // Confirmed/delivered conversions read stock, terms and cost only after locking the items in id order.
       const locked = input.mode === "DRAFT" ? null : await lockItems(tx, userId, bases.map(row => row.item.id));
       const lines = bases.map(({ line, item: base }) => { const item = locked ? locked.get(base.id) : base; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); if (!item.commercialTerms) throw new Error("PRICE_REQUIRED"); const currentPrice = Number(item.commercialTerms.unitSalePrice); if (currentPrice !== line.unitPrice && !input.acceptPriceDifference) throw new Error("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION"); const orderPrice = BigInt(line.unitPrice); const discount = 0n; return { line, item, orderPrice, discount, total: orderPrice * BigInt(line.quantity) }; }).sort((a, b) => compare(a.item.id, b.item.id));
-      if (locked) for (const row of lines) if (row.item.stock < row.line.quantity) throw new Error("STOCK_INSUFFICIENT");
+      // I-7: a service line has no stock: no check and no movement (contract 1.2 #4).
+      const isService = (item: any) => item?.product?.kind === "SERVICE";
+      if (locked) for (const row of lines) if (!isService(row.item) && row.item.stock < row.line.quantity) throw new Error("STOCK_INSUFFICIENT");
       // I-5a (contract 8): a UNIT line of the order takes the units chosen in the conversion dialog, as on confirming.
       const picks = locked ? planUnitPicks(lines.map((row: any) => ({ inventoryItemId: row.item.id, quantity: row.line.quantity, kind: row.item.product?.kind })), input.units) : new Map();
       const units = picks.size ? await takeUnits(tx, userId, picks) : new Map();
@@ -128,6 +130,7 @@ export function makeSaleService(database = prisma) {
         for (const row of lines) {
           const chosen = picks.get(row.item.id);
           if (chosen) { await sellLineUnits(tx, userId, { saleId: sale.id, saleLineId: saleLines.get(row.item.id).id, operationId: input.operationId, item: row.item, units: chosen.map((id: string) => units.get(id)), deliver: false, reason: "Conversión de pedido" }); continue; }
+          if (isService(row.item)) continue;
           await tx.inventoryItem.update({ where: { id: row.item.id }, data: { stock: { decrement: row.line.quantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: row.item.id, saleId: sale.id, saleLineId: saleLines.get(row.item.id).id, saleMovementRole: "SALE_CONFIRMATION", key: input.operationId, type: "OUT", quantity: row.line.quantity, previousStock: row.item.stock, resultingStock: row.item.stock - row.line.quantity, delta: -row.line.quantity, reason: "Conversión de pedido", actorUserId: userId, origin: "SALE" } });
         }
         // F2-2: the payment term is fixed on confirming (the business default unless the request sets one).
@@ -156,12 +159,15 @@ export function makeSaleService(database = prisma) {
       if (sale.status !== "DRAFT" || sale.version !== input.expectedVersion) throw new Error("VERSION_CONFLICT");
       const op = await operation(tx, userId, saleId, input, "CONFIRM");
       const lines = byItem(sale.lines); const items = await lockItems(tx, userId, lines.map(line => line.inventoryItemId));
-      for (const line of lines) { const item = items.get(line.inventoryItemId); if (!item || item.stock < line.quantity) throw new Error("STOCK_INSUFFICIENT"); if (!item.commercialTerms || item.commercialTerms.version !== line.commercialTermsVersion) throw new Error("PRICE_CHANGED"); }
+      // I-7: a service line skips the stock check and its movement (contract 1.2 #4); its terms version is still checked.
+      const service = (item: any) => item?.product?.kind === "SERVICE";
+      for (const line of lines) { const item = items.get(line.inventoryItemId); if (!item || (!service(item) && item.stock < line.quantity)) throw new Error("STOCK_INSUFFICIENT"); if (!item.commercialTerms || item.commercialTerms.version !== line.commercialTermsVersion) throw new Error("PRICE_CHANGED"); }
       // I-5a (contract 1.2 #2): each UNIT line brings its chosen units, as many as its quantity; they are locked after the items.
       const picks = planUnitPicks(lines.map(line => ({ inventoryItemId: line.inventoryItemId, quantity: line.quantity, kind: items.get(line.inventoryItemId)?.product?.kind })), input.units);
       const units = picks.size ? await takeUnits(tx, userId, picks) : new Map();
       for (const line of lines) { const item = items.get(line.inventoryItemId); const chosen = picks.get(line.inventoryItemId);
         if (chosen) { await sellLineUnits(tx, userId, { saleId, saleLineId: line.id, operationId: input.operationId, item, units: chosen.map(id => units.get(id)), deliver: input.deliverImmediately === true, reason: "Confirmación de venta" }); continue; }
+        if (service(item)) continue;
         await tx.inventoryItem.update({ where: { id: item.id }, data: { stock: { decrement: line.quantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: item.id, saleId, saleLineId: line.id, saleMovementRole: "SALE_CONFIRMATION", key: input.operationId, type: "OUT", quantity: line.quantity, previousStock: item.stock, resultingStock: item.stock - line.quantity, delta: -line.quantity, reason: "Confirmación de venta", actorUserId: userId, origin: "SALE" } }); }
       const status = input.deliverImmediately ? "DELIVERED" : "CONFIRMED";
       // F2-2: the term is fixed on confirming; a delivery fixes the due date (Bogotá day of delivery + term), paid or not.
@@ -217,6 +223,7 @@ export function makeSaleService(database = prisma) {
       for (const line of lines) { const item = items.get(line.inventoryItemId); if (!item) throw new Error("ITEM_NOT_FOUND");
         const open = openUnitIds([line]);
         if (open.length) { await cancelLineUnits(tx, userId, { saleId, saleLineId: line.id, operationId: input.operationId, reason: input.reason, item, unitIds: open, units }); continue; }
+        if (item.product?.kind === "SERVICE") continue; // I-7: a service has no stock to put back
         await tx.inventoryItem.update({ where: { id: item.id }, data: { stock: { increment: line.quantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: item.id, saleId, saleLineId: line.id, saleMovementRole: "SALE_CANCELLATION", key: input.operationId, type: "IN", quantity: line.quantity, previousStock: item.stock, resultingStock: item.stock + line.quantity, delta: line.quantity, reason: input.reason, actorUserId: userId, origin: "SALE" } }); }
       const updated = await tx.sale.update({ where: { id: saleId }, data: { status: "CANCELLED", cancelledAt: new Date(), version: { increment: 1 } }, include: saleResultInclude });
       if (sale.paymentMode !== "TRACKED") { await succeed(tx, op, updated); return updated; }
@@ -253,6 +260,7 @@ export function makeSaleService(database = prisma) {
       const units = await lockUnits(tx, userId, rows.flatMap(row => (row.line.units ?? []).flatMap(unit => "unitId" in unit ? [unit.unitId] : [])));
       const ret = await tx.saleReturn.create({ data: { saleId, userId, operationId: input.operationId, reason: input.reason } });
       for (const { line, saleLine } of rows) { await tx.saleReturnLine.create({ data: { returnId: ret.id, saleLineId: line.saleLineId, receivedQuantity: line.receivedQuantity, resellableQuantity: line.resellableQuantity, damagedQuantity: line.damagedQuantity } }); returned.set(saleLine.id, (returned.get(saleLine.id) ?? 0) + line.receivedQuantity);
+        if (items.get(saleLine.inventoryItemId)?.product?.kind === "SERVICE") continue; // I-7: a returned service moves no stock (its money is settled below)
         if (line.units?.length) { const item = items.get(saleLine.inventoryItemId); if (!item) throw new Error("ITEM_NOT_FOUND"); await returnLineUnits(tx, userId, { saleId, saleLineId: saleLine.id, returnId: ret.id, operationId: input.operationId, reason: input.reason, item, returned: line.units, units }); continue; }
         if (line.resellableQuantity) { const item = items.get(saleLine.inventoryItemId); if (!item) throw new Error("ITEM_NOT_FOUND"); await tx.inventoryItem.update({ where: { id: item.id }, data: { stock: { increment: line.resellableQuantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: item.id, saleId, saleLineId: saleLine.id, saleMovementRole: "SALE_RETURN_RESELLABLE", key: input.operationId, type: "IN", quantity: line.resellableQuantity, previousStock: item.stock, resultingStock: item.stock + line.resellableQuantity, delta: line.resellableQuantity, reason: input.reason, actorUserId: userId, origin: "SALE" } }); item.stock += line.resellableQuantity; }
         // I-4 (contract 4): what comes back damaged enters the damaged bucket with its movement (key «<operationId>:damaged»,

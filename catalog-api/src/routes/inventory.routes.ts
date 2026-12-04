@@ -37,6 +37,7 @@ for (const operation of ["list", "create", "history", "move"] as const) {
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ message: "Tu sesión ya no está disponible. Inicia sesión para continuar." });
       if (error instanceof Error && error.message === "NOT_FOUND") return res.status(404).json({ message: "Producto no encontrado." });
       if (error instanceof Error && error.message === "UNIT_TRACKED") return res.status(409).json({ code: "UNIT_TRACKED", message: "Este producto se maneja por unidad (IMEI): sus existencias cambian al registrar, vender o marcar equipos, no con entradas o salidas." });
+      if (error instanceof Error && error.message === "SERVICE_NO_STOCK") return res.status(409).json({ code: "SERVICE_NO_STOCK", message: "Un servicio no tiene existencias: no lleva entradas, salidas ni ajustes." });
       if (error instanceof Error && error.message === "INVALID_STOCK") return res.status(409).json({ message: "El movimiento excede las existencias o el límite permitido." });
       if ((error instanceof Error && error.message === "KEY_CONFLICT") || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) return res.status(409).json({ message: "El SKU o identificador ya está en uso. Revisa el inventario antes de reintentar." });
       return res.status(500).json({ message: "No se pudo completar la operación de inventario. Puedes reintentar." });

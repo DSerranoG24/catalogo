@@ -35,7 +35,7 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   PRODUCT_HAS_STOCK: [409, "El producto tiene existencias (disponibles, averiadas o en el proveedor). Déjalas en cero antes de archivarlo."],
   INSUFFICIENT_BUCKET_STOCK: [409, "No hay suficientes unidades en ese estado para mover esa cantidad."],
   BUCKET_LIMIT: [409, "La cantidad supera el límite permitido."],
-  KIND_NOT_SUPPORTED: [409, "Ese tipo de producto todavía no admite variantes nuevas."],
+  KIND_NOT_SUPPORTED: [409, "Esa acción no aplica a este tipo de producto."],
   KIND_MISMATCH: [409, "Solo se agrupan variantes del mismo tipo."],
   VARIANT_ALREADY_IN_PRODUCT: [409, "Alguna variante ya pertenece a este producto."],
   IDEMPOTENCY_CONFLICT: [409, "Esta operación ya se registró con otros datos."],

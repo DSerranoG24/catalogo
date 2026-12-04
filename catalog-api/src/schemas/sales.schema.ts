@@ -6,7 +6,8 @@ const uuid = z.uuid();
 export const saleOperationStatusSchema = z.enum(["PREPARED", "SUCCEEDED", "REJECTED", "ABANDONED"]);
 export const saleMovementRoleSchema = z.enum(["SALE_CONFIRMATION", "SALE_CANCELLATION", "SALE_RETURN_RESELLABLE", "SALE_RETURN_DAMAGED"]);
 export const saleOperationSchema = z.object({ operationId: uuid, requestId: uuid, expectedSaleVersion: z.number().int().positive().nullable(), status: saleOperationStatusSchema, requestHash: z.string().regex(/^[a-f0-9]{64}$/), responseSnapshot: z.unknown().nullable() }).strict();
-export const saleLineInputSchema = z.object({ inventoryItemId: uuid, quantity, unitDiscount: money }).strict();
+/** I-7: unitPrice only on a service line (the price charged, 0 to 1e12); omitted on products, so earlier bodies keep their hash. */
+export const saleLineInputSchema = z.object({ inventoryItemId: uuid, quantity, unitDiscount: money, unitPrice: money.optional() }).strict();
 export const createSaleSchema = z.object({ operationId: uuid, requestId: uuid, customerId: uuid.nullable().optional(), customerName: z.string().trim().max(160).optional(), customerPhone: z.string().trim().max(40).optional() }).strict();
 export const updateDraftSaleSchema = z.object({ operationId: uuid, expectedVersion: z.number().int().positive(), lines: z.array(saleLineInputSchema).min(1).max(100), customerId: uuid.nullable().optional(), customerName: z.string().trim().max(160).nullable().optional(), customerPhone: z.string().trim().max(40).nullable().optional() }).strict();
 // ---- Payments of a sale (F2a-2b, docs/sales-payments-cartera-contract.md). Amounts: COP integers as strings, 1..1e12. ----

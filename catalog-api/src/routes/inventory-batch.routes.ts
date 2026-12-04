@@ -22,6 +22,7 @@ function failure(error: unknown, res: Response) {
     STALE_BATCH: [409, "El saldo o los datos cambiaron después de la vista previa. Previsualiza de nuevo; no se aplicó ninguna fila."],
     BATCH_NOT_READY: [409, "Corrige o excluye los errores y genera una vista previa antes de confirmar."], BATCH_INCOMPLETE: [409, "Faltan filas del lote. Completa la carga antes de previsualizar."],
     BATCH_TERMINAL: [409, "El lote ya está aplicado o cancelado. Consulta su resultado; no se volverá a aplicar."], BATCH_QUOTA: [429, "Tienes cinco lotes pendientes. Reanuda o cancela uno antes de crear otro."],
+    SERVICE_NO_STOCK: [409, "Algún producto del lote es un servicio: no tiene existencias. Excluye esas filas o deja su stock en 0."],
     UNIT_TRACKED: [409, "Algún producto del lote se maneja por unidad (IMEI): sus existencias cambian registrando o vendiendo equipos. Excluye esas filas o deja su stock igual."],
     BATCH_LIMIT: [413, "El lote excede 500 filas o su límite de tamaño. Divídelo explícitamente."], EXPORT_LIMIT: [413, "La exportación excede la cuota. Selecciona un segmento más pequeño; no se entregó un archivo truncado."],
   };

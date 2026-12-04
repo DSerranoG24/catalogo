@@ -36,7 +36,8 @@ test("the «Unidad» column of section 4 matches the buckets of I-4", () => {
 test("UNIT warranty by condition: new 180, used or refurbished 30", () => {
   assert.deepEqual(["NEW", "USED", "REFURBISHED"].map(condition => defaultWarrantyDays("UNIT", condition as never)), [180, 30, 30]);
   assert.equal(createProductSchema.safeParse({ operationId: uuid(1), name: "iPhone", kind: "UNIT", variant: { sku: "IP" } }).success, true);
-  assert.equal(createProductSchema.safeParse({ operationId: uuid(1), name: "Mano de obra", kind: "SERVICE", variant: { sku: "MO" } }).success, false, "SERVICE in I-7");
+  assert.equal(createProductSchema.safeParse({ operationId: uuid(1), name: "Mano de obra", kind: "SERVICE", variant: { sku: "MO" } }).success, true, "SERVICE since I-7");
+  assert.equal(createProductSchema.safeParse({ operationId: uuid(1), name: "Otro", kind: "BUNDLE", variant: { sku: "B" } }).success, false);
   assert.equal("kind" in createProductSchema.parse({ operationId: uuid(1), name: "Forro", variant: { sku: "F" } }), false, "omitted: earlier receipts keep their hash");
 });
 

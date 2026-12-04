@@ -259,5 +259,6 @@ main().then(() => { console.log(JSON.stringify({ success: true, checks: results,
   .finally(async () => {
     try { if (database && schemaCreated) await database.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`); } catch { /* reported by the run */ }
     await database?.$disconnect();
-    if (folder) await rm(folder, { recursive: true, force: true });
+    // Windows may hold the copied Prisma engine for a moment (EBUSY): retry the cleanup.
+    if (folder) await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   });

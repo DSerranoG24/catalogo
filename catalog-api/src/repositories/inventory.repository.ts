@@ -37,6 +37,7 @@ export async function applyInventoryMovement(tx: Prisma.TransactionClient, userI
     return existing;
   }
   if (rows[0]!.kind === "UNIT") throw new Error("UNIT_TRACKED");
+  if (rows[0]!.kind === "SERVICE") throw new Error("SERVICE_NO_STOCK"); // I-7
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId } });
   const data = movementData(userId, itemId, item.stock, input, batch);
   await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: data.resultingStock, stockVersion: { increment: 1 } } });
@@ -53,6 +54,7 @@ export async function applyInventoryBatchMovements(tx: Prisma.TransactionClient,
     WHERE i."userId"=${userId} AND i.id IN (${Prisma.join(ids)}) ORDER BY i.id FOR UPDATE OF i`);
   // I-5a: a UNIT variant's stock only moves with its units (IMEI), never with a count.
   if (items.some(item => item.kind === "UNIT")) throw new Error("UNIT_TRACKED");
+  if (items.some(item => item.kind === "SERVICE")) throw new Error("SERVICE_NO_STOCK"); // I-7: a service has no stock
   const byId = new Map(items.map(item => [item.id, item]));
   const data = requests.map(row => { const item = byId.get(row.itemId); if (!item) throw new Error("NOT_FOUND"); return { id: randomUUID(), ...movementData(userId, row.itemId, item.stock, row.input, row.batch) }; });
   const changes = JSON.stringify(data.map(row => ({ id: row.itemId, stock: row.resultingStock })));

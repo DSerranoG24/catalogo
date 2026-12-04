@@ -97,7 +97,7 @@ function fixture() {
         if (failLine) throw new Error("TEST_LINE_FAILURE");
         const data = args.data; assert.ok(data.saleId && data.inventoryItemId);
         const line: SaleLine = { id: randomUUID(), saleId: data.saleId, inventoryItemId: data.inventoryItemId, quantity: data.quantity, itemName: data.itemName, sku: data.sku,
-          unitPrice: BigInt(String(data.unitPrice)), unitCost: data.unitCost == null ? null : BigInt(String(data.unitCost)), unitDiscount: BigInt(String(data.unitDiscount ?? 0)), lineTotal: BigInt(String(data.lineTotal)), commercialTermsVersion: data.commercialTermsVersion };
+          unitPrice: BigInt(String(data.unitPrice)), unitCost: data.unitCost == null ? null : BigInt(String(data.unitCost)), unitDiscount: BigInt(String(data.unitDiscount ?? 0)), lineTotal: BigInt(String(data.lineTotal)), commercialTermsVersion: data.commercialTermsVersion, listPrice: data.listPrice == null ? null : BigInt(String(data.listPrice)) };
         lines.push(line); return line;
       },
     };
