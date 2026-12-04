@@ -201,7 +201,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 | I-4 | Cubos y `TRANSFER` (dos filas por `transferId`) en el libro, contadores con `stockVersion`; averiados para `QUANTITY`; devoluciones dañadas que entran a averiado; pérdidas | I-2. **Implementada 2026-12-02** en la rama `i-4`; migración `20261202100000_inventory_damaged_buckets` no aplicada ([runbook](despliegue-i-4.md)). Ver 9.4 |
 | I-5 | Unidades con IMEI: alta y escaneo, elección al confirmar (Vender y conversión de pedidos), reserva, cancelación y devolución | I-2, Cartera F2 terminada. **I-5a (esquema y API) implementada 2026-12-03** en la rama `i-5a`; migración `20261203100000_inventory_units` no aplicada ([runbook](despliegue-i-5a.md)). Ver 9.5. **I-5b (interfaz) implementada 2026-12-03** en la rama `i-5b`, sin migración (9.6) |
 | I-6 | Garantías: `sale_line_warranties` al entregar, consulta y reclamo con cambio o rechazo | I-4, I-5. **Implementada 2026-12-04** en la rama `i-6`; migración `20261204100000_warranties` no aplicada ([runbook](despliegue-i-6.md)). Ver 9.7 |
-| I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3 |
+| I-7 | Vender con chips de variantes, categorías, escáner y servicios con precio editable | I-3. **Implementada 2026-12-03** en la rama `i-7`; migración `20261205100000_service_lines` no aplicada ([runbook](despliegue-i-7.md)). Ver 9.8 |
 
 ### 9.1 I-1 implementada (esquema base)
 
@@ -597,6 +597,63 @@ Todos los códigos llevan su mensaje en español (`WARRANTY_ERRORS`, y en el fro
 - API: `warranties.test.ts` (fechas de Bogotá, vigencia, cuerpos y mensajes) y los dobles de ventas con las garantías.
 - `test:warranties-postgres` (nuevo, 16 etapas): ver [estado](estado.md).
 - Frontend: `verify-warranty-ui.mjs` (en `npm test`) y `npm.cmd run test:warranty-browser` (nuevo, 7 bloques, 1440 y 375 px).
+
+### 9.8 I-7 implementada (Vender con variantes, categorías, escáner y servicios)
+
+Implementada el 03/12/2026 en la rama `i-7`, sobre `main` en `e9d98a0` (I-6 publicada). **Una migración aditiva**, `20261205100000_service_lines`, que el dueño aplica con el [runbook](despliegue-i-7.md) antes del push. **Sin relleno:** no hay servicios antes de esta fase y las líneas anteriores quedan con `listPrice` nulo. Ensayo: `npm.cmd run test:services-postgres`.
+
+Código: `src/services/sale-customer.ts` (precio del servicio en el borrador), `src/services/sale.service.ts` (confirmar, entregar, cancelar, devolver y convertir pedidos sin existencias para servicios), `src/repositories/inventory-v2.repository.ts` e `inventory.repository.ts`; en el frontend `components/sell/` (`ProductGrid`, `SellPanel`, `useSellDraft`), `lib/sell-catalog.mjs` y `components/inventory-v2/`.
+
+#### Esquema
+
+| Objeto | Qué hace |
+| --- | --- |
+| `"SaleLine"."listPrice"` (BIGINT, nula) | El precio de lista copiado de los términos comerciales del servicio al poner su precio en el borrador. El precio cobrado sigue en `unitPrice`. Nula en los productos, que conservan su precio fijo y su descuento. |
+| CHECK `SaleLine_list_price_check` | Con `listPrice`, ese precio y `unitPrice` son enteros de 0 a 1e12. |
+| `inventory_movement_unit_guard()` (sustituida) | Rechaza cualquier movimiento de una variante `SERVICE` (`INVENTORY_SERVICE_NO_STOCK`). Las reglas de I-5a (UNIT exige su equipo; los demás no llevan equipo) no cambian. |
+| `inventory_unit_counters_check()` (sustituida, al confirmar) | Una variante `SERVICE` tiene sus tres contadores en 0. Las reglas de I-5a no cambian. |
+
+La API publicada antes de I-7 funciona con el esquema nuevo: inserta líneas sin `listPrice` y no puede crear servicios.
+
+#### API
+
+| Ruta | Cambio | Errores |
+| --- | --- | --- |
+| `PATCH /sales/:id` | `lines[].unitPrice` opcional (cadena de dígitos): solo en un servicio, es el precio cobrado y la línea guarda `listPrice`. Sin `unitPrice`, el servicio cobra su precio de lista | 400 `PRICE_NOT_EDITABLE` (en un producto), `SERVICE_PRICE_OUT_OF_RANGE` (más de 1e12) |
+| `GET /sales`, `GET /sales/:id` y las respuestas de venta | `lines[].listPrice` (nulo salvo en servicios) | — |
+| `POST /sales/:id/confirm`, `/deliver`, `/cancel`, `/returns` y `POST /orders/:id/convert-to-sale` | Un servicio no exige ni mueve existencias. El dinero se cobra, se cancela y se devuelve como en cualquier venta; la garantía de entrega sigue la regla de I-6 (solo con días > 0) | — |
+| `POST /inventory/products` | `kind: SERVICE`: un servicio sin existencias con su precio de lista; `POST /inventory/products/:id/variants` acepta variantes de un servicio | — |
+| `GET /inventory/products` y `GET /inventory/summary` | `kind=SERVICE` filtra los servicios; un servicio nunca cuenta en `lowStock` ni en `outOfStock` | — |
+| `GET /inventory/search` | Cada grupo trae `kind`; cada variante, `minimumStock` | — |
+| Movimientos y lotes (`POST /inventory/items/:id/movements`, lotes de inventario) | Rechazan un servicio | 409 `SERVICE_NO_STOCK` |
+| Acciones de cubos y conversión a IMEI | Siguen sin aplicar a un servicio | 409 `KIND_NOT_SUPPORTED` («Esa acción no aplica a este tipo de producto.») |
+
+Todos los códigos nuevos llevan su mensaje en español en las rutas y en el frontend.
+
+#### Interfaz
+
+- **Vender:** una tarjeta por referencia con su foto (`imageUrl`) y su rango de precio. Con varias variantes, «Elegir diseño» abre las fichas «diseño · precio · disponibles» y un toque agrega esa variante; con una sola, + la agrega directamente. Chips de categoría («Todos» y las del dueño). El buscador usa `GET /inventory/search` y, con Enter, un código exacto (código de barras, SKU o IMEI) agrega su variante o su equipo sin más clics. Un servicio en el ticket muestra «Precio cobrado (c/u)» editable con «Precio de lista $ X» y se vende en cualquier cantidad.
+- **Inventario:** «Servicio» al agregar un producto, el chip «Servicios» y una ficha sin existencias («Sin existencias» y la pastilla «Servicio» en la lista).
+- **Compatibilidad:** con una API sin `GET /inventory/products`, Vender vuelve a `GET /inventory/items`.
+
+Detalle visual: [diseño, I-7](diseno/README.md#vender-con-variantes-categorías-escáner-y-servicios-i-7).
+
+#### Interpretaciones
+
+1. **El precio editable vive solo en el borrador:** la línea del servicio guarda el precio cobrado (`unitPrice`) y el de lista (`listPrice`) al editar el borrador; confirmar comprueba la versión de los términos como siempre y no recalcula el precio cobrado.
+2. **El descuento por unidad sigue disponible** en un servicio y nunca puede superar el precio cobrado; el total sigue siendo del servidor.
+3. **Un servicio nunca lleva movimientos**; cancelar o devolver una venta con servicios solo mueve el dinero. Si el dueño le pone días de garantía (la garantía de una reparación), la entrega la registra como en I-6. Su reclamo se puede abrir, rechazar y cerrar, pero «Cambiar por otro igual» responde `EXCHANGE_NO_STOCK` sin escribir nada: rehacer un servicio corresponde a F4 (servicio técnico).
+4. **«Sin existencias»:** un servicio admite variantes (por ejemplo, por modelo de equipo), pero ninguna tiene existencias, cubos, equipos ni lotes; la base de datos lo garantiza aunque falle la API.
+5. **Los chips de categoría** son las categorías del dueño (las de Inventario), no los tipos fijos de la maqueta; «Todos» quita el filtro. Al buscar, la categoría elegida filtra los grupos de la búsqueda en el navegador.
+6. **El lector** es el mismo buscador: el Enter que envía un lector, o el que pulsa una persona, busca un código exacto. Un texto que no es un código exacto se queda filtrando la rejilla.
+7. **Un IMEI exacto** pasa por la búsqueda de equipos de I-5b, que comprueba que el equipo está disponible y no está ya en el ticket.
+8. **Un precio de 0 es válido** para un servicio (por ejemplo, una revisión gratis).
+
+#### Pruebas
+
+- API: los dobles de ventas con `listPrice`, el esquema de `kind` (SERVICE válido, BUNDLE no) y las rutas.
+- `test:services-postgres` (nuevo, 11 etapas): ver [estado](estado.md).
+- Frontend: `verify-sell-catalog.mjs` (en `npm test`), `npm.cmd run test:sell-v2-browser` (nuevo, 9 bloques, 1440 y 375 px) y `test:inventory-browser` (alta de un servicio).
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
 

@@ -254,8 +254,8 @@ Si se pierde la respuesta, «Reintentar» reenvía la misma `operationId` con un
 **Diferencias con la maqueta:**
 - Sin cabecera propia: logo, eslogan, «Inventario ▾», campana y «Bodega: Principal» no están; se usa el menú lateral común.
 - **«Fiado» (F2-4a):** cuarto botón, con el icono de apretón de manos de la maqueta. Solo aparece si la API tiene el fiado (`GET /receivables/settings` responde). Añade una fila «Fiado» con lo que falta (no es un pago), exige cliente («Buscar o crear cliente» lleva al buscador) y muestra «Plazo (días)» con el del negocio y «Vence el dd/mm/aaaa». En la columna del ticket (22–27 rem) los cuatro botones van en 2 × 2; en una fila solo desde 28 rem, porque «Transferencia» no cabe. Con cupo superado, aviso naranja «Supera su cupo de fiado · Cupo $X, debe hoy $Y, quedaría debiendo $Z» con «Volver» y «Fiar de todas formas».
-- Ocultos hasta su fase: chips de categoría (F1e), icono de lector (F1d), atajo F2 y recibos (F5b). La insignia de pedidos nuevos en «Pedidos» no se muestra.
-- **Sin fotos:** la lista de inventario no trae URL de imagen (`/inventory/items/:id/images` solo da la ruta de almacenamiento, sin URL firmada). Las tarjetas y las líneas muestran la inicial del producto en un mosaico azul. Mostrar fotos requiere un cambio de API.
+- Ocultos hasta su fase: atajo F2 y recibos (F5b). Los chips de categoría y el icono del lector llegaron con [I-7](#vender-con-variantes-categorías-escáner-y-servicios-i-7). La insignia de pedidos nuevos en «Pedidos» no se muestra.
+- **Fotos (desde I-7):** las tarjetas y las líneas del ticket muestran la foto firmada (`imageUrl`) de la variante o de su referencia; sin foto, la inicial del producto en un mosaico azul.
 - **Un solo dato de disponibilidad**, en vez de la pastilla «Stock: n» más «n disponibles».
 - En el ticket, cada línea ocupa dos filas (nombre y papelera; cantidad y subtotal), para caber en la columna de 22 a 27 rem; el descuento por unidad es plegable.
 - «Guardar borrador» y «Confirmar, entregar después» son dos botones secundarios lado a lado, no enlaces de texto, para tener objetivos de 44 px.
@@ -393,7 +393,7 @@ Referencia visual: [`inventario.png`](inventario.png). Contrato: [sección 9.3](
 
 Contrato: [sección 9.6](../inventory-v2-contract.md#96-i-5b-implementada-celulares-por-imei-interfaz). Código: `components/inventory-v2/units.tsx`, `components/sell/UnitPicker.tsx` y `lib/inventory-units-ui.mjs`.
 
-- **Chips:** «Celulares» (`kind=UNIT`) y «Accesorios» (`kind=QUANTITY`) después de «Todos», como en la maqueta. «Servicios» sigue oculto hasta I-7.
+- **Chips:** «Celulares» (`kind=UNIT`) y «Accesorios» (`kind=QUANTITY`) después de «Todos», como en la maqueta. «Servicios» (`kind=SERVICE`) aparece desde I-7.
 - **Fila de un producto por unidad:** pastilla «Por unidad · IMEI»; las variantes en chips «diseño · condición · precio · stock» (la condición con fondo naranja si no es nueva); «n equipos» en lugar de «n disp.» y debajo «n IMEI registrados · n apartados». Sin − / + en móvil.
 - **Agregar producto:** dos opciones, «Por cantidad» y «Por unidad (IMEI)»; con la segunda, la nota dice la garantía según la condición («180 días (nuevo)» o «30 días (usado o reacondicionado)»).
 - **Ficha de un producto por unidad:** la pestaña «Existencias» se llama «Equipos». Muestra cuatro cifras (Disponibles, Apartados, Averiados, En proveedor), el botón principal «Registrar equipos», las seis acciones de averiados, el filtro por estado y la lista de equipos (IMEI en monoespaciada, IMEI 2, serial, condición, costo y estado: Disponible, Apartado, Vendido, Averiado, En proveedor, Dado de baja), cada uno con «Historial» y, si está en una venta, «Ver la venta».
@@ -418,3 +418,27 @@ Contrato: [sección 9.7](../inventory-v2-contract.md#97-i-6-implementada-garant�
 - **Inventario:** al buscar el IMEI de un equipo vendido, una tarjeta bajo el aviso: «IMEI · Vendido · En garantía hasta …» y «Ver la venta».
 
 **Pruebas:** `scripts/verify-warranty-ui.mjs` (en `npm test`) y `npm.cmd run test:warranty-browser` (`WARRANTY_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px).
+
+## Vender con variantes, categorías, escáner y servicios (I-7)
+
+Contrato: [sección 9.8](../inventory-v2-contract.md#98-i-7-implementada-vender-con-variantes-categorías-escáner-y-servicios). Referencia visual: [`vender-escritorio.png`](vender-escritorio.png) e [`inventario.png`](inventario.png). Código: `components/sell/ProductGrid.tsx`, `components/sell/SellPanel.tsx`, `components/sell/useSellDraft.ts` y `lib/sell-catalog.mjs`; en Inventario, `components/inventory-v2/dialogs.tsx`, `InventoryPage.tsx` y `ProductPanel.tsx`.
+
+| Bloque | Qué muestra | Depende de |
+| --- | --- | --- |
+| Buscador | «Buscar por modelo, nombre, diseño, código o IMEI», con el icono del lector y el atajo F1. Al escribir, la rejilla muestra los grupos de la búsqueda («13pro» encuentra «13 Pro»). **Enter** con un código exacto (código de barras, SKU o IMEI) lo agrega al ticket sin más clics y vacía el buscador; un IMEI agrega ese equipo; si nada coincide: «Ningún producto coincide con ese código.» | `GET /inventory/search?q=&limit=24` |
+| Chips de categoría | «Todos» y las categorías del dueño, en su orden, con desplazamiento horizontal en móvil (`aria-pressed`). Ocultos si el dueño no tiene categorías | `GET /inventory/categories`; la rejilla, `GET /inventory/products?categoryId=` |
+| Tarjeta de una referencia con una variante | Igual que antes (foto, nombre, SKU, precio, un dato de disponibilidad, + y − n +) | `GET /inventory/products` |
+| Tarjeta de una referencia con varias variantes | Foto, nombre, «n diseños · n disponibles» («versiones» en celulares), **rango de precio** («$ 25.000 – 35.000») y «Elegir diseño». Al abrirla ocupa toda la fila y muestra las fichas «diseño · $ precio · disponibles» (naranja con stock bajo, rojo y desactivada si está agotada; un celular usado dice «Usado»). Un toque agrega esa variante; la ficha elegida se ve azul con su cantidad. El nombre accesible de cada ficha incluye el precio y las existencias | Igual |
+| Servicio en la rejilla | «Precio de lista · editable» bajo el nombre y la pastilla morada «Servicio» con una llave inglesa; nunca «Agotado» ni «Quedan n» | Igual |
+| Servicio en el ticket | «Precio cobrado (c/u)» editable (campo de monto) y debajo «Precio de lista $ X»; − n + sin tope. Un precio fuera de 0 a $ 1.000.000.000.000 o con decimales muestra el error en rojo y no se envía. El total sigue siendo el del servidor | `PATCH /sales/:id` con `lines[].unitPrice` |
+| Inventario | «Agregar producto» ofrece tres opciones: «Por cantidad», «Por unidad (IMEI)» y **«Servicio»** («Reparaciones o instalaciones: sin existencias»), con la nota «Un servicio no lleva existencias ni se agota…». Chip «Servicios»; en la lista, «Sin existencias» y la pastilla «Servicio»; en la ficha, la pestaña Existencias explica que no lleva existencias y no tiene movimientos ni ± rápidos | `POST /inventory/products` con `kind: SERVICE` |
+
+**Compatibilidad:** con una API sin `GET /inventory/products` (404), Vender vuelve a `GET /inventory/items`, con una tarjeta por artículo como antes, y el lector solo reconoce IMEI. Si la búsqueda encuentra un IMEI cuya variante no viene en los grupos, se usa la búsqueda de equipos de I-5b.
+
+**Diferencias con la maqueta:**
+- Los chips de categoría son las **categorías del dueño**, sin icono; la maqueta muestra «Celulares», «Accesorios» y «Repuestos» con iconos.
+- El buscador va bajo la cabecera, a todo el ancho de la columna de productos, y no junto al título.
+- Las fichas de variante y el precio editable del servicio no están en la maqueta: siguen su estilo (bordes redondeados, azul de selección, tonos de disponibilidad).
+- Sigue sin la pastilla «Stock: n»: un solo dato de disponibilidad.
+
+**Pruebas:** `scripts/verify-sell-catalog.mjs` (en `npm test`) y `npm.cmd run test:sell-v2-browser` (`SELL_V2_SCREENSHOTS=<carpeta>` guarda capturas a 1440 y 375 px: `1440-variantes`, `1440-ticket-mixto`, `1440-venta-mixta`, `375-variantes`, `375-ticket-mixto`). `test:inventory-browser` cubre el alta de un servicio y el chip «Servicios».
