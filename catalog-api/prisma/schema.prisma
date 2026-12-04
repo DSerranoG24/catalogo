@@ -570,6 +570,11 @@ model SaleLine {
   /// I-7 (migration 20261205100000_service_lines): the list price copied from a service's terms; unitPrice is then the price charged
   /// (editable only for services, 0 to 1e12, CHECK "SaleLine_list_price_check"). NULL on product lines.
   listPrice BigInt?
+  /// V-1 (migration 20261206100000_sale_line_discount_reason): why a product line's price was cut (unitDiscount > 0), 3 to 200
+  /// characters, and the quick reason chosen (NEGOTIATION, FREQUENT_CUSTOMER, PRODUCT_DETAIL or OTHER). The new API requires the
+  /// reason for every cut; the database does not (lines saved before V-1 have none). NULL on service lines.
+  discountReason String? @db.VarChar(200)
+  discountReasonCode String? @db.VarChar(30)
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   movements InventoryMovement[]
