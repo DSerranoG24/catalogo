@@ -567,6 +567,9 @@ model SaleLine {
   unitDiscount BigInt @default(0)
   lineTotal BigInt
   commercialTermsVersion Int
+  /// I-7 (migration 20261205100000_service_lines): the list price copied from a service's terms; unitPrice is then the price charged
+  /// (editable only for services, 0 to 1e12, CHECK "SaleLine_list_price_check"). NULL on product lines.
+  listPrice BigInt?
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   movements InventoryMovement[]
