@@ -22,6 +22,7 @@ Este proyecto está en producción.
 - No reorganizar el repositorio mientras se corrigen problemas prioritarios.
 - No eliminar funciones existentes sin comprobar sus consumidores.
 - Proteger los cambios locales que todavía no estén confirmados.
+- Responder y documentar siempre en español.
 - No leer `.env`, `.env.*` ni archivos de credenciales o claves, ni imprimir variables de entorno. Si una tarea parece necesitarlo, detente y pregunta.
 - No consultar producción de ninguna forma, ni siquiera solo para leer: API desplegada, base de datos, Supabase, Render, Vercel. Esto incluye comandos de Prisma (`migrate status`, `db pull`, `studio`, etc.) contra una `DATABASE_URL` real. Para comprobar migraciones en producción, pídele al dueño que lo haga él.
 - Un push a `main` despliega automáticamente la API (Render) y el frontend (Vercel) a la vez. Nunca hagas merge ni push a `main` sin la autorización explícita del dueño en el mismo turno. Por eso cada fase debe funcionar con la API nueva y el frontend viejo, y al revés.
