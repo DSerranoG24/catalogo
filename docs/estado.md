@@ -251,7 +251,7 @@ Catálogo C-1, correcciones de la tienda publicada (07/12/2026, rama `c-1` sobre
 - **Cierre de cuenta:** borra también las fotos del inventario, incluidas las de cuentas cerradas antes. Quitar una foto en Inventario borra su archivo.
 - **Además:** las reseñas de un catálogo archivado dejan de ser públicas y se oculta «Publicar en la tienda».
 - **Pruebas:** `test:public-store-postgres` (19 comprobaciones; 16 fallaban con el código anterior) y las 25 suites `test:*-postgres`; carrito, destacados, diseños y SEO del catálogo público; tarjetas y temas contra las [referencias grabadas antes](../catalog-generator/scripts/visual-baselines/README.md), donde solo cambia la frase del carrito; `test:inventory-e2e` (23) y las de navegador de inventario, unidades, garantía, compatibilidades, panel, clientes de pedidos, Vender y precio rebajado.
-- **Comprobaciones:** API `tsc`, `npm.cmd test` 456/456 y `npm.cmd run build` (no existe script `lint`); frontend lint (0 errores, 5 advertencias), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
+- **Comprobaciones:** API `tsc`, `npm.cmd test` 456/456 y `npm.cmd run build` (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
 
 Diagnóstico C-0 (07/12/2026, en `main`, `506dfdd`): [catalog-diagnosis.md](catalog-diagnosis.md), aprobado por el dueño. Solo documentación.
 

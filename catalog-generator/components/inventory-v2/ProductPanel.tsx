@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Archive, Minus, Plus, Smartphone, Tag, Upload, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
-import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
+import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel,
