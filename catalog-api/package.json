@@ -35,6 +35,7 @@
     "test:catalog-highlights-postgres": "node dist/scripts/verify-catalog-highlights-postgres.js",
     "test:platform-metrics-postgres": "node dist/scripts/verify-platform-metrics-postgres.js",
     "test:order-idempotency-postgres": "node dist/scripts/verify-order-idempotency-postgres.js",
+    "test:public-store-postgres": "node dist/scripts/verify-public-store-postgres.js",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
