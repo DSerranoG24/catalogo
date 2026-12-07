@@ -5,8 +5,14 @@ export type ClosureStorage = {
   remove(paths: string[]): Promise<void>;
 };
 
-export function assertOwnedStoragePath(path: string, catalogIds: string[]) {
-  if (!catalogIds.some(id => path.startsWith(`${id}/`)) || path.split("/").some(part => !part || part === "." || part === "..") || path.includes("\\")) throw new Error("INVALID_CLEANUP_PATH");
+/**
+ * Storage folders of an account: its catalogs (listed before they are deleted) and its inventory photos. Derived on every batch, so
+ * the periodic reconciliation also cleans the accounts closed before C-1, whose jobs only list catalogs.
+ */
+export const closureFolders = (job: { userId: string; catalogIds: string[] }) => [...job.catalogIds, `${job.userId}/inventory`];
+
+export function assertOwnedStoragePath(path: string, folders: string[]) {
+  if (!folders.some(id => path.startsWith(`${id}/`)) || path.split("/").some(part => !part || part === "." || part === "..") || path.includes("\\")) throw new Error("INVALID_CLEANUP_PATH");
 }
 
 export async function runAccountClosureBatch(storage: ClosureStorage, database = prisma) {
@@ -21,10 +27,11 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
       if (!jobs[0]) return false;
       jobId = jobs[0].id;
       const job = await tx.accountClosureJob.findUniqueOrThrow({ where: { id: jobId } });
+      const roots = closureFolders(job);
       if (job.phase === "COMPLETE") {
         // Reconcile late remote completions after an upload timeout or process crash.
         await tx.accountClosureJob.update({ where: { id: job.id }, data: {
-          phase: "PENDING", scanQueue: job.catalogIds, scanOffset: 0, pendingPaths: [], attempts: { increment: 1 },
+          phase: "PENDING", scanQueue: roots, scanOffset: 0, pendingPaths: [], attempts: { increment: 1 },
         } });
         return true;
       }
@@ -34,14 +41,14 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
           await tx.accountClosureJob.update({ where: { id: job.id }, data: { phase: "CLEANING", attempts: { increment: 1 } } });
           return true;
         }
-        if (!job.catalogIds.some(id => prefix === id || prefix.startsWith(`${id}/`))) throw new Error("INVALID_CLEANUP_PREFIX");
+        if (!roots.some(id => prefix === id || prefix.startsWith(`${id}/`))) throw new Error("INVALID_CLEANUP_PREFIX");
         const entries = await storage.list(prefix, job.scanOffset);
         const folders: string[] = [];
         const paths: string[] = [];
         for (const entry of entries) {
           if (!entry.name || entry.name.includes("/") || entry.name.includes("\\") || entry.name === "." || entry.name === "..") throw new Error("INVALID_STORAGE_ENTRY");
           const path = `${prefix}/${entry.name}`;
-          assertOwnedStoragePath(path, job.catalogIds);
+          assertOwnedStoragePath(path, roots);
           (entry.folder ? folders : paths).push(path);
         }
         await tx.accountClosureJob.update({ where: { id: job.id }, data: {
@@ -53,13 +60,15 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
       }
       const batch = job.pendingPaths.slice(0, 100);
       if (batch.length) {
-        batch.forEach(path => assertOwnedStoragePath(path, job.catalogIds));
+        batch.forEach(path => assertOwnedStoragePath(path, roots));
         await storage.remove(batch);
         // If the DB commit fails after Storage succeeds, retrying removal is safe.
         await tx.accountClosureJob.update({ where: { id: job.id }, data: { pendingPaths: job.pendingPaths.slice(batch.length), attempts: { increment: 1 } } });
         return true;
       }
       await tx.$executeRaw`SET LOCAL app.account_closure_worker = 'on'`;
+      // Their files are gone; the items stay, as the history of sales and movements.
+      await tx.inventoryItemImage.deleteMany({ where: { item: { userId: job.userId } } });
       await tx.product.deleteMany({ where: { catalog: { userId: job.userId } } });
       await tx.category.deleteMany({ where: { catalog: { userId: job.userId } } });
       await tx.catalogBanner.deleteMany({ where: { catalog: { userId: job.userId } } });

@@ -82,6 +82,7 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "$executeRaw") return async () => 0;
     if (key === "accountClosureJob") return { findUniqueOrThrow: async () => structuredClone(job), update,
       updateMany: async (args: Prisma.AccountClosureJobUpdateArgs) => { update(args); return { count: 1 }; } };
+    if (key === "inventoryItemImage") return { deleteMany: async (args: Prisma.InventoryItemImageDeleteManyArgs) => { assert.deepEqual(args.where, { item: { userId: "owner" } }); actions.push("inventoryPhotos"); return { count: 1 }; } };
     if (key === "product" || key === "category" || key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
     if (key === "catalog") return {
       deleteMany: async (args: Prisma.CatalogDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner", orders: { none: {} } }); actions.push("deleteEmptyCatalogs"); return { count: 1 }; },
@@ -120,6 +121,7 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   assert.equal(await runAccountClosureBatch(storage, restarted.database), false);
   assert.equal(removed.length, 1);
   assert.ok(restarted.actions.includes("deleteEmptyCatalogs"));
+  assert.ok(restarted.actions.includes("inventoryPhotos"));
 });
 
 test("cleanup refuses arbitrary bucket paths and keeps the job pending", async () => {
@@ -130,15 +132,26 @@ test("cleanup refuses arbitrary bucket paths and keeps the job pending", async (
   assert.equal(removes, 0); assert.equal(store.job.phase, "CLEANING");
 });
 
+test("cleanup of inventory photos never leaves the owner's inventory folder", async () => {
+  for (const path of ["other/inventory/item/file.png", "owner/file.png", "owner/inventory-old/file.png", "owner/inventory/../file.png"]) {
+    const store = workerStore({ id: "job", userId: "owner", phase: "CLEANING", attempts: 0, catalogIds: [], pendingPaths: [path], scanQueue: [], scanOffset: 0 });
+    let removes = 0;
+    assert.equal(await runAccountClosureBatch({ list: async () => [], remove: async () => { removes++; } }, store.database), false);
+    assert.equal(removes, 0, path);
+  }
+});
+
 test("completed cleanup is periodically reconciled to catch late uploads and orphan objects", async () => {
   const store = workerStore({ id: "job", userId: "owner", phase: "COMPLETE", attempts: 2, catalogIds: ["catalog"], pendingPaths: [], scanQueue: [], scanOffset: 0 }, true);
   const removed: string[] = [];
   const storage: ClosureStorage = { list: async () => [{ name: "late-upload.png", folder: false }], remove: async paths => { removed.push(...paths); } };
   await runAccountClosureBatch(storage, store.database);
   assert.equal(store.job.phase, "PENDING");
-  assert.deepEqual(store.job.scanQueue, ["catalog"]);
+  // A job closed before C-1 only lists catalogs: the reconciliation adds the inventory folder.
+  assert.deepEqual(store.job.scanQueue, ["catalog", "owner/inventory"]);
   await runAccountClosureBatch(storage, store.database);
   await runAccountClosureBatch(storage, store.database);
   await runAccountClosureBatch(storage, store.database);
-  assert.deepEqual(removed, ["catalog/late-upload.png"]);
+  await runAccountClosureBatch(storage, store.database);
+  assert.deepEqual(removed, ["catalog/late-upload.png", "owner/inventory/late-upload.png"]);
 });

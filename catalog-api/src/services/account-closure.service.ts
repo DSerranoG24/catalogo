@@ -3,6 +3,7 @@ import { OAuth2Client, type TokenPayload } from "google-auth-library";
 import { prisma } from "../config/prisma";
 import type { Prisma } from "@prisma/client";
 import { accountClosureMoneyLock } from "../repositories/account-lock";
+import { closureFolders } from "./account-closure-worker";
 import { attachPayments, creditBalanceOf } from "./sale-payment";
 import { openOpeningDebts } from "./receivables.service";
 
@@ -98,7 +99,7 @@ export async function requestAccountClosure(userId: string, input: ClosureCreden
     await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 }, closedAt: new Date() } });
     await tx.accountActionToken.deleteMany({ where: { userId } });
     const ids = catalogs.map(catalog => catalog.id);
-    const job = await tx.accountClosureJob.create({ data: { userId, catalogIds: ids, scanQueue: ids, pendingPaths: [] } });
+    const job = await tx.accountClosureJob.create({ data: { userId, catalogIds: ids, scanQueue: closureFolders({ userId, catalogIds: ids }), pendingPaths: [] } });
     return { id: job.id, phase: job.phase };
   }, { timeout: 15000 });
 }

@@ -187,9 +187,10 @@ async function readSnapshot(database: PrismaClient): Promise<ReferenceSnapshot> 
       snapshot.references.push({ source: "ProductImageCleanupTask.path", id: row.id, catalogId: row.catalogId,
         value: row.bucket === bucket ? row.path : null });
     });
-    await pages(cursor => tx.accountClosureJob.findMany({ ...paging(cursor), select: { id: true, catalogIds: true, pendingPaths: true } }), row => {
+    await pages(cursor => tx.accountClosureJob.findMany({ ...paging(cursor), select: { id: true, userId: true, catalogIds: true, pendingPaths: true } }), row => {
       snapshot.closurePrefixes.push(...row.catalogIds);
-      for (const path of row.pendingPaths) snapshot.references.push({ source: "AccountClosureJob.pendingPaths", id: row.id,
+      // Inventory photos waiting for the closure live outside the catalog folders this report reviews.
+      for (const path of row.pendingPaths.filter(value => !value.startsWith(`${row.userId}/inventory/`))) snapshot.references.push({ source: "AccountClosureJob.pendingPaths", id: row.id,
         catalogId: row.catalogIds.find(id => path.startsWith(`${id}/`)) ?? null, value: path });
     });
     return snapshot;

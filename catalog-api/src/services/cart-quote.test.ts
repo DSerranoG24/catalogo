@@ -10,7 +10,7 @@ function fixture(linked = false) {
   let active = true;
   const product = { id: "product", name: "Product", price: 100, stock: 10, salePrice: null as number | null,
     saleStartsAt: null as Date | null, saleEndsAt: null as Date | null, inventoryItemId: linked ? "inventory" : null,
-    inventoryItem: linked ? { userId: "owner", stock: 10, commercialTerms: { userId: "owner", unitSalePrice: 150n } } : null,
+    inventoryItem: linked ? { userId: "owner", stock: 10, minimumStock: 2, commercialTerms: { userId: "owner", unitSalePrice: 150n } } : null,
     publication: linked ? { id: "publication", userId: "owner", inventoryItemId: "inventory", status: "PUBLISHED", priceOverride: null as number | null } : null };
   let writes = 0;
   let saved: Prisma.OrderCreateArgs | undefined;
@@ -47,7 +47,6 @@ test("valid deterministic quote freezes historical and inventory prices", async 
 
 const mutations: Record<string, (f: ReturnType<typeof fixture>) => void> = {
   price: f => { if (f.product.inventoryItem) f.product.inventoryItem.commercialTerms.unitSalePrice = 200n; },
-  stock: f => { if (f.product.inventoryItem) f.product.inventoryItem.stock = 9; },
   deactivated: f => f.deactivate(),
   promotion: f => { f.product.salePrice = 50; f.product.saleStartsAt = new Date(0); f.product.saleEndsAt = new Date("2099-01-01"); },
   inventory: f => { f.product.inventoryItemId = "replacement"; },
@@ -88,9 +87,30 @@ test("quantities are bound to quote and item order is canonical", async () => {
   assert.equal((await getCartQuote("public", a, f.db)).token, (await getCartQuote("public", [...a].reverse(), f.db)).token);
 });
 
-for (const field of ["price", "stock"] as const) test(`historical ${field} changes invalidate quote`, async () => {
+for (const linked of [false, true]) test(`a stock change does not invalidate the quote (${linked ? "inventory" : "catalog only"})`, async () => {
+  const f = fixture(linked); const quote = await getCartQuote("public", input.items, f.db);
+  assert.equal(quote.lines[0]?.product?.availability, "AVAILABLE");
+  if (f.product.inventoryItem) f.product.inventoryItem.stock = 0; else f.product.stock = 0;
+  assert.equal((await getCartQuote("public", input.items, f.db)).lines[0]?.product?.availability, "OUT");
+  await createPublicOrder("public", { ...input, quoteToken: quote.token }, f.db);
+  assert.equal(f.writes, 1);
+});
+
+test("an offer that no longer discounts is ignored and the order charges the inventory price", async () => {
+  const f = fixture(true);
+  f.product.salePrice = 150; f.product.saleStartsAt = new Date(0);
+  for (const end of [new Date("2099-01-01"), new Date("2020-01-01")]) {
+    f.product.saleEndsAt = end;
+    const quote = await getCartQuote("public", input.items, f.db);
+    assert.deepEqual([quote.available, quote.lines[0]?.product?.price, quote.lines[0]?.product?.regularPrice], [true, 150, null]);
+    await createPublicOrder("public", { ...input, quoteToken: quote.token }, f.db);
+    assert.equal(f.saved?.data.total, 300);
+  }
+});
+
+test("historical price changes invalidate quote", async () => {
   const f = fixture(); const quote = await getCartQuote("public", input.items, f.db);
-  f.product[field]++;
+  f.product.price++;
   await assert.rejects(createPublicOrder("public", { ...input, quoteToken: quote.token }, f.db), /QUOTE_CHANGED/);
   assert.equal(f.writes, 0);
 });

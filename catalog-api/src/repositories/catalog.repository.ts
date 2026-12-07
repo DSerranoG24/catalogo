@@ -2,6 +2,7 @@ import { prisma } from "../config/prisma";
 import { quotationCatalogFieldsSchema } from "../schemas/catalog.schema";
 import { assertCatalogThemeCompatibility } from "../schemas/catalog-theme";
 import { resolvePublicHighlights } from "../services/public-catalog-highlights";
+import { publicAvailability } from "../services/public-availability";
 import { resolvePublicProductPrice } from "../services/public-product-price";
 
 export async function createCatalog(data: {
@@ -204,6 +205,7 @@ export async function findPublicCatalog(publicId: string, database = prisma) {
             select: {
               userId: true,
               stock: true,
+              minimumStock: true,
               commercialTerms: { select: { userId: true, unitSalePrice: true } },
               images: {
                 where: { isPrimary: true },
@@ -233,7 +235,9 @@ export async function findPublicCatalog(publicId: string, database = prisma) {
     return [{
       ...product,
       price,
+      // The exact number stays only until C-2: the cart published before C-1 requires it.
       stock: ownedInventory?.stock ?? product.stock,
+      availability: publicAvailability(ownedInventory?.stock ?? product.stock, ownedInventory?.minimumStock),
       images: inheritedImage
         ? [{ id: inheritedImage.id, url: inheritedImage.storagePath, alt: inheritedImage.alt, position: inheritedImage.position }]
         : product.images,

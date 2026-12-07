@@ -28,10 +28,7 @@ export function buildProductReviewModerationUpdate(
 }
 
 export async function findPublicProductReviews(publicId: string, productSlug: string) {
-  const product = await prisma.product.findFirst({
-    where: { slug: productSlug, active: true, catalog: { publicId, active: true } },
-    select: { id: true },
-  });
+  const product = await findProductForPublicReview(publicId, productSlug);
   if (!product) return null;
 
   const [summary, reviews] = await Promise.all([
@@ -60,7 +57,7 @@ export async function createPendingProductReview(data: PendingProductReview) {
 
 export async function findProductForPublicReview(publicId: string, productSlug: string) {
   return prisma.product.findFirst({
-    where: { slug: productSlug, active: true, catalog: { publicId, active: true } },
+    where: { slug: productSlug, active: true, catalog: { publicId, active: true, archivedAt: null } },
     select: { id: true },
   });
 }

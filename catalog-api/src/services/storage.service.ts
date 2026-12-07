@@ -76,13 +76,18 @@ export async function deleteProductImageFile(filePath: string) {
   return data;
 }
 
-/** Signed URLs for several private images in one call (inventory lists). Paths not signed are left out of the map. */
+const SIGN_BATCH = 500;
+
+/** Signed URLs for several private images, up to 500 per call (inventory lists, public store). Paths not signed are left out of the map. */
 export async function createProductImageSignedUrls(paths: string[], expiresIn = 3600) {
   const unique = [...new Set(paths)];
   const urls = new Map<string, string>();
   if (!unique.length) return urls;
-  const { data, error } = await supabase.storage.from(BUCKET_NAME).createSignedUrls(unique, expiresIn);
-  if (error) throw error;
-  for (const entry of data ?? []) if (entry.path && entry.signedUrl && !entry.error) urls.set(entry.path, entry.signedUrl);
+  const batches = Array.from({ length: Math.ceil(unique.length / SIGN_BATCH) }, (_, index) => unique.slice(index * SIGN_BATCH, (index + 1) * SIGN_BATCH));
+  await Promise.all(batches.map(async batch => {
+    const { data, error } = await supabase.storage.from(BUCKET_NAME).createSignedUrls(batch, expiresIn);
+    if (error) throw error;
+    for (const entry of data ?? []) if (entry.path && entry.signedUrl && !entry.error) urls.set(entry.path, entry.signedUrl);
+  }));
   return urls;
 }

@@ -3,14 +3,13 @@ import { findPublicCatalog } from "../repositories/catalog.repository";
 import { getCartQuote, QuoteChangedError } from "../services/cart-quote";
 import { createPublicOrderSchema, publicQuoteSchema } from "../schemas/order.schema";
 import { createPublicOrder } from "../services/order.service";
-import { createProductImageSignedUrl } from "../services/storage.service";
-import { getCurrentProductPricing } from "../services/product-pricing";
-import { signCategoryImage } from "../services/category.service";
+import { createProductImageSignedUrls } from "../services/storage.service";
+import { getPublicProductPricing } from "../services/product-pricing";
 import { quotationBaseUrl, quotationLabel, quotationUrl } from "../services/quotation-data";
 import { issueQuotation } from "../repositories/quotation-issue.repository";
 import { logQuotationFailure, quotationErrorCode, quotationRequestId } from "../services/quotation-errors";
 
-export function makePublicCatalogController(deps = { find: findPublicCatalog, sign: createProductImageSignedUrl, signCategory: signCategoryImage }) {
+export function makePublicCatalogController(deps = { find: findPublicCatalog, signAll: createProductImageSignedUrls }) {
   return async (req: Request, res: Response) => {
   try {
     const catalog = await deps.find(req.params.publicId as string);
@@ -19,25 +18,27 @@ export function makePublicCatalogController(deps = { find: findPublicCatalog, si
     }
 
     const now = new Date();
-    const categories = await Promise.all(catalog.categories.map(deps.signCategory));
-    const products = await Promise.all(catalog.products.map(async (product) => {
+    // One batch for the whole page. An image missing in Storage is left out; it does not close the store.
+    const urls = await deps.signAll([
+      ...catalog.categories.flatMap(category => category.imageUrl ?? []),
+      ...catalog.products.flatMap(product => product.images.map(image => image.url)),
+      ...catalog.banners.map(banner => banner.imagePath),
+      ...(catalog.logoUrl ? [catalog.logoUrl] : []),
+    ]);
+    const signed = (path: string | null) => path ? urls.get(path) ?? null : null;
+    const categories = catalog.categories.map(category => ({ ...category, imageUrl: signed(category.imageUrl) }));
+    const products = catalog.products.map(product => {
       const { salePrice, saleStartsAt, saleEndsAt, ...publicProduct } = product;
       return {
         ...publicProduct,
-        ...getCurrentProductPricing({ price: product.price, salePrice, saleStartsAt, saleEndsAt }, now),
-        images: await Promise.all(product.images.map(async (image) => ({
-          ...image,
-          url: await deps.sign(image.url),
-        }))),
+        ...getPublicProductPricing({ price: product.price, salePrice, saleStartsAt, saleEndsAt }, now),
+        images: product.images.flatMap(image => { const url = signed(image.url); return url ? [{ ...image, url }] : []; }),
       };
-    }));
+    });
 
     const featuredIds = new Set(catalog.featuredProducts.map(product => product.id));
-    const banners = (await Promise.all(catalog.banners.map(async banner => {
-      try { return { ...banner, imageUrl: await deps.sign(banner.imagePath) }; }
-      catch { return null; }
-    }))).filter(banner => banner !== null);
-    return res.json({ success: true, catalog: { ...catalog, logoUrl: catalog.logoUrl ? await deps.sign(catalog.logoUrl) : null, categories, products, featuredProducts: products.filter(product => featuredIds.has(product.id)), banners } });
+    const banners = catalog.banners.flatMap(banner => { const imageUrl = signed(banner.imagePath); return imageUrl ? [{ ...banner, imageUrl }] : []; });
+    return res.json({ success: true, catalog: { ...catalog, logoUrl: signed(catalog.logoUrl), categories, products, featuredProducts: products.filter(product => featuredIds.has(product.id)), banners } });
   } catch {
     return res.status(500).json({ success: false, message: "No se pudo cargar el catálogo" });
   }

@@ -31,6 +31,22 @@ test("foreign inventory item is rejected before Storage upload", async () => {
   assert.equal(uploads, 0);
 });
 
+for (const [name, row, shared, storageFails, expected] of [
+  ["removes its file after the commit", "owner/inventory/item/a.png", 0, false, ["delete", "remove:owner/inventory/item/a.png"]],
+  ["succeeds when Storage fails", "owner/inventory/item/a.png", 0, true, ["delete", "remove:owner/inventory/item/a.png"]],
+  ["keeps a file another photo uses", "owner/inventory/item/a.png", 1, false, ["delete"]],
+  ["never touches a file outside the owner's folder", "other/inventory/item/a.png", 0, false, ["delete"]],
+] as const) test(`deleting an inventory image ${name}`, async () => {
+  const events: string[] = [];
+  const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryPublication: { count: async () => 0 }, inventoryItemImage: {
+    findFirst: async () => ({ id: "image", inventoryItemId: "item" }), count: async () => shared,
+    delete: async () => { events.push("delete"); return { id: "image", storagePath: row }; } } };
+  const service = makeInventoryPublicationService({ $transaction: async (fn: any) => fn(tx) } as any, { uuid: () => "x", upload: async () => { throw new Error("unexpected"); },
+    remove: async path => { events.push(`remove:${path}`); if (storageFails) throw new Error("STORAGE"); return []; } });
+  assert.equal((await service.deleteImage("owner", "image")).id, "image");
+  assert.deepEqual(events, expected);
+});
+
 test("inventory image upload compensates Storage when Prisma fails", async () => {
   const events: string[] = [];
   const db = fakeDatabase({ failCreate: true });

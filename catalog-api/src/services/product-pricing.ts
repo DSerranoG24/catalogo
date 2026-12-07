@@ -28,6 +28,19 @@ export function validateProductPromotion(promotion: ProductPromotion) {
   }
 }
 
+/**
+ * Price shown and charged by the store. The offer lives in the catalog product and the price may come from the inventory, so
+ * lowering the inventory price can leave an offer that no longer discounts: it is ignored instead of failing (catalog-diagnosis 4.1).
+ */
+export function getPublicProductPricing(promotion: ProductPromotion, now = new Date()) {
+  try {
+    return getCurrentProductPricing(promotion, now);
+  } catch (error) {
+    if (!(error instanceof Error && error.message === "INVALID_PRODUCT_PROMOTION")) throw error;
+    return getCurrentProductPricing({ price: promotion.price, salePrice: null, saleStartsAt: null, saleEndsAt: null }, now);
+  }
+}
+
 export function getCurrentProductPricing(
   promotion: ProductPromotion,
   now = new Date()

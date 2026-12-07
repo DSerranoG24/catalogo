@@ -184,7 +184,7 @@ test("public highlights resolve from the full active collection, gate at three, 
   }
 });
 
-test("public repository scopes publication and active relations; HTTP signs banners individually and reuses signed featured prices", async () => {
+test("public repository scopes publication and active relations; HTTP signs in one batch, drops a banner without image and reuses signed featured prices", async () => {
   const products = Array.from({ length: 25 }, (_, index) => ({
     id: String(index), featured: index >= 22, name: `Producto ${index}`, slug: `p-${index}`, price: 1000,
     stock: 4, inventoryItem: null, salePrice: null, saleStartsAt: null, saleEndsAt: null, images: [],
@@ -199,7 +199,7 @@ test("public repository scopes publication and active relations; HTTP signs bann
       assert.ok(p && typeof p === "object"); assert.deepEqual(p.where, { active: true });
       assert.ok(p.select && typeof p.select === "object");
       assert.equal(p.select.stock, true);
-      assert.deepEqual(p.select.inventoryItem, { select: { userId: true, stock: true, commercialTerms: { select: { userId: true, unitSalePrice: true } }, images: {
+      assert.deepEqual(p.select.inventoryItem, { select: { userId: true, stock: true, minimumStock: true, commercialTerms: { select: { userId: true, unitSalePrice: true } }, images: {
         where: { isPrimary: true }, select: { id: true, storagePath: true, alt: true, position: true },
         orderBy: [{ position: "asc" }, { id: "asc" }], take: 1,
       } } });
@@ -212,8 +212,8 @@ test("public repository scopes publication and active relations; HTTP signs bann
     throw new Error("Unexpected database call");
   } });
   const app = express();
-  app.get("/c/:publicId", makePublicCatalogController({ find: id => findPublicCatalog(id, database), signCategory: async category => category,
-    sign: async path => { if (path === "broken-sign") throw new Error("STORAGE_FAILED"); return `https://example.invalid/${path}`; } }));
+  app.get("/c/:publicId", makePublicCatalogController({ find: id => findPublicCatalog(id, database),
+    signAll: async paths => new Map(paths.filter(path => path !== "broken-sign").map(path => [path, `https://example.invalid/${path}`])) }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
   try {
@@ -294,8 +294,7 @@ test("public images inherit the owned inventory primary and preserve catalog fal
   const app = express();
   app.get("/c/:publicId", makePublicCatalogController({
     find: id => findPublicCatalog(id, database),
-    signCategory: async category => category,
-    sign: async path => `https://images.example.invalid/${path}`,
+    signAll: async paths => new Map(paths.map(path => [path, `https://images.example.invalid/${path}`])),
   }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -343,7 +342,7 @@ test("public prices resolve from owned publication and inventory terms without m
     throw new Error("Unexpected database call");
   } });
   const app = express();
-  app.get("/c/:publicId", makePublicCatalogController({ find: id => findPublicCatalog(id, database), signCategory: async category => category, sign: async path => path }));
+  app.get("/c/:publicId", makePublicCatalogController({ find: id => findPublicCatalog(id, database), signAll: async paths => new Map(paths.map(path => [path, path])) }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
   try {
@@ -360,7 +359,7 @@ test("public prices resolve from owned publication and inventory terms without m
     assert.equal(first.some(product => product.id === "linked-missing-price"), false);
     assert.equal(first.some(product => product.id === "foreign-inventory"), false);
     assert.deepEqual(first.find(product => product.id === "linked-active-sale"), {
-      id: "linked-active-sale", featured: false, stock: 1, price: 1000, images: [], regularPrice: 1500, discountPercent: 33, saleEndsAt: activeUntil.toISOString(),
+      id: "linked-active-sale", featured: false, stock: 1, availability: "AVAILABLE", price: 1000, images: [], regularPrice: 1500, discountPercent: 33, saleEndsAt: activeUntil.toISOString(),
     });
     assert.equal(first.find(product => product.id === "linked-expired-sale")?.price, 1200);
     assert.equal(first.find(product => product.id === "linked-expired-sale")?.regularPrice, null);
