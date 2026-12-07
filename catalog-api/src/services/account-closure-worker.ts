@@ -69,6 +69,8 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
       await tx.$executeRaw`SET LOCAL app.account_closure_worker = 'on'`;
       // Their files are gone; the items stay, as the history of sales and movements.
       await tx.inventoryItemImage.deleteMany({ where: { item: { userId: job.userId } } });
+      // Before products and catalogs: their foreign keys are RESTRICT and one publication would block the closure forever (4.15).
+      await tx.inventoryPublication.deleteMany({ where: { userId: job.userId } });
       await tx.product.deleteMany({ where: { catalog: { userId: job.userId } } });
       await tx.category.deleteMany({ where: { catalog: { userId: job.userId } } });
       await tx.catalogBanner.deleteMany({ where: { catalog: { userId: job.userId } } });

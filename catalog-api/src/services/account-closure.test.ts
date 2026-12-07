@@ -83,6 +83,7 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "accountClosureJob") return { findUniqueOrThrow: async () => structuredClone(job), update,
       updateMany: async (args: Prisma.AccountClosureJobUpdateArgs) => { update(args); return { count: 1 }; } };
     if (key === "inventoryItemImage") return { deleteMany: async (args: Prisma.InventoryItemImageDeleteManyArgs) => { assert.deepEqual(args.where, { item: { userId: "owner" } }); actions.push("inventoryPhotos"); return { count: 1 }; } };
+    if (key === "inventoryPublication") return { deleteMany: async (args: Prisma.InventoryPublicationDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner" }); actions.push("publications"); return { count: 1 }; } };
     if (key === "product" || key === "category" || key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
     if (key === "catalog") return {
       deleteMany: async (args: Prisma.CatalogDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner", orders: { none: {} } }); actions.push("deleteEmptyCatalogs"); return { count: 1 }; },
@@ -122,6 +123,7 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   assert.equal(removed.length, 1);
   assert.ok(restarted.actions.includes("deleteEmptyCatalogs"));
   assert.ok(restarted.actions.includes("inventoryPhotos"));
+  assert.ok(restarted.actions.indexOf("publications") >= 0 && restarted.actions.indexOf("publications") < restarted.actions.indexOf("product"), "publications restrict products");
 });
 
 test("cleanup refuses arbitrary bucket paths and keeps the job pending", async () => {
