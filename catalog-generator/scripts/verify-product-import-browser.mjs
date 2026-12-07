@@ -77,6 +77,15 @@ async function evaluate(expression) {
   return result.result.value;
 }
 const click = label => evaluate(`(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!button||button.disabled)return false;button.click();return true})()`);
+/** Answers the open confirmation dialog, waits until it closes and returns its text. */
+async function answerDialog(label) {
+  const dialog = `document.querySelector('[role="alertdialog"]')`;
+  await poll(() => evaluate(`Boolean(${dialog})`));
+  const content = await evaluate(`${dialog}.textContent`);
+  assert.ok(await evaluate(`(()=>{const b=[...${dialog}.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b||b.disabled)return false;b.click();return true})()`), `${label} in the dialog`);
+  await poll(() => evaluate(`!${dialog}`));
+  return content;
+}
 const input = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
 const selectControl = (label, value) => evaluate(`(()=>{const e=[...document.querySelectorAll('section[aria-busy] label')].find(e=>e.textContent.startsWith(${JSON.stringify(label)}))?.querySelector('select');if(!e)throw Error('SELECT_NOT_FOUND');e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
 const rangeIs = text => evaluate(`[...document.querySelectorAll('nav[aria-label="Paginación de productos del panel"] p')].some(e=>e.textContent===${JSON.stringify(text)})`);
@@ -242,8 +251,9 @@ try {
   assert.equal(await evaluate(`document.querySelector('meta[name="robots"]').content`), "index, follow");
   assert.equal(await evaluate(`document.querySelector('link[rel="canonical"]').href`), "https://catalogo-pink.vercel.app/");
   assert.ok(await evaluate(`Boolean([...document.querySelectorAll('a')].find(a=>a.textContent.includes('Crear mi catálogo')&&a.getAttribute('href')==='/login'))`));
-  assert.ok(await evaluate(`Boolean([...document.querySelectorAll('button')].find(b=>b.textContent==='Ver un ejemplo'&&b.disabled&&document.getElementById(b.getAttribute('aria-describedby'))?.textContent.includes('próximamente')))`));
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('footer [role="link"][aria-disabled="true"]')].map(e=>e.textContent)`), ["Contacto", "Privacidad", "Términos"]);
+  // The example opens a published catalog in another tab: only its attributes are checked, never followed.
+  assert.ok(await evaluate(`Boolean([...document.querySelectorAll('main a')].find(a=>a.textContent.startsWith('Ver un ejemplo')&&a.target==='_blank'&&a.relList.contains('noopener')&&a.pathname.startsWith('/c/')))`));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('footer nav[aria-label="Contacto y páginas legales"] a')].map(a=>[a.textContent,a.getAttribute('href')])`), [["Contacto", "/contacto"], ["Privacidad", "/privacidad"], ["Términos", "/terminos"]]);
   const socialLinks = [
     { label: "Instagram de Vitrinaya", href: "https://www.instagram.com/vitrinaya.app/" },
     { label: "Facebook de Vitrinaya", href: "https://www.facebook.com/profile.php?id=61595710178606" },
@@ -261,8 +271,7 @@ try {
     assert.ok(anchor.includes('rel="noopener noreferrer"'));
     assert.ok(!anchor.includes("nofollow"));
   }
-  assert.equal(await evaluate(`document.querySelectorAll('footer a').length`), 2);
-  assert.ok(await evaluate(`!document.querySelector('[href="#ejemplo"]')&&document.getElementById('footer-coming-soon').textContent.includes('próximamente')`));
+  assert.equal(await evaluate(`document.querySelectorAll('footer a').length`), 5);
   for (const width of [320, 390, 1024, 1440]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
     assert.ok(await evaluate(`document.documentElement.scrollWidth<=innerWidth+1`), `Landing fits at ${width}px without JS`);
@@ -287,7 +296,7 @@ try {
     await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
     assert.ok(await evaluate(`document.activeElement.getAttribute('aria-label')==='${social.label}'&&getComputedStyle(document.activeElement).outlineStyle==='solid'&&parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2`), `${social.label} has visible keyboard focus`);
   }
-  summary.scenarios.push("social profiles: exact crawlable anchors in server HTML, blank target with noopener noreferrer and no nofollow, 44px targets at four widths without JS, keyboard focus; legal links remain pending");
+  summary.scenarios.push("social profiles: exact crawlable anchors in server HTML, blank target with noopener noreferrer and no nofollow, 44px targets at four widths without JS, keyboard focus; contact and legal pages linked");
   step("admin-server-guard");
   for (const userAgent of ["Mozilla/5.0 Chrome/130.0.0.0", "Googlebot"]) {
     for (const cookie of ["", "catalogo_session=user-test-session"]) {
@@ -359,7 +368,7 @@ try {
   assert.ok(headingFonts.fonts.some(font => font.isCustomFont && /Inter/i.test(font.familyName) && font.glyphCount > 0), "Inter is actually used to render heading glyphs");
   assert.equal(await evaluate(`document.title`), "Vitrinaya | Panel de catálogos");
   assert.ok(await evaluate(`(async()=>{const icons=[...document.querySelectorAll('link[rel="icon"]')];if(icons.length!==1||!icons[0].href.includes('/icon.svg')||document.documentElement.outerHTML.includes('/favicon.ico'))return false;const response=await fetch(icons[0].href);return response.ok&&response.headers.get('content-type')?.includes('image/svg+xml')})()`), "Single SVG favicon link resolves successfully with no ICO reference");
-  assert.ok(await evaluate(`[...document.querySelectorAll('a[aria-label="Vitrinaya — Ir al inicio"]')].length===2&&[...document.querySelectorAll('a[aria-label="Vitrinaya — Ir al inicio"]')].every(link=>link.getAttribute('href')==='/'&&link.querySelector('[role="img"][aria-label="Vitrinaya"]')&&link.textContent.includes('vitrinaya')&&!link.textContent.includes('Catalogo'))`));
+  assert.ok(await evaluate(`[...document.querySelectorAll('a[aria-label="Vitrinaya — Ir al inicio"]')].length===1&&[...document.querySelectorAll('a[aria-label="Vitrinaya — Ir al inicio"]')].every(link=>link.getAttribute('href')==='/'&&link.querySelector('[role="img"][aria-label="Vitrinaya"]')&&link.textContent.includes('Vitrinaya')&&!link.textContent.includes('Catalogo'))`));
   await evaluate(`(()=>{const p=document.createElement('p');p.id='inter-character-probe';p.textContent='á é í ó ú ñ ü ¿ ¡ y Á É Í Ó Ú Ñ Ü';p.style.fontFamily='var(--font-app-sans)';document.body.append(p)})()`);
   await evaluate(`(async()=>{const p=document.getElementById('inter-character-probe');await document.fonts.load('16px '+getComputedStyle(p).fontFamily,p.textContent);await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));return true})()`);
   const characterDocument = await command("DOM.getDocument");
@@ -373,7 +382,7 @@ try {
     await poll(() => evaluate(`[...document.querySelectorAll('[role="img"][aria-label="Vitrinaya"]')].filter(e=>e.getBoundingClientRect().width>0).every(e=>e.querySelector('img').naturalWidth>0)`));
     assert.ok(await evaluate(`(()=>{const buttons=[...document.querySelectorAll('button')];return document.documentElement.scrollWidth<=innerWidth+1&&buttons.every(b=>{const r=b.getBoundingClientRect();return b.scrollWidth<=b.clientWidth+1&&r.left>=0&&r.right<=innerWidth})})()`), `Login buttons fit at ${width}px`);
     assert.equal(await evaluate(`document.querySelector('button').textContent.trim()`), "Iniciar sesión");
-    assert.ok(await evaluate(`(()=>{const logos=[...document.querySelectorAll('[role="img"][aria-label="Vitrinaya"]')].filter(e=>e.getBoundingClientRect().width>0);return logos.length===1&&logos.every(e=>{const r=e.getBoundingClientRect(),img=e.querySelector('img');return r.left>=0&&r.right<=innerWidth&&img.complete&&img.naturalWidth>0&&e.dataset.theme===(innerWidth>=1024?'oscuro':'claro')})})()`), `Login logo fits at ${width}px`);
+    assert.ok(await evaluate(`(()=>{const logos=[...document.querySelectorAll('[role="img"][aria-label="Vitrinaya"]')].filter(e=>e.getBoundingClientRect().width>0);return logos.length===1&&logos.every(e=>{const r=e.getBoundingClientRect(),img=e.querySelector('img');return r.left>=0&&r.right<=innerWidth&&img.complete&&img.naturalWidth>0&&e.dataset.theme==='oscuro'})})()`), `Login logo fits at ${width}px`);
   }
   await command("Emulation.clearDeviceMetricsOverride");
   summary.scenarios.push("login labels and button bounds at 320, 390, 1024 and 1440px; Google network blocked");
@@ -387,23 +396,20 @@ try {
       await evaluate(`document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))`);
       if (mode === "register") {
         await evaluate(`[...document.querySelectorAll('button[type="button"]')].find(b=>b.textContent.trim()==='Crear cuenta').click()`);
-        await poll(() => evaluate(`document.querySelector('h1').textContent==='Crea tu cuenta.'`));
+        await poll(() => evaluate(`document.querySelector('h1').textContent==='Crea tu cuenta'`));
       }
-      assert.ok(await evaluate(`(()=>{const link=[...document.querySelectorAll('a')].find(a=>a.textContent.trim()==='Volver al inicio');if(!link)return false;const r=link.getBoundingClientRect();return link.getAttribute('href')==='/'&&r.height>=44&&r.width>0&&r.left>=0&&r.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth+1})()`), `${mode} return link fits ${width}px`);
+      // Since the login redesign the brand is the only way back to the landing.
+      const home = `document.querySelector('a[aria-label="Vitrinaya — Ir al inicio"]')`;
+      assert.ok(await evaluate(`(()=>{const r=${home}.getBoundingClientRect();return r.height>=44&&r.width>0&&r.left>=0&&r.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth+1})()`), `${mode} home link fits ${width}px`);
       if (method === "keyboard") {
-        await evaluate(`[...document.querySelectorAll('a[aria-label="Vitrinaya — Ir al inicio"]')].find(a=>a.getBoundingClientRect().width>0).focus()`);
-        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-        await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-        assert.ok(await evaluate(`document.activeElement.textContent.trim()==='Volver al inicio'&&getComputedStyle(document.activeElement).outlineStyle==='solid'&&parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2`), `Return link has keyboard focus in ${mode} at ${width}px`);
-        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
-        await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
-        assert.ok(await evaluate(`document.activeElement.getAttribute('aria-label')==='Vitrinaya — Ir al inicio'&&getComputedStyle(document.activeElement).cursor==='pointer'&&getComputedStyle(document.activeElement).outlineStyle==='solid'&&parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2`), `Visible logo has keyboard focus in ${mode} at ${width}px`);
-        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-        await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+        await evaluate(`${home}.focus()`);
+        // Leaving and returning with Tab makes the focus a keyboard one (focus-visible).
+        for (const modifiers of [0, 8]) for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers });
+        assert.ok(await evaluate(`document.activeElement===${home}&&getComputedStyle(document.activeElement).outlineStyle==='solid'&&parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2`), `Home link has keyboard focus in ${mode} at ${width}px`);
         await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
         await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
       } else {
-        const point = await evaluate(`(()=>{const a=[...document.querySelectorAll('a')].find(a=>a.textContent.trim()==='Volver al inicio');a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+        const point = await evaluate(`(()=>{const a=${home};a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
         await command("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
         await command("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
       }
@@ -411,9 +417,9 @@ try {
     }
   }
   await command("Emulation.clearDeviceMetricsOverride");
-  summary.scenarios.push("login and register: explicit home link navigates by actual pointer click and Tab/Enter at 320/390/1024/1440px; visible logo and return link have keyboard focus outlines, correct href and no overflow");
+  summary.scenarios.push("login and register: the brand link returns to the landing by actual pointer click and Tab/Enter at 320/390/1024/1440px, with a visible keyboard focus and no overflow");
   step("account-verification-and-recovery");
-  await command("Page.navigate", { url: "http://localhost:4328/dashboard" });
+  await command("Page.navigate", { url: "http://localhost:4328/dashboard/catalogos" });
   await poll(() => evaluate(`Boolean(document.querySelector('aside[aria-label="Verificación de correo"]'))`));
   // The notice and catalog list load independently; wait for both before asserting.
   await poll(() => evaluate(`Boolean(document.querySelector('a[href="/dashboard/catalogos/${catalogId}"]'))`));
@@ -459,7 +465,7 @@ try {
   await input('input[type="email"]', "missing@example.invalid"); await click("Solicitar instrucciones");
   await poll(() => evaluate(`document.querySelector('[role="status"]')?.textContent.includes('Si corresponde')`));
   assert.equal(forgotRequests, 1);
-  await command("Page.navigate", { url: "http://localhost:4328/dashboard" });
+  await command("Page.navigate", { url: "http://localhost:4328/dashboard/catalogos" });
   await poll(() => evaluate(`Boolean(document.querySelector('a[href="/dashboard/catalogos/${catalogId}"]'))`));
   assert.equal(await evaluate(`Boolean(document.querySelector('aside[aria-label="Verificación de correo"]'))`), false);
   summary.scenarios.push("account flows: persistent nonblocking server-backed notice and resend cooldown; token pages no-store/noindex/no-referrer, fragments cleared, GET never consumes, explicit confirmation/reset without auto-login, generic recovery, four widths (simulated API)");
@@ -562,8 +568,7 @@ try {
   step("product-list-last-page-delete");
   await command("Page.navigate", { url: `${workspaceUrl}?page=3` });
   await poll(() => rangeIs("Mostrando 49–49 de 49"));
-  await evaluate(`window.confirm=()=>true`);
-  await click("Eliminar");
+  await click("Eliminar"); await answerDialog("Eliminar");
   await poll(() => rangeIs("Mostrando 25–48 de 48"));
   assert.equal(await evaluate(`new URLSearchParams(location.search).get('page')`), "2");
   products.clear(); products.set("EXISTENTE", product("Existente", "EXISTENTE"));
@@ -619,13 +624,12 @@ try {
   summary.scenarios.push("photo flow: actual Canvas/WebP compression 2400→1800px with transparency, corrupt image does not stop siblings, server pending counts, completion via keyboard without publication, explicit publish, stop after current photo, client 31 rejected and four widths without overflow (local simulated API)");
   step("category-delete");
   const productCountBeforeDelete = products.size;
-  await evaluate(`window.confirm=()=>false`);
-  await click("Eliminar categoría"); assert.equal(categoryDeletes, 0);
-  await evaluate(`window.confirm=message=>{window.categoryConfirmation=message;return true}`);
+  await click("Eliminar categoría"); await answerDialog("Cancelar"); assert.equal(categoryDeletes, 0);
   categoryDeleteFails = true; await click("Eliminar categoría");
+  const categoryConfirmation = await answerDialog("Eliminar");
   await poll(() => evaluate(`document.querySelector('[role="alert"]')?.textContent.includes('No se pudo eliminar la categoría')`));
-  assert.ok(await evaluate(`window.categoryConfirmation.includes('quedarán sin categoría')&&window.categoryConfirmation.includes('Los pedidos se conservan')`));
-  categoryDeleteFails = false; await click("Eliminar categoría");
+  assert.ok(categoryConfirmation.includes("quedarán sin categoría") && categoryConfirmation.includes("Los pedidos se conservan"));
+  categoryDeleteFails = false; await click("Eliminar categoría"); await answerDialog("Eliminar");
   await poll(() => evaluate(`![...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='Eliminar categoría Manos Libres')`));
   assert.equal(categoryDeletes, 2); assert.equal(products.size, productCountBeforeDelete);
   summary.scenarios.push("category deletion: cancel, explanation, visible API error and success without deleting products (simulated API)");
