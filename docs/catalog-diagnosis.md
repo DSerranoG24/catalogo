@@ -2,9 +2,9 @@
 
 Fecha: 07/12/2026. Rama `c-0`, sobre `main` en `f44092a`. Solo documentación: no cambia código, esquema ni datos. En `main` desde `506dfdd`.
 
-**Aprobado por el dueño el 07/12/2026**, con estas decisiones: un interruptor por cuenta para pasar a la tienda nueva, un solo cálculo del precio vigente, ampliar los importes de los pedidos sin convertir `Product.price`, y los servicios no se publican en la tienda. Las [preguntas de la sección 12](#12-preguntas-para-el-dueño) siguen pendientes.
+**Manda el [contrato del Catálogo](catalog-contract.md)**, aprobado por el dueño el 07/12/2026. Sus decisiones responden las [preguntas de la sección 12](#12-preguntas-para-el-dueño) y **su numeración de fases (sección 9) sustituye a la de la sección 10** de este documento. Cambia, entre otras cosas, el interruptor (uno global, no por cuenta), los catálogos actuales (se borran, no se migran) y el asistente (ya no hace falta). Este documento queda como descripción del punto de partida. Donde las secciones 5 a 12 nombran una fase desde C-2, usan la numeración antigua.
 
-**C-1 está implementada en la rama `c-1`**, sin publicar. El texto de abajo describe el código anterior a C-1; la columna «Corrección» de la sección 4 dice qué cambió.
+**C-1 está publicada** (`74dfc4d`). El texto de abajo describe el código anterior a C-1; la columna «Corrección» de la sección 4 dice qué cambió.
 
 Sirve para escribir el contrato del bloque de Catálogo. Describe lo que existe, lo compara con las 12 decisiones del dueño y propone la migración y las fases. Las tablas y columnas nuevas que aparecen aquí son **propuestas**.
 
@@ -137,7 +137,7 @@ Ninguno se corrigió en C-0. La sección 10 dice en qué fase se resuelve cada u
 | 4.2 | `POST /inventory/publications` falla siempre: el servicio pasa `operationId` a Prisma, que no tiene ese campo. La prueba unitaria usa un doble que lo acepta | [Reproducido] | No se puede publicar desde el inventario. La transacción se deshace y no queda un producto suelto | Oculto en C-1; se retira en C-8 |
 | 4.3 | «Publicar» y «Despublicar» no envían `operationId`, que el esquema exige | [Reproducido] el rechazo del esquema | Aunque se corrija 4.2, no se podría cambiar el estado | Oculto en C-1; se retira en C-8 |
 | 4.4 | Las reseñas de un catálogo archivado siguen siendo públicas y admiten altas: la tienda da 404, pero la ruta de reseñas responde | [Reproducido] la lectura; [Leído] el alta | Archivar no retira todo el contenido | C-1 |
-| 4.5 | El stock exacto sale en `GET /public/catalogs/:publicId` y en `/quote`; el carrito muestra «Disponibilidad actual: N unidades» | [Reproducido] en el catálogo; [Leído] en la cotización y el carrito | Cualquiera puede seguir las ventas del negocio | A medias en C-1: el carrito ya no muestra el número. Las respuestas lo conservan hasta C-2 |
+| 4.5 | El stock exacto sale en `GET /public/catalogs/:publicId` y en `/quote`; el carrito muestra «Disponibilidad actual: N unidades» | [Reproducido] en el catálogo; [Leído] en la cotización y el carrito | Cualquiera puede seguir las ventas del negocio | A medias en C-1: el carrito ya no muestra el número. Las respuestas lo conservan hasta C-4 |
 | 4.6 | Cambiar solo el estado de una publicación borra el título propio en `products`, aunque la publicación lo conserva | [Reproducido] | El nombre de la tienda cambia sin aviso | Pendiente |
 | 4.7 | Se ven en la tienda: una referencia archivada, una publicación `UNPUBLISHED` y un servicio, si `products.active` es verdadero | [Reproducido] | Contradice las decisiones 6 y 7 | Pendiente |
 | 4.8 | Un producto enlazado con precio mayor que 2.147.483.647 desaparece de la tienda sin aviso | [Reproducido] | Decisión 12 | Pendiente |
@@ -154,7 +154,7 @@ Ninguno se corrigió en C-0. La sección 10 dice en qué fase se resuelve cada u
 - **4.1, causa de la caída.** La oferta se guarda en `products`, pero el precio de un producto enlazado viene del inventario. Si ese precio bajaba hasta la oferta, la validación lanzaba un error antes de mirar las fechas, y un solo producto hacía fallar la respuesta entera. Ahora una oferta que ya no rebaja **se ignora**: se muestra y se cobra el precio del inventario. La tienda, el carrito y el pedido usan la misma función (`getPublicProductPricing`).
 - **Fotos.** La tienda pide las firmas por lotes. Si falta un archivo en Storage, se omite esa foto y no falla la página. Si Storage no responde, la tienda sigue respondiendo 500.
 - **4.4.** Las reseñas de un catálogo archivado no se leen ni se crean.
-- **4.5.** La API añade `availability` (`AVAILABLE`, `LOW` u `OUT`) al catálogo y a la cotización. El carrito dice «Disponible», «Últimas unidades» o «Agotado». Un agotado se puede seguir pidiendo. `LOW` usa la regla actual del inventario: mínimo mayor que 0 y existencias iguales o menores. La pregunta 5 sigue abierta.
+- **4.5.** La API añade `availability` (`AVAILABLE`, `LOW` u `OUT`) al catálogo y a la cotización. El carrito dice «Disponible», «Últimas unidades» o «Agotado». Un agotado se puede seguir pidiendo. `LOW` usa la regla actual del inventario: mínimo mayor que 0 y existencias iguales o menores. El umbral definitivo (2 si no hay mínimo) llega en C-4, con el retiro del número ([contrato, 4.5](catalog-contract.md)).
 - **4.9 y 4.10.** La cotización lee una instantánea sin bloquear filas, y su token ya no depende de las existencias.
 - **4.13.** El cierre recorre también `<userId>/inventory` y borra las filas de esas fotos; los artículos se conservan. La revisión de cada cinco minutos limpia además las cuentas cerradas antes de C-1. Quitar una foto en Inventario borra su archivo si nadie más lo usa.
 - **Sin migración.** Ensayo: `npm.cmd run test:public-store-postgres` ([pruebas](testing.md)).
@@ -437,13 +437,15 @@ Prueba obligatoria: una lista permitida de claves para cada respuesta pública, 
 
 Las tablas nuevas deben respetar el cierre de cuenta: rechazar las escrituras de una cuenta cerrada (como `guard_closed_catalog_write`) sin tomar `users` antes que el pedido o el catálogo.
 
-## 10. Fases propuestas
+## 10. Fases propuestas (sustituidas por el contrato)
+
+> Numeración **antigua**. La vigente es la de la [sección 9 del contrato](catalog-contract.md).
 
 Un push a `main` despliega la API y el frontend a la vez, sin orden garantizado. Por eso cada fase funciona con la API nueva y el frontend viejo, y al revés. El dueño aplica cada migración **antes** del push de su fase, con su runbook y su consulta previa.
 
 | Fase | Contenido | Migración aparte | Convivencia |
 |---|---|---|---|
-| **C-1. Correcciones de la tienda actual** (implementada, rama `c-1`) | Fallos 4.1, 4.4, 4.9, 4.10 y 4.13. Firmas por lotes. La API añade `availability`; el frontend la usa y deja de exigir `stock`. El panel de publicación roto (4.2 y 4.3) se **oculta**, no se repara | No hizo falta | La API mantiene `stock` en esta fase, porque el carrito viejo lo exige. El frontend nuevo acepta respuestas sin `availability` |
+| **C-1. Correcciones de la tienda actual** (publicada, `74dfc4d`) | Fallos 4.1, 4.4, 4.9, 4.10 y 4.13. Firmas por lotes. La API añade `availability`; el frontend la usa y deja de exigir `stock`. El panel de publicación roto (4.2 y 4.3) se **oculta**, no se repara | No hizo falta | La API mantiene `stock` en esta fase, porque el carrito viejo lo exige. El frontend nuevo acepta respuestas sin `availability` |
 | **C-2. Mi negocio y catálogo principal** | Pantalla en Ajustes, relleno y escritura doble. Cotizaciones y tienda leen el perfil. La API deja de enviar el stock exacto | `business_profiles` y `catalogs.isPrimary` | El frontend viejo (C-1) edita el catálogo, que actualiza el perfil, y ya no necesita `stock` |
 | **C-3. Pedidos preparados** | Pedidos en BigInt; copia de la variante, sus atributos y el precio normal; conversión por `inventoryItemId` | Dos: ampliar a BIGINT, sola; y las columnas nuevas de `order_items` | Las columnas nuevas admiten nulos. Las rutas siguen enviando números |
 | **C-4. Base de la tienda por referencia** | Publicaciones, presentación de categorías, trigger y relleno. Nadie las lee todavía | `catalog_listings`, `catalog_category_settings`, referencia en las reseñas y correspondencia de categorías | Sin cambios visibles |
@@ -475,6 +477,8 @@ Con maqueta, antes de su fase:
 Sin maqueta nueva: pedidos, reseñas, banners, plantillas, paletas y distribución. Conservan su pantalla, con los textos ajustados. El carrito solo añade la variante y cambia el texto de disponibilidad.
 
 ## 12. Preguntas para el dueño
+
+> Respondidas en el [contrato](catalog-contract.md), secciones 3 y 12.
 
 1. **¿Alguna cuenta usa varios catálogos como negocios distintos**, con otro nombre o NIT? «Mi negocio» permite uno por cuenta. *Propuesta:* uno por cuenta; dos negocios reales usan dos cuentas.
 2. **¿El inventario que ya existe y no está en la tienda empieza oculto?** *Propuesta:* sí, con un botón para mostrar todos los que tengan precio y foto.

@@ -235,7 +235,7 @@ export async function findPublicCatalog(publicId: string, database = prisma) {
     return [{
       ...product,
       price,
-      // The exact number stays only until C-2: the cart published before C-1 requires it.
+      // The exact number stays only until C-4: the cart published before C-1 requires it.
       stock: ownedInventory?.stock ?? product.stock,
       availability: publicAvailability(ownedInventory?.stock ?? product.stock, ownedInventory?.minimumStock),
       images: inheritedImage

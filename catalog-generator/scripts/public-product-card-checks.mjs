@@ -36,7 +36,7 @@ export const restoreStockSentence = `document.querySelectorAll('main p').forEach
 
 /** C-1: the cart says «Disponible», «Últimas unidades» or «Agotado», never a number, and a sold-out product can be confirmed. */
 async function verifyCartAvailability({ command, evaluate, poll, base }) {
-  for (const [shape, extra] of [["C-1", { stock: 7 }], ["C-2", {}]]) {
+  for (const [shape, extra] of [["C-1", { stock: 7 }], ["C-4", {}]]) {
     const lines = ["LOW", "OUT"].map((availability, index) => ({ productId: productId(index + 1), quantity: index + 1, product: {
       id: productId(index + 1), name: "Auriculares", price: 65000 + index * 1000, regularPrice: null, discountPercent: null, saleEndsAt: null, availability, ...extra } }));
     const quote = { token: "q1." + "a".repeat(64), available: true, lines };

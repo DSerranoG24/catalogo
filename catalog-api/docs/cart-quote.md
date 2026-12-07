@@ -6,7 +6,7 @@ Responde { success: true, quote: { token, available, lines } } sin cache.
 Cada linea contiene productId, quantity y product (id, name, price efectivo,
 regularPrice, discountPercent, saleEndsAt, availability, stock), o null si no
 es publicable. availability es AVAILABLE, LOW u OUT. stock se mantiene solo
-para el frontend anterior a C-1 y se retira en C-2.
+para el frontend anterior a C-1 y se retira en C-4.
 No devuelve identificadores del propietario, inventario ni publicaciones.
 
 El token q1.<64 caracteres hexadecimales minusculos> es SHA-256 del JSON

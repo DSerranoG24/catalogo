@@ -154,7 +154,7 @@ async function main() {
 
     const setStock = (stock: number, minimumStock = 0) => db.inventoryItem.update({ where: { id: plainItem.id }, data: { stock, minimumStock } });
     const plainLine = [{ productId: plain.id, quantity: 1 }];
-    // Same low-stock rule as Inventario and Inicio. A minimum of 0 never says LOW: that threshold is a pending question (12.5).
+    // Same low-stock rule as Inventario and Inicio. A minimum of 0 never says LOW yet: C-4 applies the threshold of 2 (catalog-contract.md, 4.5).
     for (const [stock, minimum, expected] of [[10, 3, "AVAILABLE"], [3, 3, "LOW"], [0, 3, "OUT"], [1, 0, "AVAILABLE"], [0, 0, "OUT"]] as const) {
       await check(`DISPONIBILIDAD_${stock}_MINIMO_${minimum}`, async () => {
         await setStock(stock, minimum);
@@ -165,7 +165,7 @@ async function main() {
         assert.equal(body.quote.lines[0].product.availability, expected);
         assert.equal(body.quote.available, true, "un agotado se puede pedir");
         assert.ok(!JSON.stringify(body).includes("minimumStock"));
-        // The cart published before C-1 requires it; C-2 removes it from both responses.
+        // The cart published before C-1 requires it; C-4 removes it from both responses.
         assert.equal(body.quote.lines[0].product.stock, stock);
       });
     }

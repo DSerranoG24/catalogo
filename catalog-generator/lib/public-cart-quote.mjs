@@ -15,7 +15,7 @@ export function parsePublicCartQuote(value, items) {
 }
 
 /**
- * Text for the buyer, never the number. The API sends `availability` since C-1 and stops sending `stock` in C-2; `stock` is only read
+ * Text for the buyer, never the number. The API sends `availability` since C-1 and stops sending `stock` in C-4; `stock` is only read
  * from an API older than C-1 during a deployment.
  */
 export function cartAvailabilityText(product) {

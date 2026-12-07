@@ -1,0 +1,165 @@
+# Contrato del Catálogo (tienda) — v1
+
+Estado: **aprobado por el dueño** (2026-12-07). C-1 está publicada (`74dfc4d`).
+Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
+
+## 1. Propósito
+
+El Catálogo pasa a ser **solo la tienda**: cómo se ve, qué se muestra y en qué orden. Todo dato del producto (nombre, descripción, marca, precio, oferta, categoría, fotos y existencias) vive en el **inventario** y la tienda lo lee; no lo copia ni lo sobrescribe. Los datos del negocio (nombre, logo, WhatsApp, dirección, horario, redes, NIT, condiciones de cotización) pasan a **«Mi negocio»** en Ajustes.
+
+## 2. Punto de partida (datos reales, 2026-12-07)
+
+- Inventario: 61 variantes. Publicaciones (`InventoryPublication`): 0. Publicar desde Inventario nunca funcionó.
+- Tienda (`products`): 2 productos en toda la plataforma, los 2 solo del catálogo, ninguno unido al inventario.
+- 6 catálogos (dos se llaman «1Hora»), todos del dueño o de prueba. No hay otros usuarios reales. Entre todos: 13 pedidos (en un «1Hora»), 0 pedidos convertidos en venta, 2 banners, 1 foto de producto.
+- Hallazgos de C-0 que este contrato corrige: una oferta puede tumbar la tienda con un 500; la tienda muestra el stock exacto; los pedidos no guardan la variante; `PRICE_CHANGED` no detecta ofertas; el cierre de cuenta no borra fotos del inventario; `Product.price` es `INT`.
+
+## 3. Decisiones del dueño (cerradas)
+
+| # | Decisión |
+|---|---|
+| D1 | Un negocio por cuenta. |
+| D2 | Una sola tienda por cuenta, **creada nueva**. Los 6 catálogos actuales se **borran por completo**, con sus productos, banners, categorías, reseñas e imágenes en el almacenamiento (2026-12-07). |
+| D3 | Fuente única: la tienda lee del inventario; sin sobrescrituras. |
+| D4 | Existencias públicas: «Disponible», «Últimas unidades» o «Agotado»; nunca el número. Los agotados se pueden pedir. |
+| D5 | «Últimas unidades» cuando el stock disponible es ≤ 2, o ≤ el stock mínimo de la variante si tiene uno (> 0). |
+| D6 | Productos nuevos se publican solos si tienen precio y foto; se ocultan con un interruptor. |
+| D7 | Los 61 artículos existentes empiezan **ocultos**. |
+| D8 | Servicios (`SERVICE`) no se muestran en la tienda. |
+| D9 | «Modelo» y «especificaciones» de la tienda pasan a la descripción del inventario. |
+| D10 | Ofertas: viven en la variante del inventario y valen igual en la tienda y en Vender. Se activan en este bloque. |
+| D11 | Los 2 productos que solo están en la tienda se borran con sus catálogos (D2). El asistente «Pasar al inventario» ya no hace falta y sale del bloque. |
+| D15 | Reseñas antiguas: se borran con sus catálogos; la tienda nueva no muestra reseñas por ahora. |
+| D16 | Imágenes huérfanas en el almacenamiento (archivos sin fila que los use) se eliminan con una limpieza que primero muestra la lista y solo borra con confirmación del dueño. |
+| D12 | Como no hay otros usuarios, el cambio se hace para toda la plataforma de una vez (sin interruptor por cuenta). Se conserva un interruptor global solo para volver atrás. |
+| D13 | Los pedidos guardan la variante pedida. |
+| D14 | Categorías: las del inventario; el catálogo solo las oculta y las ordena. |
+
+## 4. Modelo
+
+### 4.1 Lo que se lee del inventario (sin copiar)
+- Referencia (`inventory_products`): nombre base, marca, descripción, categoría, foto principal, tipo, archivado.
+- Variante (`InventoryItem`): atributos (diseño, color, capacidad…), condición, fotos, precio (`ItemCommercialTerms.unitSalePrice`), oferta (4.2), stock disponible (balde `AVAILABLE`; en `UNIT`, unidades disponibles) y stock mínimo.
+- Nunca sale a la tienda: costo, SKU, código de barras, IMEI, proveedor, baldes `DAMAGED`/`AT_SUPPLIER`, movimientos, garantías internas, el número de stock.
+
+### 4.2 Oferta (nuevo, en la variante)
+- Campos: `offerPrice BigInt?`, `offerStartsOn date?`, `offerEndsOn date?` (fechas de Bogotá AAAA-MM-DD, inclusivas).
+- Reglas: `0 < offerPrice < unitSalePrice`; las dos fechas son obligatorias si hay oferta; `offerEndsOn ≥ offerStartsOn`.
+- Si el precio de lista baja hasta igualar o quedar por debajo de la oferta, la oferta deja de aplicar (no se borra; la interfaz avisa).
+- Cambiar o quitar una oferta no toca ventas ni pedidos ya hechos (guardan su copia).
+
+### 4.3 Precio vigente (una sola función)
+`precioVigente(variante, díaBogotá)` = `offerPrice` si la oferta aplica ese día, si no `unitSalePrice`.
+La usan **la tienda, la creación de pedidos y Vender**. Nadie más calcula precios.
+- Vender: el precio de lista de la línea es el precio vigente. La rebaja de V-1 se mide contra él (no se puede subir por encima; motivo obligatorio igual que hoy).
+- La línea de venta guarda además si había oferta (`offerApplied`) para reportes.
+- `PRICE_CHANGED` compara contra el precio vigente, así que detecta ofertas que empiezan o vencen.
+
+### 4.4 Visibilidad en la tienda (nuevo, en la referencia)
+- `storeHidden boolean`: `false` por defecto para referencias nuevas; la migración lo pone en `true` para todas las existentes (D7).
+- Una variante es **elegible** si: la referencia no está archivada ni oculta, no es `SERVICE`, la variante está activa, tiene precio > 0 y hay al menos una foto (de la variante o la principal de la referencia).
+- Una referencia aparece en la tienda si tiene al menos una variante elegible. Solo se muestran sus variantes elegibles.
+- La interfaz dice por qué algo no sale («Sin foto», «Sin precio», «Oculto», «Servicio»).
+
+### 4.5 Existencias públicas
+Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas unidades»; si no → «Disponible». Umbral = `minimumStock` si es > 0, si no 2. Por referencia (tarjeta): el mejor estado de sus variantes. La API pública devuelve solo el estado, nunca el número.
+
+### 4.6 Ajustes de la tienda (nuevo)
+- `store_category_settings(ownerId, categoryId, hidden, position)`: ocultar y ordenar categorías del inventario. Una referencia de una categoría oculta no sale. Sin categoría → grupo «Otros».
+- Destacados: `featuredAt` en la referencia; máximo 5 (regla actual).
+- Banners: se mantienen; su destino «producto» pasa a apuntar a una referencia. Si el destino deja de ser visible, el banner se omite (comportamiento actual).
+- Diseño: plantilla, tema y distribución se quedan en el catálogo principal.
+
+### 4.7 «Mi negocio» (nuevo: `business_profiles`, uno por dueño)
+Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, correo, dirección, horario, mapa, redes, NIT, condiciones de cotización y país (para WhatsApp). Empieza vacío (no se copia nada de los catálogos borrados); la tienda no se puede activar sin nombre comercial y WhatsApp. Tienda, cotizaciones, recibos y recordatorios leen de aquí.
+
+### 4.7b Tienda nueva
+- Una por dueño (`@@unique([userId])` en la tienda). Se crea desde la pantalla Catálogo con un asistente corto: nombre visible, enlace (slug) y plantilla.
+- Mientras «Mi negocio» no tenga nombre y WhatsApp, la tienda queda en borrador (no pública).
+
+### 4.7c Borrado de catálogos antiguos
+- Acción del dueño desde la app (nunca un script de Claude contra producción): «Eliminar catálogo definitivamente», escribiendo el nombre para confirmar.
+- En una transacción borra banners, categorías, productos, imágenes de producto, reseñas y pedidos del catálogo; encola en `product_image_cleanup_tasks` cada archivo (fotos, banners, logo, imágenes de categoría) para que el trabajador actual los quite del almacenamiento.
+- Si un pedido del catálogo ya se convirtió en venta, la venta no se toca: el borrado se bloquea con un mensaje claro y se decide caso por caso (ver 12).
+- Limpieza de huérfanos (D16): herramienta de administración que compara los archivos de los buckets con las filas que los usan, muestra cuántos y cuáles sobran, y solo borra cuando el dueño confirma. Primero en modo lista.
+
+### 4.8 Pedidos
+- `OrderItem` agrega `inventoryItemId` (variante), `productRefId` (referencia), copia del nombre de la variante (p. ej. «Forro iPhone 13 · Mármol») y si había oferta.
+- Importes del pedido pasan a `BigInt` (`unitPrice`, `subtotal`, `Order.total`) ampliando las columnas, sin convertir datos viejos con pérdida.
+- El servidor recalcula con `precioVigente`; si difiere de lo que vio el cliente, responde `PRICE_CHANGED` con el precio nuevo (mensaje claro, sin código en crudo).
+- Pedir un agotado está permitido (D4); el pedido no reserva ni descuenta stock. El stock solo se mueve al convertir el pedido en venta (flujo actual).
+- Convertir pedido → venta usa directamente la variante guardada.
+
+### 4.9 Tabla `products` (antigua)
+Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean productos nuevos en ella; se retira en una fase aparte cuando ya no tenga filas ni código que la lea.
+
+## 5. Pantallas
+
+- **Catálogo (R6), solo diseño:** vista previa, enlace para compartir, plantilla y tema, banners, destacados, orden y visibilidad de categorías, y una lista de productos con interruptor «Mostrar en tienda» y filtros (En tienda, Ocultos, Sin foto, Sin precio). Al tocar un producto se abre su ficha en **Inventario**; no se edita nada del producto desde aquí.
+- **Inventario:** interruptor «Mostrar en tienda» y motivo si no es elegible; oferta en la variante (precio y fechas) con aviso si el precio de lista la anula.
+- **Vender:** muestra el precio de oferta y una etiqueta «Oferta» en la línea.
+- **Ajustes → Mi negocio.**
+- **Crear tienda:** asistente corto (nombre, enlace, plantilla) cuando la cuenta no tiene tienda.
+- Se retira del Catálogo: crear o editar productos, precios, stock, importar/exportar y «Publicar en catálogo».
+
+## 6. Casos límite
+
+- Referencia archivada o oculta con pedidos abiertos: el pedido sigue con su copia; la tienda deja de mostrarla.
+- Variante sin foto pero referencia con foto principal: elegible, usa la foto de la referencia.
+- Todas las variantes agotadas: la referencia sale como «Agotado» y se puede pedir.
+- La oferta vence con un pedido a medio llenar: `PRICE_CHANGED` al enviarlo.
+- Categoría borrada en el inventario: sus referencias pasan a «Otros»; su ajuste de tienda se ignora.
+- Variante `UNIT` (IMEI): se muestra la variante, nunca las unidades ni sus IMEI.
+- Usado/reacondicionado: la condición se muestra como parte del nombre de la variante.
+- Precio de lista ≤ oferta: se muestra el precio de lista sin etiqueta de oferta.
+- Enlaces y banners viejos que apuntaban a un producto archivado: se omiten, sin 404 ni 500.
+
+## 7. Privacidad y seguridad
+
+- Toda lectura y escritura de ajustes filtra por `ownerId`; FK compuestas con `ownerId`.
+- La API pública usa una lista blanca de campos (4.1). Pruebas que fallan si aparece costo, SKU, IMEI o un número de stock.
+- El cierre de cuenta borra fotos del inventario y del logo de «Mi negocio» (C-1).
+- Lecturas públicas no escriben; ningún código de error en crudo.
+
+## 8. Integración
+
+- Inventario: fuente de todo; cada cambio se ve en la tienda sin publicar.
+- Ventas: misma función de precio; pedido → venta con la variante.
+- Cartera: sin cambios.
+- Servicio técnico (F4): los servicios siguen fuera de la tienda.
+- Campana (F7): futuro aviso de «pedido nuevo».
+
+## 9. Fases
+
+| Fase | Contenido | Migración |
+|---|---|---|
+| C-1 | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
+| C-1b | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
+| C-2 | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
+| C-3 | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
+| C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
+| C-5 | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
+| C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». | No |
+| C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
+| C-8 | Encender el interruptor global, retirar la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
+
+Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
+
+## 10. Criterios de salida del bloque
+
+- La tienda pública muestra solo referencias elegibles del inventario, con precio vigente y estado de existencias, sin números de stock.
+- Un cambio de precio, oferta, foto o stock en Inventario se ve en la tienda sin otro paso.
+- Una oferta tiene el mismo precio en la tienda, en el pedido y en Vender.
+- Los pedidos nuevos guardan la variante y se convierten en venta sin elegir el producto de nuevo.
+- La pantalla Catálogo no permite editar datos del producto.
+- Los 6 catálogos antiguos están borrados y el almacenamiento no tiene imágenes huérfanas.
+- «Mi negocio» existe y la tienda lo usa.
+- Lint, test y build pasan; ensayos `*-postgres` de la migración pasan en local.
+
+## 11. Fuera de este bloque
+
+Varias tiendas por cuenta; carrito con pago en línea; reserva de stock por pedido; reseñas nuevas; servicios en la tienda; dominios propios; retirar la API `/inventory/workbook` (fase aparte).
+
+## 12. Decisiones abiertas
+
+Ninguna. Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).

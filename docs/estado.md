@@ -244,9 +244,9 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
-Catálogo C-1, correcciones de la tienda publicada (07/12/2026, rama `c-1` sobre `main` en `506dfdd`; sin merge ni push; **sin migración**; [detalle](catalog-diagnosis.md#4a-qué-corrige-c-1)):
+Catálogo C-1, correcciones de la tienda publicada (07/12/2026, en `main`, `74dfc4d`; **sin migración**; [detalle](catalog-diagnosis.md#4a-qué-corrige-c-1)):
 - **Caída por ofertas:** si el precio del inventario bajaba hasta la oferta de un producto enlazado, toda la tienda respondía 500, aunque la oferta estuviera vencida. Ahora esa oferta se ignora y se usa el precio del inventario en la tienda, el carrito y el pedido. Una foto que falte en Storage tampoco tumba la página.
-- **Existencias:** la API añade `availability` y el carrito dice «Disponible», «Últimas unidades» o «Agotado», sin número. `stock` sigue en las respuestas hasta C-2, porque el frontend anterior lo exige.
+- **Existencias:** la API añade `availability` y el carrito dice «Disponible», «Últimas unidades» o «Agotado», sin número. `stock` sigue en las respuestas hasta C-4, porque el frontend anterior lo exige.
 - **Cotización:** no bloquea filas y una venta en el local ya no la invalida. El alta del pedido conserva sus bloqueos.
 - **Cierre de cuenta:** borra también las fotos del inventario, incluidas las de cuentas cerradas antes. Quitar una foto en Inventario borra su archivo.
 - **Además:** las reseñas de un catálogo archivado dejan de ser públicas y se oculta «Publicar en la tienda».
@@ -338,7 +338,7 @@ Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin me
 - **Inventario v2 I-2:** en `main` (`82c0efa`), sin migración. Falta, si se quiere, el conjunto de compatibilidades por referencia, con su migración.
 - **Inventario v2 I-3:** en `main` (`6d288a8`).
 - **Inventario v2 I-5a:** en `main` (`35316ef`), con su migración aplicada en producción según el responsable (03/12/2026).
-- **Catálogo C-1:** rama `c-1`, sin publicar y sin migración: solo falta que el dueño autorice el push. Quedan para después retirar `stock` de las respuestas (C-2), los fallos marcados «Pendiente» en el [diagnóstico](catalog-diagnosis.md#4-fallos-actuales-encontrados), entre ellos el 4.15 (el cierre se atascaría si existiera una publicación de inventario), y las [preguntas al dueño](catalog-diagnosis.md#12-preguntas-para-el-dueño).
+- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). El retiro de `stock` de las respuestas y el umbral final de «Últimas unidades» van en C-4.
 - **Ventas V-1:** rama `v-1` (sobre I-7), sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-v-1.md) y después autoriza el push. Fuera de V-1: rebaja al total, cambiar la rebaja de una venta confirmada, ofertas (Catálogo), reportes de rebajas y límites configurables.
 - **Inventario v2 I-7:** en `main` (`07da38e`), publicada según el responsable (04/12/2026). Fuera de I-7: ofertas, pedidos en el diseño nuevo, recibos (F5b), catálogo y Cartera.
 - **Inventario v2 I-6:** en `main` (`e9d98a0`), con su migración aplicada en producción según el responsable. Fuera de I-6: servicio técnico (F4, `IN_SERVICE` reservado) y garantía del proveedor (F2c).
