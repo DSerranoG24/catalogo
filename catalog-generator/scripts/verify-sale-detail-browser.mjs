@@ -276,7 +276,9 @@ try {
     const shot = async name => { const folder = process.env.DETAIL_SCREENSHOTS; if (!folder) return; const { data } = await command("Page.captureScreenshot", { format: "png" }); fs.writeFileSync(path.join(folder, `${name}.png`), Buffer.from(data, "base64")); };
     const row = id => `document.querySelector('[data-sale-row="${id}"]')`;
     const openSale = async s => { await click(row(s.id), `fila ${s.id}`); await waitFor(`${inPanel(`[data-sale-detail="${s.id}"]`)}`, `detalle ${s.id}`); };
-    const money = key => evaluate(`${inPanel(`[data-money-row="${key}"] dd`)}?.textContent.replace(/\\s+/g," ")`);
+    // The message of an action can appear before the detail is read again: amounts and texts wait for their value.
+    const moneyIs = async expected => { for (const [key, value] of Object.entries(expected)) await waitFor(`${inPanel(`[data-money-row="${key}"] dd`)}?.textContent.replace(/\\s+/g," ")===${JSON.stringify(value)}`, `${key} = ${value}`); };
+    const panelSays = value => waitFor(`${panel}?.innerText.replace(/\\s+/g," ").includes(${JSON.stringify(value)})`, `el detalle dice: ${value}`);
     const typeIn = async (selector, value) => fill(`${selector}`, value);
     const writes = path => mutations.filter(m => m.path.endsWith(path));
     const historyUrl = "http://localhost:4338/dashboard/ventas/historial";
@@ -304,7 +306,7 @@ try {
     await openSale(advance);
     assert.equal(await evaluate(`new URL(location.href).searchParams.get('venta')`), advance.id, "direct link in the URL");
     assert.equal(await evaluate(`${row(advance.id)}.getAttribute('aria-current')`), "true");
-    assert.deepEqual([await money("paid"), await money("balance")], ["$ 200.000", "$ 300.000"]);
+    await moneyIs({ paid: "$ 200.000", balance: "$ 300.000" });
     let detail = await panelText();
     for (const part of ["Venta " + advance.id.slice(0, 8), "Confirmada", "Por cobrar", "Cargador 20W", "2 × $ 250.000", "Nequi", "Cobrar y entregar · $ 300.000", "Registrar pago", "Cancelar venta"]) assert.ok(detail.includes(part), part);
     await pressStart("Cobrar y entregar");
@@ -315,7 +317,7 @@ try {
     await click(inPanel("[data-detail-charge]"), "Cobrar y entregar");
     await waitFor(`${inPanel('[data-sale-status="DELIVERED"]')}`, "entregada");
     await waitText("Venta cobrada y entregada. Cambio $ 50.000.");
-    assert.deepEqual([await money("paid"), await money("balance"), await money("change")], ["$ 500.000", "$ 0", "$ 50.000"]);
+    await moneyIs({ paid: "$ 500.000", balance: "$ 0", change: "$ 50.000" });
     const delivers = writes(`/sales/${advance.id}/deliver`);
     assert.equal(delivers.length, 1); assert.deepEqual(delivers[0].body.payments, [{ method: "CASH", amount: "300000", cashReceived: "350000" }]);
     assert.ok(delivers[0].body.operationId && delivers[0].body.requestId && delivers[0].body.expectedVersion === 2);
@@ -338,7 +340,7 @@ try {
     assert.equal(lost.body.operationId, again.body.operationId, "same operationId"); assert.notEqual(lost.body.requestId, again.body.requestId, "new requestId");
     assert.equal(sales.get(retry.id).entries.filter(e => e.kind === "PAYMENT").length, 2, "advance + one card payment, not two");
     assert.equal([...sales.values()].length, 9, "no new sale");
-    assert.equal(await money("paid"), "$ 89.000");
+    await moneyIs({ paid: "$ 89.000" });
     checks.push("Lost reply after the commit: retry message, «Reintentar» resends the same operationId with a new requestId; the receipt answers: one delivery, the card payment recorded once, no new sale");
 
     // Paying more than the balance: blocked on screen with «Pagar el total»; a server rejection is explained.
@@ -358,7 +360,7 @@ try {
     await press("Recargar la venta");
     await click(inPanel("[data-detail-pay]"), "Registrar pago");
     await waitText("Pago registrado.");
-    assert.deepEqual([await money("paid"), await money("balance")], ["$ 100.000", "$ 200.000"]);
+    await moneyIs({ paid: "$ 100.000", balance: "$ 200.000" });
     assert.equal(await evaluate(`Boolean(${button("Cobrar y entregar · $ 200.000")})`), true, "with a partial advance the sale can now be charged and delivered");
     checks.push("More than the balance: «Los pagos superan…» and «Registrar pago» disabled, «Pagar el total» trims to $ 300.000; a server PAYMENT_EXCEEDS_BALANCE records nothing and is explained; an advance of 100.000 leaves «Cobrar y entregar · $ 200.000»");
 
@@ -372,14 +374,14 @@ try {
     await waitText("Movimiento anulado.");
     await waitFor(`${inPanel('[data-ledger-entry="PAYMENT"][data-voided] [data-void-reason]')}?.textContent.includes("Registrado dos veces")`, "anulado tachado con su motivo");
     assert.equal(await evaluate(`getComputedStyle(${inPanel('[data-ledger-entry="PAYMENT"][data-voided] span')}).textDecorationLine`), "line-through");
-    assert.equal(await money("balance"), "$ 300.000");
+    await moneyIs({ balance: "$ 300.000" });
     assert.equal(writes("/void")[0].body.reason, "Registrado dos veces");
     checks.push("«Anular» a payment requires a reason (no request without it); the payment stays in the book struck through with «Anulado · Motivo: …» and the balance goes back to $ 300.000");
 
     // Cancel with an advance and a customer → credit balance; then «Devolver saldo a favor» requires a reason.
     await openSale(withCustomer);
     await press("Cancelar venta");
-    assert.ok((await panelText()).includes("Lo pagado ($ 200.000) queda como saldo a favor de Ana Gómez."));
+    await panelSays("Lo pagado ($ 200.000) queda como saldo a favor de Ana Gómez.");
     await click(inPanel("[data-detail-cancel]"), "Sí, cancelar");
     await waitText("Escribe un motivo de 3 a 300 caracteres.");
     assert.equal(writes(`/sales/${withCustomer.id}/cancel`).length, 0);
@@ -387,7 +389,7 @@ try {
     await click(inPanel("[data-detail-cancel]"), "Sí, cancelar");
     await waitFor(`${inPanel('[data-sale-status="CANCELLED"]')}`, "cancelada");
     await waitFor(`${inPanel('[data-ledger-entry="EXCESS_TO_CREDIT"]')}`, "pasó a saldo a favor");
-    assert.ok((await panelText()).includes("Saldo a favor de Ana Gómez: $ 200.000"));
+    await panelSays("Saldo a favor de Ana Gómez: $ 200.000");
     assert.equal(writes(`/sales/${withCustomer.id}/cancel`)[0].body.refundNow, undefined, "with a customer there is no «Devolver ahora»");
     await press("Devolver saldo a favor");
     await waitFor(`document.querySelector('#credit-amount')?.value==="200.000"`, "importe propuesto");
@@ -406,20 +408,21 @@ try {
     // Cancel without a customer: «Devolver ahora» (Nequi) or leave it «por devolver», then «Devolver dinero» with a reason.
     await openSale(refundNow);
     await press("Cancelar venta");
-    await evaluate(`[...${panel}.querySelectorAll('input[name="cancel-refund"]')][0].click()`);
+    await click(inPanel('input[name="cancel-refund"]'), "Devolver ahora");
+    await waitFor(`document.querySelector('#cancel-method')`, "medio de la devolución");
     await evaluate(`(()=>{const s=document.querySelector('#cancel-method');s.value='NEQUI';s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     await typeIn("#cancel-reason", "Producto equivocado");
     await click(inPanel("[data-detail-cancel]"), "Sí, cancelar");
     await waitText("el dinero quedó devuelto");
     assert.deepEqual(writes(`/sales/${refundNow.id}/cancel`)[0].body.refundNow, { method: "NEQUI" });
     await waitFor(`${inPanel('[data-ledger-entry="SALE_REFUND"]')}?.textContent.includes("Dinero devuelto · Nequi")`, "devuelto en el acto");
-    assert.equal(await money("balance"), "$ 0");
+    await moneyIs({ balance: "$ 0" });
     await openSale(refundLater);
     await press("Cancelar venta");
     await typeIn("#cancel-reason", "Se arrepintió");
     await click(inPanel("[data-detail-cancel]"), "Sí, cancelar");
     await waitText("el dinero queda por devolver");
-    assert.equal(await money("refund-due"), "$ 36.000");
+    await moneyIs({ "refund-due": "$ 36.000" });
     await waitFor(`${row(refundLater.id)}?.textContent.replace(/\\s+/g," ").includes("Por devolver $ 36.000")`, "la fila dice por devolver");
     await press("Devolver dinero");
     await waitFor(`document.querySelector('#refund-amount')?.value==="36.000"`, "importe por devolver");
@@ -429,12 +432,12 @@ try {
     await typeIn("#refund-reason", "Se le devolvió en caja");
     await click(inPanel("[data-detail-refund]"), "Registrar devolución");
     await waitText("Devolución de dinero registrada: $ 36.000.");
-    assert.equal(await money("balance"), "$ 0");
+    await moneyIs({ balance: "$ 0" });
     checks.push("Cancel without a customer: «Devolver ahora» sends refundNow (Nequi) and the book shows «Dinero devuelto · Nequi»; «Dejarlo por devolver» leaves «Por devolver $ 36.000» (also in the row) and «Devolver dinero» requires a reason");
 
     // Delivered sale: partial return with the existing flow → «Devuelta parcialmente», money «por devolver».
     await openSale(delivered);
-    assert.equal(await money("change"), "$ 40.000");
+    await moneyIs({ change: "$ 40.000" });
     await press("Registrar devolución");
     await waitFor(`document.querySelector('#return-reason')`, "formulario de devolución");
     assert.equal(await evaluate(`Boolean(${panel}.querySelector('input[name="return-refund"]'))`), true, "without customer: refund now or later");
@@ -444,7 +447,7 @@ try {
     await click(inPanel("[data-detail-return]"), "Registrar devolución");
     await waitText("Devolución registrada.");
     await waitFor(`${inPanel('[data-sale-status="RETURNED"]')}`, "devuelta");
-    assert.equal(await money("refund-due"), "$ 60.000");
+    await moneyIs({ "refund-due": "$ 60.000" });
     checks.push("Delivered: «Registrar devolución» with the current return flow (resellable/damaged and reason); without a customer it offers «Devolver ahora» or later; the whole return leaves $ 60.000 «por devolver»");
 
     // LEGACY detail and the draft.
@@ -621,10 +624,10 @@ try {
     assert.equal(lostReplace.body.operationId, retriedReplace.body.operationId);
     assert.deepEqual(lostReplace.body.payment, { method: "CASH", amount: "85000", cashReceived: "100000" });
     assert.equal(sales.get(nequiSale.id).entries.filter(e => e.kind === "PAYMENT").length, 2, "one voided payment and one replacement, no duplicate");
+    await panelSays("Motivo: Pagó en efectivo, no por Nequi");
     assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[data-ledger-entry]')].map(e=>[e.dataset.ledgerEntry,Boolean(e.dataset.voided),e.querySelector('span').textContent])`),
       [["PAYMENT", true, "Nequi"], ["PAYMENT", false, "Efectivo"]], "the voided payment struck through, the new one below");
-    assert.ok((await panelText()).includes("Motivo: Pagó en efectivo, no por Nequi"));
-    assert.deepEqual([await money("paid"), await money("balance")], ["$ 85.000", "$ 0"]);
+    await moneyIs({ paid: "$ 85.000", balance: "$ 0" });
     checks.push("«Anular y reemplazar» on a delivered sale (Nequi → Efectivo): no plain «Anular», reason required, amount fixed to the voided one, change informative; a lost reply is retried with the same operation; the voided payment struck through with its reason and the new one below; balance stays $ 0");
 
     // Repair: a delivered sale left with a balance by a plain void before F2a-3c can be paid down, never above the balance.
@@ -632,7 +635,7 @@ try {
     entry(holed, { kind: "REVERSAL", amount: 60000n, reversesEntryId: holed.entries[0].id, reason: "Anulado antes de la regla" });
     await command("Page.navigate", { url: `${historyUrl}?venta=${holed.id}` });
     await waitFor(`${inPanel(`[data-sale-detail="${holed.id}"]`)}`, "venta con saldo previo");
-    assert.equal(await money("balance"), "$ 60.000");
+    await moneyIs({ balance: "$ 60.000" });
     assert.equal(await evaluate(`Boolean(${startsWith("Cobrar y entregar")})`), false);
     await press("Registrar pago");
     await waitText("quedó con saldo por una anulación anterior");
@@ -643,7 +646,7 @@ try {
     await click(inPanel("[data-pay-total]"), "Pagar el total");
     await click(inPanel("[data-detail-pay]"), "Registrar pago");
     await waitText("Pago registrado.");
-    assert.equal(await money("balance"), "$ 0");
+    await moneyIs({ balance: "$ 0" });
     assert.equal(await evaluate(`Boolean(${button("Registrar pago")})`), false, "once repaired, no more payments");
     checks.push("A delivered sale with an old balance offers «Registrar pago» (no «Cobrar y entregar»), limited to the balance; once paid it disappears");
 

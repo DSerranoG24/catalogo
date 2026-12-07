@@ -477,7 +477,7 @@ try {
     // 11. 375 px: Registrar equipos, Equipos, the selector and the return, without overflow.
     await viewport(375);
     await go(`/dashboard/inventario?producto=${iphoneP.id}&variante=${iphone.id}`);
-    await waitFor(`${panel}?.querySelector('[data-units-tab]')`, "Equipos en móvil");
+    await waitFor(`${panel}?.querySelector('[data-units-tab] [data-unit]')`, "Equipos en móvil");
     await noOverflow("Equipos 375");
     await evaluate(`${panel}.querySelector('[data-unit]').scrollIntoView({block:"start"})`);
     await shot("375-pestana-equipos");
