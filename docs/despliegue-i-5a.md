@@ -74,6 +74,8 @@ Haz el volcado (`pg_dump`) de los pasos **2.1 a 2.4** del runbook de Ventas en l
 
 ## 3. Aplicar la migración
 
+Prisma no lee ningún `.env` (desde T-2): solo usa la `DATABASE_URL` de esta terminal. Si falta, `migrate` se detiene con «Falta DATABASE_URL» sin conectarse. Bórrala al terminar, aunque algo falle.
+
 En la misma PowerShell dedicada, dentro de `catalog-api`, con la rama que se publicará activa y `$env:DATABASE_URL` cargada según 2.2 (conexión directa o *Session pooler*, nunca el puerto 6543):
 
 ```powershell

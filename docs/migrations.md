@@ -2,9 +2,25 @@
 
 ## Estado del repositorio
 
-El historial versionado contiene 39 migraciones (24/11/2026); el recuento de CHECK está en [estado](estado.md#migraciones). No es una consulta al ledger remoto. Prisma recibe DATABASE_URL del proceso y puede cargar el archivo local como respaldo: confirmar siempre el destino sin imprimir credenciales.
+El historial versionado contiene 39 migraciones (24/11/2026); el recuento de CHECK está en [estado](estado.md#migraciones). No es una consulta al ledger remoto. Prisma recibe `DATABASE_URL` solo de la terminal ([sección siguiente](#database_url-se-pone-a-mano)): confirmar siempre el destino sin imprimir credenciales.
 
 Las comunicaciones de despliegue y comprobaciones anteriores están en el [historial](historial/README.md); no sustituyen una verificación nueva. No hay una segunda historia de migraciones Supabase versionada en este repositorio.
+
+## DATABASE_URL se pone a mano
+
+Desde T-2 (07/12/2026), [`prisma.config.ts`](../catalog-api/prisma.config.ts) no carga ningún archivo y la CLI de Prisma tampoco busca `.env` mientras ese archivo exista. Un comando de Prisma solo se conecta a la `DATABASE_URL` que tenga la terminal:
+
+```powershell
+$env:DATABASE_URL = "postgresql://<usuario>@127.0.0.1:<puerto>/<base>"
+npm.cmd exec prisma -- migrate status
+Remove-Item Env:DATABASE_URL
+```
+
+- Bórrala siempre al terminar, también si el comando falla, y cierra la terminal. `Test-Path Env:DATABASE_URL` debe dar `False`.
+- Lo escrito en la terminal queda en el historial de PowerShell. Con una contraseña real (producción), no escribas la URL: léela sin eco como en el [paso 2.2 del runbook de Ventas](despliegue-2026-11-ventas.md#22-abrir-la-powershell-dedicada-y-leer-la-url-sin-eco), que acaba en la misma variable.
+- `migrate`, `db` y `studio` sin la variable se detienen con «Falta DATABASE_URL» antes de conectarse. Esto incluye `npm.cmd run prisma:migrate`, `prisma:migrate:deploy` y `prisma:studio`.
+- `generate`, `validate` y `format` no se conectan y funcionan sin la variable.
+- La API sí lee `.env` al arrancar (`npm.cmd run dev`, `src/server.ts`): esta regla es de los comandos de Prisma.
 
 ## Consistencia entre migraciones y schema.prisma
 
@@ -18,7 +34,7 @@ Este procedimiento lo ejecuta manualmente un único responsable autorizado; no s
 
 1. Preparar y revisar localmente el código y los SQL de la versión exacta que se desplegará. Probarlos en una base aislada. Confirmar que el esquema nuevo es compatible con el código que sigue atendiendo producción; si no lo es, detenerse y diseñar una migración por etapas antes de continuar.
 2. Confirmar el destino y obtener un respaldo restaurable siguiendo [Respaldo previo](#respaldo-previo). Este cambio de configuración no modifica la base y no requiere un respaldo por sí mismo; las futuras migraciones sí requieren evaluar y respaldar los datos existentes.
-3. Abrir una PowerShell dedicada en `catalog-api`. Un operador autorizado debe proporcionar `DATABASE_URL` únicamente al proceso mediante un mecanismo seguro, sin imprimirla, guardarla en archivos ni editar `.env`. Confirmar host y proyecto mediante el panel y el gestor seguro antes de ejecutar Prisma; no confiar en el destino implícito de `.env`.
+3. Abrir una PowerShell dedicada en `catalog-api`. Un operador autorizado debe proporcionar `DATABASE_URL` únicamente al proceso mediante un mecanismo seguro, sin imprimirla, guardarla en archivos ni editar `.env`. Confirmar host y proyecto mediante el panel y el gestor seguro antes de ejecutar Prisma. Prisma no lee `.env`.
 4. Ejecutar los comandos siguientes uno por uno. Comprobar `$LASTEXITCODE` inmediatamente después de cada comando; ante cualquier valor distinto de cero, detener el procedimiento. El primer `status` puede indicar migraciones pendientes: revisarlas y autorizar su aplicación antes de continuar, sin tratar ese resultado como permiso automático para migrar.
 
    ```powershell

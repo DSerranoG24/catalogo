@@ -31,8 +31,10 @@ En PowerShell, dentro de `catalog-api`, ejecuta cada comando por separado y dete
 ```powershell
 npm.cmd ci
 npm.cmd run prisma:generate
-# Solo tras confirmar que DATABASE_URL apunta a desarrollo aislado:
+# Prisma no lee .env: pon a mano la URL de desarrollo aislado y bórrala al terminar.
+$env:DATABASE_URL = "postgresql://<usuario>@127.0.0.1:<puerto>/<base>"
 npm.cmd run prisma:migrate
+Remove-Item Env:DATABASE_URL
 npm.cmd run dev
 ```
 

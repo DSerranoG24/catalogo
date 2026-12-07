@@ -191,6 +191,8 @@ Si se decide:
 
 Continúa en la **misma PowerShell dedicada** del paso 2, dentro de `catalog-api` y con la rama `f0b-sale-integrity` activa:
 
+Prisma no lee ningún `.env` (desde T-2): solo usa la `DATABASE_URL` de esta terminal. Si falta, `migrate` se detiene con «Falta DATABASE_URL» sin conectarse. Bórrala al terminar, aunque algo falle.
+
 1. `$env:DATABASE_URL` ya contiene la conexión de producción, leída sin eco y validada contra el Project ref en 2.2: directa o *Session pooler*, nunca el *Transaction pooler* (puerto 6543), que no es apto para `migrate`. Si cerraste la ventana, repite 2.2. No edites `.env` ni la imprimas.
 2. Confirma que el volcado del paso 2 está verificado y registrado.
 3. Ejecuta uno por uno y comprueba `$LASTEXITCODE` tras cada comando:

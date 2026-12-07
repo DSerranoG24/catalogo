@@ -80,6 +80,8 @@ El plan de Supabase es Free: no hay copias automáticas recuperables. Haz el vol
 
 ## 3. Aplicar la migración
 
+Prisma no lee ningún `.env` (desde T-2): solo usa la `DATABASE_URL` de esta terminal. Si falta, `migrate` se detiene con «Falta DATABASE_URL» sin conectarse. Bórrala al terminar, aunque algo falle.
+
 En la misma PowerShell dedicada, dentro de `catalog-api`, con la rama que se publicará activa y `$env:DATABASE_URL` cargada según 2.2 (conexión directa o *Session pooler*, nunca el puerto 6543):
 
 ```powershell

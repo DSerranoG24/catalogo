@@ -17,7 +17,7 @@ Los esquemas Zod usados para validar las solicitudes son la fuente de verdad del
 
 1. Copia `.env.example` como `.env` y configura `DATABASE_URL`, `JWT_SECRET`, `SUPABASE_URL` y `SUPABASE_SECRET_KEY`. No compartas ni versionés `.env`.
 2. Instala las dependencias del lockfile con `npm ci`. Usa Node.js `24.x`, según `engines.node`.
-3. Genera Prisma y aplica migraciones locales con `npm run prisma:generate` y `npm run prisma:migrate`.
+3. Genera Prisma con `npm run prisma:generate`. Para aplicar migraciones locales, pon la URL de desarrollo en la terminal (`$env:DATABASE_URL = "..."`), ejecuta `npm run prisma:migrate` y bórrala con `Remove-Item Env:DATABASE_URL`: los comandos de Prisma no leen `.env` ([detalle](../docs/migrations.md#database_url-se-pone-a-mano)).
 4. Inicia la API con `npm run dev`; por defecto escucha en `http://localhost:3000`.
 
 La migración es un paso manual y deliberado: ejecuta `npm.cmd run prisma:migrate:deploy` después de respaldar la base y confirmar el destino, ANTES de empujar el código que la necesita, porque un push a main puede disparar un despliegue automático. Sigue el [procedimiento de migraciones](../docs/migrations.md#orden-del-despliegue).

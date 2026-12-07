@@ -44,7 +44,7 @@ test("npm test: this process runs with the dummy local URL and cannot see .env f
     assert.equal(fs.existsSync(envFile), false);
     assert.throws(() => fs.readFileSync(envFile, "utf8"), /TEST_ENV_FILE_BLOCKED/);
     await assert.rejects(fs.promises.readFile(envFile, "utf8"), /TEST_ENV_FILE_BLOCKED/);
-    // dotenv (used by src/server.ts and prisma.config.ts) loads nothing.
+    // dotenv (used by src/server.ts) loads nothing.
     require("dotenv").config({ path: envFile, quiet: true });
     assert.equal(process.env.CANARY_FROM_ENV_FILE, undefined);
     assert.equal(process.env.DATABASE_URL, UNIT_TEST_DATABASE_URL);
@@ -52,6 +52,12 @@ test("npm test: this process runs with the dummy local URL and cannot see .env f
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("prisma.config.ts takes DATABASE_URL only from the shell: it loads no file and no .env library", () => {
+  const config = fs.readFileSync(path.join(root, "prisma.config.ts"), "utf8");
+  assert.deepEqual([...config.matchAll(/(?:from|import|require\()\s*["']([^"']+)["']/g)].map(match => match[1]), ["prisma/config"]);
+  assert.doesNotMatch(config, /loadEnvFile|readFile/);
 });
 
 test("the unit test preload aborts before Prisma is imported when DATABASE_URL is not local", () => {
