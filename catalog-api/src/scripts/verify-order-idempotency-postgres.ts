@@ -2,25 +2,17 @@ import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import app from "../app.js";
-import { prisma } from "../config/prisma.js";
-
-function requireDisposableLocalDatabase() {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error("Set DATABASE_URL to the disposable local catalogo_test database.");
-
-  const parsedUrl = new URL(databaseUrl);
-  if (
-    !["127.0.0.1", "localhost", "::1"].includes(parsedUrl.hostname)
-    || parsedUrl.pathname !== "/catalogo_test"
-  ) {
-    throw new Error("Refusing to run: DATABASE_URL must target the local catalogo_test database.");
-  }
-}
+import { createMigratedSchema } from "./local-migrated-schema";
 
 async function main() {
-  requireDisposableLocalDatabase();
+  const { close } = await createMigratedSchema("order_idempotency");
+  try { await verify(); } finally { await close(); }
+}
 
+async function verify() {
+  // Imported after DATABASE_URL points at the new schema. A namespace import of a CommonJS module wraps its default export.
+  const { default: { default: app } } = await import("../app.js");
+  const { prisma } = await import("../config/prisma.js");
   const userId = randomUUID();
   const catalogIds: string[] = [];
   const previousPublicApiUrl = process.env.PUBLIC_API_URL;
@@ -73,6 +65,15 @@ async function main() {
       const catalog = catalogs[catalogIndex];
       assert.ok(product && catalog);
 
+      const items = [{ productId: product.id, quantity: 2 }];
+      // As the cart does: confirm the server's quote, then send its token with the order.
+      const quoted = await fetch(`${apiBase}/public/catalogs/${encodeURIComponent(catalog.publicId)}/quote`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }),
+      });
+      assert.equal(quoted.status, 200, "Expected a quote from the local API");
+      const { quote } = await quoted.json() as { quote: { token: string; available: boolean } };
+      assert.equal(quote.available, true);
+
       const response = await fetch(
         `${apiBase}/public/catalogs/${encodeURIComponent(catalog.publicId)}/orders`,
         {
@@ -85,7 +86,8 @@ async function main() {
             customerAddress: "Calle 10 # 20-30",
             consent: true,
             total: 1,
-            items: [{ productId: product.id, quantity: 2 }],
+            quoteToken: quote.token,
+            items,
           }),
         }
       );
@@ -149,6 +151,12 @@ async function main() {
     assert.notEqual(withoutKeyA.id, withoutKeyB.id);
     assert.notEqual(withoutKeyA.quotationNumber, withoutKeyB.quotationNumber);
 
+    const unquoted = await fetch(`${apiBase}/public/catalogs/${catalogs[0].publicId}/orders`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customerName: "Prueba local", customerPhone: "3001234567", customerAddress: "Direccion de prueba", consent: true, items: [{ productId: products[0].id, quantity: 1 }] }),
+    });
+    assert.equal(unquoted.status, 409, "an order without the confirmed quote is refused");
+
     const beforeArchive = await prisma.catalog.findUniqueOrThrow({ where: { id: catalogs[0].id }, select: { quotationCounter: true } });
     await prisma.catalog.update({ where: { id: catalogs[0].id }, data: { archivedAt: new Date() } });
     const blocked = await fetch(`${apiBase}/public/catalogs/${catalogs[0].publicId}/orders`, {
@@ -177,15 +185,13 @@ async function main() {
         server?.close((error?: Error) => error ? reject(error) : resolve());
       });
     }
-    // Only this run's fixtures in the guarded disposable database; RESTRICT requires orders first.
-    await prisma.order.deleteMany({ where: { catalogId: { in: catalogIds }, catalog: { userId } } });
-    await prisma.catalog.deleteMany({ where: { id: { in: catalogIds }, userId } });
-    await prisma.user.deleteMany({ where: { id: userId } });
     await prisma.$disconnect();
   }
 }
 
-main().catch(() => {
+main().catch((error: unknown) => {
+  // Links carry the quotation token and the connection its user: never printed.
+  console.error(error instanceof Error ? error.message.replace(/\w+:\/\/\S+/g, "[url]").slice(0, 400) : "ERROR");
   console.error("Local idempotency/quotation verification failed. No receipt or token is logged.");
   process.exitCode = 1;
 });

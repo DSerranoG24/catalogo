@@ -1,15 +1,16 @@
 import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
 import { mkdtemp, mkdir, cp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { PrismaClient } from "@prisma/client";
+import { inventoryTestTarget } from "./local-migrated-schema";
 import { createInventory, inventoryHistory, listInventory, moveInventory } from "../repositories/inventory.repository";
 
+export { inventoryTestTarget };
 const requireModule = createRequire(__filename);
 const schema = `inventory_verify_${randomBytes(8).toString("hex")}`;
 const migrationNames = ["20261117000000_inventory", "20261118000000_inventory_movement_consistency"];
@@ -17,18 +18,6 @@ let stage = "TARGET_GUARD";
 let db: PrismaClient | undefined;
 const passed: string[] = [];
 function pass(name: string) { passed.push(name); console.log(`PASS ${name}`); }
-
-export async function inventoryTestTarget(value: string) {
-  const target = new URL(value.trim());
-  const host = target.hostname.replace(/^\[|\]$/g, "");
-  assert.ok(["postgres:", "postgresql:"].includes(target.protocol));
-  assert.ok(["localhost", "127.0.0.1", "::1"].includes(host));
-  assert.equal(target.pathname, "/catalogo_test"); assert.equal(target.hash, "");
-  assert.ok([...target.searchParams.keys()].every(key => key === "schema"));
-  const addresses = await lookup(host, { all: true });
-  assert.ok(addresses.length && addresses.every(value => value.address === "127.0.0.1" || value.address === "::1"));
-  return target;
-}
 
 async function main() {
   let input = "";

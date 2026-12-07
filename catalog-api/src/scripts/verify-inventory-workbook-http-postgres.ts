@@ -2,16 +2,17 @@ import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { PrismaClient } from "@prisma/client";
-import { inventoryTestTarget } from "./verify-inventory-postgres";
+import { createMigratedSchema } from "./local-migrated-schema";
 
 async function main() {
-  let input = ""; for await (const chunk of process.stdin) input += String(chunk);
-  const target = await inventoryTestTarget(input.trim()); target.searchParams.set("schema", `workbook_http_${randomUUID().replace(/-/g, "")}`);
-  process.env.DATABASE_URL = target.toString(); process.env.JWT_SECRET = "workbook-http-test-secret-with-32-bytes"; process.env.NODE_ENV = "test";
-  const db = new PrismaClient({ datasources: { db: { url: target.toString() } } });
-  const appModule = await import("../app.js"); const app = appModule.default as unknown as import("express").Express; const { generateToken } = await import("../utils/jwt.js");
-  const server = app.listen(0); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address !== "string"); const base = `http://127.0.0.1:${address.port}`;
+  // The spreadsheet screen was retired in I-3, but its API stays published and its apply moves stock: this keeps covering it.
+  const { db, close } = await createMigratedSchema("workbook_http");
+  try { await verify(db); } finally { await close(); }
+}
+async function verify(db: Awaited<ReturnType<typeof createMigratedSchema>>["db"]) {
+  // Imported after DATABASE_URL points at the new schema. A namespace import of a CommonJS module wraps its default export.
+  const { default: { default: app } } = await import("../app.js"); const { prisma } = await import("../config/prisma.js"); const { generateToken } = await import("../utils/jwt.js");
+  const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address !== "string"); const base = `http://127.0.0.1:${address.port}`;
   try {
     const owner = await db.user.create({ data: { email: `http-owner-${randomUUID()}@example.invalid` } });
     const other = await db.user.create({ data: { email: `http-other-${randomUUID()}@example.invalid` } });
@@ -27,6 +28,6 @@ async function main() {
     const foreign = await fetch(`${base}/api/inventory/workbook/preview`, { method: "POST", headers: { Authorization: `Bearer ${generateToken({ userId: other.id, email: other.email })}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }); assert.equal(foreign.status, 404);
     assert.equal((await fetch(`${base}/api/inventory/workbook/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).status, 401);
     console.log("PASS workbook HTTP preview/apply, quantity zero, receipt movement, retry and owner isolation");
-  } finally { await new Promise<void>(resolve => server.close(() => resolve())); await db.$disconnect(); }
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); await prisma.$disconnect(); }
 }
 main().catch(error => { console.error(`FAIL workbook HTTP verifier: ${error instanceof Error ? error.message : "ERROR"}`); process.exitCode = 1; });
