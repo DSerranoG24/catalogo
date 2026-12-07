@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-export async function verifyInventorySheet({ command, evaluate, click, fillSelector, poll, request, text, db, folder, base, setStage, pass, inventoryWrites }) {
+export async function verifyInventorySheet({ freshBudget, openProduct, press, command, evaluate, click, fillSelector, poll, request, text, db, folder, base, setStage, pass, inventoryWrites }) {
   async function open(id = "") {
     await command("Page.navigate", { url: `${base}/dashboard/inventario/lotes${id ? `?batchId=${id}` : ""}` });
     await poll(() => evaluate("(()=>{const input=document.querySelector('input[aria-label=\"ID del lote\"]');return Boolean(input&&Object.keys(input).some(key=>key.startsWith('__reactProps$')));})()"), 60000);
@@ -105,12 +105,12 @@ export async function verifyInventorySheet({ command, evaluate, click, fillSelec
   await click("Guardar cambios"); await poll(async () => (await text()).includes("Vista previa calculada por el servidor.")); await click("Confirmar guardado"); await poll(async () => (await text()).includes("Recibo persistido:")); assert.equal((await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).stock, 12); pass();
   await command("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await command("Page.navigate", { url: `${base}/dashboard/inventario` }); await poll(() => evaluate("document.querySelector('h1')?.textContent==='Inventario'"));
-  setStage("SHEET_TRADITIONAL_COMMERCIAL_AND_METADATA_EDIT_WITHOUT_STOCK_CHANGE");
-  await poll(async () => (await text()).includes("Movimientos de Hoja real E2E")); await click("Movimientos de Hoja real E2E");
-  await poll(() => evaluate("[...document.querySelectorAll('label')].find(e=>e.firstChild?.textContent==='Editar nombre')?.querySelector('input')?.value==='Hoja real E2E'"));
+  setStage("SHEET_FICHA_COMMERCIAL_AND_NAME_EDIT_WITHOUT_STOCK_CHANGE"); await freshBudget();
+  await command("Page.reload", { ignoreCache: true }); await openProduct("Hoja real E2E", "card");
   const ledgerCount = await db.inventoryMovement.count({ where: { itemId: item.id } });
-  await fillSelector('section[aria-label="Datos y ficha comercial"] input[maxlength="160"]', "Hoja con ficha editada"); await click("Guardar datos del producto"); await poll(async () => (await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).name === "Hoja con ficha editada");
-  await fillSelector('section[aria-label="Datos y ficha comercial"] input[pattern="[0-9]+"]', "15000"); await click("Guardar ficha comercial"); await poll(async () => (await db.itemCommercialTerms.findUniqueOrThrow({ where: { itemId: item.id } })).unitSalePrice === 15000n);
+  await fillSelector("#card-name", "Hoja con ficha editada"); await press("[data-save-reference]"); await poll(async () => (await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).name === "Hoja con ficha editada");
+  await poll(() => evaluate("document.querySelector('[data-panel-message]')?.textContent==='Producto guardado.'&&document.querySelector('#inventory-product-title').textContent==='Hoja con ficha editada'"));
+  await fillSelector("#card-price", "15000"); await press("[data-save-variant]"); await poll(async () => (await db.itemCommercialTerms.findUniqueOrThrow({ where: { itemId: item.id } })).unitSalePrice === 15000n);
   assert.equal(await db.inventoryMovement.count({ where: { itemId: item.id } }), ledgerCount); assert.equal((await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).stock, 12); pass();
   setStage("SHEET_LOAD_EXISTING_EDIT_LOCALLY_AND_SAVE_ON_DEMAND");
   await open(); await click("Cargar productos existentes"); await poll(() => evaluate("[...document.querySelectorAll('input')].some(e=>e.value==='SHEET-001')"));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import http from "node:http";
@@ -10,10 +10,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyInventorySheet } from "./inventory-sheet-e2e.mjs";
-import { verifyFreeWorkbook } from "./free-workbook-e2e.mjs";
 
-const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// The real case of the path: from «c:\\…» webpack loads Next twice («invariant expected layout router to be mounted»).
+const root = realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+const require = createRequire(path.join(root, "package.json"));
 const apiRoot = path.resolve(root, "../catalog-api");
 const requireApi = createRequire(path.join(apiRoot, "package.json"));
 const uiPort = 4358, apiPort = 4359, base = `http://localhost:${uiPort}`;
@@ -48,15 +48,31 @@ async function click(label, selector = "button") {
 async function fillSelector(selector, value) {
   assert.ok(await evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node)return false;const prototype=node.tagName==='SELECT'?HTMLSelectElement.prototype:node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(node,${JSON.stringify(value)});node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()`));
 }
-async function fill(label, value) {
-  assert.ok(await evaluate(`(()=>{const node=[...document.querySelectorAll('label')].find(e=>e.firstChild?.textContent.trim()===${JSON.stringify(label)})?.querySelector('input,select');if(!node)return false;const prototype=node.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(node,${JSON.stringify(value)});node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()`));
-}
 async function request(url, method = "GET", body) {
   return evaluate(`(async()=>{const response=await fetch(${JSON.stringify(`/api/backend${url}`)},{method:${JSON.stringify(method)},credentials:'same-origin',headers:{'Content-Type':'application/json'},${body === undefined ? "" : `body:JSON.stringify(${JSON.stringify(body)}),`}cache:'no-store'});return {status:response.status,body:await response.json()}})()`);
 }
 async function inventory() {
   await command("Page.navigate", { url: `${base}/dashboard/inventario` });
-  await poll(() => evaluate("document.querySelector('h1')?.textContent==='Inventario'&&!document.body.innerText.includes('Cargando inventario')"), 60000);
+  await poll(() => evaluate("document.querySelector('h1')?.textContent==='Inventario'&&Boolean(document.querySelector('[data-inventory-empty],[data-product-row]'))"), 60000);
+}
+const press = async selector => {
+  await poll(() => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return Boolean(e&&!e.disabled)})()`));
+  await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+};
+const rows = () => evaluate("document.querySelectorAll('[data-product-row]').length");
+const search = value => fillSelector("#inventory-search", value);
+/** Opens the ficha of a listed product on one of its tabs (variants, stock, card or movements). */
+async function openProduct(name, tab) {
+  const found = `[...document.querySelectorAll('[data-product-row] button')].find(e=>e.textContent.trim()===${JSON.stringify(name)})`;
+  await poll(() => evaluate(`Boolean(${found})`)); await evaluate(`${found}.click()`);
+  await poll(() => evaluate(`document.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(name)}`));
+  await press(`#tab-${tab}`);
+}
+async function newProduct(name, sku, minimum = "0") {
+  if (!await evaluate("Boolean(document.querySelector('[data-new-product]'))")) await press("[data-new-product-open]");
+  await poll(() => evaluate("Boolean(document.querySelector('[data-new-product]'))"));
+  await fillSelector("#new-product-name", name); await fillSelector("#new-product-sku", sku); await fillSelector("#new-product-minimum", minimum);
+  await press("[data-submit-product]");
 }
 async function signIn(account, register = false) {
   await command("Page.navigate", { url: `${base}/login` });
@@ -78,11 +94,15 @@ async function signOut() {
   await poll(() => evaluate("location.pathname==='/login'"));
   await poll(async () => (await request("/inventory/items")).status === 401);
 }
+async function sendMovement(type, quantity, reason) {
+  await fillSelector("#movement-type", type); await fillSelector("#movement-quantity", String(quantity)); await fillSelector("#movement-reason", reason);
+  await press("[data-submit-movement]");
+}
+const stockIs = stock => evaluate(`document.querySelector('[data-stock-now]')?.textContent===${JSON.stringify(String(stock))}&&!document.querySelector('[data-submit-movement]').disabled`);
 async function saveMovement(type, quantity, reason, stock) {
-  await fill("Tipo", type);
-  await fill(type === "ADJUSTMENT" ? "Existencia final contada" : "Cantidad", String(quantity));
-  await fill("Motivo", reason); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes(`Existencias al consultar: ${stock}.`) && (await text()).includes("Movimiento registrado."));
+  await sendMovement(type, quantity, reason);
+  // The form empties its reason once the movement is confirmed.
+  await poll(async () => await stockIs(stock) && await evaluate("document.querySelector('#movement-reason').value===''"));
 }
 
 try {
@@ -122,6 +142,8 @@ try {
     let ready = false; backend.stdout.on("data", chunk => { if (chunk.toString().includes("API_READY")) ready = true; }); backend.stderr.on("data", () => {});
     await poll(() => { assert.equal(backend.exitCode, null, "BACKEND_START_FAILED"); return ready; });
   }
+  // Each phase of the real browser gets its own normal request budget: the limiter stays on, database and session persist.
+  const freshBudget = async () => { if (backend.exitCode === null) { backend.kill(); await once(backend, "exit"); } await startBackend(); };
   await startBackend();
   const frontend = path.join(folder, "frontend"); await fs.mkdir(frontend);
   for (const name of ["app", "components", "lib", "public", "package.json", "package-lock.json", "tsconfig.json", "postcss.config.mjs", "next.config.ts"]) if (existsSync(path.join(root, name))) await fs.cp(path.join(root, name), path.join(frontend, name), { recursive: true });
@@ -155,27 +177,27 @@ try {
   const accountB = { email: `e2e_${randomUUID()}@example.invalid`, password: randomBytes(24).toString("hex") };
   stage = "REAL_REGISTRATION_AND_EMPTY_WAREHOUSE";
   await signIn(accountA, true);
-  await poll(async () => (await text()).includes("No hay productos para esta búsqueda"));
+  await poll(async () => (await text()).includes("Aún no tienes productos."));
   const ownerA = await db.user.findUniqueOrThrow({ where: { email: accountA.email } });
   assert.equal(await db.catalog.count({ where: { userId: ownerA.id } }), 0);
   assert.equal(await evaluate("document.cookie.includes('catalogo_session')"), false);
   assert.equal(await evaluate("'token' in JSON.parse(localStorage.getItem('catalogo-session'))"), false); pass();
 
   stage = "SKU_VALID_INVALID_DUPLICATE_AND_MINIMUM";
-  await fill("Nombre", "Artículo E2E"); await fill("SKU / código", "   "); await click("Crear producto");
-  await poll(() => evaluate("Boolean(document.querySelector('section[aria-labelledby=new-item] [role=alert]'))"));
+  await newProduct("Artículo E2E", "   ");
+  await poll(() => evaluate("document.querySelector('[data-new-product] [role=alert]')?.textContent.includes('Escribe el SKU')"));
   assert.equal(await db.inventoryItem.count(), 0);
-  await fill("SKU / código", "e2e-%_\\"); await fill("Existencia mínima", "3"); await click("Crear producto");
-  await poll(async () => (await text()).includes("SKU: E2E-%_\\"));
+  await newProduct("Artículo E2E", "e2e-%_\\", "3");
+  await poll(async () => (await text()).includes("SKU E2E-%_\\"));
   const item = await db.inventoryItem.findFirstOrThrow({ where: { userId: ownerA.id, sku: "E2E-%_\\" } }); assert.equal(item.minimumStock, 3);
-  assert.ok((await text()).includes("Existencias bajas"));
-  await fill("Nombre", "Duplicado E2E"); await fill("SKU / código", "e2e-%_\\"); await click("Crear producto");
-  await poll(async () => (await text()).includes("El SKU o identificador ya está en uso"));
+  await poll(() => evaluate("document.querySelector('[data-inventory-figure=\"Stock bajo\"]')?.textContent.includes('1 agotado')"));
+  await newProduct("Duplicado E2E", "e2e-%_\\");
+  await poll(() => evaluate("document.querySelector('[data-new-product] [role=alert]')?.textContent.includes('Ese SKU ya está en uso')"));
   assert.equal(await db.inventoryItem.count(), 1);
   assert.equal((await request("/inventory/items", "POST", { id: randomUUID(), name: "Invalid SKU", sku: "ß".repeat(80), minimumStock: 0 })).status, 400); pass();
 
   stage = "ENTRIES_EXITS_POSITIVE_AND_NEGATIVE_ADJUSTMENTS";
-  await click("Movimientos de Artículo E2E");
+  await freshBudget(); await inventory(); await openProduct("Artículo E2E", "stock");
   await saveMovement("IN", 10, "Entrada inicial E2E", 10);
   await saveMovement("OUT", 3, "Salida real E2E", 7);
   await saveMovement("ADJUSTMENT", 20, "Conteo al alza E2E", 20);
@@ -185,19 +207,19 @@ try {
   assert.ok(history.body.result.movements.some(value => value.reason === "Conteo a la baja E2E")); pass();
 
   stage = "NEGATIVE_STOCK_AND_VISIBLE_VALIDATION";
-  await fill("Tipo", "OUT"); await fill("Cantidad", "5"); await fill("Motivo", "Salida excesiva E2E"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("El movimiento excede las existencias"));
+  await sendMovement("OUT", 5, "Salida excesiva E2E");
+  await poll(async () => (await text()).includes("El movimiento no cabe en las existencias"));
   assert.equal((await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).stock, 4);
   for (const body of [{ key: randomUUID(), type: "ADJUSTMENT", quantity: -1, reason: "Invalid negative" }, { key: randomUUID(), type: "IN", quantity: 1, reason: " " }]) assert.equal((await request(`/inventory/items/${item.id}/movements`, "POST", body)).status, 400);
   assert.equal(await db.inventoryMovement.count({ where: { itemId: item.id } }), 4); pass();
 
   stage = "COMMITTED_RESPONSE_LOSS_AND_REAL_RETRY";
   await command("Fetch.enable", { patterns: [{ urlPattern: "*/api/backend/inventory/items/*/movements", requestStage: "Response" }] });
-  await fill("Tipo", "IN"); await fill("Cantidad", "2"); await fill("Motivo", "Reintento de red E2E"); dropResponse = true; await click("Registrar movimiento");
-  await poll(async () => droppedRequest && (await text()).includes("No se pudo conectar con la API"));
+  dropResponse = true; await sendMovement("IN", 2, "Reintento de red E2E");
+  await poll(async () => droppedRequest && (await text()).includes("Sin conexión con el servidor"));
   assert.equal((await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).stock, 6);
-  await command("Fetch.disable"); await click("Registrar movimiento");
-  await poll(async () => (await text()).includes("Movimiento registrado.") && (await text()).includes("Existencias al consultar: 6."));
+  await command("Fetch.disable"); await click("Reintentar");
+  await poll(() => stockIs(6));
   assert.equal(await db.inventoryMovement.count({ where: { itemId: item.id, key: droppedRequest.key } }), 1);
   assert.equal((await request(`/inventory/items/${item.id}/movements`, "POST", droppedRequest)).status, 200);
   assert.equal((await request(`/inventory/items/${item.id}/movements`, "POST", { ...droppedRequest, quantity: 3 })).status, 409); pass();
@@ -205,17 +227,18 @@ try {
   stage = "RELOAD_RECONCILIATION_WITHOUT_AUTOMATIC_REPLAY";
   await command("Fetch.enable", { patterns: [{ urlPattern: "*/api/backend/inventory/items/*/movements", requestStage: "Response" }] });
   droppedRequest = undefined; dropResponse = true;
-  await fill("Cantidad", "1"); await fill("Motivo", "Recarga incierta E2E"); await click("Registrar movimiento");
-  await poll(async () => droppedRequest && (await text()).includes("No se pudo conectar con la API"));
+  await sendMovement("IN", 1, "Recarga incierta E2E");
+  await poll(async () => droppedRequest && (await text()).includes("Sin conexión con el servidor"));
   await command("Fetch.disable");
   const beforeReload = await db.inventoryMovement.count({ where: { itemId: item.id } });
   await command("Page.reload", { ignoreCache: true });
-  await poll(async () => (await text()).includes("SKU: E2E-%_\\")); await click("Movimientos de Artículo E2E");
-  await poll(async () => (await text()).includes("Recarga incierta E2E"));
-  assert.equal(await db.inventoryMovement.count({ where: { itemId: item.id } }), beforeReload);
-  assert.ok((await text()).includes("después de recargar la página, revisa el historial")); pass();
+  // The link keeps the open product; its history shows what the lost reply did not.
+  await poll(() => evaluate("document.querySelector('#inventory-product-title')?.textContent==='Artículo E2E'"), 60000);
+  await press("#tab-movements");
+  await poll(() => evaluate("document.querySelector('[data-movements]')?.textContent.includes('Recarga incierta E2E')"));
+  assert.equal(await db.inventoryMovement.count({ where: { itemId: item.id } }), beforeReload); pass();
 
-  stage = "CONCURRENT_PRODUCT_SKU_MOVEMENTS_AND_IDEMPOTENCY";
+  stage = "CONCURRENT_PRODUCT_SKU_MOVEMENTS_AND_IDEMPOTENCY"; await freshBudget();
   const shared = { id: randomUUID(), name: "Concurrent product E2E", sku: "CONCURRENT", minimumStock: 0 };
   const sameId = await evaluate(`Promise.all(Array.from({length:6},async()=>{const r=await fetch('/api/backend/inventory/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(shared)})});return r.status}))`);
   assert.ok(sameId.every(status => status === 200)); assert.equal(await db.inventoryItem.count({ where: { id: shared.id } }), 1);
@@ -231,42 +254,42 @@ try {
   stage = "LITERAL_SEARCH_DESKTOP_MOBILE_AND_HISTORY_PAGINATION";
   for (let index = 0; index < 25; index++) assert.equal((await request("/inventory/items", "POST", { id: randomUUID(), name: `Paginado E2E ${index}`, sku: `PAGE-${index}`, minimumStock: 0 })).status, 200);
   for (let index = 0; index < 25; index++) assert.equal((await request(`/inventory/items/${item.id}/movements`, "POST", { key: randomUUID(), type: "IN", quantity: 1, reason: `Historial E2E ${index}` })).status, 200);
-  await inventory();
+  await freshBudget();
+  // The published list treats the LIKE wildcards literally; the screen searches by name, design or code.
   for (const term of ["%", "_", "\\"]) {
-    await fill("Buscar por nombre o SKU", term); await click("Buscar");
-    await poll(() => evaluate("document.querySelectorAll('article').length===1"));
-    assert.ok((await text()).includes("Artículo E2E"));
+    const found = await request(`/inventory/items?page=1&q=${encodeURIComponent(term)}`);
+    assert.equal(found.status, 200); assert.deepEqual(found.body.result.items.map(value => value.id), [item.id]);
   }
+  await inventory();
   for (const width of [1280, 320, 390]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
-    await fill("Buscar por nombre o SKU", "Paginado E2E"); await click("Buscar");
-    await poll(() => evaluate("document.querySelectorAll('article').length===24"));
-    await click("Siguiente"); await poll(() => evaluate("document.querySelectorAll('article').length===1"));
-    await click("Anterior"); await poll(() => evaluate("document.querySelectorAll('article').length===24"));
+    // The unfiltered first page also has 24 rows: a search with one result first proves that the next one was applied.
+    await search("Artículo E2E"); await poll(async () => await rows() === 1);
+    await search("Paginado E2E"); await poll(async () => await rows() === 24 && (await text()).includes("Página 1"));
+    await click("Siguiente"); await poll(async () => await rows() === 1 && (await text()).includes("Página 2"));
+    await click("Anterior"); await poll(async () => await rows() === 24 && (await text()).includes("Página 1"));
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"));
     const screenshot = await command("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); await fs.writeFile(path.join(folder, `inventory-e2e-${width}.png`), Buffer.from(screenshot.data, "base64"));
   }
-  await fill("Buscar por nombre o SKU", "E2E-%"); await click("Buscar"); await poll(() => evaluate("document.querySelectorAll('article').length===1")); await click("Movimientos de Artículo E2E");
-  await poll(async () => (await text()).includes("Historial E2E"));
-  await click("Más movimientos"); await poll(async () => (await text()).includes("Entrada inicial E2E"));
-  await click("Anteriores"); await poll(async () => (await text()).includes("Historial E2E")); pass();
+  await command("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await search("Artículo E2E"); await poll(async () => await rows() === 1); await openProduct("Artículo E2E", "movements");
+  const historyHas = reason => evaluate(`Boolean(document.querySelector('[data-movements]')?.textContent.includes(${JSON.stringify(reason)}))`);
+  await poll(() => historyHas("Historial E2E"));
+  await click("Siguientes"); await poll(() => historyHas("Entrada inicial E2E"));
+  await click("Anteriores"); await poll(() => historyHas("Historial E2E 24")); pass();
 
-  // Give each real-browser phase its own normal request budget, keeping the
-  // real limiter enabled and database/authentication state across processes.
-  if (backend.exitCode === null) { backend.kill(); await once(backend, "exit"); }
-  await startBackend();
-  await verifyFreeWorkbook({ command, evaluate, click, fillSelector, poll, request, text, db, folder, base, inventoryWrites, ownerId: ownerA.id, pass, setStage: name => { stage = name; } });
-  const sheetBatch = await verifyInventorySheet({ command, evaluate, click, fillSelector, poll, request, text, db, folder, base, inventoryWrites, pass, setStage: (name, lose = false) => { stage = name; if (lose) { droppedRequest = undefined; dropResponse = true; } } });
+  // The free spreadsheet was retired in I-3; its API is covered by test:inventory-workbook-http-postgres.
+  await freshBudget();
+  const sheetBatch = await verifyInventorySheet({ freshBudget, openProduct, press, command, evaluate, click, fillSelector, poll, request, text, db, folder, base, inventoryWrites, pass, setStage: (name, lose = false) => { stage = name; if (lose) { droppedRequest = undefined; dropResponse = true; } } });
   stage = "API_RESTART_PRESERVES_SESSION_AND_BATCH_RECEIPT";
   // Separate the long suite into request budgets without weakening the real limiter.
   // A fresh process must recover the same database receipt with the existing cookie.
-  if (backend.exitCode === null) { backend.kill(); await once(backend, "exit"); }
-  await startBackend();
+  await freshBudget();
   const afterRestart = await request(`/inventory/batches/${sheetBatch}`);
   assert.equal(afterRestart.status, 200); assert.equal(afterRestart.body.result.status, "APPLIED"); assert.equal(afterRestart.body.result.receipt.movementCount, 1); pass();
   stage = "LOGOUT_LOGIN_AND_SECOND_USER_ISOLATION";
   await signOut(); await signIn(accountB, true);
-  await poll(async () => (await text()).includes("No hay productos para esta búsqueda"));
+  await poll(async () => (await text()).includes("Aún no tienes productos."));
   const ownerB = await db.user.findUniqueOrThrow({ where: { email: accountB.email } });
   assert.equal((await request("/inventory/workbook")).body.result, null);
   assert.equal((await request(`/inventory/batches/${sheetBatch}`)).status, 404);
@@ -290,8 +313,8 @@ try {
   assert.equal((await request("/inventory/batches", "POST", { id: randomUUID(), source: "GRID", totalRows: 1 })).status, 401);
   assert.equal((await request("/inventory/workbook", "PUT", {})).status, 401);
   assert.equal((await request(`/inventory/items/${bInput.id}/movements`, "POST", { key: randomUUID(), type: "IN", quantity: 1, reason: "After closure" })).status, 401);
-  await fill("Nombre", "Tras cierre E2E"); await fill("SKU / código", "CLOSED-UI"); await click("Crear producto");
-  await poll(async () => (await text()).includes("Tu sesión expiró. Inicia sesión para continuar."));
+  await newProduct("Tras cierre E2E", "CLOSED-UI");
+  await poll(() => evaluate("document.querySelector('[data-new-product] [role=alert]')?.textContent.includes('Tu sesión expiró')"));
   assert.equal(await db.inventoryMovement.count({ where: { itemId: bInput.id } }), bBefore);
   assert.ok((await db.user.findUniqueOrThrow({ where: { id: ownerB.id } })).closedAt); pass();
 
@@ -312,7 +335,8 @@ try {
   const summary = { passed: passed.length, scenarios: passed, schema, migrationCount: names.length, realPostgres: true, realBackend: true, realFrontend: true, realAuthentication: true, realBrowser: true, simulatedApi: false, productionAccess: false, retainedSyntheticData: true, artifacts: folder };
   await fs.writeFile(path.join(folder, "inventory-e2e-results.json"), JSON.stringify(summary, null, 2)); console.log(JSON.stringify(summary));
 } catch (error) {
-  const line = error instanceof Error ? error.stack?.match(/verify-inventory-e2e\.mjs:(\d+):\d+/)?.[1] : undefined;
+  const line = error instanceof Error ? [...(error.stack ?? "").matchAll(/(?:verify-inventory|inventory-sheet)-e2e\.mjs:(\d+):\d+/g)].map(match => match[1]).join(" < ") : undefined;
+  if (socket?.readyState === WebSocket.OPEN) console.error((await text().catch(() => "")).slice(0, 1500));
   console.error(`FAIL ${stage}: ${error instanceof Error ? error.name : "ERROR"}${line ? ` at script line ${line}` : ""}`); process.exitCode = 1;
 } finally {
   if (socket?.readyState === WebSocket.OPEN) await command("Browser.close").catch(() => {});
