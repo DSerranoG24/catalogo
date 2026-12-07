@@ -19,8 +19,7 @@ Desde el 30/11/2026 (rama `t-1`) lo garantiza el código, no solo la costumbre (
 | Unitarias e HTTP con dobles | `npm.cmd test` | Nada más: ni `.env` ni base. |
 | Una sola prueba unitaria | `npm.cmd test -- src/services/inventory.test.ts` (se suma a la lista) | Igual que la anterior. |
 | Compilación | `npm.cmd run build` | Cliente de Prisma generado. |
-| Ensayo PostgreSQL | `npm.cmd run build`, después `$env:ALLOW_LOCAL_DB_TESTS = "1"` y `'postgresql://<usuario>@127.0.0.1:<puerto>/catalogo_test' \| npm.cmd run test:sales-postgres` (o el ensayo que toque) | Un PostgreSQL local y desechable con la base `catalogo_test`. Cada ensayo crea su propio esquema y lo borra al terminar. |
-| Ensayo sin script npm | `'…/catalogo_test' \| node dist/scripts/verify-<nombre>-postgres.js [argumentos]`, con `ALLOW_LOCAL_DB_TESTS=1` | Ídem. `verify-catalog-theme` y `verify-catalog-highlights` exigen como argumento una ruta terminada en `catalog-theme-postgres-results.json` o `catalog-highlights-postgres-results.json`. |
+| Ensayo PostgreSQL | `npm.cmd run build`, después `$env:ALLOW_LOCAL_DB_TESTS = "1"` y `'postgresql://<usuario>@127.0.0.1:<puerto>/catalogo_test' \| npm.cmd run test:sales-postgres` (o el ensayo que toque) | Un PostgreSQL local y desechable con la base `catalogo_test`. Cada ensayo crea su propio esquema y lo borra al terminar. Todos tienen script npm. `test:catalog-theme-postgres` y `test:catalog-highlights-postgres` admiten una ruta para el informe, terminada en `catalog-theme-postgres-results.json` o `catalog-highlights-postgres-results.json`. |
 
 Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgres --auth=trust`, `pg_ctl -D <carpeta> -o "-p 55498 -h 127.0.0.1" start`, `createdb -h 127.0.0.1 -p 55498 -U postgres catalogo_test`; al terminar, `pg_ctl stop` y borrar la carpeta.
 
@@ -32,12 +31,17 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
-Fallan igual en `main`, sin relación con la guarda:
-- `verify-catalog-theme-postgres`: `LOCAL_DATABASE_IDENTITY`;
-- `verify-catalog-highlights-postgres`: `ISOLATED_SCHEMA`;
-- `verify-platform-metrics-postgres`: `CONFIRMATION_DATABASE_CLOCK`;
-- `test:inventory-workbook-http-postgres`: `app.listen is not a function`;
-- `verify-order-idempotency-postgres`: falla al cargar `session-version`.
+**Desde T-2 (07/12/2026, rama `t-2`):** pasan las 24 suites `test:*-postgres`, incluidas las cinco que fallaban en `main`:
+
+| Suite | Fallo anterior | Causa y arreglo |
+|---|---|---|
+| `test:catalog-theme-postgres` | `LOCAL_DATABASE_IDENTITY` | Exigía exactamente 18 migraciones y escribía con el cliente de Prisma actual en un esquema antiguo. Busca su migración por nombre, crea los datos previos con SQL y aplica después las posteriores. |
+| `test:catalog-highlights-postgres` | `ISOLATED_SCHEMA` | Exigía exactamente 19 migraciones. Mismo arreglo. |
+| `test:platform-metrics-postgres` | `CONFIRMATION_DATABASE_CLOCK` | Ejecutaba el código actual sobre un esquema de 16 migraciones. Aplica las posteriores antes de usarlo. |
+| `test:inventory-workbook-http-postgres` | `app.listen is not a function` | Importación de CommonJS envuelta y esquema sin crear ni migrar. Se conserva: la pantalla de la hoja se retiró en I-3, pero la API `/inventory/workbook` sigue publicada y puede mover existencias. |
+| `test:order-idempotency-postgres` | Fallo al cargar `session-version` | Importaba la aplicación antes de fijar la URL y no enviaba `quoteToken`. Crea su esquema y pide antes la cotización. |
+
+`test:catalog-theme-postgres` omite **solo** la comparación visual contra el navegador si falta `%TEMP%/catalog-theme-baseline.json` (`visualEvidence.skipped = HISTORICAL_BASELINE_MISSING`): esa referencia se grabó antes de las paletas y ya no existe ([detalle](../catalog-api/docs/catalog-theme-migration-rehearsal.md)).
 
 ## Comandos y alcance
 
@@ -51,9 +55,25 @@ Fallan igual en `main`, sin relación con la guarda:
 | Frontend: `npm.cmd run test:import-flow` | Dependencias instaladas. | [Flujo](../catalog-generator/scripts/verify-product-import-flow.mjs): 22 grupos actuales, lector/transporte simulados, estados, lotes, aviso, identificación y exclusión de rechazos. Sin navegador ni base real. |
 | Frontend: `npm.cmd run test:import-browser` | Build previo; Chrome/Edge local y OpenSSL de Git for Windows según las rutas del script; puertos 4328/4329 libres. | [Navegador](../catalog-generator/scripts/verify-product-import-browser.mjs): Chromium, worker XLSX y proxy reales contra API HTTPS simulada loopback. No usa PostgreSQL ni Storage real. Prueba selección, reporte, aviso, continuación, errores, reintentos y móvil. |
 | Frontend: `node scripts/verify-public-seo.mjs` | Build específico y puertos 4317/4318 libres; seguir [preparación SEO](../catalog-generator/docs/public-seo.md#verificación-local-sin-producción). | [SEO](../catalog-generator/scripts/verify-public-seo.mjs): peticiones HTTP y HTML sin ejecutar JS de navegador; API loopback simulada, metadata, ausencia, timeout y fallback OG. No prueba tarjetas de WhatsApp reales. |
-| API: `verify-order-idempotency-postgres` | Como los demás ensayos PostgreSQL (sección anterior): `ALLOW_LOCAL_DB_TESTS=1` y la URL loopback de `catalogo_test` por la entrada estándar. Ya no se ejecuta con `npm.cmd test -- …`: esa suite fija una base que no existe. | [Integración optativa](../catalog-api/src/scripts/verify-order-idempotency-postgres.ts): API HTTP local y Prisma/PostgreSQL reales; crea y limpia sus fixtures. Hoy falla al cargar `session-version` (también en `main`). |
+| API: `npm.cmd run test:order-idempotency-postgres` | Como los demás ensayos PostgreSQL (sección anterior). | [Integración](../catalog-api/src/scripts/verify-order-idempotency-postgres.ts): API HTTP local y Prisma/PostgreSQL reales en un esquema propio; pedido con cotización, 409 sin ella, reintentos y concurrencia. |
+| Frontend: `npm.cmd run test:inventory-e2e` | `npm.cmd run build` en `catalog-api`, `ALLOW_LOCAL_DB_TESTS=1` y la URL de `catalogo_test` por la entrada estándar; puertos 4358/4359 libres. | [E2E](../catalog-generator/scripts/verify-inventory-e2e.mjs): PostgreSQL, API, Next y navegador reales sobre la pantalla de Inventario v2; 23 etapas. |
 
 El [documento de pruebas de API](../catalog-api/docs/testing.md) conserva el workaround de Windows para `os.userInfo`. Un sandbox puede impedir CDP en Chromium; distinguir ese fallo de infraestructura de una aserción del producto antes de declarar un resultado.
+
+## Pruebas de navegador
+
+Se ejecutan **de una en una** (comparten puertos) y sobre el `.next` ya construido, con API simulada en loopback. Necesitan Chrome o Edge y el OpenSSL de Git for Windows.
+
+| Grupo | Build previo | Comandos (desde `catalog-generator`) | Estado 07/12/2026 |
+|---|---|---|---|
+| Panel | `npm.cmd run build` | `test:inventory-browser`, `test:units-browser`, `test:warranty-browser`, `test:compatibilities-browser`, `test:customer-sales-browser`, `test:sales-browser`, `test:sell-browser`, `test:sell-v2-browser`, `test:price-cut-browser`, `test:sale-detail-browser`, `test:fiado-browser`, `test:cartera-browser`, `test:expenses-browser`, `test:login-browser`, `test:panel-browser`, `test:dashboard-browser`, `test:order-customers-browser`, `test:import-browser` | Pasan las 18 |
+| Panel, sin script npm | Igual | `node scripts/verify-order-privacy-browser.mjs`, `verify-product-bulk-browser.mjs`, `verify-product-offer-browser.mjs` | Pasan |
+| Catálogo público y su editor | Con `$env:NEXT_PUBLIC_CATALOG_API_URL = 'http://127.0.0.1:4347/api'` | `node scripts/verify-public-cart-browser.mjs`, `verify-public-highlights-browser.mjs`, `verify-public-layouts-browser.mjs`, `verify-legal-browser.mjs`, `verify-logo-palette-browser.mjs`, `verify-catalog-highlights-browser.mjs` (y con `--layout-settings`); `verify-public-seo.mjs` con `$env:PUBLIC_SEO_API_PORT = '4347'` | Pasan |
+| Interfaz común y apariencia | Con `$env:NEXT_PUBLIC_CATALOG_API_URL = 'https://127.0.0.1:4317/api'` | `node scripts/verify-ui-pilot.mjs --https-api`, solo o con `--panel`, `--palette-settings`, `--public-cards`, `--public-themes` | Pasan |
+
+- Borra la variable al terminar (`Remove-Item Env:NEXT_PUBLIC_CATALOG_API_URL`) y reconstruye: esos builds no se publican.
+- `--public-cards` y `--public-themes` comparan el antes y el después de un cambio. **Antes** de tocar el catálogo público, graba la referencia con `--record-card-baseline <archivo>` o `--record-theme-baseline <archivo>`; después, compara con `--card-baseline <archivo>` o `--theme-baseline <archivo>`. Sin referencia fallan a propósito. El 07/12/2026 se grabó y comparó el mismo código: acredita que las pruebas funcionan, no que el aspecto sea igual al de octubre.
+- **Fallos intermitentes.** `BROWSER_CPU_THROTTLE=6` (procesador seis veces más lento) y `BROWSER_API_DELAY=300` (hasta 300 ms por respuesta) los reproducen en las pruebas que usan [private-panel-browser-fixture.mjs](../catalog-generator/scripts/private-panel-browser-fixture.mjs). Regla: después de una acción, esperar al valor (`waitFor`, `waitText`), no leerlo en el acto.
 
 ## Otros scripts disponibles
 
@@ -68,7 +88,7 @@ La validación de esquema, `migrate status`, reproducción de migraciones, `migr
 | Método | Evidencia disponible y límite |
 |---|---|
 | Suite habitual de API | 81 pruebas aprobadas en el bloque previo de mejoras del importador. Dobles y HTTP local; no reinterpretarlas como 81 pruebas de PostgreSQL. |
-| PostgreSQL real de idempotencia | Ensayo histórico del 23 de octubre: diez migraciones y tres CHECK, concurrencia y restauración. No certifica la versión actual del verificador ampliado con cotizaciones. Véase [historial](historial/2026-10-23-idempotencia.md). |
+| PostgreSQL real de idempotencia | Ensayo histórico del 23 de octubre: diez migraciones y tres CHECK, concurrencia y restauración. La versión con cotizaciones pasa desde T-2 (07/12/2026) sobre PostgreSQL 17 local. Véase [historial](historial/2026-10-23-idempotencia.md). |
 | PostgreSQL real del importador | Cierre comunicado de seis escenarios, incluidos concurrencia, edición manual y rollback por fila, antes del lector. No hay un script dedicado de ese ensayo en el repositorio; no inventar un comando reproducible ni afirmar su repetición en esta sesión. Véase [contrato](product-import.md). |
 | Lector/flujo/navegador del importador | Último bloque: 17/22 grupos y verificador Chromium aprobados. Navegador contra API simulada; no acredita integración completa con PostgreSQL. |
 

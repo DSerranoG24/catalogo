@@ -2,6 +2,8 @@
 
 Verificación del 17 de noviembre de 2026. Continúa la [fase anterior](inventory-verification.md), conservando los cambios sin confirmar sobre `2c42d49`.
 
+> Actualizado en T-2 (07/12/2026): la prueba recorre la pantalla de Inventario v2 y tiene 23 etapas. Exige además `$env:ALLOW_LOCAL_DB_TESTS = "1"`. Lo que sigue describe la ejecución de noviembre.
+
 ## Entorno
 
 - PostgreSQL **17.11** real, `127.0.0.1:55439`, base `catalogo_test`. Cada ejecución crea un esquema único `inventory_e2e_*` y conserva los anteriores.
