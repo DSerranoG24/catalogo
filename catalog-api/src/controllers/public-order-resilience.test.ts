@@ -15,8 +15,8 @@ const publicId = "11111111-1111-4111-8111-111111111111";
 const productId = "22222222-2222-4222-8222-222222222222";
 const orderId = "33333333-3333-4333-8333-333333333333";
 const createdAt = new Date("2026-10-24T10:00:00Z");
-const receipt = { id: orderId, status: "PENDING" as const, total: 2500, createdAt,
-  items: [{ productName: "Producto", quantity: 2, unitPrice: 1250, subtotal: 2500 }] };
+const receipt = { id: orderId, status: "PENDING" as const, total: 2500n, createdAt,
+  items: [{ productName: "Producto", quantity: 2, unitPrice: 1250n, subtotal: 2500n }] };
 type Dependencies = NonNullable<Parameters<typeof makePublicOrderController>[0]>;
 
 // Exercise the real order repository and its idempotency against an isolated persistence double.
@@ -50,7 +50,7 @@ function purchaseStore() {
 }
 
 const bodySchema = z.object({ success: z.literal(true), requestId: z.string().min(1), order: z.object({
-  id: z.string().uuid(), total: z.number(), quotationNumber: z.string().nullable(), quotationUrl: z.string().nullable(), quotationIssuedAt: z.string().nullable(),
+  id: z.string().uuid(), total: z.literal("2500"), items: z.tuple([z.object({ productName: z.string(), quantity: z.literal(2), unitPrice: z.literal("1250"), subtotal: z.literal("2500") })]), quotationNumber: z.string().nullable(), quotationUrl: z.string().nullable(), quotationIssuedAt: z.string().nullable(),
 }) });
 
 async function withController(overrides: Partial<Dependencies>, verify: (context: {

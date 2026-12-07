@@ -108,6 +108,7 @@ model User {
   customerCreditEntries CustomerCreditEntry[]
   saleMoneyOperations SaleMoneyOperation[]
   receivableSettings ReceivableSettings?
+  businessProfile BusinessProfile?
   openingDebts CustomerOpeningDebt[]
   customerReceipts CustomerReceipt[]
   dueDateChanges ReceivableDueDateChange[]
@@ -214,6 +215,7 @@ model InventoryItem {
   images InventoryItemImage[]
   publications InventoryPublication[]
   catalogProducts Product[]
+  orderItems OrderItem[]
   compatibilitySet CompatibilitySet?
   units InventoryUnit[]
 
@@ -261,6 +263,9 @@ model InventoryProduct {
   description    String?                @db.VarChar(2000)
   /// An image of one of the owner's items (trigger inventory_product_guard).
   primaryImageId String?
+  /// C-2 (contract 4.4 and 4.6): hidden in the store, and since when it is highlighted. References created before C-2 are hidden.
+  storeHidden    Boolean                @default(false)
+  featuredAt     DateTime?              @db.Timestamptz(3)
   status         InventoryProductStatus @default(ACTIVE)
   archivedAt     DateTime?
   version        Int                    @default(1)
@@ -270,6 +275,7 @@ model InventoryProduct {
   category       InventoryCategory?     @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   primaryImage   InventoryItemImage?    @relation(fields: [primaryImageId], references: [id], onDelete: SetNull)
   variants       InventoryItem[]
+  orderItems     OrderItem[]
 
   @@unique([id, ownerId])
   @@index([ownerId, status, name])
@@ -290,10 +296,51 @@ model InventoryCategory {
   updatedAt DateTime           @updatedAt
   owner     User               @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   products  InventoryProduct[]
+  storeSettings StoreCategorySettings[]
 
   @@unique([id, ownerId])
   @@index([ownerId, position, id])
   @@map("inventory_categories")
+}
+
+/// C-2 (contract 4.6): how the store shows an inventory category. Without a row: visible, position 0.
+model StoreCategorySettings {
+  ownerId    String
+  categoryId String
+  hidden     Boolean @default(false)
+  position   Int     @default(0)
+  category   InventoryCategory @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([ownerId, categoryId])
+  @@map("store_category_settings")
+}
+
+/// C-2 (contract 4.7): «Mi negocio», one per owner. Empty until C-7; nothing is copied from the catalogs.
+model BusinessProfile {
+  ownerId         String   @id
+  businessName    String?  @db.VarChar(100)
+  logoUrl         String?  @db.VarChar(2048)
+  description     String?  @db.VarChar(500)
+  whatsappPhone   String?  @db.VarChar(16)
+  whatsappMessage String?  @db.VarChar(500)
+  phone           String?  @db.VarChar(30)
+  email           String?  @db.VarChar(254)
+  address         String?  @db.VarChar(250)
+  businessHours   String?  @db.VarChar(500)
+  mapUrl          String?  @db.VarChar(2048)
+  instagramUrl    String?  @db.VarChar(2048)
+  facebookUrl     String?  @db.VarChar(2048)
+  tiktokUrl       String?  @db.VarChar(2048)
+  nit             String?  @db.VarChar(30)
+  quotationTerms  String?  @db.VarChar(4000)
+  /// ISO 3166-1 alpha-2, for WhatsApp numbers.
+  country         String   @default("CO") @db.VarChar(2)
+  version         Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@map("business_profiles")
 }
 
 model InventoryItemImage {
@@ -575,6 +622,8 @@ model SaleLine {
   /// reason for every cut; the database does not (lines saved before V-1 have none). NULL on service lines.
   discountReason String? @db.VarChar(200)
   discountReasonCode String? @db.VarChar(30)
+  /// C-2 (contract 4.3): the line was sold at the offer price. Nothing writes it until C-3.
+  offerApplied Boolean @default(false)
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   movements InventoryMovement[]
@@ -645,6 +694,10 @@ model ItemCommercialTerms {
   currency String @default("COP")
   unitSalePrice BigInt
   referenceUnitCost BigInt?
+  /// C-2 (contract 4.2): offer of the variant, all three or none; Bogotá days, both included. Nothing writes them until C-3.
+  offerPrice BigInt?
+  offerStartsOn DateTime? @db.Date
+  offerEndsOn DateTime? @db.Date
   version Int @default(1)
   updatedAt DateTime @updatedAt
   item InventoryItem @relation(fields: [itemId, userId], references: [id, userId], onDelete: Restrict)
@@ -767,6 +820,8 @@ model Catalog {
     banners    CatalogBanner[]
   deletionMarkers OrderDeletionMarker[]
 
+  /// C-2 (contract 4.7b): one store per owner; an archived catalog counts.
+  @@unique([userId])
   @@unique([userId, slug])
   @@unique([id, userId])
   @@index([userId])
@@ -899,7 +954,7 @@ model Order {
   anonymizedAt      DateTime?
   status            OrderStatus @default(PENDING)
   firstConfirmedAt  DateTime?
-  total             Int
+  total             BigInt
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
@@ -941,14 +996,24 @@ model OrderItem {
   productId   String?
   productName String
   quantity    Int
-  unitPrice   Int
-  subtotal    Int
+  unitPrice   BigInt
+  subtotal    BigInt
+  /// C-2 (contract 4.8): the variant ordered, its reference, the variant's label and whether an offer applied, copied with the order.
+  /// Nothing writes them until C-4. The trigger order_items_inventory_guard checks that both belong to the owner of the order's catalog.
+  inventoryItemId String?
+  productRefId    String?
+  variantLabel    String? @db.VarChar(500)
+  offerApplied    Boolean @default(false)
 
   order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  productRef InventoryProduct? @relation(fields: [productRefId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
   @@index([productId])
+  @@index([inventoryItemId])
+  @@index([productRefId])
   @@map("order_items")
 }
 

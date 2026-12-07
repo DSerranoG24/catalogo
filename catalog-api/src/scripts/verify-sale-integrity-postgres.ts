@@ -81,7 +81,7 @@ async function main() {
     // Plain SQL: this runs before the later migrations too, and the current client names their new columns.
     const row = { id: randomUUID(), sku };
     await database.$executeRaw`INSERT INTO inventory_items (id, "userId", name, sku, stock, "updatedAt") VALUES (${row.id}, ${owner.id}, ${`Item ${sku}`}, ${sku}, ${stock}, now())`;
-    await database.itemCommercialTerms.create({ data: { itemId: row.id, userId: owner.id, unitSalePrice: 100n } });
+    await database.$executeRaw`INSERT INTO item_commercial_terms ("itemId", "userId", "unitSalePrice", "updatedAt") VALUES (${row.id}, ${owner.id}, 100, now())`;
     opening.set(row.id, stock); return row;
   }
   const legacyItem = await item(10, "LEGACY");

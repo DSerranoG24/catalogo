@@ -95,8 +95,14 @@ export function makePublicOrderController(deps = {
       catch { /* A logging transport failure must not turn a committed purchase into an HTTP error. */ }
     }
     return res.set({ "Cache-Control": "private, no-store", "X-Request-ID": requestId }).status(201)
-      .json({ success: true, requestId, order: { ...order, ...quotation } });
+      .json({ success: true, requestId, order: { ...publicOrderView(order), ...quotation } });
   };
+}
+
+/** The amounts are BIGINT since C-2: they travel as text, like the rest of the money. */
+function publicOrderView(order: Awaited<ReturnType<typeof createPublicOrder>>) {
+  return { ...order, total: order.total.toString(),
+    items: order.items.map(item => ({ ...item, unitPrice: item.unitPrice.toString(), subtotal: item.subtotal.toString() })) };
 }
 
 export const createPublicOrderController = makePublicOrderController();

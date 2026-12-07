@@ -68,8 +68,8 @@ async function main() {
     });
 
     /** A catalog with everything the contract deletes, its files and a customer linked to one of its orders. */
-    const full = async (owner: Account, catalog = owner.catalog) => {
-      const { user } = owner, [categoryId, productId] = [randomUUID(), randomUUID()];
+    const full = async ({ user, catalog }: Account) => {
+      const [categoryId, productId] = [randomUUID(), randomUUID()];
       const files = { logo: file(`${catalog.id}/branding`), category: file(`${catalog.id}/categories/${categoryId}`), first: file(`${catalog.id}/${productId}`), second: file(`${catalog.id}/${productId}`), banner: file(`${catalog.id}/banners`) };
       await db.catalog.update({ where: { id: catalog.id }, data: { logoUrl: files.logo } });
       await db.category.create({ data: { id: categoryId, catalogId: catalog.id, name: "Forros", slug: "forros", imageUrl: files.category } });
@@ -100,10 +100,11 @@ async function main() {
 
     await check("BORRADO_COMPLETO_SIN_TOCAR_LO_AJENO", async () => {
       const owner = await account("1Hora"), neighbour = await account("1Hora");
-      const twin = await db.catalog.create({ data: { userId: owner.user.id, name: "1Hora", slug: "1hora-2" } });
+      // One store per owner since C-2: the catalogs that must survive belong to other accounts with the same name.
+      const twin = await account("1Hora");
       const before = await totals();
-      const kept = await full(owner, twin), foreign = await full(neighbour);
-      const twinPublication = await published({ user: owner.user, catalog: twin }); await published(neighbour);
+      const kept = await full(twin), foreign = await full(neighbour);
+      const twinPublication = await published(twin); await published(neighbour);
       const others = await totals();
       const target = await full(owner), { item } = await published(owner);
       assert.deepEqual(await rows(owner.catalog.id), complete);
@@ -126,7 +127,7 @@ async function main() {
       assert.deepEqual(await rows(owner.catalog.id), empty);
       // By table too: no row is left without its parent.
       assert.deepEqual(await totals(), others);
-      assert.deepEqual([await rows(twin.id), await rows(neighbour.catalog.id)], [complete, complete], "los otros catálogos quedan intactos");
+      assert.deepEqual([await rows(twin.catalog.id), await rows(neighbour.catalog.id)], [complete, complete], "los otros catálogos quedan intactos");
       assert.equal(await db.customer.count({ where: { id: { in: [target.customer.id, kept.customer.id, foreign.customer.id] } } }), 3, "los clientes se conservan");
       assert.equal(await db.inventoryItem.count({ where: { id: { in: [item.id, twinPublication.item.id] } } }), 2, "el inventario se conserva");
 

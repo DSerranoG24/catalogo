@@ -13,21 +13,16 @@ async function verify() {
   // Imported after DATABASE_URL points at the new schema. A namespace import of a CommonJS module wraps its default export.
   const { default: { default: app } } = await import("../app.js");
   const { prisma } = await import("../config/prisma.js");
-  const userId = randomUUID();
   const catalogIds: string[] = [];
   const previousPublicApiUrl = process.env.PUBLIC_API_URL;
   let server: Server | undefined;
 
   try {
-    const user = await prisma.user.create({
-      data: { id: userId, email: `${userId}@catalogo-test.invalid` },
-      select: { id: true },
-    });
-
     const catalogs = await Promise.all(["uno", "dos"].map((suffix) =>
       prisma.catalog.create({
         data: {
-          userId: user.id,
+          // One store per owner since C-2.
+          user: { create: { email: `${randomUUID()}@catalogo-test.invalid` } },
           name: `Idempotencia ${suffix}`,
           slug: `idempotencia-${suffix}-${randomUUID()}`,
         },
@@ -93,14 +88,14 @@ async function verify() {
       );
       const body = await response.json() as {
         success: boolean;
-        order?: { id: string; total: number; quotationNumber: string; quotationUrl: string };
+        order?: { id: string; total: string; quotationNumber: string; quotationUrl: string };
         message?: string;
       };
 
       assert.equal(response.status, 201, body.message ?? "Expected HTTP 201 from local API");
       assert.equal(body.success, true);
       assert.ok(body.order);
-      assert.equal(body.order.total, product.price * 2, "server must calculate the total from database prices");
+      assert.equal(body.order.total, String(product.price * 2), "server must calculate the total from database prices");
       assert.match(body.order.quotationNumber, /^COT-[0-9]{6,}$/);
       assert.ok(body.order.quotationUrl.startsWith(`${apiBase}/public/catalogs/`));
       return body.order;

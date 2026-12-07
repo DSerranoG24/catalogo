@@ -13,7 +13,8 @@ import { ConversionKeys, convertOrder, HISTORY_PATH, saleHref } from "@/lib/orde
 import UnitPicker, { type UnitNeed } from "@/components/sell/UnitPicker";
 import type { PickedUnit } from "@/lib/inventory-units-ui.mjs";
 
-type OrderItem = { productName: string; quantity: number; unitPrice: number; subtotal: number };
+// Amounts: text since C-2; a number from the API published before.
+type OrderItem = { productName: string; quantity: number; unitPrice: string | number; subtotal: string | number };
 // F2a-3c: «Confirmar y entregar» is no longer offered; a confirmed sale is charged and delivered from its detail.
 type ConversionMode = "DRAFT" | "CONFIRMED";
 type ConvertedSale = { id: string; status: string; version: number; total: string | number; lines: { itemName: string; quantity: number; unitPrice: string | number; unitDiscount: string | number; lineTotal: string | number }[] };
@@ -29,7 +30,7 @@ type CustomerOrder = {
   quotationSellerSnapshot: unknown;
   notes: string | null;
   status: OrderStatus;
-  total: number;
+  total: string | number;
   createdAt: string;
   quotationNumber: number | null;
   items: OrderItem[];
@@ -164,11 +165,11 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
                   {order.customerPhone && <a href={`tel:${order.customerPhone}`} className="mt-2 inline-block text-sm font-medium text-[var(--brand-emerald)]">{order.customerPhone}</a>}
                   {order.customerEmail && <p className="mt-1 text-xs text-[#68756e]">{order.customerEmail}</p>}
                 </div>
-                <p className="text-lg font-semibold tabular-nums text-[#202b27]">${order.total.toLocaleString("es-CO")}</p>
+                <p className="text-lg font-semibold tabular-nums text-[#202b27]">${Number(order.total).toLocaleString("es-CO")}</p>
               </div>
 
               <ul className="mt-4 space-y-2 border-y border-[#edf1ec] py-3 text-sm">
-                {order.items.map((item, index) => <li key={`${order.id}-${index}`} className="flex justify-between gap-3 text-[#435047]"><span>{item.quantity} × {item.productName}</span><span className="shrink-0 tabular-nums">${item.subtotal.toLocaleString("es-CO")}</span></li>)}
+                {order.items.map((item, index) => <li key={`${order.id}-${index}`} className="flex justify-between gap-3 text-[#435047]"><span>{item.quantity} × {item.productName}</span><span className="shrink-0 tabular-nums">${Number(item.subtotal).toLocaleString("es-CO")}</span></li>)}
               </ul>
               <p className="mt-3 text-sm leading-5 text-[#435047]">{order.customerAddress}</p>
               {order.customerConsentAt && <p className="mt-1 text-[11px] text-[#435047]">Consentimiento registrado · {new Date(order.customerConsentAt).toLocaleString("es-CO")} · {order.customerConsentVersion ?? "Versión no acreditada"}</p>}

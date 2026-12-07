@@ -6,7 +6,7 @@ const uuid = index => `00000000-0000-4000-8000-${String(index).padStart(12, "0")
 const catalogId = uuid(1), foreignCatalogId = uuid(2), existingId = uuid(90), saleId = uuid(80);
 const catalog = { id: catalogId, publicId: catalogId, name: "Tienda de prueba", slug: "prueba", template: "TECH", active: true, archivedAt: null, logoUrl: null };
 const sale = { id: saleId, status: "CONFIRMED", version: 1, total: "4000", lines: [{ itemName: "Artículo", quantity: 1, unitPrice: "4000", unitDiscount: "0", lineTotal: "4000" }], customerNameSnapshot: "Comprador original", customerPhoneSnapshot: "3000000000", customerEmailSnapshot: null };
-const order = (index, patch = {}) => ({ id: uuid(index), customerName: `Comprador ${index}`, customerPhone: "3000000000", customerEmail: "buyer@example.invalid", customerAddress: "Dirección de prueba", notes: "Nota del pedido", customerConsentAt: null, customerConsentVersion: null, anonymizedAt: null, quotationSellerSnapshot: null, status: "PENDING", total: 4000, createdAt: "2026-11-23T12:00:00.000Z", quotationNumber: null, items: [{ productName: "Artículo", quantity: 1, unitPrice: 4000, subtotal: 4000 }], convertedSale: null, ...patch });
+const order = (index, patch = {}) => ({ id: uuid(index), customerName: `Comprador ${index}`, customerPhone: "3000000000", customerEmail: "buyer@example.invalid", customerAddress: "Dirección de prueba", notes: "Nota del pedido", customerConsentAt: null, customerConsentVersion: null, anonymizedAt: null, quotationSellerSnapshot: null, status: "PENDING", total: "4000", createdAt: "2026-11-23T12:00:00.000Z", quotationNumber: null, items: [{ productName: "Artículo", quantity: 1, unitPrice: "4000", subtotal: "4000" }], convertedSale: null, ...patch });
 const orders = [
   order(10, { customerName: "Comprador válido", convertedSale: sale }),
   order(11, { status: "CANCELLED" }), order(12, { status: "COMPLETED", anonymizedAt: "2026-11-23T12:00:00Z" }),
@@ -97,6 +97,8 @@ try {
     await click("Órdenes"); await poll(() => evaluate(`document.querySelectorAll('article').length===${orders.length}`));
     assert.equal(await evaluate(`document.querySelector('nav[aria-label="Secciones del catálogo"] button[aria-current=page]').textContent.trim()`), "Órdenes");
     assert.equal(orderReads, 1); assert.equal(created.length, 0); assert.equal(confirmations.length, 0);
+    // C-2: the amounts arrive as text and keep their thousands separator (total, line and converted sale).
+    assert.equal(await evaluate(`document.querySelector('article').textContent.split('$4.000').length-1`), 3);
     checks.push("Dashboard → Abrir panel → actual catalog route → Órdenes mounts the real OrdersPanel; no automatic customer creation");
 
     stage = "eligibility";

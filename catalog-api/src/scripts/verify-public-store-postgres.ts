@@ -97,7 +97,7 @@ async function main() {
       assert.equal(body.quote.lines[0].product.price, price);
       const created = await order(shop, offerLine, body.quote.token);
       assert.equal(created.status, 201);
-      assert.equal(created.body.order.total, price, "el pedido cobra el precio mostrado");
+      assert.equal(created.body.order.total, String(price), "el pedido cobra el precio mostrado");
     });
     await check("CAIDA_CON_OFERTA_VENCIDA", async () => {
       await db.product.update({ where: { id: offer.id }, data: expired });

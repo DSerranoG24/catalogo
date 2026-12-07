@@ -12,7 +12,7 @@ export const quotationFixture: QuotationDocument = {
     instagramUrl: "https://instagram.com/prueba", facebookUrl: null, tiktokUrl: null,
     quotationTerms: "Garantía y entrega según condiciones iniciales." },
   customerName: "Cliente de prueba", customerPhone: "3000000001", customerAddress: "Dirección de prueba",
-  total: 5000, items: [{ productName: "Producto original", quantity: 2, unitPrice: 2500, subtotal: 5000 }],
+  total: 5000n, items: [{ productName: "Producto original", quantity: 2, unitPrice: 2500n, subtotal: 5000n }],
 };
 
 function extractPdfText(pdf: Buffer): string {
@@ -38,7 +38,7 @@ test("quotation PDF contains persisted seller, customer, line prices, total and 
 
 test("quotation PDF paginates long orders and conditions without requiring NIT or logo", async () => {
   const pdf = await generateQuotationPdf({ ...quotationFixture, seller: { ...quotationFixture.seller, nit: null, quotationTerms: "Condiciones extensas de entrega y pago. ".repeat(100) },
-    items: Array.from({ length: 50 }, (_, i) => ({ productName: `Producto ${i} con nombre largo para verificar los saltos de página`, quantity: 1, unitPrice: 100, subtotal: 100 })) });
+    items: Array.from({ length: 50 }, (_, i) => ({ productName: `Producto ${i} con nombre largo para verificar los saltos de página`, quantity: 1, unitPrice: 100n, subtotal: 100n })) });
   assert.ok((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length > 1);
   const text = extractPdfText(pdf);
   assert.ok(text.includes("Producto 49"));

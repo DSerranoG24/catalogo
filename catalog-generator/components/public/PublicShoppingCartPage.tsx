@@ -16,8 +16,9 @@ type OrderReceipt = {
   id: string;
   quotationNumber: string | null;
   quotationUrl: string | null;
-  total: number;
-  items: { productName: string; quantity: number; unitPrice: number; subtotal: number }[];
+  // Text since C-2; a number from the API published before.
+  total: string | number;
+  items: { productName: string; quantity: number; unitPrice: string | number; subtotal: string | number }[];
 };
 
 const cartThemes = {
@@ -191,12 +192,12 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
         body: JSON.stringify({ ...orderPayload, idempotencyKey: pendingOrderRef.current.key }),
       });
       const order = result.order;
-      const orderLines = order.items.map((item) => `- ${item.quantity} x ${item.productName}: $${item.subtotal.toLocaleString("es-CO")}`);
+      const orderLines = order.items.map((item) => `- ${item.quantity} x ${item.productName}: $${Number(item.subtotal).toLocaleString("es-CO")}`);
       const message = [
         `Hola, quiero confirmar la orden ${order.quotationNumber ?? order.id.slice(0, 8)}.`,
         "",
         ...orderLines,
-        `Total: $${order.total.toLocaleString("es-CO")}`,
+        `Total: $${Number(order.total).toLocaleString("es-CO")}`,
         ...(order.quotationUrl ? ["", `Cotización: ${order.quotationUrl}`, "Solicitud sujeta a confirmación. Validez: 15 días."] : []),
         "",
         `Cliente: ${customerName.trim()}`,

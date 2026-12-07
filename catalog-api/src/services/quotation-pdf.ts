@@ -8,11 +8,11 @@ export type QuotationDocument = {
   customerName: string;
   customerPhone: string;
   customerAddress: string | null;
-  total: number;
-  items: { productName: string; quantity: number; unitPrice: number; subtotal: number }[];
+  total: bigint;
+  items: { productName: string; quantity: number; unitPrice: bigint; subtotal: bigint }[];
 };
 
-const money = (amount: number) => `${amount.toLocaleString("es-CO")} COP`;
+const money = (amount: bigint) => `${amount.toLocaleString("es-CO")} COP`;
 const date = (value: Date) => new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", dateStyle: "medium", timeStyle: "short" }).format(value);
 // The built-in print font covers Spanish/Latin text; remove control and unsupported glyphs.
 const printable = (value: string) => value.normalize("NFC").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[^\u0020-\u00ff\n\t]/gu, "?");
