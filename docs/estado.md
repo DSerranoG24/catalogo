@@ -244,6 +244,13 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
+Catálogo C-1b, borrado de catálogos y limpieza de imágenes (07/12/2026, rama `c-1b` sobre `main` en `74dfc4d`; sin merge ni push; **sin migración**; [contrato, 4.7c](catalog-contract.md)):
+- **Eliminar catálogo definitivamente:** en la lista de catálogos y en «Tienda y diseño». Muestra qué se borra y pide escribir el nombre. Borra el catálogo con sus pedidos, productos, reseñas, banners y categorías, y encola sus imágenes. Se bloquea si un pedido ya es una venta. Clientes, ventas e inventario se conservan.
+- **Imágenes sin uso:** en `/admin`, solo para el administrador de la plataforma. Lista los archivos que ninguna fila usa y borra, con confirmación, la lista recién vista ([detalle](product-image-orphan-report.md)).
+- **Cierre de cuenta (4.15):** ya no se atasca si existe una publicación de inventario.
+- **Pruebas:** `test:catalog-deletion-postgres` (7 comprobaciones; las 2 del cierre fallaban con el código anterior), `test:catalog-deletion-browser`, las 26 suites `test:*-postgres` y las de navegador del panel relacionadas.
+- **Comprobaciones:** API `tsc`, `npm.cmd test` 471/471 y `npm.cmd run build` (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
+
 Catálogo C-1, correcciones de la tienda publicada (07/12/2026, en `main`, `74dfc4d`; **sin migración**; [detalle](catalog-diagnosis.md#4a-qué-corrige-c-1)):
 - **Caída por ofertas:** si el precio del inventario bajaba hasta la oferta de un producto enlazado, toda la tienda respondía 500, aunque la oferta estuviera vencida. Ahora esa oferta se ignora y se usa el precio del inventario en la tienda, el carrito y el pedido. Una foto que falte en Storage tampoco tumba la página.
 - **Existencias:** la API añade `availability` y el carrito dice «Disponible», «Últimas unidades» o «Agotado», sin número. `stock` sigue en las respuestas hasta C-4, porque el frontend anterior lo exige.
@@ -338,7 +345,7 @@ Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin me
 - **Inventario v2 I-2:** en `main` (`82c0efa`), sin migración. Falta, si se quiere, el conjunto de compatibilidades por referencia, con su migración.
 - **Inventario v2 I-3:** en `main` (`6d288a8`).
 - **Inventario v2 I-5a:** en `main` (`35316ef`), con su migración aplicada en producción según el responsable (03/12/2026).
-- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). El retiro de `stock` de las respuestas y el umbral final de «Últimas unidades» van en C-4.
+- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en la rama `c-1b`, sin publicar y sin migración: falta que el dueño autorice el push. Después, el dueño borra sus 6 catálogos desde la app y revisa las imágenes sin uso en `/admin`, antes de C-2. El retiro de `stock` de las respuestas y el umbral final de «Últimas unidades» van en C-4.
 - **Ventas V-1:** rama `v-1` (sobre I-7), sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-v-1.md) y después autoriza el push. Fuera de V-1: rebaja al total, cambiar la rebaja de una venta confirmada, ofertas (Catálogo), reportes de rebajas y límites configurables.
 - **Inventario v2 I-7:** en `main` (`07da38e`), publicada según el responsable (04/12/2026). Fuera de I-7: ofertas, pedidos en el diseño nuevo, recibos (F5b), catálogo y Cartera.
 - **Inventario v2 I-6:** en `main` (`e9d98a0`), con su migración aplicada en producción según el responsable. Fuera de I-6: servicio técnico (F4, `IN_SERVICE` reservado) y garantía del proveedor (F2c).

@@ -147,7 +147,7 @@ Ninguno se corrigió en C-0. La sección 10 dice en qué fase se resuelve cada u
 | 4.12 | Borrar un producto publicado choca con la clave foránea de la publicación | [Reproducido] | Error en el panel | Pendiente |
 | 4.13 | El cierre de cuenta no limpia `<userId>/inventory/…`, donde están las fotos del inventario. Borrar una foto del inventario tampoco borra su archivo | [Leído] | Quedan archivos de una cuenta cerrada. El bloque de Catálogo lo agrava, porque **todas** las fotos pasarán ahí | C-1 |
 | 4.14 | El servidor de Vercel lee la API por los visitantes y el límite es de 120 lecturas cada 15 minutos por IP | [Leído], sin comprobar en producción | Varios visitantes pueden compartir el cupo y recibir «no disponible» | Pendiente |
-| 4.15 | **Encontrado en C-1.** Si existe una publicación de inventario, el cierre de cuenta se atasca al borrar productos y catálogos: sus claves foráneas son `RESTRICT` | [Leído] | Hoy es latente, porque publicar nunca funcionó (4.2). Habría que resolverlo antes de que existan publicaciones | Pendiente. La consulta de la sección 3.3 dice si hay publicaciones |
+| 4.15 | **Encontrado en C-1.** Si existe una publicación de inventario, el cierre de cuenta se atasca al borrar productos y catálogos: sus claves foráneas son `RESTRICT` | [Reproducido] en C-1b | Era latente, porque publicar nunca funcionó (4.2) | C-1b: el cierre borra las publicaciones antes que los productos. Reproducido primero con `test:catalog-deletion-postgres` |
 
 ### 4.A Qué corrige C-1
 

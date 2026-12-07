@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 está publicada (`74dfc4d`).
+Estado: **aprobado por el dueño** (2026-12-07). C-1 está publicada (`74dfc4d`). C-1b está implementada en la rama `c-1b`, sin publicar.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -83,6 +83,16 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 - Si un pedido del catálogo ya se convirtió en venta, la venta no se toca: el borrado se bloquea con un mensaje claro y se decide caso por caso (ver 12).
 - Limpieza de huérfanos (D16): herramienta de administración que compara los archivos de los buckets con las filas que los usan, muestra cuántos y cuáles sobran, y solo borra cuando el dueño confirma. Primero en modo lista.
 
+**Implementación (C-1b, sin migración):**
+
+- `GET /catalogs/:id/deletion-preview` da el resumen y no escribe. `POST /catalogs/:id/delete-permanently` recibe `operationId` y `name`. El nombre se compara exacto, salvo los espacios repetidos o de los extremos, que no se ven en pantalla.
+- El recibo idempotente va en `compatibility_operations`, la tabla que ya comparten Inventario v2 y Garantías, con `resourceKind = CATALOG_DELETE`. No tiene clave foránea al catálogo, así que lo sobrevive. Guarda cantidades, no nombres.
+- Bloqueos: cuenta (`lockAccountForMoney`) → recibo → pedidos por `id` → catálogo. Después comprueba el nombre y las ventas.
+- Orden del borrado: cola de archivos → operaciones de cliente → líneas de pedido → pedidos → marcadores de borrado → publicaciones → reseñas → fotos → productos → categorías → banners → catálogo → recibo.
+- Solo se encolan archivos de la carpeta del catálogo. El trabajador comprueba que ninguna fila use el archivo antes de quitarlo.
+- `DELETE /catalogs/:id` sigue para las páginas ya abiertas: rechaza un catálogo con pedidos y ahora también encola sus archivos.
+- Huérfanos: `GET /admin/storage/orphans` y `POST /admin/storage/orphans/delete`, en la pantalla `/admin`. Recorre `product-images`, el único bucket que usa la aplicación. Detalle: [informe de huérfanos](product-image-orphan-report.md).
+
 ### 4.8 Pedidos
 - `OrderItem` agrega `inventoryItemId` (variante), `productRefId` (referencia), copia del nombre de la variante (p. ej. «Forro iPhone 13 · Mármol») y si había oferta.
 - Importes del pedido pasan a `BigInt` (`unitPrice`, `subtotal`, `Order.total`) ampliando las columnas, sin convertir datos viejos con pérdida.
@@ -133,8 +143,8 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 
 | Fase | Contenido | Migración |
 |---|---|---|
-| C-1 | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
-| C-1b | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
+| C-1 (publicada) | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
+| C-1b (implementada, rama `c-1b`) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
 | C-2 | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
 | C-3 | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |

@@ -1,10 +1,30 @@
-# Informe de imágenes de producto huérfanas
+# Imágenes huérfanas
+
+## Desde la aplicación (C-1b)
+
+Pantalla `/admin`, «Imágenes sin uso», solo para el administrador de la plataforma.
+
+- **Revisar** (`GET /admin/storage/orphans`) no escribe. Recorre todo el bucket `product-images`, el único de la aplicación.
+- **Es huérfano** un archivo que cumple todo esto:
+  - ninguna fila lo nombra en `product_images.url`, `InventoryItemImage.storagePath`, `catalog_banners.imagePath`, `catalogs.logoUrl` ni `categories.imageUrl` (también si la fila guarda una URL completa);
+  - no espera en la cola de limpieza ni en un cierre de cuenta;
+  - se subió hace **más de 24 horas**. Sin fecha, no se considera huérfano.
+- **Ruta desconocida:** un archivo con una ruta que la API no escribe se muestra aparte y nunca se borra desde aquí.
+- **Borrar** (`POST /admin/storage/orphans/delete`) exige el identificador y el hash de la lista, y la palabra `ELIMINAR`. La lista caduca a los 15 minutos. El servidor repite la revisión: si algo cambió, la rechaza y no borra nada.
+- **Tope:** 200 archivos por ejecución, los que muestra la pantalla. Para seguir hay que volver a revisar.
+- Los archivos se encolan en `product_image_cleanup_tasks`. El trabajador procesa hasta 10 cada 30 segundos, comprueba otra vez que nadie los use y reintenta si Storage falla.
+- Si Storage falla, hay más de 20.000 archivos o la revisión pasa de 50 segundos, no se muestra ninguna lista.
+
+## Informe de imágenes de producto por consola
+
+Sigue disponible y cubre solo fotos de producto de catálogos que existen.
+
 
 Herramienta de una sola finalidad: generar un JSON para revisión y eventual
 borrado manual por el responsable. No borra, no encola, no inicia workers y no
 tiene opción de borrado. No crea manifiestos ni autorizaciones de ejecución.
 
-## Ejecución manual
+### Ejecución manual
 
 Desde catalog-api, con el cliente Prisma generado:
 
@@ -23,7 +43,7 @@ El transporte del SDK admite únicamente POST al endpoint de listado del bucket
 product-images del origen configurado, sin seguir redirecciones. PostgreSQL se
 lee en transacciones READ ONLY y RepeatableRead. No necesita migraciones.
 
-## Lectura del informe
+### Lectura del informe
 
 Recorre carpetas y páginas de cien entradas. Lee todas las referencias antes
 y después del recorrido, en páginas de quinientas filas. Protege la unión de

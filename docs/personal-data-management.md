@@ -118,6 +118,14 @@ el cierre. Solo el proceso interno de limpieza usa el ajuste LOCAL de transacci�
 Las transacciones pueden ser abortadas por PostgreSQL ante un interbloqueo:
 se revierten, se informa fallo y se puede reintentar, sin continuar parcialmente.
 
+## Eliminar un catálogo definitivamente (C-1b)
+
+El dueño puede borrar un catálogo sin cerrar la cuenta, escribiendo su nombre.
+Se eliminan también sus pedidos, con los datos del comprador que contienen. Los
+clientes (`customers`), las ventas y el inventario se conservan. Si un pedido ya
+es una venta, el borrado se rechaza. Los archivos se quitan después, con la cola
+de limpieza. Los respaldos no se modifican. Detalle: [contrato, 4.7c](catalog-contract.md).
+
 ## Limpieza persistente y reanudación
 
 AccountClosureJob guarda usuario técnico, fase, intentos, prefijos propios,
@@ -136,7 +144,8 @@ procesamiento, no una política de retención. Cada lote:
 2. CLEANING: elimina hasta 100 rutas persistidas y confirma su retirada del
    manifiesto después del éxito. Si falla Storage, siguen pendientes. Si falla
    el commit después de eliminar, repetir la eliminación es seguro.
-3. Sin rutas pendientes, elimina productos/categorías/banners y catálogos SIN
+3. Sin rutas pendientes, elimina las publicaciones de inventario (desde C-1b,
+   antes que nada: si no, atascaban el cierre), productos/categorías/banners y catálogos SIN
    pedidos, y las filas de fotos del inventario (`InventoryItemImage`). Los
    artículos se conservan. Conserva los catálogos técnicos con pedidos y las líneas históricas;
    productId pasa a null por la FK existente. Limpia el perfil actual de los
