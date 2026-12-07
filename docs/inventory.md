@@ -2,7 +2,7 @@
 
 ## Prioridad actual: hoja de cálculo libre
 
-`/dashboard/inventario/hoja` usa Univer: celdas, títulos y organización libres, fórmulas, formato, arrastre, pestañas, filtros, ordenación y búsqueda. `Guardar hoja` conserva el documento completo en la cuenta, sin guardado por cada tecla. Esta hoja todavía no interpreta columnas ni crea productos o movimientos. El reconocimiento de los datos del vendedor será una fase posterior. Ver [implementación y verificación de la hoja libre](inventory-workbook.md).
+**Retirada en I-3** (la ruta muestra un aviso; dependencias quitadas en T-2). `/dashboard/inventario/hoja` usaba Univer: celdas, títulos y organización libres, fórmulas, formato, arrastre, pestañas, filtros, ordenación y búsqueda. `Guardar hoja` conserva el documento completo en la cuenta, sin guardado por cada tecla. Esta hoja todavía no interpreta columnas ni crea productos o movimientos. El reconocimiento de los datos del vendedor será una fase posterior. Ver [implementación y verificación de la hoja libre](inventory-workbook.md).
 
 La edición estructurada descrita abajo permanece en `/dashboard/inventario/lotes`. No confundir guardar un documento libre con aplicar sus datos al stock.
 

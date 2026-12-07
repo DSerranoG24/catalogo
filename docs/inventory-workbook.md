@@ -1,5 +1,7 @@
 # Hoja de cálculo libre — implementación y verificación
 
+**Retirada:** la pantalla se retiró en I-3 (02/12/2026) y sus dependencias (Univer y RxJS, con sus copias de licencia) en T-2 (07/12/2026). Las hojas guardadas (`inventory_workbooks`) y la API `/inventory/workbook` siguen. Lo que sigue es historial.
+
 **Actualización:** la corrección de escritura tras un clic y la primera vista de lectura/asignación se documentan en [Escritura y lectura de datos](workbook-reading.md). La aplicación al inventario continúa pendiente; la lectura actual es local y revisable.
 
 18 de noviembre de 2026. La petición actual sustituye la prioridad de una tabla con columnas de inventario por un editor de hoja de cálculo libre. Interpretar las columnas que escriba el vendedor queda para una fase posterior. No se ha implementado ese reconocimiento ni se han cambiado las reglas de stock.

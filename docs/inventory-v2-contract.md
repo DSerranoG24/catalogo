@@ -338,7 +338,7 @@ Las operaciones usan `useSafeCommand`: una `operationId` por intención, la mism
 7. **− / + rápido:** una entrada o salida de 1 unidad (no un ajuste), con motivo «Conteo rápido». En productos con varias variantes, desde Existencias.
 8. **Fotos:** subir usa la ruta publicada de imágenes (sin clave de idempotencia, como hoy); «Usar como foto del producto» es un `PATCH` con versión.
 9. **Archivar** está en la pestaña Ficha; con existencias, el servidor lo rechaza y la ficha lo dice.
-10. **La hoja:** se retiraron sus componentes (`FreeWorkbook`, `WorkbookReading`) y la ficha anterior (`InventoryDetails`), sin consumidores. Las dependencias de Univer siguen en `package.json`: quitarlas es un cambio de dependencias aparte.
+10. **La hoja:** se retiraron sus componentes (`FreeWorkbook`, `WorkbookReading`) y la ficha anterior (`InventoryDetails`), sin consumidores. Las dependencias de Univer se quitaron en T-2 (07/12/2026).
 
 #### Pruebas
 
