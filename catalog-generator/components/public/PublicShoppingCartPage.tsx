@@ -8,7 +8,7 @@ import FloatingWhatsAppButton from "@/components/public/FloatingWhatsAppButton";
 import PublicRouteLoading from "@/components/public/PublicRouteLoading";
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
-import { parsePublicCartQuote, isConfirmedCartQuote, type CartQuote } from "@/lib/public-cart-quote.mjs";
+import { cartAvailabilityText, parsePublicCartQuote, isConfirmedCartQuote, type CartQuote } from "@/lib/public-cart-quote.mjs";
 import { CUSTOMER_CONSENT } from "@/lib/customer-consent";
 import { acceptPublicCartPrices, canSubmitPublicCart, hydratePublicCartPrices, parsePublicCart, reconcilePublicCart, removePublicCartItem, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
 
@@ -292,7 +292,7 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
                           {product.regularPrice !== null && <p className="text-[10px] tabular-nums text-[var(--cart-muted)] line-through">${product.regularPrice.toLocaleString("es-CO")}</p>}
                           {row.priceChanged && row.item.unitPrice !== null && <p className="basis-full text-[11px] text-[var(--cart-danger)]">Antes: <span className="line-through">${row.item.unitPrice.toLocaleString("es-CO")}</span>. Revisa el precio nuevo.</p>}
                         </div>
-                        <p className="mt-2 text-xs text-[var(--cart-muted)]">Disponibilidad actual: {quote?.lines.find(line => line.productId === product.id)?.product?.stock ?? "Por consultar"} unidades. Sujeta a confirmación del vendedor.</p>
+                        <p className="mt-2 text-xs text-[var(--cart-muted)]">Disponibilidad: {cartAvailabilityText(quote?.lines.find(line => line.productId === product.id)?.product)}. Sujeta a confirmación del vendedor.</p>
                         <div className="mt-3 flex items-center gap-2">
                           <button type="button" onClick={() => changeQuantity(product, -1)} aria-label={`Quitar una unidad de ${product.name}`} className="grid size-9 place-items-center rounded-lg border border-[var(--catalog-border,var(--cart-border))] bg-[var(--cart-bg)] text-lg transition hover:border-[var(--cart-accent)]">−</button>
                           <span aria-live="polite" className="w-7 text-center text-sm tabular-nums">{row.item.quantity}</span>

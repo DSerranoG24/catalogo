@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { productId } from "./public-product-card-checks.mjs";
+import { productId, restoreStockSentence } from "./public-product-card-checks.mjs";
 import { auditThemeContrast } from "./public-theme-contrast.mjs";
 
 const templates = ["TECH", "FASHION", "BEAUTY", "GLAMOUR", "EDITORIAL", "GRID", "BOUTIQUE"];
@@ -119,6 +119,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
       for (const kind of ["catalog", "detail", "cart-empty", "cart-full"]) {
         const key = `${template}:${width}:${kind}`;
         await navigate(template, kind);
+        if (!recording && kind === "cart-full") await evaluate(restoreStockSentence);
         const snapshot = await evaluate(snapshotExpression);
         if (recording) baseline[key] = snapshot;
         else {
@@ -149,6 +150,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
         for (const kind of ["catalog", "detail", "cart-empty", "cart-full"]) {
           await navigate(`${template}~${preset}`, kind);
           assert.equal(await evaluate("document.querySelector('main').hasAttribute('data-catalog-themed')"), false);
+          if (!recording && kind === "cart-full") await evaluate(restoreStockSentence);
           const actual = await evaluate(snapshotExpression);
           assert.deepEqual(await normalizeColors(actual), await normalizeColors(await expectedSnapshot(baseline[`${template}:320:${kind}`], actual, kind)), `${template}/${preset}/${kind}: unknown/absent/incompatible preset retains legacy appearance`);
           fallbackComparisons++;

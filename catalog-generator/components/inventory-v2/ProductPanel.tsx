@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, Minus, Plus, Smartphone, Store, Tag, Upload, X } from "lucide-react";
+import { Archive, Minus, Plus, Smartphone, Tag, Upload, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
-import InventoryPublicationPanel from "@/components/inventory/InventoryPublicationPanel";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel,
   type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
@@ -72,7 +71,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
   const [adding, setAdding] = useState(false), [draft, setDraft] = useState<VariantDraft>(emptyVariant), [errors, setErrors] = useState<string[]>([]);
-  const [bulk, setBulk] = useState(false), [publish, setPublish] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
   const [movement, setMovement] = useState({ type: "IN", quantity: "1", reason: "" });
@@ -241,10 +240,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <MovementList key={variant.id} itemId={variant.id} revision={revision} />
     </div>}
 
-    {variant && !archived && <button type="button" data-open-publish onClick={() => setPublish(true)} className={`${secondary} w-full`}><Store aria-hidden="true" className="size-4" />Publicar en la tienda</button>}
-    <Sheet open={publish} onOpenChange={setPublish} title="Publicar en la tienda" description={variant ? variant.name : undefined}>
-      {publish && variant && <InventoryPublicationPanel item={{ id: variant.id, name: variant.name, sku: variant.sku, stock: variant.stock, commercialTerms: variant.price ? { unitSalePrice: variant.price } : null }} />}
-    </Sheet>
+    {/* C-1: «Publicar en la tienda» is hidden because it never worked (docs/catalog-diagnosis.md, 4.2 and 4.3). C-7 brings the new one. */}
     {bucket && <BucketActionDialog key={`${bucket.variant.id}:${bucket.action}:${bucket.nonce}`} variant={bucket.variant} action={bucket.action} onClose={() => setBucket(null)} onDone={text => { setBucket(null); changed(text); }} />}
     {convert !== null && <ConvertDialog key={convert} product={product} onClose={() => setConvert(null)} onDone={text => { setConvert(null); setTab("stock"); changed(text); }} />}
     {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}

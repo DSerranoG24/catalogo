@@ -28,6 +28,29 @@ const invariantExpression = `(()=>{
     heading:document.querySelector('h1').textContent};})()`;
 const cartExpression = `JSON.stringify([...document.querySelectorAll('main,main *')].map(e=>{const s=getComputedStyle(e);return [e.tagName,e.textContent,...Array.from(s).filter(p=>!p.startsWith('--')&&!p.startsWith('animation')).map(p=>[p,s.getPropertyValue(p)])]}))`;
 
+/**
+ * C-1 changed one sentence of the cart (availability instead of the stock number). To compare everything else with a reference recorded
+ * before, the old sentence is put back in the page first. Nothing happens on pages or references without it.
+ */
+export const restoreStockSentence = `document.querySelectorAll('main p').forEach(p=>{if(p.textContent.startsWith('Disponibilidad: '))p.textContent='Disponibilidad actual: Por consultar unidades. Sujeta a confirmación del vendedor.'})`;
+
+/** C-1: the cart says «Disponible», «Últimas unidades» or «Agotado», never a number, and a sold-out product can be confirmed. */
+async function verifyCartAvailability({ command, evaluate, poll, base }) {
+  for (const [shape, extra] of [["C-1", { stock: 7 }], ["C-2", {}]]) {
+    const lines = ["LOW", "OUT"].map((availability, index) => ({ productId: productId(index + 1), quantity: index + 1, product: {
+      id: productId(index + 1), name: "Auriculares", price: 65000 + index * 1000, regularPrice: null, discountPercent: null, saleEndsAt: null, availability, ...extra } }));
+    const quote = { token: "q1." + "a".repeat(64), available: true, lines };
+    const seed = await command("Page.addScriptToEvaluateOnNewDocument", { source: `sessionStorage.setItem('catalogo-cart-TECH',${JSON.stringify(JSON.stringify(Object.fromEntries(lines.map(line => [line.productId, line.quantity]))))});
+      const original=window.fetch;window.fetch=(url,options)=>String(url).endsWith('/quote')?Promise.resolve(new Response(${JSON.stringify(JSON.stringify({ success: true, quote }))},{status:200,headers:{'Content-Type':'application/json'}})):original(url,options);` });
+    await command("Page.navigate", { url: base + "/c/TECH/carrito" });
+    const sentences = `[...document.querySelectorAll('main p')].map(p=>p.textContent).filter(text=>text.startsWith('Disponibilidad'))`;
+    await poll(() => evaluate(`${sentences}.some(text=>text.includes('Agotado'))`));
+    assert.deepEqual(await evaluate(sentences), ["Últimas unidades", "Agotado"].map(text => `Disponibilidad: ${text}. Sujeta a confirmación del vendedor.`), shape);
+    assert.equal(await evaluate(`[...document.querySelectorAll('[role="status"] button')].some(button=>!button.disabled)`), true, shape + ": a sold-out product can be confirmed");
+    await command("Page.removeScriptToEvaluateOnNewDocument", { identifier: seed.identifier });
+  }
+}
+
 export async function verifyPublicCards({ command, evaluate, poll, pause, base, folder }) {
   const recordIndex = process.argv.indexOf("--record-card-baseline");
   const baselineIndex = process.argv.indexOf("--card-baseline");
@@ -87,10 +110,14 @@ export async function verifyPublicCards({ command, evaluate, poll, pause, base, 
       }
       await evaluate("document.fonts.ready.then(()=>true)"); await pause(100);
       if (recording) baseline[id].cart = await evaluate(cartExpression);
-      else assert.equal(await evaluate(cartExpression), baseline[id].cart, id + " cart unchanged");
+      else {
+        await evaluate(restoreStockSentence);
+        assert.equal(await evaluate(cartExpression), baseline[id].cart, id + " cart unchanged");
+      }
       results.push({ template, width, headerGridPalette: true, cartUnchanged: true });
     }
   }
+  if (!recording) await verifyCartAvailability({ command, evaluate, poll, base });
   if (recording) fs.writeFileSync(process.argv[recordIndex + 1], JSON.stringify(baseline));
   return { recording, results, screenshots: folder };
 }
