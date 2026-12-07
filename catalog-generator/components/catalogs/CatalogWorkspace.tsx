@@ -20,6 +20,7 @@ import {
   slugify,
 } from "@/lib/api";
 import CatalogSettings from "@/components/catalogs/CatalogSettings";
+import DeleteCatalogDialog from "@/components/catalogs/DeleteCatalogDialog";
 import ReviewModerationPanel from "@/components/catalogs/ReviewModerationPanel";
 import OrdersPanel from "@/components/catalogs/OrdersPanel";
 import CatalogCategories from "@/components/catalogs/CatalogCategories";
@@ -57,6 +58,7 @@ export default function CatalogWorkspace({ catalogId }: { catalogId: string }) {
   const [bulkBusy, setBulkBusy] = useState(false);
   const router = useRouter();
   const [pendingDelete, setPendingDelete] = useState<Product | null>(null);
+  const [deletingCatalog, setDeletingCatalog] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [productPage, setProductPage] = useState<ProductPage>({ products: [], page: 1, pageSize: 24, totalProducts: 0, totalFiltered: 0, totalPages: 1, needsCompletionCount: 0 });
@@ -394,7 +396,12 @@ export default function CatalogWorkspace({ catalogId }: { catalogId: string }) {
       </div>}
       {activeTab === "orders" && <div className="mt-8"><OrdersPanel catalogId={catalogId} /></div>}
       {activeTab === "reviews" && <div className="mt-8"><ReviewModerationPanel catalogId={catalogId} /></div>}
-      {activeTab === "settings" && <div className="mt-8"><CatalogSettings key={catalog.id} catalog={catalog} categories={categories} onUpdated={(patch) => setCatalog((current) => current ? { ...current, ...patch } : current)} /></div>}
+      {activeTab === "settings" && <div className="mt-8"><CatalogSettings key={catalog.id} catalog={catalog} categories={categories} onUpdated={(patch) => setCatalog((current) => current ? { ...current, ...patch } : current)} />
+        <section aria-labelledby="delete-catalog-title" className="vy-theme mt-8 flex flex-col items-start justify-between gap-4 rounded-2xl border border-[var(--vy-border)] bg-white p-6 text-[var(--vy-text)] sm:flex-row sm:items-center">
+          <div><h2 id="delete-catalog-title" className="text-lg font-semibold">Eliminar catálogo</h2><p className="mt-1 text-sm leading-6 text-[var(--vy-text-muted)]">Borra para siempre el catálogo con sus productos, pedidos, banners e imágenes. Antes verás qué se borra.</p></div>
+          <Button variant="destructive" className="shrink-0" onClick={() => setDeletingCatalog(true)}>Eliminar definitivamente</Button>
+        </section></div>}
+      {deletingCatalog && <DeleteCatalogDialog catalog={catalog} onClose={() => setDeletingCatalog(false)} onDeleted={() => router.replace("/dashboard/catalogos")} />}
       <DestructiveConfirm open={pendingDelete !== null} onOpenChange={open => { if (!open) setPendingDelete(null); }} title="Eliminar producto"
         description={`¿Eliminar “${pendingDelete?.name ?? ""}”?`}
         onConfirm={() => { if (pendingDelete) void removeProduct(pendingDelete); }} />

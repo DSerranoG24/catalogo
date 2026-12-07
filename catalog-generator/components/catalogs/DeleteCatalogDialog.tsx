@@ -1,0 +1,78 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertDialog, AlertDialogCancel, DialogActions, dialogStyles } from "@/components/ui/Dialog";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { ApiError, apiRequest, type Catalog } from "@/lib/api";
+
+type Preview = { name: string; slug: string; products: number; photos: number; categories: number; banners: number; reviews: number; orders: number; ordersWithSale: number };
+/** The same reading as the API: HTML collapses spaces, so the owner cannot see them. */
+const visibleName = (value: string) => value.normalize("NFC").replace(/\s+/g, " ").trim();
+const errorText = (failure: unknown, fallback: string) => {
+  // During a deployment this page may arrive before its API route.
+  if (failure instanceof ApiError && failure.code === "ROUTE_NOT_FOUND") return "Esta función se está publicando. Inténtalo de nuevo en unos minutos.";
+  return failure instanceof Error ? failure.message : fallback;
+};
+
+/** «Eliminar catálogo definitivamente»: what is deleted, and the name of the catalog as confirmation. Mount it only while open. */
+export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { catalog: Pick<Catalog, "id" | "name" | "slug">; onClose: () => void; onDeleted: () => void }) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [reload, setReload] = useState(0);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  // One key per intention: a retry after a lost answer gets the receipt of the first one.
+  const operation = useRef<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest<{ preview: Preview }>(`/catalogs/${catalog.id}/deletion-preview`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setPreview(result.preview); })
+      .catch(failure => { if (!controller.signal.aborted) setError(errorText(failure, "No se pudo leer el catálogo.")); });
+    return () => controller.abort();
+  }, [catalog.id, reload]);
+
+  const blocked = Boolean(preview?.ordersWithSale);
+  const matches = preview !== null && visibleName(name) === visibleName(preview.name);
+
+  async function remove(event: FormEvent) {
+    event.preventDefault();
+    if (!matches || blocked || busy) return;
+    setBusy(true); setError("");
+    operation.current ??= crypto.randomUUID();
+    try {
+      await apiRequest(`/catalogs/${catalog.id}/delete-permanently`, { method: "POST", body: JSON.stringify({ operationId: operation.current, name }) });
+      onDeleted();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status < 500 && ![408, 429].includes(failure.status)) operation.current = null;
+      setError(errorText(failure, "No se pudo eliminar el catálogo."));
+      setBusy(false);
+    }
+  }
+
+  const rows: [string, number][] = preview ? [["Productos", preview.products], ["Fotos de productos", preview.photos], ["Pedidos", preview.orders], ["Banners", preview.banners], ["Categorías", preview.categories], ["Reseñas", preview.reviews]] : [];
+  return <AlertDialog theme="panel" open onOpenChange={open => { if (!open && !busy) onClose(); }} busy={busy} title="Eliminar catálogo definitivamente"
+    description={<>Vas a borrar «{catalog.name}» (/{catalog.slug}) con todo su contenido. No se puede deshacer.</>}>
+    {!preview && !error && <p role="status" className="mt-4 text-sm text-[var(--vy-text-muted)]">Contando lo que se borrará…</p>}
+    {preview && <>
+      <dl className="mt-4 grid grid-cols-2 gap-2">
+        {rows.map(([label, value]) => <div key={label} className="rounded-xl bg-[var(--vy-surface-soft)] px-3 py-2"><dt className="text-xs text-[var(--vy-text-muted)]">{label}</dt><dd className="text-lg font-semibold tabular-nums text-[var(--vy-text)]">{value.toLocaleString("es-CO")}</dd></div>)}
+      </dl>
+      <p className="mt-3 text-sm leading-6 text-[var(--vy-text-muted)]">También se borran el logo y las demás imágenes del catálogo. Tus clientes, tus ventas y tu inventario se conservan.</p>
+    </>}
+    {blocked && <p className={dialogStyles.warning}>{preview!.ordersWithSale === 1 ? "Un pedido de este catálogo se convirtió en venta" : `${preview!.ordersWithSale} pedidos de este catálogo se convirtieron en ventas`}, así que no se puede eliminar. Puedes archivarlo: deja de ser público y conserva su historial.</p>}
+    <form onSubmit={remove}>
+      {preview && !blocked && <div className="mt-5">
+        <label htmlFor="delete-catalog-name" className="text-sm font-medium text-[var(--vy-text)]">Escribe <strong className="break-words">{visibleName(preview.name)}</strong> para confirmar</label>
+        <Input id="delete-catalog-name" className="mt-2" value={name} onChange={event => setName(event.target.value)} disabled={busy} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+      </div>}
+      {error && <p role="alert" className="mt-4 rounded-xl border border-[#F3C5C0] bg-[#FDF1F0] p-3 text-sm text-[#A3261B]">{error}</p>}
+      <DialogActions>
+        <AlertDialogCancel disabled={busy} label={blocked ? "Cerrar" : "Cancelar"} />
+        {!preview && error && <Button onClick={() => { setError(""); setReload(value => value + 1); }}>Reintentar</Button>}
+        {preview && !blocked && <Button type="submit" variant="destructive" disabled={!matches} loading={busy}>{busy ? "Eliminando…" : "Eliminar definitivamente"}</Button>}
+      </DialogActions>
+    </form>
+  </AlertDialog>;
+}

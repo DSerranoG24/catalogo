@@ -4,7 +4,8 @@ import { Card } from "@/components/ui/Card";
 
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
-import { AlertDialog, AlertDialogCancel, Dialog, DialogActions, dialogStyles } from "@/components/ui/Dialog";
+import { Dialog, DialogActions } from "@/components/ui/Dialog";
+import DeleteCatalogDialog from "@/components/catalogs/DeleteCatalogDialog";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { apiRequest, Catalog, clearSession, getSession } from "@/lib/api";
@@ -23,7 +24,6 @@ export default function CatalogDashboard() {
   const [notice, setNotice] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
-  const [confirmChecked, setConfirmChecked] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -71,13 +71,11 @@ export default function CatalogDashboard() {
   function openDeleteConfirm(catalog: Catalog) {
     setNotice("");
     setPendingAction({ type: "delete", catalog });
-    setConfirmChecked(false);
   }
 
   function closeModal() {
     if (busy) return;
     setPendingAction(null);
-    setConfirmChecked(false);
   }
 
   async function confirmArchive() {
@@ -121,27 +119,6 @@ export default function CatalogDashboard() {
           ? requestError.message
           : "No se pudo reactivar el catálogo."
       );
-    }
-  }
-
-  async function confirmDelete() {
-    if (!pendingAction || pendingAction.type !== "delete" || !confirmChecked) return;
-    const { catalog } = pendingAction;
-    setBusy(true);
-    try {
-      await apiRequest(`/catalogs/${catalog.id}`, { method: "DELETE" });
-      setCatalogs((current) => current.filter((item) => item.id !== catalog.id));
-      setNotice("Catálogo eliminado.");
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "No se pudo eliminar el catálogo."
-      );
-    } finally {
-      setBusy(false);
-      setPendingAction(null);
-      setConfirmChecked(false);
     }
   }
 
@@ -232,8 +209,8 @@ export default function CatalogDashboard() {
                   <Button variant="destructive-ghost" size="sm"
                     type="button"
                     onClick={() => openDeleteConfirm(catalog)}
-                    aria-label={`Eliminar ${catalog.name} permanentemente`}
-                    title="Eliminar catálogo permanentemente"
+                    aria-label={`Eliminar ${catalog.name} definitivamente`}
+                    title="Eliminar catálogo definitivamente"
 
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" /> Eliminar
@@ -278,8 +255,8 @@ export default function CatalogDashboard() {
                     <Button variant="destructive-ghost" size="sm"
                       type="button"
                       onClick={() => openDeleteConfirm(catalog)}
-                      aria-label={`Eliminar ${catalog.name} permanentemente`}
-                      title="Eliminar catálogo permanentemente"
+                      aria-label={`Eliminar ${catalog.name} definitivamente`}
+                      title="Eliminar catálogo definitivamente"
 
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" /> Eliminar
@@ -307,19 +284,11 @@ export default function CatalogDashboard() {
         </DialogActions>
       </Dialog>
 
-      <AlertDialog open={pendingAction?.type === "delete"} onOpenChange={open => { if (!open) closeModal(); }} busy={busy}
-        title="Eliminar catálogo"
-        description={<>Esta acción es permanente y no se puede deshacer. Se eliminarán el catálogo «{pendingAction?.catalog.name}», sus productos y sus categorías.</>}>
-        <p className={dialogStyles.warning}>Si este catálogo tiene pedidos registrados, la eliminación se bloqueará y se te pedirá archivarlo en su lugar. Así no pierdes tu historial de ventas.</p>
-        <label className={dialogStyles.confirmation}>
-          <input type="checkbox" checked={confirmChecked} onChange={event => setConfirmChecked(event.target.checked)} />
-          <span>Entiendo que esta acción es permanente y quiero eliminar este catálogo.</span>
-        </label>
-        <DialogActions>
-          <AlertDialogCancel disabled={busy} />
-          <Button variant="destructive" onClick={confirmDelete} disabled={!confirmChecked} loading={busy}>{busy ? "Eliminando…" : "Eliminar permanentemente"}</Button>
-        </DialogActions>
-      </AlertDialog>
+      {pendingAction?.type === "delete" && <DeleteCatalogDialog catalog={pendingAction.catalog} onClose={closeModal} onDeleted={() => {
+        setCatalogs(current => current.filter(item => item.id !== pendingAction.catalog.id));
+        setPendingAction(null); setError("");
+        setNotice("Catálogo eliminado. Sus imágenes se borrarán en los próximos minutos.");
+      }} />}
     </main>
   );
 }

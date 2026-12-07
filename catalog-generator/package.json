@@ -25,6 +25,7 @@
     "test:cartera-browser": "node scripts/verify-cartera-browser.mjs",
     "test:expenses-browser": "node scripts/verify-expenses-browser.mjs",
     "test:login-browser": "node scripts/verify-login-browser.mjs",
+    "test:catalog-deletion-browser": "node scripts/verify-catalog-deletion-browser.mjs",
     "test:panel-browser": "node scripts/verify-panel-navigation-browser.mjs",
     "test:dashboard-browser": "node scripts/verify-dashboard-browser.mjs",
     "test:order-customers-browser": "node scripts/verify-order-customer-browser.mjs",

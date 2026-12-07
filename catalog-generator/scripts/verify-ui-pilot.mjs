@@ -182,6 +182,7 @@ try {
         else if (url.pathname.includes("/photos/pending")) body = { products: [{ ...privateProduct, needsCompletion: true, active: false }], count: 1, page: 1, pages: 1 };
         else if (url.pathname.includes("/products/catalog/") && url.pathname.endsWith("/list")) body = { products: [privateProduct], page: 1, pageSize: 24, totalProducts: 1, totalFiltered: 1, totalPages: 1, needsCompletionCount: 1 };
         else if (url.pathname.includes("/categories/catalog/")) body = { categories: [categoryFixture] };
+        else if (request.url.endsWith("/deletion-preview")) body = { preview: { name: catalog.name, slug: catalog.slug, products: 1, photos: 1, categories: 1, banners: 0, reviews: 0, orders: 0, files: 1, ordersWithSale: 0 } };
         else if (url.pathname.includes("/catalogs/")) {
           if (paletteSettings && request.method === "PUT") {
             const patch = JSON.parse(request.postData);
@@ -210,7 +211,7 @@ try {
   console.log("Local dashboard ready; checking keyboard and focus.");
   for (const width of [320, 390, 1024, 1440]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-    for (const [label, role, title] of [["Archivar Catálogo local", "dialog", "Archivar catálogo"], ["Eliminar Catálogo local permanentemente", "alertdialog", "Eliminar catálogo"]]) {
+    for (const [label, role, title] of [["Archivar Catálogo local", "dialog", "Archivar catálogo"], ["Eliminar Catálogo local definitivamente", "alertdialog", "Eliminar catálogo definitivamente"]]) {
       await openDialog(label, role, title);
       assert.ok(await evaluate(`(()=>{const r=document.querySelector('[role="${role}"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()`));
       await checkTrap(role);
