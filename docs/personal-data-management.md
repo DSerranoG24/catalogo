@@ -130,19 +130,22 @@ procesamiento, no una política de retención. Cada lote:
 
 1. PENDING: lista hasta 100 entradas de una carpeta del bucket actual
    `product-images`, ordenadas por nombre, y persiste progreso y rutas ANTES de
-   borrarlas. Recorre recursivamente solo los prefijos exactos de sus catálogos:
-   logos, productos, categorías, banners y objetos sin referencias.
+   borrarlas. Recorre recursivamente solo los prefijos exactos de sus catálogos
+   (logos, productos, categorías, banners y objetos sin referencias) y, desde
+   C-1, `<userId>/inventory`, donde están las fotos del inventario.
 2. CLEANING: elimina hasta 100 rutas persistidas y confirma su retirada del
    manifiesto después del éxito. Si falla Storage, siguen pendientes. Si falla
    el commit después de eliminar, repetir la eliminación es seguro.
 3. Sin rutas pendientes, elimina productos/categorías/banners y catálogos SIN
-   pedidos. Conserva los catálogos técnicos con pedidos y las líneas históricas;
+   pedidos, y las filas de fotos del inventario (`InventoryItemImage`). Los
+   artículos se conservan. Conserva los catálogos técnicos con pedidos y las líneas históricas;
    productId pasa a null por la FK existente. Limpia el perfil actual de los
    catálogos y el usuario: email técnico `id@closed.invalid`, sin nombre,
    contraseña ni Google. Conserva closedAt e historial autorizado.
 4. COMPLETE significa que terminó ese ciclo. Se reabre el escaneo tras cinco
    minutos para recoger finalizaciones remotas tardías de subidas o huérfanos
-   que aparezcan tras un timeout o reinicio. No certifica la eliminación de
+   que aparezcan tras un timeout o reinicio. Ese mismo ciclo limpia las fotos
+   del inventario de las cuentas cerradas antes de C-1. No certifica la eliminación de
    respaldos, copias descargadas o datos externos.
 
 Las subidas toman un bloqueo compartido del catálogo y rechazan cuentas en

@@ -21,7 +21,7 @@ Rutas de la API bajo `/api`. Las tablas usan el nombre SQL real: los modelos de 
 | Imágenes de inventario | `"InventoryItemImage"` | `/inventory/items/:id/images` | Detalle de inventario |
 | Hoja de inventario | `inventory_workbooks`, `inventory_workbook_saves` | `/inventory/workbook` | `/dashboard/inventario/hoja` |
 | Lotes de inventario (CSV/XLSX con vista previa) | `inventory_batches`, `inventory_batch_rows`, `inventory_batch_chunk_receipts` | `/inventory/batches` | `/dashboard/inventario/lotes` |
-| Publicación de inventario en catálogos | `"InventoryPublication"`, `products.inventoryItemId` | `/inventory/publications` | Panel de publicación en inventario |
+| Publicación de inventario en catálogos | `"InventoryPublication"`, `products.inventoryItemId` | `/inventory/publications` | Oculta desde C-1: publicar nunca funcionó ([diagnóstico, 4.2](catalog-diagnosis.md#4-fallos-actuales-encontrados)) |
 | Ventas presenciales: borrador, confirmación, entrega, cancelación, devoluciones parciales | `"Sale"`, `"SaleLine"`, `"SaleOperation"`, `"SaleReturn"`, `"SaleReturnLine"` y referencias en `inventory_movements` | `/sales` | `/dashboard/ventas` (Nueva venta con cobro, F2a-3a) y `/dashboard/ventas/historial` (Historial y detalle con cobros, F2a-3b) |
 | Clientes e historial de ventas por cliente | `customers`, `"Sale".customerId` y columnas `customer*Snapshot` | `/customers` (incluye `archive`, `reactivate`, `/:id/sales`) | Dentro de `/dashboard/ventas` |
 | Conversión de pedido a venta y revisión del cliente del pedido | `"Sale".sourceOrderId`, `orders.customerId`, `order_customer_operations` | `/orders/:id/convert-to-sale`, `customer-preview`, `customer-confirm`, `customer-matches` | Panel de pedidos |
@@ -244,7 +244,18 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
-Mantenimiento T-2 (07/12/2026, rama `t-2` sobre `main`, sin merge ni push; sin migración ni cambios visibles):
+Catálogo C-1, correcciones de la tienda publicada (07/12/2026, rama `c-1` sobre `main` en `506dfdd`; sin merge ni push; **sin migración**; [detalle](catalog-diagnosis.md#4a-qué-corrige-c-1)):
+- **Caída por ofertas:** si el precio del inventario bajaba hasta la oferta de un producto enlazado, toda la tienda respondía 500, aunque la oferta estuviera vencida. Ahora esa oferta se ignora y se usa el precio del inventario en la tienda, el carrito y el pedido. Una foto que falte en Storage tampoco tumba la página.
+- **Existencias:** la API añade `availability` y el carrito dice «Disponible», «Últimas unidades» o «Agotado», sin número. `stock` sigue en las respuestas hasta C-2, porque el frontend anterior lo exige.
+- **Cotización:** no bloquea filas y una venta en el local ya no la invalida. El alta del pedido conserva sus bloqueos.
+- **Cierre de cuenta:** borra también las fotos del inventario, incluidas las de cuentas cerradas antes. Quitar una foto en Inventario borra su archivo.
+- **Además:** las reseñas de un catálogo archivado dejan de ser públicas y se oculta «Publicar en la tienda».
+- **Pruebas:** `test:public-store-postgres` (19 comprobaciones; 16 fallaban con el código anterior) y las 25 suites `test:*-postgres`; carrito, destacados, diseños y SEO del catálogo público; tarjetas y temas contra las [referencias grabadas antes](../catalog-generator/scripts/visual-baselines/README.md), donde solo cambia la frase del carrito; `test:inventory-e2e` (23) y las de navegador de inventario, unidades, garantía, compatibilidades, panel, clientes de pedidos, Vender y precio rebajado.
+- **Comprobaciones:** API `tsc`, `npm.cmd test` 456/456 y `npm.cmd run build` (no existe script `lint`); frontend lint (0 errores, 5 advertencias), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
+
+Diagnóstico C-0 (07/12/2026, en `main`, `506dfdd`): [catalog-diagnosis.md](catalog-diagnosis.md), aprobado por el dueño. Solo documentación.
+
+Mantenimiento T-2 (07/12/2026, en `main`, `a7c0cb4`; sin migración ni cambios visibles):
 - **Prisma sin `.env`:** `catalog-api/prisma.config.ts` usa solo la `DATABASE_URL` de la terminal y no carga ningún archivo. Sin ella, `migrate`, `db` y `studio` se detienen con «Falta DATABASE_URL…»; `generate`, `validate` y `format` funcionan sin base. Cómo ponerla y borrarla: [migraciones](migrations.md) y cada runbook.
 - **Dependencias:** fuera los cinco paquetes de Univer y `rxjs`, que solo usaba la hoja retirada en I-3 (98 paquetes menos en el lockfile, ninguna versión cambiada).
 - **Pruebas:** pasan las 24 suites `test:*-postgres` y todas las de navegador, incluidas las que fallaban en `main` ([estado y causas](testing.md)). Las intermitentes (`test:units-browser` a 375 px y la cancelación de `test:sale-detail-browser`) leían la pantalla antes de que estuviera lista; no había un fallo del producto.
@@ -327,6 +338,7 @@ Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin me
 - **Inventario v2 I-2:** en `main` (`82c0efa`), sin migración. Falta, si se quiere, el conjunto de compatibilidades por referencia, con su migración.
 - **Inventario v2 I-3:** en `main` (`6d288a8`).
 - **Inventario v2 I-5a:** en `main` (`35316ef`), con su migración aplicada en producción según el responsable (03/12/2026).
+- **Catálogo C-1:** rama `c-1`, sin publicar y sin migración: solo falta que el dueño autorice el push. Quedan para después retirar `stock` de las respuestas (C-2), los fallos marcados «Pendiente» en el [diagnóstico](catalog-diagnosis.md#4-fallos-actuales-encontrados), entre ellos el 4.15 (el cierre se atascaría si existiera una publicación de inventario), y las [preguntas al dueño](catalog-diagnosis.md#12-preguntas-para-el-dueño).
 - **Ventas V-1:** rama `v-1` (sobre I-7), sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-v-1.md) y después autoriza el push. Fuera de V-1: rebaja al total, cambiar la rebaja de una venta confirmada, ofertas (Catálogo), reportes de rebajas y límites configurables.
 - **Inventario v2 I-7:** en `main` (`07da38e`), publicada según el responsable (04/12/2026). Fuera de I-7: ofertas, pedidos en el diseño nuevo, recibos (F5b), catálogo y Cartera.
 - **Inventario v2 I-6:** en `main` (`e9d98a0`), con su migración aplicada en producción según el responsable. Fuera de I-6: servicio técnico (F4, `IN_SERVICE` reservado) y garantía del proveedor (F2c).

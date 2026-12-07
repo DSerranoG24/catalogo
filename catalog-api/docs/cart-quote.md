@@ -4,13 +4,15 @@ POST /api/public/catalogs/:publicId/quote recibe { items: [{ productId, quantity
 Valida UUID, 1..99 unidades, 1..50 productos y ausencia de duplicados.
 Responde { success: true, quote: { token, available, lines } } sin cache.
 Cada linea contiene productId, quantity y product (id, name, price efectivo,
-regularPrice, discountPercent, saleEndsAt, stock), o null si no es publicable.
+regularPrice, discountPercent, saleEndsAt, availability, stock), o null si no
+es publicable. availability es AVAILABLE, LOW u OUT. stock se mantiene solo
+para el frontend anterior a C-1 y se retira en C-2.
 No devuelve identificadores del propietario, inventario ni publicaciones.
 
 El token q1.<64 caracteres hexadecimales minusculos> es SHA-256 del JSON
 canonico con version implicita q1, catalogId, propietario y lineas ordenadas
-por productId. Incluye cantidades, nombre, precio base y efectivo, stock
-vigente, promocion activa y sus fechas, inventoryItemId y publicacion
+por productId. Incluye cantidades, nombre, precio base y efectivo,
+promocion activa y sus fechas, inventoryItemId y publicacion
 (id, propietario, inventario, estado y priceOverride). No contiene datos
 personales del comprador. Es una huella de estado, no una credencial ni una
 reserva. No tiene TTL: caduca cuando cambia el estado relevante; el inicio
@@ -19,11 +21,16 @@ exactamente al estado original permiten reutilizarla.
 
 La precedencia sigue resolvePublicProductPrice: priceOverride del propietario,
 ItemCommercialTerms.unitSalePrice y Product.price para productos historicos.
-getCurrentProductPricing conserva las reglas de promociones. El stock procede
+getPublicProductPricing aplica las reglas de promociones, igual que la tienda:
+una oferta que ya no rebaja el precio vigente se ignora. El stock procede
 del inventario vinculado propio o de Product para historicos. available indica
 publicabilidad, no una nueva regla de suficiencia de stock: no se reservan ni
 se descuentan unidades, y se conserva la confirmacion posterior del vendedor.
-Cualquier cambio del numero de unidades disponibles invalida el token.
+Desde C-1, un cambio de existencias no invalida el token: una venta en el local
+no obliga al comprador a confirmar otra vez.
+
+Pedir una cotizacion no bloquea filas: lee una instantanea RepeatableRead, asi
+que no espera a las ventas ni las frena. Solo el alta del pedido toma bloqueos.
 
 POST /api/public/catalogs/:publicId/orders incluye quoteToken ademas de los
 IDs y cantidades. Dentro de la transaccion se bloquean catalogo, publicaciones,

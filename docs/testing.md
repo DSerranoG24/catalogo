@@ -31,6 +31,8 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
+**Desde C-1 (07/12/2026, rama `c-1`):** son 25 suites `test:*-postgres`, con la nueva `test:public-store-postgres`, y pasan todas.
+
 **Desde T-2 (07/12/2026, rama `t-2`):** pasan las 24 suites `test:*-postgres`, incluidas las cinco que fallaban en `main`:
 
 | Suite | Fallo anterior | Causa y arreglo |
@@ -55,6 +57,7 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 | Frontend: `npm.cmd run test:import-flow` | Dependencias instaladas. | [Flujo](../catalog-generator/scripts/verify-product-import-flow.mjs): 22 grupos actuales, lector/transporte simulados, estados, lotes, aviso, identificación y exclusión de rechazos. Sin navegador ni base real. |
 | Frontend: `npm.cmd run test:import-browser` | Build previo; Chrome/Edge local y OpenSSL de Git for Windows según las rutas del script; puertos 4328/4329 libres. | [Navegador](../catalog-generator/scripts/verify-product-import-browser.mjs): Chromium, worker XLSX y proxy reales contra API HTTPS simulada loopback. No usa PostgreSQL ni Storage real. Prueba selección, reporte, aviso, continuación, errores, reintentos y móvil. |
 | Frontend: `node scripts/verify-public-seo.mjs` | Build específico y puertos 4317/4318 libres; seguir [preparación SEO](../catalog-generator/docs/public-seo.md#verificación-local-sin-producción). | [SEO](../catalog-generator/scripts/verify-public-seo.mjs): peticiones HTTP y HTML sin ejecutar JS de navegador; API loopback simulada, metadata, ausencia, timeout y fallback OG. No prueba tarjetas de WhatsApp reales. |
+| API: `npm.cmd run test:public-store-postgres` | Como los demás ensayos PostgreSQL (sección anterior). | [Integración](../catalog-api/src/scripts/verify-public-store-postgres.ts) de C-1 (19 comprobaciones): API HTTP real, PostgreSQL y un doble de Storage en loopback. Ofertas que no rebajan, fotos que faltan, disponibilidad, cotización sin esperas, reseñas de catálogos archivados, borrado de fotos y cierre de cuenta. Con el código anterior a C-1 fallan 16. |
 | API: `npm.cmd run test:order-idempotency-postgres` | Como los demás ensayos PostgreSQL (sección anterior). | [Integración](../catalog-api/src/scripts/verify-order-idempotency-postgres.ts): API HTTP local y Prisma/PostgreSQL reales en un esquema propio; pedido con cotización, 409 sin ella, reintentos y concurrencia. |
 | Frontend: `npm.cmd run test:inventory-e2e` | `npm.cmd run build` en `catalog-api`, `ALLOW_LOCAL_DB_TESTS=1` y la URL de `catalogo_test` por la entrada estándar; puertos 4358/4359 libres. | [E2E](../catalog-generator/scripts/verify-inventory-e2e.mjs): PostgreSQL, API, Next y navegador reales sobre la pantalla de Inventario v2; 23 etapas. |
 
@@ -72,7 +75,7 @@ Se ejecutan **de una en una** (comparten puertos) y sobre el `.next` ya construi
 | Interfaz común y apariencia | Con `$env:NEXT_PUBLIC_CATALOG_API_URL = 'https://127.0.0.1:4317/api'` | `node scripts/verify-ui-pilot.mjs --https-api`, solo o con `--panel`, `--palette-settings`, `--public-cards`, `--public-themes` | Pasan |
 
 - Borra la variable al terminar (`Remove-Item Env:NEXT_PUBLIC_CATALOG_API_URL`) y reconstruye: esos builds no se publican.
-- `--public-cards` y `--public-themes` comparan el antes y el después de un cambio. **Antes** de tocar el catálogo público, graba la referencia con `--record-card-baseline <archivo>` o `--record-theme-baseline <archivo>`; después, compara con `--card-baseline <archivo>` o `--theme-baseline <archivo>`. Sin referencia fallan a propósito. El 07/12/2026 se grabó y comparó el mismo código: acredita que las pruebas funcionan, no que el aspecto sea igual al de octubre.
+- `--public-cards` y `--public-themes` comparan el antes y el después de un cambio. **Antes** de tocar el catálogo público, graba la referencia con `--record-card-baseline <archivo>` o `--record-theme-baseline <archivo>`; después, compara con `--card-baseline <archivo>` o `--theme-baseline <archivo>`. Sin referencia fallan a propósito. Las referencias vigentes, grabadas antes de C-1, están en [visual-baselines](../catalog-generator/scripts/visual-baselines/README.md). El 07/12/2026 se grabó y comparó el mismo código: acredita que las pruebas funcionan, no que el aspecto sea igual al de octubre.
 - **Fallos intermitentes.** `BROWSER_CPU_THROTTLE=6` (procesador seis veces más lento) y `BROWSER_API_DELAY=300` (hasta 300 ms por respuesta) los reproducen en las pruebas que usan [private-panel-browser-fixture.mjs](../catalog-generator/scripts/private-panel-browser-fixture.mjs). Regla: después de una acción, esperar al valor (`waitFor`, `waitText`), no leerlo en el acto.
 
 ## Otros scripts disponibles

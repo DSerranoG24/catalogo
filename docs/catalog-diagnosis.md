@@ -1,6 +1,10 @@
 # Diagnóstico del catálogo (C-0)
 
-Fecha: 07/12/2026. Rama `c-0`, sobre `main` en `f44092a`. Solo documentación: no cambia código, esquema ni datos.
+Fecha: 07/12/2026. Rama `c-0`, sobre `main` en `f44092a`. Solo documentación: no cambia código, esquema ni datos. En `main` desde `506dfdd`.
+
+**Aprobado por el dueño el 07/12/2026**, con estas decisiones: un interruptor por cuenta para pasar a la tienda nueva, un solo cálculo del precio vigente, ampliar los importes de los pedidos sin convertir `Product.price`, y los servicios no se publican en la tienda. Las [preguntas de la sección 12](#12-preguntas-para-el-dueño) siguen pendientes.
+
+**C-1 está implementada en la rama `c-1`**, sin publicar. El texto de abajo describe el código anterior a C-1; la columna «Corrección» de la sección 4 dice qué cambió.
 
 Sirve para escribir el contrato del bloque de Catálogo. Describe lo que existe, lo compara con las 12 decisiones del dueño y propone la migración y las fases. Las tablas y columnas nuevas que aparecen aquí son **propuestas**.
 
@@ -125,24 +129,35 @@ Si «publicaciones» da 0, no hay sobrescrituras que retirar y la lista de difer
 
 ## 4. Fallos actuales encontrados
 
-Ninguno se corrige en C-0. La sección 10 dice en qué fase se resuelve cada uno; los que afectan a la tienda publicada van en C-1.
+Ninguno se corrigió en C-0. La sección 10 dice en qué fase se resuelve cada uno. Los de C-1 se detallan en [4.A](#4a-qué-corrige-c-1).
 
-| # | Fallo | Estado | Efecto |
-|---|---|---|---|
-| 4.1 | La tienda responde 500 si un producto enlazado tiene una oferta igual o mayor que el precio vigente del inventario. **También si la oferta ya venció**: el precio se valida antes de mirar las fechas | [Reproducido] | Bajar un precio en Inventario puede apagar toda la tienda. El carrito sí tolera el caso |
-| 4.2 | `POST /inventory/publications` falla siempre: el servicio pasa `operationId` a Prisma, que no tiene ese campo. La prueba unitaria usa un doble que lo acepta | [Reproducido] | No se puede publicar desde el inventario. La transacción se deshace y no queda un producto suelto |
-| 4.3 | «Publicar» y «Despublicar» no envían `operationId`, que el esquema exige | [Reproducido] el rechazo del esquema | Aunque se corrija 4.2, no se podría cambiar el estado |
-| 4.4 | Las reseñas de un catálogo archivado siguen siendo públicas y admiten altas: la tienda da 404, pero la ruta de reseñas responde | [Reproducido] la lectura; [Leído] el alta | Archivar no retira todo el contenido |
-| 4.5 | El stock exacto sale en `GET /public/catalogs/:publicId` y en `/quote`; el carrito muestra «Disponibilidad actual: N unidades» | [Reproducido] en el catálogo; [Leído] en la cotización y el carrito | Cualquiera puede seguir las ventas del negocio |
-| 4.6 | Cambiar solo el estado de una publicación borra el título propio en `products`, aunque la publicación lo conserva | [Reproducido] | El nombre de la tienda cambia sin aviso |
-| 4.7 | Se ven en la tienda: una referencia archivada, una publicación `UNPUBLISHED` y un servicio, si `products.active` es verdadero | [Reproducido] | Contradice las decisiones 6 y 7 |
-| 4.8 | Un producto enlazado con precio mayor que 2.147.483.647 desaparece de la tienda sin aviso | [Reproducido] | Decisión 12 |
-| 4.9 | Una venta en el local invalida la cotización abierta de un comprador, porque el token incluye el stock | [Reproducido] | `QUOTE_CHANGED` aunque el precio sea el mismo |
-| 4.10 | La cotización pública espera a las ventas: con un artículo bloqueado 800 ms, tardó 813 ms. El bloqueo es mutuo: cotizar también frena a Vender | [Reproducido] la espera de la cotización | Visitantes anónimos compiten con la caja |
-| 4.11 | Convertir un pedido con oferta pide confirmar una «diferencia de precio», porque compara con el precio sin oferta | [Reproducido] | Aviso falso en cada pedido con oferta |
-| 4.12 | Borrar un producto publicado choca con la clave foránea de la publicación | [Reproducido] | Error en el panel |
-| 4.13 | El cierre de cuenta no limpia `<userId>/inventory/…`, donde están las fotos del inventario. Borrar una foto del inventario tampoco borra su archivo | [Leído] | Quedan archivos de una cuenta cerrada. El bloque de Catálogo lo agrava, porque **todas** las fotos pasarán ahí |
-| 4.14 | El servidor de Vercel lee la API por los visitantes y el límite es de 120 lecturas cada 15 minutos por IP | [Leído], sin comprobar en producción | Varios visitantes pueden compartir el cupo y recibir «no disponible» |
+| # | Fallo | Estado | Efecto | Corrección |
+|---|---|---|---|---|
+| 4.1 | La tienda responde 500 si un producto enlazado tiene una oferta igual o mayor que el precio vigente del inventario. **También si la oferta ya venció**: el precio se valida antes de mirar las fechas | [Reproducido] | Bajar un precio en Inventario puede apagar toda la tienda. El carrito sí tolera el caso | C-1 |
+| 4.2 | `POST /inventory/publications` falla siempre: el servicio pasa `operationId` a Prisma, que no tiene ese campo. La prueba unitaria usa un doble que lo acepta | [Reproducido] | No se puede publicar desde el inventario. La transacción se deshace y no queda un producto suelto | Oculto en C-1; se retira en C-8 |
+| 4.3 | «Publicar» y «Despublicar» no envían `operationId`, que el esquema exige | [Reproducido] el rechazo del esquema | Aunque se corrija 4.2, no se podría cambiar el estado | Oculto en C-1; se retira en C-8 |
+| 4.4 | Las reseñas de un catálogo archivado siguen siendo públicas y admiten altas: la tienda da 404, pero la ruta de reseñas responde | [Reproducido] la lectura; [Leído] el alta | Archivar no retira todo el contenido | C-1 |
+| 4.5 | El stock exacto sale en `GET /public/catalogs/:publicId` y en `/quote`; el carrito muestra «Disponibilidad actual: N unidades» | [Reproducido] en el catálogo; [Leído] en la cotización y el carrito | Cualquiera puede seguir las ventas del negocio | A medias en C-1: el carrito ya no muestra el número. Las respuestas lo conservan hasta C-2 |
+| 4.6 | Cambiar solo el estado de una publicación borra el título propio en `products`, aunque la publicación lo conserva | [Reproducido] | El nombre de la tienda cambia sin aviso | Pendiente |
+| 4.7 | Se ven en la tienda: una referencia archivada, una publicación `UNPUBLISHED` y un servicio, si `products.active` es verdadero | [Reproducido] | Contradice las decisiones 6 y 7 | Pendiente |
+| 4.8 | Un producto enlazado con precio mayor que 2.147.483.647 desaparece de la tienda sin aviso | [Reproducido] | Decisión 12 | Pendiente |
+| 4.9 | Una venta en el local invalida la cotización abierta de un comprador, porque el token incluye el stock | [Reproducido] | `QUOTE_CHANGED` aunque el precio sea el mismo | C-1 |
+| 4.10 | La cotización pública espera a las ventas: con un artículo bloqueado 800 ms, tardó 813 ms. El bloqueo es mutuo: cotizar también frena a Vender | [Reproducido] la espera de la cotización | Visitantes anónimos compiten con la caja | C-1, en la cotización. El alta del pedido conserva sus bloqueos |
+| 4.11 | Convertir un pedido con oferta pide confirmar una «diferencia de precio», porque compara con el precio sin oferta | [Reproducido] | Aviso falso en cada pedido con oferta | Pendiente |
+| 4.12 | Borrar un producto publicado choca con la clave foránea de la publicación | [Reproducido] | Error en el panel | Pendiente |
+| 4.13 | El cierre de cuenta no limpia `<userId>/inventory/…`, donde están las fotos del inventario. Borrar una foto del inventario tampoco borra su archivo | [Leído] | Quedan archivos de una cuenta cerrada. El bloque de Catálogo lo agrava, porque **todas** las fotos pasarán ahí | C-1 |
+| 4.14 | El servidor de Vercel lee la API por los visitantes y el límite es de 120 lecturas cada 15 minutos por IP | [Leído], sin comprobar en producción | Varios visitantes pueden compartir el cupo y recibir «no disponible» | Pendiente |
+| 4.15 | **Encontrado en C-1.** Si existe una publicación de inventario, el cierre de cuenta se atasca al borrar productos y catálogos: sus claves foráneas son `RESTRICT` | [Leído] | Hoy es latente, porque publicar nunca funcionó (4.2). Habría que resolverlo antes de que existan publicaciones | Pendiente. La consulta de la sección 3.3 dice si hay publicaciones |
+
+### 4.A Qué corrige C-1
+
+- **4.1, causa de la caída.** La oferta se guarda en `products`, pero el precio de un producto enlazado viene del inventario. Si ese precio bajaba hasta la oferta, la validación lanzaba un error antes de mirar las fechas, y un solo producto hacía fallar la respuesta entera. Ahora una oferta que ya no rebaja **se ignora**: se muestra y se cobra el precio del inventario. La tienda, el carrito y el pedido usan la misma función (`getPublicProductPricing`).
+- **Fotos.** La tienda pide las firmas por lotes. Si falta un archivo en Storage, se omite esa foto y no falla la página. Si Storage no responde, la tienda sigue respondiendo 500.
+- **4.4.** Las reseñas de un catálogo archivado no se leen ni se crean.
+- **4.5.** La API añade `availability` (`AVAILABLE`, `LOW` u `OUT`) al catálogo y a la cotización. El carrito dice «Disponible», «Últimas unidades» o «Agotado». Un agotado se puede seguir pidiendo. `LOW` usa la regla actual del inventario: mínimo mayor que 0 y existencias iguales o menores. La pregunta 5 sigue abierta.
+- **4.9 y 4.10.** La cotización lee una instantánea sin bloquear filas, y su token ya no depende de las existencias.
+- **4.13.** El cierre recorre también `<userId>/inventory` y borra las filas de esas fotos; los artículos se conservan. La revisión de cada cinco minutos limpia además las cuentas cerradas antes de C-1. Quitar una foto en Inventario borra su archivo si nadie más lo usa.
+- **Sin migración.** Ensayo: `npm.cmd run test:public-store-postgres` ([pruebas](testing.md)).
 
 ## 5. Las 12 decisiones frente a lo que hay
 
@@ -186,7 +201,7 @@ Hoy también se rechaza un cambio de **costo**, porque sube la versión. El cont
 
 | Documento | Dice | Debe decir |
 |---|---|---|
-| [inventory-v2-contract.md](inventory-v2-contract.md), 5.3 | Un servicio puede publicarse sin stock | Los servicios no aparecen en la tienda |
+| [inventory-v2-contract.md](inventory-v2-contract.md), 5.3 | Un servicio puede publicarse sin stock | Los servicios no aparecen en la tienda (**corregido en C-1**) |
 | [inventory-v2-contract.md](inventory-v2-contract.md), 3.3 | El catálogo guarda solo el orden y la visibilidad de las categorías | Añadir qué pasa con la imagen (pregunta 4) |
 | [decisiones.md](decisiones.md) | Sin caché persistente pública | Se mantiene al principio. Si se añade caché, sus límites son los de la sección 8.3 |
 | [quotations.md](quotations.md) | Los datos del vendedor y el logo salen del catálogo | Salen de «Mi negocio»; lo ya emitido conserva su copia |
@@ -428,7 +443,7 @@ Un push a `main` despliega la API y el frontend a la vez, sin orden garantizado.
 
 | Fase | Contenido | Migración aparte | Convivencia |
 |---|---|---|---|
-| **C-1. Correcciones de la tienda actual** | Fallos 4.1, 4.4, 4.9, 4.10 y 4.13. Firmas por lotes. La API añade `availability`; el frontend la usa y deja de exigir `stock`. El panel de publicación roto (4.2 y 4.3) se **oculta**, no se repara | No, salvo que la limpieza de 4.13 necesite guardar otra carpeta | La API mantiene `stock` en esta fase, porque el carrito viejo lo exige. El frontend nuevo acepta respuestas sin `availability` |
+| **C-1. Correcciones de la tienda actual** (implementada, rama `c-1`) | Fallos 4.1, 4.4, 4.9, 4.10 y 4.13. Firmas por lotes. La API añade `availability`; el frontend la usa y deja de exigir `stock`. El panel de publicación roto (4.2 y 4.3) se **oculta**, no se repara | No hizo falta | La API mantiene `stock` en esta fase, porque el carrito viejo lo exige. El frontend nuevo acepta respuestas sin `availability` |
 | **C-2. Mi negocio y catálogo principal** | Pantalla en Ajustes, relleno y escritura doble. Cotizaciones y tienda leen el perfil. La API deja de enviar el stock exacto | `business_profiles` y `catalogs.isPrimary` | El frontend viejo (C-1) edita el catálogo, que actualiza el perfil, y ya no necesita `stock` |
 | **C-3. Pedidos preparados** | Pedidos en BigInt; copia de la variante, sus atributos y el precio normal; conversión por `inventoryItemId` | Dos: ampliar a BIGINT, sola; y las columnas nuevas de `order_items` | Las columnas nuevas admiten nulos. Las rutas siguen enviando números |
 | **C-4. Base de la tienda por referencia** | Publicaciones, presentación de categorías, trigger y relleno. Nadie las lee todavía | `catalog_listings`, `catalog_category_settings`, referencia en las reseñas y correspondencia de categorías | Sin cambios visibles |

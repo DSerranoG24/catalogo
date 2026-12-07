@@ -381,7 +381,7 @@ Referencia visual: [`inventario.png`](inventario.png). Contrato: [sección 9.3](
 - Lista agrupada por referencia: casilla (para agrupar), foto, nombre, tipo, categoría · marca, variantes en chips «diseño · precio · stock» (borde naranja si está baja, rojo si está agotada; hasta 6 y «+n»), rango de precio y margen en verde, unidades con barra frente al mínimo, estado. Con la lista a 48 rem o más, cuatro columnas; más angosta (ficha abierta), dos líneas.
 - Con productos marcados, una barra flotante «n productos seleccionados · Agrupar en una referencia».
 
-**Ficha** (a la derecha; hoja inferior en móvil): foto, nombre, tipo y categoría, garantía de la variante; pestañas Variantes, Existencias, Ficha y Movimientos (flechas, Inicio y Fin); «Publicar en la tienda» al pie.
+**Ficha** (a la derecha; hoja inferior en móvil): foto, nombre, tipo y categoría, garantía de la variante; pestañas Variantes, Existencias, Ficha y Movimientos (flechas, Inicio y Fin). El botón «Publicar en la tienda» del pie está oculto desde C-1.
 
 **Móvil (375 px):** tarjetas por referencia; − / + en los productos de una variante, con confirmación «n → n±1» y motivo «Conteo rápido».
 
