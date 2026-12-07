@@ -695,6 +695,8 @@ model ItemCommercialTerms {
   unitSalePrice BigInt
   referenceUnitCost BigInt?
   /// C-2 (contract 4.2): offer of the variant, all three or none; Bogotá days, both included. Nothing writes them until C-3.
+  /// The trigger item_commercial_terms_offer_guard wants it below the list price when it is created or changed; the list price may go down
+  /// later, and then the offer is kept but does not apply.
   offerPrice BigInt?
   offerStartsOn DateTime? @db.Date
   offerEndsOn DateTime? @db.Date

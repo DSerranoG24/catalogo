@@ -24,9 +24,18 @@ ALTER TABLE "item_commercial_terms" ADD COLUMN "offerPrice" BIGINT, ADD COLUMN "
 ALTER TABLE "item_commercial_terms" ADD CONSTRAINT "item_commercial_terms_offer_check" CHECK (
   num_nonnulls("offerPrice", "offerStartsOn", "offerEndsOn") IN (0, 3)
   AND ("offerPrice" IS NULL OR ("offerPrice" > 0 AND "offerEndsOn" >= "offerStartsOn")));
--- On its own on purpose: it also refuses lowering "unitSalePrice" to the offer or below (decision pending, contract 12).
-ALTER TABLE "item_commercial_terms" ADD CONSTRAINT "item_commercial_terms_offer_below_list_check" CHECK (
-  "offerPrice" IS NULL OR "offerPrice" < "unitSalePrice");
+-- An offer is below the list price when it is created or changed. A trigger and not a CHECK (owner's decision, contract 4.2): the list
+-- price can go down to the offer or below; the offer is kept and stops applying. Sending the same offer again is not a change.
+CREATE FUNCTION item_offer_below_list_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW."offerPrice" >= NEW."unitSalePrice" AND (TG_OP = 'INSERT'
+      OR (NEW."offerPrice", NEW."offerStartsOn", NEW."offerEndsOn") IS DISTINCT FROM (OLD."offerPrice", OLD."offerStartsOn", OLD."offerEndsOn")) THEN
+    RAISE EXCEPTION 'ITEM_OFFER_NOT_BELOW_LIST_PRICE' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER item_commercial_terms_offer_guard BEFORE INSERT OR UPDATE OF "offerPrice", "offerStartsOn", "offerEndsOn" ON "item_commercial_terms"
+  FOR EACH ROW WHEN (NEW."offerPrice" IS NOT NULL) EXECUTE FUNCTION item_offer_below_list_guard();
 -- A changed offer is a changed price: it raises the terms version, like the list price and the cost.
 CREATE OR REPLACE FUNCTION inventory_terms_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   NEW.version := OLD.version + CASE WHEN (NEW.currency,NEW."unitSalePrice",NEW."referenceUnitCost",NEW."offerPrice",NEW."offerStartsOn",NEW."offerEndsOn")

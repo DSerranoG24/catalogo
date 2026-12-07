@@ -153,7 +153,7 @@ async function main() {
   const post = await preflight(true);
   assert.equal(post.length, 11);
   assert.deepEqual([post[0], post[1]], [pre[0], []]);
-  assert.deepEqual([post[2]!.length, post[3]!.length], [15, 10]);
+  assert.deepEqual([post[2]!.length, post[3]!.length], [16, 10]);
   assert.deepEqual(post[4]!.map(row => row.tipo), ["bigint", "bigint", "bigint"]);
   assert.deepEqual(post[5]!.filter(row => row.revertida === false).map(row => [row.migracion, row.aplicada]), [["20261206100000_sale_line_discount_reason", true], [MIGRATION, true]]);
   assert.deepEqual([post[6], post[8]], [pre[6], pre[7]], "same references, sales and prices");
@@ -177,7 +177,7 @@ async function main() {
   const day = (text: string) => new Date(`${text}T00:00:00Z`);
   const offer = (data: { offerPrice?: bigint | null; offerStartsOn?: Date | null; offerEndsOn?: Date | null; unitSalePrice?: bigint }) => db.itemCommercialTerms.update({ where: { itemId: "a-1" }, data });
   const valid = { offerPrice: 40_000n, offerStartsOn: day("2026-12-01"), offerEndsOn: day("2026-12-24") };
-  const together = /item_commercial_terms_offer_check/, belowList = /item_commercial_terms_offer_below_list_check/;
+  const together = /item_commercial_terms_offer_check/, belowList = /ITEM_OFFER_NOT_BELOW_LIST_PRICE/;
   for (const missing of ["offerPrice", "offerStartsOn", "offerEndsOn"] as const) {
     await rejects(() => offer({ ...valid, [missing]: null }), together, `offer without ${missing}`);
     await rejects(() => offer({ [missing]: valid[missing] }), together, `only ${missing}`);
@@ -189,12 +189,23 @@ async function main() {
   assert.deepEqual([withOffer.version, withOffer.offerStartsOn, withOffer.offerEndsOn], [3, valid.offerStartsOn, valid.offerEndsOn], "an offer raises the terms version");
   assert.equal((await offer({ ...valid, offerEndsOn: valid.offerStartsOn })).version, 4, "one day is a valid offer");
   assert.equal((await offer({ offerPrice: 40_000n })).version, 4, "the same offer does not raise it");
-  // The decision the owner has to make: with this CHECK, the list price cannot go down to the offer.
-  await rejects(() => offer({ unitSalePrice: 40_000n }), belowList, "list price lowered to the offer");
-  assert.equal((await offer({ unitSalePrice: 40_001n })).unitSalePrice, 40_001n);
-  assert.equal((await offer({ unitSalePrice: 30_000n, offerPrice: null, offerStartsOn: null, offerEndsOn: null })).offerPrice, null, "lowering it together with removing the offer works");
-  observations.listPriceLoweredToTheOffer = "refused by item_commercial_terms_offer_below_list_check";
-  passed("Offer: the three columns or none, a price over 0 and under the list price, ends on or after its start, one-day offers, the version follows; lowering the list price to the offer is refused");
+  // Owner's decision (contract 4.2): the list price may go down to the offer or below; the offer stays as it was.
+  for (const price of [40_000n, 30_000n]) {
+    const lowered = await offer({ unitSalePrice: price });
+    assert.deepEqual([lowered.unitSalePrice, lowered.offerPrice, lowered.offerStartsOn, lowered.offerEndsOn], [price, 40_000n, valid.offerStartsOn, valid.offerStartsOn]);
+  }
+  const unchanged = { ...valid, offerEndsOn: valid.offerStartsOn };
+  assert.equal((await offer({ ...unchanged, unitSalePrice: 29_000n })).unitSalePrice, 29_000n, "a lower list price sent with the same offer");
+  await rejects(() => offer({ offerEndsOn: valid.offerEndsOn }), belowList, "changing the days of an offer that no longer applies");
+  await rejects(() => offer({ offerPrice: 29_000n }), belowList, "changing its price to the list price");
+  await rejects(() => offer({ offerPrice: 28_000n, unitSalePrice: 28_000n }), belowList, "both prices changed to the same");
+  assert.equal((await offer({ unitSalePrice: 45_000n })).offerPrice, 40_000n, "raising the list price again keeps the offer");
+  assert.equal((await offer({ unitSalePrice: 30_000n, offerPrice: 25_000n })).offerPrice, 25_000n, "both lowered together");
+  assert.equal((await offer({ unitSalePrice: 20_000n, offerPrice: null, offerStartsOn: null, offerEndsOn: null })).offerPrice, null, "the offer can always be removed");
+  const created = (offerPrice: bigint) => db.itemCommercialTerms.create({ data: { itemId: "a-4999", userId: a, unitSalePrice: 45_000n, ...valid, offerPrice } });
+  await rejects(() => created(45_000n), belowList, "created with an offer at the list price");
+  assert.equal((await created(44_999n)).offerPrice, 44_999n);
+  passed("Offer: the three columns or none, a price over 0, ends on or after its start, the version follows; below the list price when created or changed, and the list price can go down keeping the offer");
 
   stage = "STORE_CATEGORIES";
   const category = async (ownerId: string) => (await db.inventoryCategory.create({ data: { ownerId, name: "Forros" } })).id;

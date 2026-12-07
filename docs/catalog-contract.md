@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 está publicada (`74dfc4d`). C-1b está implementada en la rama `c-1b`, sin publicar.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`) y C-1b (`79d0283`) están publicadas. C-2 está en la rama `c-2`, con la migración sin aplicar.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -47,7 +47,7 @@ El Catálogo pasa a ser **solo la tienda**: cómo se ve, qué se muestra y en qu
 - Reglas: `0 < offerPrice < unitSalePrice`; las dos fechas son obligatorias si hay oferta; `offerEndsOn ≥ offerStartsOn`.
 - Si el precio de lista baja hasta igualar o quedar por debajo de la oferta, la oferta deja de aplicar (no se borra; la interfaz avisa).
 - Cambiar o quitar una oferta no toca ventas ni pedidos ya hechos (guardan su copia).
-- **Esquema (C-2):** dos CHECK en `item_commercial_terms`. `item_commercial_terms_offer_check` exige las tres columnas juntas o ninguna, un precio mayor que 0 y fechas en orden. `item_commercial_terms_offer_below_list_check` exige `offerPrice < unitSalePrice` y hoy contradice la regla anterior: ver la decisión abierta en 12. Cambiar la oferta sube `version`, como el precio.
+- **Esquema (C-2):** el CHECK `item_commercial_terms_offer_check` exige las tres columnas juntas o ninguna, un precio mayor que 0 y fechas en orden. El trigger `item_commercial_terms_offer_guard` exige `offerPrice < unitSalePrice` solo al crear o cambiar la oferta (error `ITEM_OFFER_NOT_BELOW_LIST_PRICE`; C-3 lo traduce). Enviar la misma oferta junto con un precio menor no es cambiarla. Una oferta que dejó de aplicar vuelve a aplicar si el precio de lista sube y sigue en fecha. Por eso `precioVigente` debe comparar siempre los dos precios. Cambiar la oferta sube `version`, como el precio.
 
 ### 4.3 Precio vigente (una sola función)
 `precioVigente(variante, díaBogotá)` = `offerPrice` si la oferta aplica ese día, si no `unitSalePrice`.
@@ -152,7 +152,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | Fase | Contenido | Migración |
 |---|---|---|
 | C-1 (publicada) | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
-| C-1b (implementada, rama `c-1b`) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
+| C-1b (publicada) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
 | C-2 (implementada, rama `c-2`; migración sin aplicar, [runbook](despliegue-c-2.md)) | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
 | C-3 | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
@@ -180,15 +180,8 @@ Varias tiendas por cuenta; carrito con pago en línea; reserva de stock por pedi
 
 ## 12. Decisiones abiertas
 
-**Oferta frente a precio de lista (antes de aplicar C-2).** 4.2 dice que, si el precio de lista baja hasta la oferta, la oferta deja de aplicar y no se borra. El CHECK `offerPrice < unitSalePrice` lo impide: la base rechaza el precio nuevo. Afectaría a la ficha del producto, al precio masivo y a la hoja de inventario en cuanto existan ofertas (C-3). Hoy no hay ninguna. Opciones:
+Ninguna.
 
-| Opción | Qué pasa al bajar el precio de lista | Coste |
-|---|---|---|
-| A. Trigger en lugar del CHECK (recomendada) | Se permite. La oferta se conserva y deja de aplicar, como pide 4.2. La base solo exige `offerPrice < unitSalePrice` al crear o cambiar la oferta. | Cambiar la migración de C-2 antes de aplicarla. |
-| B. Sin regla en la base | Igual que A, pero solo la API valida la oferta. | Quitar el CHECK. Una escritura que no pase por la API podría guardar una oferta inválida. |
-| C. Mantener el CHECK y quitar la oferta al bajar el precio | La API borra la oferta en la misma operación y avisa. Cambia 4.2. | Todas las rutas que escriben precios deben hacerlo (C-3). |
-| D. Mantener el CHECK y bloquear | «Quita la oferta antes de bajar el precio». Cambia 4.2. | El precio masivo y la hoja fallarían por una sola variante con oferta. |
+**Oferta frente a precio de lista** (decisión del dueño, 2026-12-07): la base valida la oferta solo al crearla o cambiarla, con un trigger. Bajar el precio de lista se permite y la oferta deja de aplicar sin borrarse (4.2).
 
-La migración lleva hoy el CHECK pedido, en una regla separada para poder cambiarlo sin tocar el resto.
-
-**Resueltas.** Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).
+Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).

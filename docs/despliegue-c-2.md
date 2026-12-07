@@ -5,16 +5,16 @@ Preparado el 7 de diciembre de 2026 para que el responsable aplique en producci�
 Reutiliza los procedimientos del [runbook de Ventas](despliegue-2026-11-ventas.md): la PowerShell dedicada con la URL leída sin eco (2.2) y el volcado manual (2.1 a 2.6). Contrato: [Catálogo, 4.2 a 4.8](catalog-contract.md).
 
 **Requisitos:**
-1. **La decisión sobre la oferta y el precio de lista está tomada** ([contrato, 12](catalog-contract.md#12-decisiones-abiertas)). Después de aplicar la migración, cambiarla exige otra.
+1. La migración es la de la rama `c-2` con el trigger `item_commercial_terms_offer_guard` (decisión del dueño del 7/12/2026: el precio de lista puede bajar hasta la oferta).
 2. V-1 (`20261206100000_sale_line_discount_reason`) está aplicada (consulta 6).
 3. Ningún dueño tiene más de un catálogo, contando los archivados (consulta 2).
-4. La rama `c-2` contiene C-1b, que no estaba en `origin/main` (`74dfc4d`) al preparar este documento. Si C-1b sigue sin publicar, el push de `c-2` publica las dos fases a la vez.
+4. C-1b está en `main` (`79d0283`) y desplegada: es el código con el que convive la migración hasta el push.
 
 ## Qué se despliega
 
 | Pieza | Efecto |
 | --- | --- |
-| `20261207100000_catalog_block_schema` | Una transacción con `lock_timeout` de 5 s. **Referencias:** `storeHidden` (todas las existentes quedan ocultas; las nuevas, visibles) y `featuredAt`. **Precio de la variante:** `offerPrice`, `offerStartsOn` y `offerEndsOn`, con dos CHECK, y la versión del precio sube también al cambiar la oferta. **Línea de venta:** `offerApplied`. **Tablas nuevas y vacías:** `store_category_settings` y `business_profiles`. **`catalogs`:** un catálogo por dueño. **Pedidos:** `total`, `unitPrice` y `subtotal` pasan de `integer` a `bigint`; las líneas ganan `inventoryItemId`, `productRefId`, `variantLabel` y `offerApplied`, con un trigger que comprueba el dueño. No borra columnas ni copia datos. |
+| `20261207100000_catalog_block_schema` | Una transacción con `lock_timeout` de 5 s. **Referencias:** `storeHidden` (todas las existentes quedan ocultas; las nuevas, visibles) y `featuredAt`. **Precio de la variante:** `offerPrice`, `offerStartsOn` y `offerEndsOn`, con un CHECK y un trigger (la oferta es menor que el precio de lista al crearla o cambiarla; bajar después el precio de lista se permite), y la versión del precio sube también al cambiar la oferta. **Línea de venta:** `offerApplied`. **Tablas nuevas y vacías:** `store_category_settings` y `business_profiles`. **`catalogs`:** un catálogo por dueño. **Pedidos:** `total`, `unitPrice` y `subtotal` pasan de `integer` a `bigint`; las líneas ganan `inventoryItemId`, `productRefId`, `variantLabel` y `offerApplied`, con un trigger que comprueba el dueño. No borra columnas ni copia datos. |
 | API (`catalog-api`) | Sin rutas ni reglas nuevas. Los importes de los pedidos viajan como texto (tabla siguiente). |
 | Frontend (`catalog-generator`) | Pedidos y el mensaje de WhatsApp del carrito aceptan los importes como texto o como número. |
 
@@ -68,7 +68,7 @@ En Supabase → SQL Editor de producción, pega [`docs/sql/verify-c-2-preflight.
 | --- | --- | --- |
 | 1. Catálogos, productos, pedidos y líneas | 0 en las cuatro. | **Detente** y avisa: el plan supone que los catálogos antiguos ya están borrados. La migración conservaría las filas, pero hay que saber por qué siguen ahí. |
 | 2. Dueños con más de un catálogo | 0 filas. | La migración fallaría. El dueño elimina los que sobren desde la app; no los borres con SQL. |
-| 3. Tablas, reglas, índices, función y trigger | 0 filas. | Ya existe alguno y la migración fallaría: **no migres**. |
+| 3. Tablas, reglas, índices, funciones y triggers | 0 filas. | Ya existe alguno y la migración fallaría: **no migres**. |
 | 4. Columnas nuevas | 0 filas. | Igual que la 3. |
 | 5. Tipos de los importes | 3 filas `integer`. | **Detente** y avisa. |
 | 6. Registro de Prisma | Una fila, V-1, con `aplicada = true` y `revertida = false`. | Sin V-1: aplica antes el [runbook de V-1](despliegue-v-1.md). Con una fila de C-2: alguien la aplicó o la intentó (paso 4). |
@@ -104,7 +104,7 @@ En el SQL Editor, repite las consultas y quita los `--` de 7b y 8b:
 | Consulta | Esperado después |
 | --- | --- |
 | 1 y 2 | Lo mismo que antes. |
-| 3 | 15 filas: 2 tablas, 8 reglas, 3 índices, 1 función y 1 trigger. |
+| 3 | 16 filas: 2 tablas, 7 reglas, 3 índices, 2 funciones y 2 triggers. |
 | 4 | 10 filas. `storeHidden` y los dos `offerApplied` no admiten nulos y tienen `false` por defecto. |
 | 5 | 3 filas `bigint`. |
 | 6 | V-1 y C-2 con `aplicada = true` y `revertida = false`. |
