@@ -9,6 +9,7 @@ import Module, { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
+import { devToolsPort } from "./browser-port.mjs";
 
 const require = createRequire(import.meta.url), root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const previous = Module._extensions[".ts"];
@@ -233,8 +234,8 @@ try {
   chrome = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${path.join(folder, "profile")}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
   let target;
   const activePort = path.join(folder, "profile", "DevToolsActivePort");
-  await poll(() => fs.existsSync(activePort));
-  const debugPort = Number(fs.readFileSync(activePort, "utf8").split(/\r?\n/)[0]);
+  await poll(() => devToolsPort(activePort));
+  const debugPort = devToolsPort(activePort);
   assert.ok(debugPort > 0 && debugPort < 65536);
   await poll(async () => { try { target = (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(1000) })).json()).find(page => page.type === "page"); return Boolean(target); } catch { return false; } });
   socket = new WebSocket(target.webSocketDebuggerUrl); await once(socket, "open");

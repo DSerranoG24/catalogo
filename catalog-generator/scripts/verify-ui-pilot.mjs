@@ -21,6 +21,7 @@ import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
+import { devToolsPort } from "./browser-port.mjs";
 
 const require = createRequire(import.meta.url);
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vitrinaya-ui-pilot-"));
@@ -136,8 +137,8 @@ try {
   assert.ok(executable, "LOCAL_CHROMIUM_REQUIRED");
   chrome = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${path.join(folder, "profile")}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
   const activePort = path.join(folder, "profile", "DevToolsActivePort");
-  await poll(() => fs.existsSync(activePort));
-  const port = Number(fs.readFileSync(activePort, "utf8").split(/\r?\n/)[0]);
+  await poll(() => devToolsPort(activePort));
+  const port = devToolsPort(activePort);
   let target;
   await poll(async () => { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(p => p.type === "page"); return Boolean(target); });
   socket = new WebSocket(target.webSocketDebuggerUrl); await once(socket, "open");

@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyInventorySheet } from "./inventory-sheet-e2e.mjs";
+import { devToolsPort } from "./browser-port.mjs";
 
 // The real case of the path: from «c:\\…» webpack loads Next twice («invariant expected layout router to be mounted»).
 const root = realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -155,8 +156,8 @@ try {
   const executable = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(existsSync); assert.ok(executable, "CHROME_OR_EDGE_REQUIRED");
   const profile = path.join(folder, "browser-profile");
   chrome = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
-  await poll(() => existsSync(path.join(profile, "DevToolsActivePort")));
-  const port = (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
+  await poll(() => devToolsPort(path.join(profile, "DevToolsActivePort")));
+  const port = devToolsPort(path.join(profile, "DevToolsActivePort"));
   const tabs = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(5000) })).json();
   socket = new WebSocket(tabs.find(tab => tab.type === "page").webSocketDebuggerUrl); await once(socket, "open");
   socket.addEventListener("message", event => {

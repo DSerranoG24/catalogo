@@ -7,6 +7,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
+import { devToolsPort } from "./browser-port.mjs";
 
 const require = createRequire(import.meta.url), root = process.cwd();
 const { WebSocket } = require('next/dist/compiled/ws');
@@ -79,7 +80,7 @@ try {
   await poll(async()=>{try{return(await fetch('http://localhost:4338/login')).ok;}catch{return false;}});
   const executable=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(f=>fs.existsSync(f));assert.ok(executable);
   chrome=spawn(executable,['--headless=new','--disable-gpu','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--no-default-browser-check','--allow-insecure-localhost','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--user-data-dir=${path.join(folder,'profile')}`,'about:blank'],{windowsHide:true,stdio:'ignore'});
-  const portFile=path.join(folder,'profile','DevToolsActivePort');await poll(()=>fs.existsSync(portFile));const port=Number(fs.readFileSync(portFile,'utf8').split(/\r?\n/)[0]);
+  const portFile=path.join(folder,'profile','DevToolsActivePort');await poll(()=>devToolsPort(portFile));const port=devToolsPort(portFile);
   const target=(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(p=>p.type==='page');assert.ok(target);
   socket=new WebSocket(target.webSocketDebuggerUrl);await once(socket,'open');
   socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(m.error)p?.reject(Error('CDP_FAILED:'+m.error.message));else p?.resolve(m.result);}else if(m.method==='Network.responseReceived'&&m.params.type==='Script'&&m.params.response.url.includes('/_next/'))scriptUrls.add(m.params.response.url);else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);});
