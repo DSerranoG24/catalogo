@@ -46,7 +46,8 @@ async function main() {
   await database.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`); createdSchema = true; passed();
   const root = path.resolve(__dirname, "../../prisma/migrations");
   const names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  assert.equal(names.length, 19); assert.equal(names[18], migration);
+  // Later migrations may exist: this rehearsal starts from the 18 that precede its own.
+  const highlightsIndex = names.indexOf(migration); assert.equal(highlightsIndex, 18);
   directory = await mkdtemp(path.join(tmpdir(), "catalog-highlights-migrations-"));
   await mkdir(path.join(directory, "migrations"));
   await cp(path.resolve(root, "../schema.prisma"), path.join(directory, "schema.prisma"));
@@ -70,7 +71,7 @@ async function main() {
   stage = "MIGRATION_APPLIES_OVER_18";
   await cp(path.join(root, migration), path.join(directory, "migrations", migration), { recursive: true }); deploy();
   const ledger = await database.$queryRawUnsafe<{ migration_name: string }[]>(`SELECT migration_name FROM "${schema}"._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`);
-  assert.deepEqual(ledger.map(row => row.migration_name), names); observations.finalMigrationCount = ledger.length; passed();
+  assert.deepEqual(ledger.map(row => row.migration_name), names.slice(0, 19)); passed();
   stage = "FEATURED_BOOLEAN_NOT_NULL_DEFAULT_FALSE";
   const [column] = await database.$queryRaw<{ data_type: string; is_nullable: string; column_default: string | null }[]>`SELECT data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema=${schema} AND table_name='products' AND column_name='featured'`;
   assert.deepEqual(column, { data_type: "boolean", is_nullable: "NO", column_default: "false" }); observations.column = column; passed();
@@ -93,6 +94,10 @@ async function main() {
   assert.ok(indexes.some(row => row.indexname === "catalog_banners_catalogId_position_idx" && /\("catalogId", "?position"?\)/.test(row.indexdef)));
   const tables = await database.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM information_schema.tables WHERE table_schema=${schema} AND table_name='catalog_banners' AND table_type='BASE TABLE'`;
   assert.equal(Number(tables[0]?.n), 1); observations.constraints = constraints; passed();
+  // The current Prisma client and the application code below need the current schema.
+  stage = "LATER_MIGRATIONS";
+  for (const name of names.slice(highlightsIndex + 1)) await cp(path.join(root, name), path.join(directory, "migrations", name), { recursive: true });
+  deploy(); observations.finalMigrationCount = names.length; passed();
   stage = "EXISTING_PRODUCTS_FALSE_AND_NO_AUTOMATIC_BANNERS";
   assert.equal((await database.product.findUniqueOrThrow({ where: { id: existing } })).featured, false);
   assert.equal(await database.product.count({ where: { featured: true } }), 0);
@@ -146,7 +151,7 @@ async function run() {
       if (directory) {
         const resolved = path.resolve(directory);
         assert.ok(resolved.startsWith(path.resolve(tmpdir()) + path.sep) && path.basename(resolved).startsWith("catalog-highlights-migrations-"));
-        await rm(resolved, { recursive: true, force: true });
+        await rm(resolved, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       }
       cleanup = true;
     } catch { failure ??= "CLEANUP_FAILED"; }

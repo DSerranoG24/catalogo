@@ -2,6 +2,7 @@ import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -63,7 +64,8 @@ async function main() {
   temporaryDirectory = await mkdtemp(path.join(tmpdir(), "catalog-theme-migrations-"));
   const migrationRoot = path.resolve("prisma/migrations");
   const names = (await readdir(migrationRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  assert.equal(names.length, 18); assert.equal(names[17], lastMigration);
+  // Later migrations may exist: this rehearsal starts from the 17 that precede its own.
+  const themeIndex = names.indexOf(lastMigration); assert.equal(themeIndex, 17);
   await writeFile(path.join(temporaryDirectory, "schema.prisma"), await readFile("prisma/schema.prisma"));
   await mkdir(path.join(temporaryDirectory, "migrations"));
   await cp(path.join(migrationRoot, "migration_lock.toml"), path.join(temporaryDirectory, "migrations/migration_lock.toml"));
@@ -83,24 +85,30 @@ async function main() {
   const absent = await database.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'catalogs' AND column_name = 'themePreset'`;
   assert.equal(Number(absent[0]?.n), 0); passed(stage);
   stage = "PREEXISTING_CATALOG_FIXTURES";
-  const owner = await database.user.create({ data: { email: `theme_${runId}@example.invalid`, emailVerifiedAt: new Date() }, select: { id: true, email: true } });
-  const catalogs = [];
+  // Plain SQL: the current Prisma client names columns that this intermediate schema does not have yet.
+  const owner = { id: randomUUID(), email: `theme_${runId}@example.invalid` };
+  await database.$executeRaw`INSERT INTO users (id, email, "emailVerifiedAt", "updatedAt") VALUES (${owner.id}, ${owner.email}, now(), now())`;
+  const catalogs: { id: string; publicId: string }[] = [];
   for (const template of templates) {
-    const catalogOwner = await database.user.create({ data: { email: `theme_${runId}_${template}@example.invalid` }, select: { id: true } });
-    catalogs.push(await database.catalog.create({ data: {
-    userId: catalogOwner.id, name: "Catálogo local", slug: "demo", publicId: template, template,
-    description: "Prueba visual local", whatsappPhone: "+573000000000", phone: "+573000000000", businessHours: "Lunes a viernes",
-  }, select: { id: true, publicId: true } }));
+    const catalogOwner = randomUUID(), id = randomUUID();
+    await database.$executeRaw`INSERT INTO users (id, email, "updatedAt") VALUES (${catalogOwner}, ${`theme_${runId}_${template}@example.invalid`}, now())`;
+    await database.$executeRaw`INSERT INTO catalogs (id, "userId", name, slug, "publicId", template, description, "whatsappPhone", phone, "businessHours", "updatedAt")
+      VALUES (${id}, ${catalogOwner}, 'Catálogo local', 'demo', ${template}, ${template}, 'Prueba visual local', '+573000000000', '+573000000000', 'Lunes a viernes', now())`;
+    catalogs.push({ id, publicId: template });
   }
   passed(stage);
   stage = "MIGRATION_APPLIES_OVER_17";
   await cp(path.join(migrationRoot, lastMigration), path.join(temporaryDirectory, "migrations", lastMigration), { recursive: true }); deploy();
   const after = await database.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM "${schema}"._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`);
-  assert.equal(Number(after[0]?.n), 18); observations.finalMigrationCount = 18; passed(stage);
+  assert.equal(Number(after[0]?.n), 18); passed(stage);
   stage = "COLUMN_TEXT_NULLABLE";
   const [column] = await database.$queryRaw<{ data_type: string; is_nullable: string; column_default: string | null }[]>`SELECT data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'catalogs' AND column_name = 'themePreset'`;
   assert.deepEqual(column, { data_type: "text", is_nullable: "YES", column_default: null });
   observations.columnType = column.data_type; observations.columnNullable = column.is_nullable === "YES"; passed(stage);
+  // The application code below needs the current schema.
+  stage = "LATER_MIGRATIONS";
+  for (const name of names.slice(themeIndex + 1)) await cp(path.join(migrationRoot, name), path.join(temporaryDirectory, "migrations", name), { recursive: true });
+  deploy(); observations.finalMigrationCount = names.length; passed(stage);
   stage = "PREEXISTING_CATALOGS_REMAIN_NULL";
   assert.equal(await database.catalog.count({ where: { id: { in: catalogs.map(catalog => catalog.id) }, themePreset: null } }), 7);
   observations.preexistingCatalogs = 7; passed(stage);
@@ -156,13 +164,16 @@ async function main() {
     assert.ok(payload.catalog && typeof payload.catalog === "object" && "themePreset" in payload.catalog && payload.catalog.themePreset === null);
   }
   passed(stage);
+  // Only comparable with the reference recorded before block 2A. Never record a new one here to hide differences.
+  const baseline = path.join(tmpdir(), "catalog-theme-baseline.json");
+  if (!existsSync(baseline)) { visualEvidence = { skipped: "HISTORICAL_BASELINE_MISSING" }; return; }
   stage = "NULL_VISUAL_HISTORICAL_COMPARISON";
   const frontend = path.resolve("../catalog-generator");
   const childEnv: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production", CATALOG_THEME_LOCAL_API: base };
   delete childEnv.DATABASE_URL;
   delete childEnv.JWT_SECRET;
   delete childEnv.SUPABASE_SECRET_KEY;
-  const child = spawn(process.execPath, ["scripts/verify-ui-pilot.mjs", "--https-api", "--public-themes", "--null-themes-only", "--theme-baseline", path.join(tmpdir(), "catalog-theme-baseline.json")], {
+  const child = spawn(process.execPath, ["scripts/verify-ui-pilot.mjs", "--https-api", "--public-themes", "--null-themes-only", "--theme-baseline", baseline], {
     cwd: frontend, env: childEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   let output = ""; child.stdout.on("data", chunk => { output += String(chunk); }); child.stderr.on("data", chunk => { output += String(chunk); });
@@ -209,7 +220,7 @@ async function run() {
       if (temporaryDirectory) {
         const resolved = path.resolve(temporaryDirectory);
         assert.ok(resolved.startsWith(path.resolve(tmpdir()) + path.sep) && path.basename(resolved).startsWith("catalog-theme-migrations-"));
-        await rm(resolved, { recursive: true, force: true });
+        await rm(resolved, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       }
       cleanup = true;
     } catch { failure ??= "CLEANUP_FAILED"; }

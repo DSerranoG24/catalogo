@@ -76,7 +76,8 @@ async function main() {
   assert.equal(namespace?.correct, true);
   temporaryDirectory = await mkdtemp(path.join(tmpdir(), "vitrinaya-metrics-"));
   const migrationRoot = path.resolve("prisma/migrations");
-  const migrationNames = (await readdir(migrationRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).filter(name => name <= "20261025200000_platform_metrics").sort();
+  const allMigrations = (await readdir(migrationRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  const migrationNames = allMigrations.filter(name => name <= "20261025200000_platform_metrics");
   assert.equal(migrationNames.length, 16);
   assert.equal(migrationNames[15], "20261025200000_platform_metrics");
   await writeFile(path.join(temporaryDirectory, "schema.prisma"), await readFile("prisma/schema.prisma"));
@@ -133,6 +134,12 @@ async function main() {
   passed(stage);
   stage = "EXISTING_ORDERS_NULL";
   assert.equal(await db.order.count({ where: { firstConfirmedAt: null } }), oldOrders.length);
+  passed(stage);
+
+  // The application code below needs the current schema.
+  stage = "LATER_MIGRATIONS";
+  for (const name of allMigrations.slice(16)) await cp(path.join(migrationRoot, name), path.join(temporaryDirectory, "migrations", name), { recursive: true });
+  deploy(); observations.currentMigrationCount = allMigrations.length;
   passed(stage);
 
   const { changeOrderStatus } = await import("../repositories/order.repository.js");
@@ -280,7 +287,7 @@ async function run() {
       // Never DROP public or caller-selected objects: only the exact generated schema.
       if (schemaCreated && database && /^metrics_verify_[a-f0-9]{32}$/.test(schema)) await database.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`);
       if (database) await database.$disconnect();
-      if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true });
+      if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       cleanup = true;
     } catch { failure ??= "CLEANUP_FAILED"; }
   }

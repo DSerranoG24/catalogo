@@ -1,5 +1,6 @@
 param([string]$ReportPath = (Join-Path $env:TEMP 'catalog-highlights-postgres-results.json'))
 $ErrorActionPreference = 'Stop'
+$env:ALLOW_LOCAL_DB_TESTS = '1'
 $apiRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $apiRoot
 try {

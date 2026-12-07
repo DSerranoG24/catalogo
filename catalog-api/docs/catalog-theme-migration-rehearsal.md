@@ -62,8 +62,12 @@ NODE_ENV=production para ejecutar su build. Los errores visuales estructurados
 se sanean antes de incluirlos en el reporte.
 
 La referencia `TEMP/catalog-theme-baseline.json` procede del estado histórico
-anterior a 2A. Si falta, el runner se detiene antes de solicitar la URI. No
-registrar otra referencia sobre el código nuevo para ocultar diferencias.
+anterior a 2A. No registrar otra referencia sobre el código nuevo para ocultar
+diferencias. Desde T-2 (07/12/2026), si falta, el ensayo omite solo la
+comparación visual (`visualEvidence.skipped`) y comprueba todo lo demás: la
+referencia ya no existe y el catálogo público cambió después (destacados y
+disposición). El ensayo parte de las 17 migraciones anteriores a la suya y
+aplica después las posteriores.
 
 Prueba de las barreras sin conectar con ninguna base:
 
