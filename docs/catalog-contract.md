@@ -47,6 +47,7 @@ El Catálogo pasa a ser **solo la tienda**: cómo se ve, qué se muestra y en qu
 - Reglas: `0 < offerPrice < unitSalePrice`; las dos fechas son obligatorias si hay oferta; `offerEndsOn ≥ offerStartsOn`.
 - Si el precio de lista baja hasta igualar o quedar por debajo de la oferta, la oferta deja de aplicar (no se borra; la interfaz avisa).
 - Cambiar o quitar una oferta no toca ventas ni pedidos ya hechos (guardan su copia).
+- **Esquema (C-2):** dos CHECK en `item_commercial_terms`. `item_commercial_terms_offer_check` exige las tres columnas juntas o ninguna, un precio mayor que 0 y fechas en orden. `item_commercial_terms_offer_below_list_check` exige `offerPrice < unitSalePrice` y hoy contradice la regla anterior: ver la decisión abierta en 12. Cambiar la oferta sube `version`, como el precio.
 
 ### 4.3 Precio vigente (una sola función)
 `precioVigente(variante, díaBogotá)` = `offerPrice` si la oferta aplica ese día, si no `unitSalePrice`.
@@ -66,12 +67,17 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 
 ### 4.6 Ajustes de la tienda (nuevo)
 - `store_category_settings(ownerId, categoryId, hidden, position)`: ocultar y ordenar categorías del inventario. Una referencia de una categoría oculta no sale. Sin categoría → grupo «Otros».
+- Sin fila, la categoría se ve y va en la posición 0. Al eliminar una categoría en Inventario, sus ajustes se van con ella.
 - Destacados: `featuredAt` en la referencia; máximo 5 (regla actual).
 - Banners: se mantienen; su destino «producto» pasa a apuntar a una referencia. Si el destino deja de ser visible, el banner se omite (comportamiento actual).
 - Diseño: plantilla, tema y distribución se quedan en el catálogo principal.
 
 ### 4.7 «Mi negocio» (nuevo: `business_profiles`, uno por dueño)
 Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, correo, dirección, horario, mapa, redes, NIT, condiciones de cotización y país (para WhatsApp). Empieza vacío (no se copia nada de los catálogos borrados); la tienda no se puede activar sin nombre comercial y WhatsApp. Tienda, cotizaciones, recibos y recordatorios leen de aquí.
+
+**Columnas (C-2):** `businessName` (100), `logoUrl` (2048), `description` (500), `whatsappPhone` (16), `whatsappMessage` (500), `phone` (30), `email` (254), `address` (250), `businessHours` (500), `mapUrl`, `instagramUrl`, `facebookUrl` y `tiktokUrl` (2048), `nit` (30), `quotationTerms` (4000) y `country` (2 letras mayúsculas, `CO`). Son los nombres y largos que ya usa el catálogo. Además, `version`, `createdAt` y `updatedAt`.
+
+**Al guardar el primer logo o dato (C-7)** hay que añadir `business_profiles` al cierre de cuenta (son datos personales) y `logoUrl` a los archivos en uso (`readStorageReferences` e `isStoredFileInUse`); si no, la limpieza de huérfanos lo borraría.
 
 ### 4.7b Tienda nueva
 - Una por dueño (`@@unique([userId])` en la tienda). Se crea desde la pantalla Catálogo con un asistente corto: nombre visible, enlace (slug) y plantilla.
@@ -96,6 +102,8 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 ### 4.8 Pedidos
 - `OrderItem` agrega `inventoryItemId` (variante), `productRefId` (referencia), copia del nombre de la variante (p. ej. «Forro iPhone 13 · Mármol») y si había oferta.
 - Importes del pedido pasan a `BigInt` (`unitPrice`, `subtotal`, `Order.total`) ampliando las columnas, sin convertir datos viejos con pérdida.
+- **Esquema (C-2):** `variantLabel` admite 500 caracteres. La línea no tiene dueño propio, así que la clave foránea no puede ser compuesta: el trigger `order_items_inventory_guard` comprueba que la variante y la referencia son del dueño del catálogo y que la variante pertenece a esa referencia al guardar el pedido. Las dos claves son `RESTRICT`.
+- El tope de 2.147.483.647 por pedido sigue en `order-calculation.ts`; se retira cuando los pedidos usen `precioVigente`.
 - El servidor recalcula con `precioVigente`; si difiere de lo que vio el cliente, responde `PRICE_CHANGED` con el precio nuevo (mensaje claro, sin código en crudo).
 - Pedir un agotado está permitido (D4); el pedido no reserva ni descuenta stock. El stock solo se mueve al convertir el pedido en venta (flujo actual).
 - Convertir pedido → venta usa directamente la variante guardada.
@@ -145,7 +153,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 |---|---|---|
 | C-1 (publicada) | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
 | C-1b (implementada, rama `c-1b`) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
-| C-2 | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
+| C-2 (implementada, rama `c-2`; migración sin aplicar, [runbook](despliegue-c-2.md)) | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
 | C-3 | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
@@ -172,4 +180,15 @@ Varias tiendas por cuenta; carrito con pago en línea; reserva de stock por pedi
 
 ## 12. Decisiones abiertas
 
-Ninguna. Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).
+**Oferta frente a precio de lista (antes de aplicar C-2).** 4.2 dice que, si el precio de lista baja hasta la oferta, la oferta deja de aplicar y no se borra. El CHECK `offerPrice < unitSalePrice` lo impide: la base rechaza el precio nuevo. Afectaría a la ficha del producto, al precio masivo y a la hoja de inventario en cuanto existan ofertas (C-3). Hoy no hay ninguna. Opciones:
+
+| Opción | Qué pasa al bajar el precio de lista | Coste |
+|---|---|---|
+| A. Trigger en lugar del CHECK (recomendada) | Se permite. La oferta se conserva y deja de aplicar, como pide 4.2. La base solo exige `offerPrice < unitSalePrice` al crear o cambiar la oferta. | Cambiar la migración de C-2 antes de aplicarla. |
+| B. Sin regla en la base | Igual que A, pero solo la API valida la oferta. | Quitar el CHECK. Una escritura que no pase por la API podría guardar una oferta inválida. |
+| C. Mantener el CHECK y quitar la oferta al bajar el precio | La API borra la oferta en la misma operación y avisa. Cambia 4.2. | Todas las rutas que escriben precios deben hacerlo (C-3). |
+| D. Mantener el CHECK y bloquear | «Quita la oferta antes de bajar el precio». Cambia 4.2. | El precio masivo y la hoja fallarían por una sola variante con oferta. |
+
+La migración lleva hoy el CHECK pedido, en una regla separada para poder cambiarlo sin tocar el resto.
+
+**Resueltas.** Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).
