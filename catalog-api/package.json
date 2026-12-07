@@ -36,6 +36,7 @@
     "test:platform-metrics-postgres": "node dist/scripts/verify-platform-metrics-postgres.js",
     "test:order-idempotency-postgres": "node dist/scripts/verify-order-idempotency-postgres.js",
     "test:public-store-postgres": "node dist/scripts/verify-public-store-postgres.js",
+    "test:catalog-deletion-postgres": "node dist/scripts/verify-catalog-deletion-postgres.js",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

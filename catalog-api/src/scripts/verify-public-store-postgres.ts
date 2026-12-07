@@ -2,57 +2,15 @@ import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import { createMigratedSchema } from "./local-migrated-schema";
+import { storageDouble } from "./local-storage-double";
 
 /**
  * Catálogo C-1: the published store (docs/catalog-diagnosis.md, 4). Real HTTP API and PostgreSQL, and a Storage double on
  * loopback that keeps its objects in memory. Every check runs even if another fails, so it can be executed on the code
  * before a fix to see which ones break.
  */
-
-/** The Supabase Storage routes the API uses: sign (one and many), list, upload and remove. */
-async function storageDouble() {
-  const objects = new Set<string>();
-  const calls = { sign: 0, remove: 0 };
-  const bucket = "product-images";
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", chunk => chunks.push(Buffer.from(chunk)));
-    req.on("end", () => {
-      const path = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
-      const reply = (status: number, body: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
-      const json = () => JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-      const signed = (file: string) => `/object/sign/${bucket}/${file}?token=test`;
-      if (req.method === "POST" && path === `/storage/v1/object/sign/${bucket}`) {
-        calls.sign++;
-        const paths = json().paths as string[];
-        return reply(200, paths.map(file => objects.has(file) ? { path: file, signedURL: signed(file), error: null } : { path: file, signedURL: null, error: "Either the object does not exist or you do not have access to it" }));
-      }
-      if (req.method === "POST" && path.startsWith(`/storage/v1/object/sign/${bucket}/`)) {
-        calls.sign++;
-        const file = path.slice(`/storage/v1/object/sign/${bucket}/`.length);
-        return objects.has(file) ? reply(200, { signedURL: signed(file) }) : reply(400, { statusCode: "404", error: "not_found", message: "Object not found" });
-      }
-      if (req.method === "POST" && path === `/storage/v1/object/list/${bucket}`) {
-        const { prefix, limit, offset } = json() as { prefix: string; limit: number; offset: number };
-        const root = prefix ? `${prefix}/` : "";
-        const names = new Map<string, boolean>();
-        for (const file of objects) if (file.startsWith(root)) { const [name, ...rest] = file.slice(root.length).split("/"); names.set(name!, rest.length > 0); }
-        return reply(200, [...names].sort(([a], [b]) => a < b ? -1 : 1).slice(offset, offset + limit).map(([name, folder]) => ({ name, id: folder ? null : randomUUID() })));
-      }
-      if (req.method === "DELETE" && path === `/storage/v1/object/${bucket}`) {
-        calls.remove++;
-        const files = (json().prefixes as string[]).filter(file => objects.delete(file));
-        return reply(200, files.map(name => ({ name })));
-      }
-      return reply(404, { message: "UNEXPECTED_STORAGE_CALL" });
-    });
-  });
-  server.listen(0, "127.0.0.1"); await once(server, "listening");
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  return { objects, calls, server, url: `http://127.0.0.1:${address.port}` };
-}
 
 async function main() {
   const storage = await storageDouble();
