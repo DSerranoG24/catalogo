@@ -1818,6 +1818,126 @@
         ]
       }
     },
+    "/api/catalogs/{id}/deletion-preview": {
+      "get": {
+        "summary": "Resumen de lo que borra «Eliminar catálogo definitivamente». No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "404": {
+            "description": "Catálogo no encontrado"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ]
+      }
+    },
+    "/api/catalogs/{id}/delete-permanently": {
+      "post": {
+        "summary": "Eliminar definitivamente el catálogo con sus pedidos, productos e imágenes. Idempotente por operationId",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Solicitud inválida"
+          },
+          "404": {
+            "description": "Catálogo no encontrado"
+          },
+          "409": {
+            "description": "CATALOG_NAME_MISMATCH, CATALOG_HAS_SALES o IDEMPOTENCY_CONFLICT"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteCatalogPermanently"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/storage/orphans": {
+      "get": {
+        "summary": "Administrador: imágenes de Storage que ninguna fila usa. No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "404": {
+            "description": "Sin permiso"
+          },
+          "503": {
+            "description": "No se pudo revisar el almacenamiento"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/admin/storage/orphans/delete": {
+      "post": {
+        "summary": "Administrador: encolar el borrado de la lista recién vista (máximo 200 archivos)",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Falta la confirmación"
+          },
+          "404": {
+            "description": "Sin permiso"
+          },
+          "409": {
+            "description": "ORPHAN_LIST_EXPIRED u ORPHAN_LIST_CHANGED"
+          },
+          "503": {
+            "description": "No se pudo revisar el almacenamiento"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteStorageOrphans"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/catalogs/{id}/logo": {
       "post": {
         "summary": "Upload catalog logo",
@@ -8871,6 +8991,50 @@
         "required": [
           "operationId",
           "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "DeleteCatalogPermanently": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "operationId",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "DeleteStorageOrphans": {
+        "type": "object",
+        "properties": {
+          "listId": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "listHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "confirmation": {
+            "type": "string",
+            "const": "ELIMINAR"
+          }
+        },
+        "required": [
+          "listId",
+          "listHash",
+          "confirmation"
         ],
         "additionalProperties": false
       }

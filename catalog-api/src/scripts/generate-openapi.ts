@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { registerSchema, loginSchema } from "../schemas/auth.schema";
 import { createCatalogSchema, updateCatalogSchema } from "../schemas/catalog.schema";
+import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
 import { createCategorySchema, updateCategorySchema } from "../schemas/category.schema";
 import { createProductSchema, updateProductSchema } from "../schemas/product.schema";
 import { createPublicOrderSchema, updateOrderSchema } from "../schemas/order.schema";
@@ -26,6 +27,8 @@ const schemas = {
   GoogleLogin: z.object({ idToken: z.string().min(1).max(10_000) }),
   CreateCatalog: createCatalogSchema,
   UpdateCatalog: updateCatalogSchema,
+  DeleteCatalogPermanently: deleteCatalogPermanentlySchema,
+  DeleteStorageOrphans: deleteOrphansSchema,
   CreateCategory: createCategorySchema,
   UpdateCategory: updateCategorySchema,
   CreateProduct: createProductSchema,
@@ -353,6 +356,20 @@ const paths = {
     get: operation("Obtener catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
     put: operation("Actualizar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UpdateCatalog") }),
     delete: operation("Eliminar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
+  },
+  "/api/catalogs/{id}/deletion-preview": {
+    get: operation("Resumen de lo que borra «Eliminar catálogo definitivamente». No escribe", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": response, "404": { description: "Catálogo no encontrado" } } }),
+  },
+  "/api/catalogs/{id}/delete-permanently": {
+    post: operation("Eliminar definitivamente el catálogo con sus pedidos, productos e imágenes. Idempotente por operationId", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("DeleteCatalogPermanently"),
+      responses: { "200": response, "400": { description: "Solicitud inválida" }, "404": { description: "Catálogo no encontrado" }, "409": { description: "CATALOG_NAME_MISMATCH, CATALOG_HAS_SALES o IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/admin/storage/orphans": {
+    get: operation("Administrador: imágenes de Storage que ninguna fila usa. No escribe", { security: secured, responses: { "200": response, "404": { description: "Sin permiso" }, "503": { description: "No se pudo revisar el almacenamiento" } } }),
+  },
+  "/api/admin/storage/orphans/delete": {
+    post: operation("Administrador: encolar el borrado de la lista recién vista (máximo 200 archivos)", { security: secured, requestBody: jsonBody("DeleteStorageOrphans"),
+      responses: { "200": response, "400": { description: "Falta la confirmación" }, "404": { description: "Sin permiso" }, "409": { description: "ORPHAN_LIST_EXPIRED u ORPHAN_LIST_CHANGED" }, "503": { description: "No se pudo revisar el almacenamiento" } } }),
   },
   "/api/catalogs/{id}/logo": {
     post: operation("Upload catalog logo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["image"], properties: { image: { type: "string", format: "binary" } } } } } } }),

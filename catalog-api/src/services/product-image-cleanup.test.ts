@@ -18,6 +18,7 @@ function fixture() {
   let products = [{ id: productId, catalogId, name: "Producto", updatedAt: date, price: 100, salePrice: null,
     saleStartsAt: null, saleEndsAt: null, categoryId: null, needsCompletion: false, active: true }];
   let tasks: { id: string; path: string; bucket: string; catalogId: string; attempts: number; nextAttemptAt: Date }[] = [];
+  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", catalogBanner: "imagePath", category: "imageUrl", catalog: "logoUrl" };
   let active = false, failEnqueue = false, failCommit = false;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
@@ -51,9 +52,13 @@ function fixture() {
       update: async (args: { data: { nextAttemptAt: Date } }) => { assert.ok(active); assert.ok(tasks[0]); tasks[0].attempts++; tasks[0].nextAttemptAt = args.data.nextAttemptAt; return tasks[0]; },
       delete: async () => { assert.ok(active); return tasks.shift(); },
     };
+    // The other tables that name files: the worker asks them all before removing.
+    if (key === "inventoryItemImage" || key === "catalogBanner" || key === "category" || key === "catalog") return {
+      findFirst: async (args: { where: Record<string, string> }) => { assert.ok(active); const [column, value] = Object.entries(args.where)[0]!; return used[key] === value && column === columns[key] ? { id: "row" } : null; },
+    };
     throw new Error(`Unexpected delegate ${String(key)}`);
   } });
-  return { database, get images() { return images; }, get products() { return products; }, get tasks() { return tasks; },
+  return { database, used, get images() { return images; }, get products() { return products; }, get tasks() { return tasks; },
     failQueue() { failEnqueue = true; }, failCommit(value: boolean) { failCommit = value; } };
 }
 
@@ -111,12 +116,23 @@ test("only owned product paths are accepted, including jpg/jpeg/png/webp", () =>
   }
 });
 
+test("worker removes logos, categories, banners and inventory photos once no row uses them", async () => {
+  for (const [table, other] of [["catalog", `${catalogId}/branding/${fileId}.jpg`], ["category", `${catalogId}/categories/${productId}/${fileId}.jpg`],
+    ["catalogBanner", `${catalogId}/banners/${fileId}.jpg`], ["inventoryItemImage", `${catalogId}/inventory/${productId}/${fileId}.jpg`]] as const) {
+    const f = fixture(); await deleteProductImage("image", "owner", f.database); f.tasks[0].path = other; f.used[table] = other;
+    const removed: string[] = [], storage = { remove: async (paths: string[]) => { removed.push(...paths); } };
+    assert.equal(await runProductImageCleanupBatch(storage, f.database), false, `${table} still uses it`);
+    assert.deepEqual([removed, f.tasks.length], [[], 1]);
+    delete f.used[table]; f.tasks[0].nextAttemptAt = new Date(0);
+    assert.equal(await runProductImageCleanupBatch(storage, f.database), true); assert.deepEqual([removed, f.tasks.length], [[other], 0]);
+  }
+});
+
 test("worker retains invalid, foreign, wrong-bucket or still-referenced tasks without touching Storage", async () => {
-  for (const kind of ["logo", "category", "banner", "foreign", "bucket", "reference"]) {
+  for (const kind of ["unknown", "folder", "foreign", "bucket", "reference"]) {
     const f = fixture(); await deleteProductImage("image", "owner", f.database); const task = f.tasks[0];
-    if (kind === "logo") task.path = `${catalogId}/branding/${fileId}.jpg`;
-    if (kind === "category") task.path = `${catalogId}/categories/${productId}/${fileId}.jpg`;
-    if (kind === "banner") task.path = `${catalogId}/banners/${fileId}.jpg`;
+    if (kind === "unknown") task.path = `${catalogId}/backup/${fileId}.jpg`;
+    if (kind === "folder") task.path = `${catalogId}/branding`;
     if (kind === "foreign") task.catalogId = productId;
     if (kind === "bucket") task.bucket = "other";
     if (kind === "reference") f.images.push({ id: "shared", productId, url: path, product: { catalogId } });

@@ -184,6 +184,7 @@ async function readSnapshot(database: PrismaClient): Promise<ReferenceSnapshot> 
       snapshot.references.push({ source: "CatalogBanner.imagePath", id: row.id, catalogId: row.catalogId, value: row.imagePath });
     });
     await pages(cursor => tx.productImageCleanupTask.findMany({ ...paging(cursor), select: { id: true, catalogId: true, bucket: true, path: true } }), row => {
+      if (row.path.startsWith(`${row.catalogId}/inventory/`)) return; // Orphans of the inventory queued since C-1b: out of this report.
       snapshot.references.push({ source: "ProductImageCleanupTask.path", id: row.id, catalogId: row.catalogId,
         value: row.bucket === bucket ? row.path : null });
     });

@@ -28,6 +28,8 @@ const testFiles = [
   "src/routes/inventory-v2.routes.test.ts",
   "src/scripts/report-product-image-orphans.test.ts",
   "src/services/product-image-cleanup.test.ts",
+  "src/services/storage-orphans.test.ts",
+  "src/repositories/catalog-deletion.test.ts",
   "src/services/inventory-publication-image.test.ts",
   "src/services/inventory-publication.test.ts",
   "src/services/sale-conversion.test.ts",

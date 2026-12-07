@@ -17,6 +17,7 @@ import {
   reactivateCatalogController,
   getCatalogOrderCountController,
 } from "../controllers/catalog.controller";
+import { makeCatalogDeletionController } from "../controllers/catalog-deletion.controller";
 
 const router = Router();
 
@@ -42,6 +43,10 @@ router.put("/:id", updateCatalogController);
 router.post("/:id/archive", archiveCatalogController);
 router.post("/:id/reactivate", reactivateCatalogController);
 router.get("/:id/order-count", getCatalogOrderCountController);
+// C-1b: the preview and the permanent deletion, with the name as confirmation. DELETE /:id stays for pages opened before it.
+const deletion = makeCatalogDeletionController();
+router.get("/:id/deletion-preview", deletion.preview);
+router.post("/:id/delete-permanently", deletion.remove);
 router.delete("/:id", deleteCatalogController);
 
 export default router;

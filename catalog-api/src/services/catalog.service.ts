@@ -6,8 +6,8 @@ import {
   archiveCatalog,
   reactivateCatalog,
   countCatalogOrders,
-  deleteCatalog,
 } from "../repositories/catalog.repository";
+import { deleteCatalogWithoutOrders } from "../repositories/catalog-deletion.repository";
 import { randomUUID } from "node:crypto";
 import { createProductImageSignedUrl, deleteProductImageFile, uploadProductImage } from "./storage.service";
 
@@ -134,13 +134,7 @@ export async function getCatalogOrderCountService(id: string, userId: string) {
 }
 
 export async function deleteCatalogService(id: string, userId: string) {
-  const catalog = await findCatalogById(id, userId);
-  if (!catalog) throw new Error("CATALOG_NOT_FOUND");
-  const orders = await countCatalogOrders(id);
-  if (orders > 0) {
-    throw new Error("CATALOG_HAS_ORDERS");
-  }
-  return deleteCatalog(id, userId);
+  return deleteCatalogWithoutOrders(userId, id);
 }
 
 

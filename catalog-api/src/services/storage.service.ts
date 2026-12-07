@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabase";
 import { prisma } from "../config/prisma";
 import type { ClosureStorage } from "./account-closure-worker";
+import type { StorageEntry } from "./storage-orphans.service";
 
 export const BUCKET_NAME = "product-images";
 
@@ -48,6 +49,16 @@ export const closureStorage: ClosureStorage = {
     if (error) throw new Error("STORAGE_REMOVE_FAILED");
   },
 };
+
+/** One page of a folder with dates and sizes, for the orphan review. */
+export async function listStorageFolder(prefix: string, offset: number): Promise<StorageEntry[]> {
+  const { data, error } = await supabase.storage.from(BUCKET_NAME).list(prefix, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
+  if (error) throw new Error("STORAGE_LIST_FAILED");
+  return data.map(entry => {
+    const size: unknown = entry.metadata?.size;
+    return { name: entry.name, folder: entry.id === null, createdAt: entry.created_at ?? null, updatedAt: entry.updated_at ?? null, bytes: typeof size === "number" ? size : null };
+  });
+}
 
 export async function createProductImageSignedUrl(
   filePath: string,

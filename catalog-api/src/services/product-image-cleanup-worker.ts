@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma";
-import { assertProductImagePath } from "../repositories/product-image-cleanup.repository";
-import type { ClosureStorage } from "./account-closure-worker";
+import { isStoredFileInUse } from "../repositories/product-image-cleanup.repository";
+import { assertOwnedStoragePath, type ClosureStorage } from "./account-closure-worker";
+import { isStoredFilePath } from "./storage-path";
 
 export async function runProductImageCleanupBatch(storage: Pick<ClosureStorage, "remove">, database = prisma) {
   return database.$transaction(async tx => {
@@ -13,9 +14,10 @@ export async function runProductImageCleanupBatch(storage: Pick<ClosureStorage, 
     const task = await tx.productImageCleanupTask.findUniqueOrThrow({ where: { id: jobs[0].id } });
     try {
       if (task.bucket !== "product-images") throw new Error("INVALID_CLEANUP_BUCKET");
-      assertProductImagePath(task.path, task.catalogId);
+      assertOwnedStoragePath(task.path, [task.catalogId]);
+      if (!isStoredFilePath(task.path)) throw new Error("INVALID_CLEANUP_PATH");
       // Never remove an object still shared by a remaining image reference.
-      if (await tx.productImage.findFirst({ where: { url: task.path }, select: { id: true } })) throw new Error("IMAGE_STILL_REFERENCED");
+      if (await isStoredFileInUse(tx, task.path)) throw new Error("IMAGE_STILL_REFERENCED");
       await storage.remove([task.path]);
     } catch {
       const delay = Math.min(3600_000, 30_000 * 2 ** Math.min(task.attempts, 7));

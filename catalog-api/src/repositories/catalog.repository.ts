@@ -136,20 +136,6 @@ export async function countCatalogOrders(
   return prisma.order.count({ where: { catalogId } });
 }
 
-export async function deleteCatalog(
-  id: string,
-  userId: string
-) {
-  const orders = await prisma.order.count({ where: { catalogId: id } });
-  if (orders > 0) {
-    throw new Error("CATALOG_HAS_ORDERS");
-  }
-  return prisma.catalog.deleteMany({
-    where: { id, userId },
-  });
-}
-
-
 export async function findPublicCatalog(publicId: string, database = prisma) {
   const catalog = await database.catalog.findFirst({
     where: { publicId, active: true, archivedAt: null },
