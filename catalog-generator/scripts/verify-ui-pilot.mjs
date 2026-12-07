@@ -123,7 +123,8 @@ async function clickText(text) {
 }
 async function fits(label) {
   assert.ok(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), label + " document overflow");
-  assert.ok(await evaluate(`[...document.querySelectorAll('button')].filter(b=>b.getBoundingClientRect().height>0).every(b=>['36px','44px','48px'].includes(getComputedStyle(b).minHeight))`), label + " unified button sizes");
+  // The panel shell (menu, avatar) has its own sizes; this rule is for the buttons of the page.
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#contenido button')].filter(b=>b.getBoundingClientRect().height>0&&!['36px','44px','48px'].includes(getComputedStyle(b).minHeight)).map(b=>(b.getAttribute('aria-label')??b.textContent)+' '+getComputedStyle(b).minHeight)`), [], label + " unified button sizes");
 }
 
 try {
@@ -204,7 +205,7 @@ try {
   }
   if (!publicCards && !publicThemes && !paletteSettings) {
   await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });
-  await command("Page.navigate", { url: base + "/dashboard" });
+  await command("Page.navigate", { url: base + "/dashboard/catalogos" });
   await poll(() => evaluate(`Boolean(document.querySelector('button[aria-label="Archivar Catálogo local"]'))`));
   console.log("Local dashboard ready; checking keyboard and focus.");
   for (const width of [320, 390, 1024, 1440]) {
@@ -222,7 +223,7 @@ try {
     result.panel = [];
     for (const width of [320, 390, 1024, 1440]) {
       await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-      await command("Page.navigate", { url: base + "/dashboard" });
+      await command("Page.navigate", { url: base + "/dashboard/catalogos" });
       await poll(() => evaluate(`Boolean(document.querySelector('button[aria-label="Archivar Catálogo local"]'))`));
       await fits("dashboard " + width);
       await command("Page.navigate", { url: base + "/dashboard/catalogos/" + catalog.id });

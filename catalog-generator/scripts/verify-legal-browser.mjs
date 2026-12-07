@@ -66,7 +66,7 @@ try{
     stage='landing-footer';await command('Emulation.setScriptExecutionDisabled',{value:false});await go('/');
     const landing=await evaluate(`[...document.querySelectorAll('footer nav[aria-label="Contacto y páginas legales"] a')].map(a=>a.getAttribute('href'))`);assert.deepEqual(landing,['/contacto','/privacidad','/terminos']);assert.equal(await evaluate(`Boolean(document.getElementById('footer-coming-soon'))`),false);
     await navigate('FASHION');assert.deepEqual(await evaluate(`[...document.querySelectorAll('footer nav a')].map(a=>a.getAttribute('href'))`),landing);
-    const checkout=fs.readFileSync('components/public/PublicShoppingCartPage.tsx','utf8');assert.ok(checkout.includes('href="/privacidad"'));assert.ok(checkout.includes('Autorizo guardar estos datos para gestionar este pedido.'));
+    const checkout=fs.readFileSync('components/public/PublicShoppingCartPage.tsx','utf8');assert.ok(checkout.includes('href="/privacidad"'));assert.ok(checkout.includes('{CUSTOMER_CONSENT.text}'));assert.ok(fs.readFileSync('lib/customer-consent.ts','utf8').includes('Autorizo guardar estos datos para gestionar este pedido.'));
     stage='contact-form';await go('/contacto');await poll(()=>evaluate(`!document.querySelector('fieldset').disabled`));
     const requests=[];socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.method==='Network.requestWillBeSent')requests.push({url:m.params.request.url,method:m.params.request.method});});
     await command('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:folder});

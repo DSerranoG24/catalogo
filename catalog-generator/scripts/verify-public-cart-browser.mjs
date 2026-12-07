@@ -19,11 +19,13 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function poll(work,timeout=15000){const until=Date.now()+timeout;while(Date.now()<until){if(await work())return;await pause(40);}throw Error('TIMEOUT:'+stage);}
 function command(method,params={}){const id=++sequence;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP_TIMEOUT:'+method));},15000);pending.set(id,{resolve:value=>{clearTimeout(timer);resolve(value);},reject});socket.send(JSON.stringify({id,method,params}));});}
 async function evaluate(expression){const r=await command('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('EVALUATION_FAILED:'+stage+':'+(r.exceptionDetails.exception?.description?.split('\n')[0]??r.exceptionDetails.text));return r.result.value;}
+// The stored cart only admits product identifiers with the real (UUID) form.
+const productId=i=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
 function fixture(publicId){
   const [template,preset='null',content='full',layout='null']=publicId.split('~');
   const categories=[{id:'category-a',name:'Categoría A',slug:'a',imageUrl:null,position:0},{id:'category-b',name:'Categoría B',slug:'b',imageUrl:null,position:1}];
-  const products=Array.from({length:25},(_,i)=>({id:`p${i}`,name:`Producto ${i}`,slug:`producto-${i}`,description:null,brand:null,model:null,categoryId:categories[i%2].id,category:{id:categories[i%2].id,name:categories[i%2].name},price:1000,regularPrice:i===21?2000:null,discountPercent:i===21?50:null,saleEndsAt:null,images:[]}));
-  const banner={id:'b0',title:'Anuncio principal',subtitle:'Información legible sobre una superficie opaca.',linkType:'PRODUCT',linkValue:'p0',position:0,imageUrl:'http://127.0.0.1:4347/image.png'};
+  const products=Array.from({length:25},(_,i)=>({id:productId(i),name:`Producto ${i}`,slug:`producto-${i}`,description:null,brand:null,model:null,categoryId:categories[i%2].id,category:{id:categories[i%2].id,name:categories[i%2].name},price:1000,regularPrice:i===21?2000:null,discountPercent:i===21?50:null,saleEndsAt:null,images:[]}));
+  const banner={id:'b0',title:'Anuncio principal',subtitle:'Información legible sobre una superficie opaca.',linkType:'PRODUCT',linkValue:productId(0),position:0,imageUrl:'http://127.0.0.1:4347/image.png'};
   return {publicId,name:'Negocio de ejemplo con identidad propia',slug:'ejemplo',description:'Selección local de prueba',logoUrl:content==='logo'?'http://127.0.0.1:4347/image.png':null,whatsappPhone:null,whatsappMessage:null,phone:'+573000000000',businessHours:'Lunes a viernes\nDe 9:00 a 18:00',address:null,email:null,instagramUrl:null,facebookUrl:null,tiktokUrl:null,mapUrl:null,template,layoutPreset:layout==='null'?null:layout,themePreset:preset==='null'?null:preset,categories,products,
     featuredProducts:content==='empty'?[]:content==='two'?products.slice(0,2):products.slice(20,25),
     banners:content==='empty'||content==='two'?[]:content==='single'?[banner]:[banner,{...banner,id:'b1',title:'Ir a categoría B',linkType:'CATEGORY',linkValue:'category-b',position:1},{...banner,id:'b2',title:'Enlace externo',linkType:'EXTERNAL',linkValue:'https://example.invalid',position:2}]};
@@ -92,7 +94,7 @@ try{
       await poll(()=>evaluate(`location.search==='?category=category-b'&&document.querySelectorAll('#productos [data-product-card]').length===12`));
     }
     stage='restore-units';
-    const seed=await command('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.pathname==='/c/FASHION')sessionStorage.setItem('catalogo-cart-FASHION',JSON.stringify({p0:2,p1:3}))`});
+    const seed=await command('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.pathname==='/c/FASHION')sessionStorage.setItem('catalogo-cart-FASHION',${JSON.stringify(JSON.stringify({[productId(0)]:2,[productId(1)]:3}))})`});
     await navigate('FASHION');
     await poll(()=>evaluate(`document.querySelector('[data-catalog-cart-count]').textContent==='5'`));
     await command('Page.removeScriptToEvaluateOnNewDocument',{identifier:seed.identifier});
@@ -102,7 +104,7 @@ try{
     assert.equal(await evaluate(`document.querySelector('[data-catalog-cart-announcement]').textContent`),'Carrito: 7 unidades');
     const size=await evaluate(`({height:document.querySelector('[data-catalog-cart-bar]').offsetHeight,width:document.querySelector('[data-catalog-cart-count]').offsetWidth})`);
     stage='overflow-units';
-    const overflowSeed=await command('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.pathname==='/c/FASHION')sessionStorage.setItem('catalogo-cart-FASHION',JSON.stringify({p0:99,p1:2}))`});
+    const overflowSeed=await command('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.pathname==='/c/FASHION')sessionStorage.setItem('catalogo-cart-FASHION',${JSON.stringify(JSON.stringify({[productId(0)]:99,[productId(1)]:2}))})`});
     await navigate('FASHION');
     await poll(()=>evaluate(`document.querySelector('[data-catalog-cart-count]').textContent==='99+'`));
     await command('Page.removeScriptToEvaluateOnNewDocument',{identifier:overflowSeed.identifier});

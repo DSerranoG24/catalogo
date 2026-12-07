@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+/** The stored cart only admits product identifiers with the real (UUID) form. */
+export const productId = number => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+
 export function cardFixture(catalog, publicId) {
   const category = { id: "category-long", name: "Accesorios y productos de una categoría con un nombre muy largo", slug: "accesorios", imageUrl: null, position: 0 };
   const names = ["Auriculares", "Auriculares inalámbricos con estuche", "Auriculares inalámbricos con cancelación de ruido y un nombre suficientemente largo para comprobar el truncado", "Producto local", "Accesorio vertical", "Sin fotografía"];
-  const products = names.map((name, i) => ({ ...catalog.products[0], id: "p" + (i + 1), slug: "producto-" + i, name,
+  const products = names.map((name, i) => ({ ...catalog.products[0], id: productId(i + 1), slug: "producto-" + i, name,
     price: i === 2 ? 123456789 : 65000 + i * 1000, regularPrice: i === 1 ? 90000 : null, discountPercent: i === 1 ? 27 : null,
     description: i % 2 ? null : "Descripción de ejemplo que no debe provocar diferencias de altura.", brand: "Marca local", categoryId: category.id,
     category: { id: category.id, name: category.name },
@@ -75,7 +78,7 @@ export async function verifyPublicCards({ command, evaluate, poll, pause, base, 
           fs.writeFileSync(path.join(folder, `cards-${template}-${width}.png`), Buffer.from(screenshot.data, "base64"));
         }
       }
-      await evaluate(`sessionStorage.setItem('catalogo-cart-${template}',JSON.stringify({p1:2,p2:1}))`);
+      await evaluate(`sessionStorage.setItem('catalogo-cart-${template}',${JSON.stringify(JSON.stringify({ [productId(1)]: 2, [productId(2)]: 1 }))})`);
       await command("Page.navigate", { url: base + "/c/" + template + "/carrito" });
       try {
         await poll(() => evaluate(`document.querySelector('h1')?.textContent==='Carrito'&&document.body.textContent.includes('Auriculares')`));

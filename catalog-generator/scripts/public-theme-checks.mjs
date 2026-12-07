@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
+import { productId } from "./public-product-card-checks.mjs";
 import { auditThemeContrast } from "./public-theme-contrast.mjs";
 
 const templates = ["TECH", "FASHION", "BEAUTY", "GLAMOUR", "EDITORIAL", "GRID", "BOUTIQUE"];
@@ -9,7 +10,7 @@ const widths = [320, 390, 1024, 1440];
 export function themeFixture(catalog, publicId) {
   const [template, preset] = publicId.split("~");
   const category = { id: "category", name: "Selección", slug: "seleccion", imageUrl: null, position: 0 };
-  const products = Array.from({ length: 21 }, (_, i) => ({ ...catalog.products[0], id: `p${i + 1}`, slug: `producto-${i}`,
+  const products = Array.from({ length: 21 }, (_, i) => ({ ...catalog.products[0], id: productId(i + 1), slug: `producto-${i}`,
     name: `Producto local ${i + 1}`, categoryId: category.id, category: { id: category.id, name: category.name },
     regularPrice: i === 1 ? 2000 : null, discountPercent: i === 1 ? 50 : null,
     saleEndsAt: i === 1 ? "2099-01-01T00:00:00.000Z" : null, images: [] }));
@@ -41,7 +42,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
     await navigateDocument(`${base}/c/${id}`);
     await poll(() => evaluate(`Boolean(document.querySelector('[data-product-card]'))`));
     if (kind.startsWith("cart")) {
-      let quantities = kind === "cart-full" ? { p1: 2, p2: 1 } : {};
+      let quantities = kind === "cart-full" ? { [productId(1)]: 2, [productId(2)]: 1 } : {};
       if (kind === "cart-full" && process.env.CATALOG_THEME_LOCAL_API) {
         const data = await (await fetch(`${process.env.CATALOG_THEME_LOCAL_API}/public/catalogs/${encodeURIComponent(id)}`)).json();
         quantities = { [data.catalog.products[0].id]: 2, [data.catalog.products[1].id]: 1 };
