@@ -40,7 +40,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }
 
-  const backLink = accountNavigation && <nav aria-label="Volver desde cuenta" className="mx-auto mt-8 max-w-2xl px-5">
+  const backLink = accountNavigation && <nav aria-label="Volver desde cuenta" className="mx-auto mt-4 w-full max-w-[90rem] px-4 sm:px-8">
     <Link data-account-back-link href={accountNavigation.backHref} prefetch={false} className="inline-flex min-h-10 items-center gap-2 rounded text-sm font-semibold text-[#52675c] hover:text-[var(--brand-forest)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--brand-emerald)]">
       <span aria-hidden="true">←</span>{accountNavigation.backLabel}
     </Link>

@@ -103,7 +103,7 @@ try {
     checks.push("Contrast: " + Object.entries(contrast).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", "));
 
     // Every entry navigates and is the only aria-current="page".
-    for (const [label, href, marker] of [["Vender", "/dashboard/ventas", "Ventas"], ["Inventario", "/dashboard/inventario", "Inventario"], ["Catálogo", "/dashboard/catalogo", "Crea tu tienda"], ["Gastos", "/dashboard/gastos", "Gastos"], ["Ajustes", "/dashboard/cuenta", "Configuración de cuenta"], ["Inicio", "/dashboard", "Hola"]]) {
+    for (const [label, href, marker] of [["Vender", "/dashboard/ventas", "Ventas"], ["Inventario", "/dashboard/inventario", "Inventario"], ["Catálogo", "/dashboard/catalogo", "Crea tu tienda"], ["Gastos", "/dashboard/gastos", "Gastos"], ["Ajustes", "/dashboard/cuenta/negocio", "Mi negocio"], ["Inicio", "/dashboard", "Hola"]]) {
       await evaluate(`[...${visibleNav}.querySelectorAll('a')].find(a=>a.textContent.trim()===${JSON.stringify(label)}).click()`);
       await poll(async () => (await pathname()) === href);
       await waitText(marker);
@@ -114,7 +114,13 @@ try {
         assert.equal(await evaluate("Boolean(document.querySelector('[data-store-wizard]'))"), true, "without a store, the wizard");
         assert.equal(await evaluate(`[...document.querySelectorAll('main button')].some(b=>b.textContent.includes('Cerrar sesión'))`), false, "Catálogo has no own logout button");
       }
-      if (label === "Ajustes") assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').getAttribute('href')`), "/dashboard");
+      if (label === "Ajustes") {
+        // Cuenta is the other section: Ajustes stays active and it keeps its link back.
+        await evaluate(`[...document.querySelectorAll('nav[aria-label="Secciones de Ajustes"] a')].find(a=>a.textContent==='Cuenta').click()`);
+        await poll(async () => (await pathname()) === "/dashboard/cuenta"); await waitText("Cerrar cuenta");
+        assert.deepEqual(await evaluate(`[...${visibleNav}.querySelectorAll('[aria-current="page"]')].map(a=>a.textContent.trim())`), [label]);
+        assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').getAttribute('href')`), "/dashboard");
+      }
     }
     await evaluate(`location.assign('/dashboard/catalogos/nuevo')`); await poll(async () => (await pathname()) === "/dashboard/catalogo"); await waitText("Crea tu tienda");
     await evaluate(`location.assign('/dashboard/ventas/pedidos')`); await waitText("Todavía no tienes una tienda");
@@ -140,7 +146,7 @@ try {
     await poll(() => evaluate(`!document.querySelector('#avatar-menu')&&document.activeElement?.getAttribute('aria-label')==='Menú de cuenta'`));
     await evaluate(`document.querySelector('button[aria-label="Menú de cuenta"]').click()`);
     await evaluate(`[...document.querySelectorAll('#avatar-menu a')].find(a=>a.textContent.trim()==='Ajustes').click()`);
-    await poll(async () => (await pathname()) === "/dashboard/cuenta");
+    await poll(async () => (await pathname()) === "/dashboard/cuenta/negocio");
     assert.equal(await evaluate(`Boolean(document.querySelector('#avatar-menu'))`), false, "menu closes after navigating");
     checks.push("Avatar menu: initial, name/email only when open, keyboard open with focus inside, Escape returns focus, Ajustes navigates and closes");
 
@@ -170,7 +176,7 @@ try {
     // Layout: no overflow and touch targets ≥ 44 px on every page and width.
     for (const width of [375, 768, 1024, 1440]) {
       await viewport(width);
-      for (const page of ["/dashboard", "/dashboard/catalogo", "/dashboard/ventas/pedidos", "/dashboard/ventas", "/dashboard/inventario", "/dashboard/gastos", "/dashboard/cuenta"]) {
+      for (const page of ["/dashboard", "/dashboard/catalogo", "/dashboard/ventas/pedidos", "/dashboard/ventas", "/dashboard/inventario", "/dashboard/gastos", "/dashboard/cuenta/negocio", "/dashboard/cuenta"]) {
         await evaluate(`location.assign(${JSON.stringify(page)})`); await poll(async () => (await pathname()) === page);
         await poll(() => evaluate(`!document.body.innerText.includes('Verificando sesión')`));
         await new Promise(r => setTimeout(r, 250));

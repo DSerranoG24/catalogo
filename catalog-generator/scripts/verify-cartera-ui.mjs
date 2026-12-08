@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { filterFromParam, initials, limitInput, limitUse, oldestLine, paramOfFilter, parseList, parseStatement, parseSummary, parseTermSettings, receiptMessage, reminderMessage, reminderOf,
+import { filterFromParam, initials, limitInput, limitUse, oldestLine, paramOfFilter, parseList, parseSigner, parseStatement, parseSummary, parseTermSettings, receiptMessage, reminderMessage, reminderOf,
   statementRows, statusLabel, whatsappLink, whatsappNumber } from "../lib/cartera-ui.mjs";
 import { detailActions } from "../lib/sale-detail-ui.mjs";
 import { formatPesos } from "../lib/pos-ui.mjs";
@@ -43,6 +43,11 @@ assert.deepEqual([whatsappNumber("300 555 0142"), whatsappNumber("573005550142")
 const reminder = reminderMessage(reminderOf(row(), "2026-12-01"), formatPesos);
 assert.equal(reminder, `Hola Andrea, te recuerdo que tienes un saldo pendiente de ${formatPesos("420000")}, vencido desde el 15/10/2026. Cualquier abono es bienvenido. ¡Gracias!`);
 assert.equal(reminderMessage(reminderOf(row({ oldestDueDate: "2026-12-10", overdue: "0" }), "2026-12-01"), formatPesos).includes("que vence el 10/12/2026"), true, "not overdue: the nearest due date");
+// C-7: the message says which business writes, and the number is read with its country.
+assert.match(reminderMessage(reminderOf(row(), "2026-12-01"), formatPesos, "Celulares DSerrano"), /^Hola \S+, te escribe Celulares DSerrano\. Te recuerdo que tienes un saldo/);
+assert.match(receiptMessage({ fullName: "Ana", amount: "1", receivedOn: "2026-12-01", balance: "0" }, formatPesos, "Celulares DSerrano"), /^Hola Ana, te escribe Celulares DSerrano\. Recibimos tu abono/);
+assert.deepEqual([whatsappNumber("3005550142", "MX"), whatsappNumber("+52 55 1234 5678", "MX"), whatsappNumber("+52 55 1234 5678")], [null, "525512345678", "525512345678"]);
+assert.deepEqual([parseSigner({ result: { business: { name: " Mi negocio ", country: "MX" } } }), parseSigner({ result: {} })], [{ name: "Mi negocio", country: "MX" }, { name: "", country: "CO" }]);
 const link = whatsappLink("3005550142", reminder);
 assert.ok(link.startsWith("https://wa.me/573005550142?text=Hola%20Andrea"));
 assert.equal(whatsappLink("6015550142", reminder), null, "no valid mobile: no button");

@@ -12,7 +12,7 @@ import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { bogotaToday, dueDateError, formatDay, isCalendarDay } from "@/lib/fiado-ui.mjs";
 import { reasonError } from "@/lib/sale-detail-ui.mjs";
 import { documentLabel, initials, limitInput, limitUse, methodLabel, parseStatement, receiptMessage, RECEIPT_METHODS, reminderMessage, statementRows, STATUS_TONES, whatsappLink,
-  type OpenDocument, type Statement } from "@/lib/cartera-ui.mjs";
+  type Signer, type OpenDocument, type Statement } from "@/lib/cartera-ui.mjs";
 
 type Mode = null | "receipt" | "credit" | "debt" | "limit" | { voidReceipt: string } | { voidDebt: string } | { debtDue: string };
 type Done = { amount: string; receivedOn: string; balance: string };
@@ -31,8 +31,8 @@ const docKey = (d: { type: string; id: string }) => `${d.type}:${d.id}`;
  * kept across «Reintentar», so a lost answer never charges twice. The limit (PATCH /customers/:id) is no money operation.
  * `startReceipt` opens «Registrar abono», optionally with a chosen sale (from the sale detail, «Abonar»).
  */
-export default function CustomerPanel({ customerId, startReceipt, onClose, onChanged, inSheet = false }: {
-  customerId: string; startReceipt: { saleId: string | null; nonce: number } | null; onClose: () => void; onChanged: () => void; inSheet?: boolean;
+export default function CustomerPanel({ customerId, signer, startReceipt, onClose, onChanged, inSheet = false }: {
+  customerId: string; signer: Signer; startReceipt: { saleId: string | null; nonce: number } | null; onClose: () => void; onChanged: () => void; inSheet?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ revision: number; data: Statement | null; error: ReturnType<typeof describeFailure> | null } | null>(null);
@@ -93,7 +93,7 @@ export default function CustomerPanel({ customerId, startReceipt, onClose, onCha
       : null;
   const debt = BigInt(data.debt), credit = BigInt(data.creditBalance);
   const reminder = debt > ZERO ? whatsappLink(customer.phone, reminderMessage({ fullName: customer.fullName, debt: data.debt,
-    dueDate: overdueDocs.length ? overdueDocs.map(d => d.dueDate).sort()[0] : nearest?.dueDate ?? null, overdue: overdueDocs.length > 0 }, formatPesos)) : null;
+    dueDate: overdueDocs.length ? overdueDocs.map(d => d.dueDate).sort()[0] : nearest?.dueDate ?? null, overdue: overdueDocs.length > 0 }, formatPesos, signer.name), signer.country) : null;
   const chosen: OpenDocument | null = target === "oldest" ? null : data.documents.find(d => docKey(d) === target) ?? null;
   const owedOnTarget = chosen ? chosen.balance : data.debt;
   const failure = command.failure;
@@ -193,7 +193,7 @@ export default function CustomerPanel({ customerId, startReceipt, onClose, onCha
   const voidReceipt = mode && typeof mode === "object" && "voidReceipt" in mode ? data.receipts.find(r => r.id === mode.voidReceipt) ?? null : null;
   const voidDebt = mode && typeof mode === "object" && "voidDebt" in mode ? data.openingDebts.find(d => d.id === mode.voidDebt) ?? null : null;
   const dueDebt = mode && typeof mode === "object" && "debtDue" in mode ? data.openingDebts.find(d => d.id === mode.debtDue) ?? null : null;
-  const receiptLink = done ? whatsappLink(customer.phone, receiptMessage({ fullName: customer.fullName, amount: done.amount, receivedOn: done.receivedOn, balance: done.balance }, formatPesos)) : null;
+  const receiptLink = done ? whatsappLink(customer.phone, receiptMessage({ fullName: customer.fullName, amount: done.amount, receivedOn: done.receivedOn, balance: done.balance }, formatPesos, signer.name), signer.country) : null;
 
   return <section aria-labelledby="cartera-customer-title" data-cartera-customer={customer.id} className="min-w-0 space-y-5">
     <div className="flex items-start gap-3">

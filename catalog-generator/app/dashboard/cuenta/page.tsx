@@ -1,5 +1,8 @@
 import CloseAccountForm from "@/components/auth/CloseAccountForm";
+import SettingsHeader, { settingsShell } from "@/components/business/SettingsHeader";
+import { heading, panel } from "@/components/store/ui";
 
 export default function AccountSettingsPage() {
-  return <main className="mx-auto max-w-2xl px-5 py-10"><h1 className="text-2xl font-semibold text-[#263b31]">Configuración de cuenta</h1><h2 className="mt-8 text-xl font-semibold text-[#263b31]">Cerrar cuenta</h2><CloseAccountForm /></main>;
+  return <main className={settingsShell}><SettingsHeader current="Cuenta" />
+    <section aria-labelledby="close-account-title" className={`${panel} max-w-3xl`}><h2 id="close-account-title" className={heading}>Cerrar cuenta</h2><CloseAccountForm /></section></main>;
 }

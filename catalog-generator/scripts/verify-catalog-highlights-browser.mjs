@@ -81,7 +81,7 @@ try {
   stage='workspace';await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});
   await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await pause(150);
   report.weights.initial=weight();
-  stage='settings';assert.equal(await click('Diseño'),true);await poll(()=>evaluate(`Boolean([...document.querySelectorAll('h3')].find(e=>e.textContent==='Información del negocio'))`));await pause(300);
+  stage='settings';assert.equal(await click('Diseño'),true);await poll(()=>evaluate(`Boolean(document.querySelector('[data-business-summary]'))`));await pause(300);
   report.weights.settings=weight();
   if(layoutSettings){
     await command('Accessibility.enable');
@@ -89,13 +89,11 @@ try {
       stage='layout-settings:'+width;await command('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<500});
       assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
       await evaluate('window.__layoutForm=document.querySelector("form");true');
-      await setInput('form input[required][maxlength="100"]','Layout draft '+width);
       for(const layout of ['sidebar','sidebar-compact',null]){
         const selector='input[name="catalog-layout"][value="'+(layout??'')+'"]';
         const count=layoutSaves.length;await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);assert.equal(layoutSaves.length,count);
-        assert.equal(await evaluate(`document.querySelector('form input[required][maxlength="100"]').value`),'Layout draft '+width);
         await evaluate('document.querySelector("form button[type=submit]").click()');await poll(()=>layoutSaves.length===count+1);await poll(()=>evaluate('!document.querySelector("form button[type=submit]").disabled'));
-        assert.equal(layoutSaves.at(-1).layoutPreset,layout);assert.equal(layoutSaves.at(-1).name,'Layout draft '+width);assert.equal(layoutSaves.at(-1).themePreset,null);
+        assert.equal(layoutSaves.at(-1).layoutPreset,layout);assert.deepEqual(Object.keys(layoutSaves.at(-1)).sort(),['layoutPreset','template','themePreset']);assert.equal(layoutSaves.at(-1).themePreset,null);
         assert.ok(await evaluate('window.__layoutForm===document.querySelector("form")'));
       }
       await evaluate(`document.querySelector('input[name="catalog-layout"][value=""]').focus()`);
@@ -104,12 +102,12 @@ try {
       assert.ok(await evaluate('parseFloat(getComputedStyle(document.activeElement.closest("label")).outlineWidth)>=2'));
       const {nodes}=await command('Accessibility.getFullAXTree');const radios=nodes.filter(n=>n.role?.value==='radio'&&/Cl|Lateral/.test(n.name?.value??''));assert.ok(radios.length>=3);
     }
-    report.checks.push('layout selector: 15 saves, explicit null, draft-only selection, native arrows, visible focus, accessibility tree, preserved form/name/theme at five widths');
+    report.checks.push('layout selector: 15 saves, explicit null, draft-only selection, native arrows, visible focus, accessibility tree, preserved form and theme, never the data of the business, at five widths');
     assert.deepEqual(errors,[]);
   }
   if(!baseline&&!layoutSettings){
     stage='banner-create-and-failure';
-    await evaluate(`(()=>{const e=[...document.querySelectorAll('label')].find(e=>e.textContent.trim().startsWith('Descripción del negocio')).querySelector('textarea');e.dataset.testDraft='true';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Borrador de negocio sin guardar');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await evaluate(`document.querySelector('input[name="catalog-layout"][value="sidebar"]').click()`);
     assert.equal(await click('Banners y destacados'),true);await poll(()=>evaluate(`Boolean([...document.querySelectorAll('button')].find(e=>e.textContent==='Agregar banner'&&!e.disabled))`));
     assert.equal(await click('Agregar banner'),true);await poll(()=>evaluate(`Boolean(document.querySelector('form[aria-label="Nuevo banner"]'))`));
     const editor='form[aria-label="Nuevo banner"]';
@@ -127,8 +125,8 @@ try {
     assert.equal(await evaluate(`document.querySelector('form[aria-label="Nuevo banner"] input[name="linkValue"]').value`),'https://example.invalid/oferta');
     failBannerUpload=false;assert.equal(await click('Guardar banner'),true);await poll(()=>banners.length===1);await poll(()=>evaluate(`!document.querySelector('form[aria-label="Nuevo banner"]')`));
     assert.equal(reads.filter(r=>r.method==='PUT'&&r.path===`/api/catalogs/${id}`).length,0);
-    assert.equal(await evaluate(`document.querySelector('textarea[data-test-draft]')?.value`),'Borrador de negocio sin guardar');
-    report.weights.editor=weight();report.checks.push('banner compression, 16:9 preview, failed upload retains draft, save never submits business form');
+    assert.equal(await evaluate(`document.querySelector('input[name="catalog-layout"][value="sidebar"]').checked`),true);
+    report.weights.editor=weight();report.checks.push('banner compression, 16:9 preview, failed upload retains draft, save never submits the design form');
     stage='banner-order-status-delete';
     banners.push({id:'33333333-3333-4333-8333-000000000002',title:'Anuncio Dos',subtitle:null,linkType:'EXTERNAL',linkValue:'https://example.invalid',position:1,active:false,imagePath:'fixture/image.png',imageUrl:'https://127.0.0.1:4339/image.png'});
     await poll(()=>click('Productos'));await poll(()=>click('Banners y destacados'));await poll(()=>evaluate(`Boolean(document.querySelector('button[aria-label="Subir Anuncio Dos"]'))`));

@@ -16,7 +16,7 @@ const errorText = (failure: unknown, fallback: string) => {
 };
 
 /** «Eliminar la tienda»: what is deleted, and the name of the store as confirmation. Mount it only while open. */
-export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { catalog: Pick<Catalog, "id" | "name">; onClose: () => void; onDeleted: () => void }) {
+export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { catalog: Pick<Catalog, "id" | "name"> & { businessSaved?: boolean }; onClose: () => void; onDeleted: () => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reload, setReload] = useState(0);
   const [name, setName] = useState("");
@@ -61,7 +61,7 @@ export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { c
       <dl className="mt-4 grid grid-cols-2 gap-2">
         {rows.map(([label, value]) => <div key={label} className="rounded-xl bg-[var(--vy-surface-soft)] px-3 py-2"><dt className="text-xs text-[var(--vy-text-muted)]">{label}</dt><dd className="text-lg font-semibold tabular-nums text-[var(--vy-text)]">{value.toLocaleString("es-CO")}</dd></div>)}
       </dl>
-      <p className="mt-3 text-sm leading-6 text-[var(--vy-text-muted)]">También se borran el logo y las imágenes de los banners. Tus clientes, tus ventas y tu inventario se conservan.</p>
+      <p className="mt-3 text-sm leading-6 text-[var(--vy-text-muted)]">{catalog.businessSaved ? "También se borran las imágenes de los banners. Los datos de Mi negocio, tus clientes, tus ventas y tu inventario se conservan." : "También se borran los datos del negocio, el logo y las imágenes de los banners. Tus clientes, tus ventas y tu inventario se conservan."}</p>
     </>}
     {blocked && <p className={dialogStyles.warning}>{preview!.ordersWithSale === 1 ? "Un pedido de esta tienda se convirtió en venta" : `${preview!.ordersWithSale} pedidos de esta tienda se convirtieron en ventas`}, así que no se puede eliminar. Puedes pasarla a borrador: deja de ser pública y conserva su historial.</p>}
     <form onSubmit={remove}>

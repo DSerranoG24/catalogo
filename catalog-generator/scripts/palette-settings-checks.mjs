@@ -8,8 +8,9 @@ const values = ["forest", "ocean", "terracotta", "rose", "violet", "graphite", "
 const names = ["Predeterminado", "Bosque", "Océano", "Terracota", "Rosa", "Violeta", "Grafito", "Menta noche", "Ámbar noche"];
 const group = '[role="radiogroup"][aria-labelledby="catalog-palette-title"]';
 const input = value => `${group} input[value=${JSON.stringify(value ?? "")}]`;
+const layoutInput = value => `input[name="catalog-layout"][value="${value}"]`;
 
-export async function verifyPaletteSettings({ command, evaluate, poll, pause, fill, clickText, base, folder, saves }) {
+export async function verifyPaletteSettings({ command, evaluate, poll, pause, clickText, base, folder, saves }) {
   const results = [];
   const initialJavaScript = await measureSettingsJavaScript(base);
   const review = async label => {
@@ -39,7 +40,11 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
     await poll(() => evaluate(`!document.querySelector('form button[type=submit]').disabled&&document.body.textContent.includes('Cambios guardados.')`));
     assert.equal(saves.at(-1).template, template);
     assert.equal(saves.at(-1).themePreset, preset);
-    assert.ok(await evaluate("window.__paletteForm===document.querySelector('form')&&window.__paletteName===document.querySelector('form input[required][maxlength=\"100\"]')"), "Saving never remounts form or name field");
+    assert.ok(await evaluate("window.__paletteForm===document.querySelector('form')"), "Saving never remounts the form");
+  }
+  async function chooseLayout(value) {
+    await evaluate(`document.querySelector('${layoutInput(value)}').click()`);
+    await poll(() => evaluate(`document.querySelector('${layoutInput(value)}').checked`));
   }
   async function template(index) {
     await evaluate(`document.querySelectorAll('[role="radiogroup"][aria-label="Plantilla de la tienda"] button')[${index}].click()`);
@@ -49,7 +54,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
     await command("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
     await command("Page.navigate", { url: `${base}/dashboard/catalogo?seccion=diseno` });
     await poll(() => evaluate(`document.querySelectorAll('${group} input').length===9&&!document.querySelector('${group} input[value=""]').disabled`));
-    await evaluate("window.__paletteForm=document.querySelector('form');window.__paletteName=document.querySelector('form input[required][maxlength=\"100\"]');true");
+    await evaluate("window.__paletteForm=document.querySelector('form');true");
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"), width + " fits");
     for (const [index, id] of [[1, "FASHION"], [2, "BEAUTY"], [3, "GLAMOUR"], [0, "TECH"]]) {
       await template(index);
@@ -83,7 +88,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
 
     // Preserve a persisted palette, then reject an incompatible template draft.
     await template(1); await choose("forest"); await save("FASHION", "forest");
-    await fill('form input[required][maxlength="100"]', "Marca sin guardar");
+    await chooseLayout("sidebar");
     await template(0);
     assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("forest"))}).checked&&document.querySelector(${JSON.stringify(input("forest"))}).disabled&&document.querySelector('form button[type=submit]').disabled&&document.getElementById('catalog-palette-warning').textContent.includes('Tu selección se conserva')`));
     const count = saves.length;
@@ -92,10 +97,11 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
     assert.equal(saves.length, count, "Even a forced submit cannot save an incompatible draft");
     await review(`TECH incompatible ${width}`);
     await choose("night-mint"); await save("TECH", "night-mint");
-    await fill('form input[required][maxlength="100"]', "Otro borrador conservado");
+    assert.equal(saves.at(-1).layoutPreset, "sidebar", "The layout draft survives the rejected template");
+    await chooseLayout("");
     await choose("night-amber");
     await clickText("Restablecer colores");
-    assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("night-mint"))}).checked&&window.__paletteForm===document.querySelector('form')&&window.__paletteName.value==='Otro borrador conservado'`), "Reset keeps persisted palette and unrelated draft");
+    assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("night-mint"))}).checked&&window.__paletteForm===document.querySelector('form')&&document.querySelector('${layoutInput("")}').checked`), "Reset keeps persisted palette and unrelated draft");
 
     await template(1); await choose(null);
     await evaluate(`document.querySelector(${JSON.stringify(input(null))}).focus()`);
@@ -117,7 +123,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
     await review(`hover ${width}`);
     await choose("night-amber");
     await clickText("Restablecer colores");
-    assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("night-mint"))}).checked&&window.__paletteName.value==='Otro borrador conservado'`));
+    assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("night-mint"))}).checked&&document.querySelector('${layoutInput("")}').checked`));
     await save("FASHION", "night-mint", true);
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
     const screenshot = await command("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });

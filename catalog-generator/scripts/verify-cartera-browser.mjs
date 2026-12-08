@@ -172,7 +172,7 @@ function read(url) {
   if (p === "/api/me") return { user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } };
   if (p === "/api/catalogs") return { catalogs: [] };
   if (p === "/api/dashboard/summary") return inicio(Number(q.get("days")));
-  if (p === "/api/receivables/settings") return { result: { ...settings, updatedAt: null } };
+  if (p === "/api/receivables/settings") return { result: { ...settings, updatedAt: null, business: { name: "Celulares DSerrano", country: "CO" } } };
   if (p === "/api/receivables/summary") {
     const rows = customers.map(rowOf), mine = receipts.filter(r => !r.parts.every(e => e.reversedAt) && r.receivedOn.slice(0, 7) === today.slice(0, 7));
     return { result: { asOf: today, debtTotal: rows.reduce((t, r) => t + BigInt(r.debt), 0n).toString(), debtCustomers: rows.filter(r => r.debt !== "0").length,
@@ -327,7 +327,7 @@ try {
     assert.deepEqual([body.amount, body.method, body.receivedOn, body.saleId, body.openingDebtId, body.expectedDebt], ["100000", "NEQUI", today, undefined, undefined, undefined]);
     assert.equal(debtNote.entries.at(-1)?.amount, 100000n, "oldest first: the opening debt due 47 days ago");
     const proof = await evaluate(`${inPanel("[data-receipt-whatsapp]")}?.href`);
-    assert.ok(proof && decodeURIComponent(proof).includes(`recibimos tu abono de ${money(100000).replace(" ", " ")}`) && decodeURIComponent(proof).includes(`saldo pendiente es ${money(400000).replace(" ", " ")}`), proof);
+    assert.ok(proof && decodeURIComponent(proof).includes(`te escribe Celulares DSerrano. Recibimos tu abono de ${money(100000).replace(" ", " ")}`) && decodeURIComponent(proof).includes(`saldo pendiente es ${money(400000).replace(" ", " ")}`), proof);
     await waitDebt(400000);
     checks.push("Receipt to the oldest: «Registrar abono» 100.000 Nequi with today's date goes to the opening debt due first; «Abono registrado… Nuevo saldo $ 400.000» and «Enviar comprobante por WhatsApp» with amount and new balance");
 

@@ -4,7 +4,7 @@ import type { Failure } from "./sales-ui.mjs";
 export type StoreFilter = "all" | "visible" | "hidden" | "noPhoto" | "noPrice" | "offer";
 export const STORE_FILTERS: StoreFilter[];
 export type StoreMissing = "NAME" | "WHATSAPP";
-export type OwnerStore = Catalog & { published: boolean; missing: StoreMissing[] };
+export type OwnerStore = Catalog & { published: boolean; missing: StoreMissing[]; /** There is a ficha of «Mi negocio» (C-7). An API before it does not say it. */ businessSaved?: boolean };
 export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
 export type StoreRow = {
   id: string; name: string; category: { id: string; name: string } | null; imageUrl: string | null; featured: boolean; store: { visible: boolean; reasons: StoreReason[] };
@@ -26,6 +26,5 @@ export function clientView(row: StoreRow): { tone: "ok" | "low" | "out"; label: 
 export const LINK_MAX: number;
 export function linkText(value: string, typing?: boolean): string;
 export function linkError(link: string): string;
-export function whatsappInput(value: string): { phone: string | null; error: string };
 export function missingText(missing: StoreMissing[]): string;
 export function storeFailure(error: unknown): Failure;

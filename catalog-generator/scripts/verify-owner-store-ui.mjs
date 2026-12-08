@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { clientView, linkError, linkText, missingText, parseFeatured, parseOwnerStore, parseSavedStore, parseStoreCategories, parseStoreProducts, rowDetail, storeFailure, storePrice, whatsappInput } from "../lib/owner-store-ui.mjs";
+import { clientView, linkError, linkText, missingText, parseFeatured, parseOwnerStore, parseSavedStore, parseStoreCategories, parseStoreProducts, rowDetail, storeFailure, storePrice } from "../lib/owner-store-ui.mjs";
 
 // C-6 (docs/catalog-contract.md, 4.6, 4.7b and 5): what the screen of Catálogo says, without a browser.
 const plain = value => value?.replace(/\s/g, " ") ?? value;
@@ -33,8 +33,7 @@ console.log("PASS a row: price, offer, variants and the state the client reads, 
 
 assert.deepEqual([linkText("  Celulares D'Serrano Ñandú "), linkText("mi-", true), linkText("mi-"), linkText("a".repeat(80)).length], ["celulares-d-serrano-nandu", "mi-", "mi", 60]);
 assert.deepEqual([linkError("mi-tienda"), Boolean(linkError("ab")), Boolean(linkError(""))], ["", true, true]);
-assert.deepEqual([whatsappInput("+57 300 123 4567"), whatsappInput("+57 "), whatsappInput("")], [{ phone: "+573001234567", error: "" }, { phone: null, error: "" }, { phone: null, error: "" }]);
-assert.ok(whatsappInput("3001234567").error);
+assert.match(storeFailure({ status: 409, code: "STORE_INCOMPLETE" }).detail, /Mi negocio/);
 assert.equal(missingText(["NAME", "WHATSAPP"]), "el nombre y el WhatsApp");
 console.log("PASS wizard: link from the name, WhatsApp with its country and what is missing to publish");
 

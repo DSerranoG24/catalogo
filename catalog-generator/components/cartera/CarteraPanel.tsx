@@ -11,8 +11,8 @@ import { describeFailure } from "@/lib/sales-ui.mjs";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { bogotaToday } from "@/lib/fiado-ui.mjs";
 import { isSaleId } from "@/lib/sale-detail-ui.mjs";
-import { FILTERS, filterFromParam, initials, oldestLine, paramOfFilter, parseList, parseSummary, parseTermSettings, reminderMessage, reminderOf, statusLabel, STATUS_TONES, whatsappLink,
-  type CarteraFilter, type ListRow, type Summary } from "@/lib/cartera-ui.mjs";
+import { FILTERS, filterFromParam, initials, oldestLine, paramOfFilter, parseList, parseSigner, parseSummary, parseTermSettings, reminderMessage, reminderOf, statusLabel, STATUS_TONES, whatsappLink,
+  type Signer, type CarteraFilter, type ListRow, type Summary } from "@/lib/cartera-ui.mjs";
 import CustomerPanel from "./CustomerPanel";
 import OtherCustomers from "./OtherCustomers";
 import FitAmount from "@/components/common/FitAmount";
@@ -54,6 +54,7 @@ export default function CarteraPanel() {
   const [listError, setListError] = useState(""), [loadingMore, setLoadingMore] = useState(false);
   const [query, setQuery] = useState(""), [q, setQ] = useState("");
   const [term, setTerm] = useState<{ defaultTermDays: number; version: number } | null>(null);
+  const [signer, setSigner] = useState<Signer>({ name: "", country: "CO" });
   const [termEdit, setTermEdit] = useState<string | null>(null), [termError, setTermError] = useState(""), [termBusy, setTermBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [receiptStart, setReceiptStart] = useState<{ saleId: string | null; nonce: number } | null>(null);
@@ -78,7 +79,7 @@ export default function CarteraPanel() {
   }, [filter, q, listKey]);
   useEffect(() => {
     let active = true;
-    apiRequest<unknown>("/receivables/settings").then(parseTermSettings).then(value => { if (active) setTerm(value); }, () => undefined);
+    apiRequest<unknown>("/receivables/settings").then(value => { const read = parseTermSettings(value); if (active) { setTerm(read); setSigner(parseSigner(value)); } }).catch(() => undefined);
     return () => { active = false; };
   }, []);
   // «Abonar» from a sale on credit: open the receipt with that sale chosen, once.
@@ -112,7 +113,7 @@ export default function CarteraPanel() {
     } catch (cause) { const failure = describeFailure(cause); setListError(`${failure.title}. ${failure.detail}`); }
     finally { setLoadingMore(false); }
   }
-  /** Business term (PUT /receivables/settings, with its version). Until Ajustes exists it lives here. */
+  /** Business term (PUT /receivables/settings, with its version). It lives here, not in Ajustes. */
   async function saveTerm() {
     const days = termEdit !== null && /^\d{1,3}$/.test(termEdit.trim()) ? Number(termEdit.trim()) : null;
     if (days === null || days > 365 || !term) { setTermError("El plazo va de 0 a 365 días."); return; }
@@ -133,7 +134,7 @@ export default function CarteraPanel() {
   const selectedRow = useMemo(() => rows?.find(row => row.id === selected) ?? null, [rows, selected]);
   // Kept while the same search reloads (after a limit or a debt is saved), so a customer just created stays on screen.
   const offerOthers = filter === "all" && q !== "" && !listError && Boolean(list?.key.startsWith(`${filter}|${q}|`)) && rows !== null && rows.length === 0;
-  const panel = selected ? <CustomerPanel key={selected} customerId={selected} startReceipt={receiptStart} onClose={() => choose(null)} onChanged={refresh} inSheet={!desktop} /> : null;
+  const panel = selected ? <CustomerPanel key={selected} customerId={selected} signer={signer} startReceipt={receiptStart} onClose={() => choose(null)} onChanged={refresh} inSheet={!desktop} /> : null;
 
   return <main className="vy-theme mx-auto w-full max-w-7xl space-y-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4">
     <div className="flex flex-wrap items-center justify-between gap-4">
@@ -200,7 +201,7 @@ export default function CarteraPanel() {
             : filter === "all" ? "Nadie con saldo coincide con la búsqueda." : "Ningún cliente coincide con el filtro o la búsqueda."}
           {filter !== "all" && q && <button type="button" data-search-all onClick={() => navigate({ filtro: null })} className={`ml-1 min-h-11 font-semibold text-[var(--vy-blue-600)] ${focus}`}>Buscar en todos</button>}</p>}
         {rows && rows.length > 0 && <ul aria-label="Clientes" className="@container space-y-2">{rows.map(row => {
-          const active = row.id === selected, link = BigInt(row.debt) > BigInt(0) ? whatsappLink(row.phone, reminderMessage(reminderOf(row, today), formatPesos)) : null;
+          const active = row.id === selected, link = BigInt(row.debt) > BigInt(0) ? whatsappLink(row.phone, reminderMessage(reminderOf(row, today), formatPesos, signer.name), signer.country) : null;
           const overLimit = row.creditLimit !== null && BigInt(row.debt) + BigInt(row.pendingOrderBalance) > BigInt(row.creditLimit);
           return <li key={row.id} data-cartera-row={row.id} data-status={row.status} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-2xl border p-3 @2xl:grid-cols-[auto_minmax(0,1fr)_auto] ${active ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"}`}>
             <span aria-hidden="true" className={`grid size-12 place-items-center rounded-full text-base font-bold ${STATUS_TONES[row.status]}`}>{initials(row.fullName)}</span>

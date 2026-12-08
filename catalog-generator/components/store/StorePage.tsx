@@ -10,6 +10,7 @@ import { Notice, focus, primary, secondary } from "@/components/inventory-v2/sha
 import { useSafeCommand } from "@/components/common/useSafeCommand";
 import { apiRequest, type Catalog } from "@/lib/api";
 import { missingText, parseOwnerStore, parseSavedStore, parseStoreProducts, storeFailure, type OwnerStore, type StoreCounts, type StoreFilter, type StoreProducts } from "@/lib/owner-store-ui.mjs";
+import { BUSINESS_PATH } from "@/lib/business-profile-ui.mjs";
 import CategoriesTab from "./CategoriesTab";
 import DesignTab from "./DesignTab";
 import HighlightsTab from "./HighlightsTab";
@@ -56,7 +57,7 @@ export default function StorePage() {
   const [design, setDesign] = useState<Design | null>(null), [chosen, setChosen] = useState<{ template: Catalog["template"] } | null>(null);
   // Once opened, Diseño stays mounted: what was typed and not saved survives a look at another tab.
   const [designOpened, setDesignOpened] = useState(false);
-  const [notice, setNotice] = useState(""), [previewOpen, setPreviewOpen] = useState(false), [askWhatsapp, setAskWhatsapp] = useState(0);
+  const [notice, setNotice] = useState(""), [previewOpen, setPreviewOpen] = useState(false);
   const publication = useSafeCommand(storeFailure);
 
   useEffect(() => {
@@ -119,22 +120,15 @@ export default function StorePage() {
       {!store.published && <section data-store-draft aria-labelledby="store-draft-title" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F9DBAF] bg-[#FFF8F0] px-4 py-3.5">
         <div className="min-w-0 flex-1 basis-72"><h2 id="store-draft-title" className="font-bold text-[var(--vy-text)]">Tu tienda está en borrador</h2>
           <p data-store-missing className="text-sm text-[#8A3B0C]">{store.missing.length ? `Para publicarla falta ${missingText(store.missing)}.` : counts?.visible === 0 ? "Ya la puedes publicar, pero todavía no muestra ningún producto." : "Solo tú la ves. Publícala cuando esté lista."}</p></div>
-        {store.missing.length ? <button type="button" data-complete-store onClick={() => { open("diseno"); setAskWhatsapp(value => value + 1); }} className={`${secondary} min-h-12 w-full rounded-2xl sm:w-auto`}>Completar datos</button>
+        {store.missing.length ? <Link href={BUSINESS_PATH} data-complete-store className={`${secondary} min-h-12 w-full rounded-2xl sm:w-auto`}>Completar datos</Link>
           : <button type="button" data-publish disabled={Boolean(publication.busy)} onClick={() => publish(true)} className={`${primary} w-full sm:w-auto`}>{publication.busy ?? "Publicar tienda"}</button>}
       </section>}
       <Figures counts={counts} />
       <nav aria-label="Secciones de Catálogo" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"><ul className="inline-flex gap-1 rounded-2xl bg-[#E6ECF8] p-1.5">{TABS.map(item => <li key={item.id}><button type="button" data-tab={item.id} aria-current={tab === item.id ? "page" : undefined} onClick={event => { open(item.id); event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }); }}
         className={`min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-semibold sm:text-base ${tab === item.id ? "bg-white text-[var(--vy-text)] shadow-sm" : "text-[#4A5A7D] hover:text-[var(--vy-text)]"} ${focus}`}>{item.text}</button></li>)}</ul></nav>
       {tab === "productos" && <ProductsTab query={query} onQuery={setQuery} list={list} current={list?.key === listKey} onChanged={changed} onReload={() => setRevision(value => value + 1)} />}
-      {(tab === "diseno" || designOpened) && <DesignTab key={store.id} shown={tab === "diseno"} store={store} chosen={chosen} askWhatsapp={askWhatsapp} publishing={publication.busy} onDesign={setDesign} onUnpublish={() => publish(false)}
-        onUpdated={patch => {
-          setStore(current => {
-            if (!current) return current;
-            const next = { ...current, ...patch };
-            return { ...next, missing: [...(next.name.trim() ? [] : ["NAME" as const]), ...(next.whatsappPhone ? [] : ["WHATSAPP" as const])] };
-          });
-          changed();
-        }}
+      {(tab === "diseno" || designOpened) && <DesignTab key={store.id} shown={tab === "diseno"} store={store} chosen={chosen} publishing={publication.busy} onDesign={setDesign} onUnpublish={() => publish(false)}
+        onUpdated={patch => { setStore(current => current && { ...current, ...patch }); changed(); }}
         onDeleted={() => { open("productos"); setDesignOpened(false); setDesign(null); setChosen(null); setList(null); setStore(null); }} />}
       {tab === "banners" && <HighlightsTab store={store} onChanged={changed} />}
       {tab === "categorias" && <CategoriesTab onChanged={changed} />}

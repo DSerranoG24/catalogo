@@ -6,8 +6,7 @@ import { catalogThemeChoices, isCatalogThemeCompatible } from "@/lib/catalog-the
 import type { StoredCatalogTemplate } from "@/lib/catalogTemplates";
 
 type Props = {
-  logoUrl: string | null;
-  logoFile: File | null;
+  logoUrl: string;
   template: StoredCatalogTemplate;
   value: string | null;
   persistedValue: string | null;
@@ -15,13 +14,12 @@ type Props = {
   onUse: (preset: string) => void;
   onChoose: () => void;
 };
-type Result = { source: File | string; template: StoredCatalogTemplate; value: string | null; request: number; id: string; colors: readonly string[] };
+type Result = { source: string; template: StoredCatalogTemplate; value: string | null; request: number; id: string; colors: readonly string[] };
 
-export default function CatalogLogoPaletteSuggestion({ logoUrl, logoFile, template, value, persistedValue, disabled, onUse, onChoose }: Props) {
+export default function CatalogLogoPaletteSuggestion({ logoUrl: source, template, value, persistedValue, disabled, onUse, onChoose }: Props) {
   const [request, setRequest] = useState(0);
   const [result, setResult] = useState<Result>();
   const consumedRequest = useRef(0);
-  const source = logoUrl ? logoFile ?? logoUrl : null;
   useEffect(() => {
     const manual = request > consumedRequest.current;
     consumedRequest.current = request;

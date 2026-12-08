@@ -46,7 +46,7 @@ const labels: Record<OrderStatus, string> = {
 };
 
 export default function OrdersPanel({ catalogId }: { catalogId: string }) {
-  const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [orders, setOrders] = useState<CustomerOrder[]>([]), [business, setBusiness] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -70,9 +70,9 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
 
   useEffect(() => {
     let active = true;
-    apiRequest<{ orders: CustomerOrder[]; nextCursor?: string | null }>(`/orders/catalog/${catalogId}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)
+    apiRequest<{ orders: CustomerOrder[]; nextCursor?: string | null; business?: { name?: string } }>(`/orders/catalog/${catalogId}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)
       .then((result) => {
-        if (active) { setOrders(result.orders); setNextCursor(result.nextCursor ?? null); }
+        if (active) { setOrders(result.orders); setBusiness(result.business?.name?.trim() ?? ""); setNextCursor(result.nextCursor ?? null); }
       })
       .catch((requestError) => {
         if (active) setError(requestError instanceof Error ? requestError.message : "No se pudieron cargar las órdenes.");
@@ -131,7 +131,7 @@ export default function OrdersPanel({ catalogId }: { catalogId: string }) {
   function whatsappReceipt(order: CustomerOrder) {
     if (!order.convertedSale) return "";
     const lines = order.convertedSale.lines.map(item => `${item.quantity} × ${item.itemName}: $${Number(item.lineTotal).toLocaleString("es-CO")}`).join("\n");
-    return `Comprobante de venta\nCliente: ${order.customerName}\n${lines}\nTotal: $${Number(order.convertedSale.total).toLocaleString("es-CO")} COP\nEstado: ${order.convertedSale.status}\nVenta: ${order.convertedSale.id}`;
+    return `Comprobante de venta${business ? ` de ${business}` : ""}\nCliente: ${order.customerName}\n${lines}\nTotal: $${Number(order.convertedSale.total).toLocaleString("es-CO")} COP\nEstado: ${order.convertedSale.status}\nVenta: ${order.convertedSale.id}`;
   }
 
   if (loading) return <div aria-label="Cargando órdenes" className="mt-5 grid gap-3 animate-pulse">{[0, 1].map((item) => <div key={item} className="rounded-2xl border border-[#e2e8e0] bg-white p-5"><div className="h-4 w-40 rounded-full bg-[#e8eee5]" /><div className="mt-3 h-3 w-28 rounded-full bg-[#edf1ec]" /><div className="mt-6 h-16 rounded-xl bg-[#f2f5f0]" /></div>)}</div>;

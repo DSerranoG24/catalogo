@@ -83,19 +83,13 @@ export const LINK_MAX = 60;
 /** What the owner types, as a link: without accents, capitals nor signs. While typing, a hyphen at the end stays. */
 export const linkText = (value, typing = false) => { const link = value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "").slice(0, LINK_MAX); return typing ? link : link.replace(/-$/, ""); };
 export const linkError = link => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(link) && link.length >= 3 && link.length <= LINK_MAX ? "" : "El enlace necesita al menos 3 letras o números, sin espacios.";
-/** «+57 300 123 4567» → «+573001234567». Only the prefix is like leaving it empty. */
-export function whatsappInput(value) {
-  const phone = value.replace(/[\s().-]/g, "");
-  if (!phone || /^\+\d{0,3}$/.test(phone)) return { phone: null, error: "" };
-  return /^\+[1-9]\d{7,14}$/.test(phone) ? { phone, error: "" } : { phone: null, error: "Escribe el WhatsApp con + y el código del país. Por ejemplo: +57 300 123 4567." };
-}
 export const missingText = missing => missing.map(code => code === "NAME" ? "el nombre" : "el WhatsApp").join(" y ");
 
 const ERRORS = {
   STORE_EXISTS: { title: "Ya tienes una tienda", detail: "Cada cuenta tiene una sola. Recarga para verla.", action: "reload" },
   STORE_LINK_TAKEN: { title: "Ese enlace ya está en uso", detail: "Elige otro para tu tienda.", action: null },
   STORE_NOT_FOUND: { title: "Todavía no tienes una tienda", detail: "Recarga para crearla.", action: "reload" },
-  STORE_INCOMPLETE: { title: "Falta algo para publicar la tienda", detail: "Completa el nombre y el WhatsApp en Diseño.", action: null },
+  STORE_INCOMPLETE: { title: "Falta algo para publicar la tienda", detail: "Completa el nombre y el WhatsApp en Ajustes, en «Mi negocio».", action: null },
   FEATURED_LIMIT: { title: "Ya tienes 5 destacados", detail: "Quita uno para destacar otro.", action: "reload" },
   FEATURED_NOT_ALLOWED: { title: "Ese producto no se puede destacar", detail: "Los servicios y los productos archivados no salen en la tienda.", action: "reload" },
   INVALID_STORE_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },

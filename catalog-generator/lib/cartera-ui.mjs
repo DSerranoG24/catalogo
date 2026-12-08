@@ -2,6 +2,7 @@
 // panel. No network. Money is a decimal string or BigInt, never a Number; every figure is the server's (GET /receivables,
 // /receivables/summary, /customers/:id/receivables). Dates are Bogotá calendar days shown as dd/mm/aaaa.
 import { formatDay } from "./fiado-ui.mjs";
+import { normalizeWhatsappPhone } from "./whatsapp-phone.mjs";
 
 const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const money = v => typeof v === "string" && /^(0|[1-9][0-9]*)$/.test(v);
@@ -55,6 +56,12 @@ export function parseTermSettings(value) {
   const r = value?.result;
   if (!object(r) || !Number.isInteger(r.defaultTermDays) || r.defaultTermDays < 0 || r.defaultTermDays > 365 || !Number.isInteger(r.version) || r.version < 0) fail("el plazo de fiado");
   return { defaultTermDays: r.defaultTermDays, version: r.version };
+}
+
+/** C-7: who writes the messages and from which country (GET /receivables/settings). An API before it does not answer them. */
+export function parseSigner(value) {
+  const { name, country } = object(value?.result?.business) ? value.result.business : {};
+  return { name: typeof name === "string" ? name.trim() : "", country: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : "CO" };
 }
 
 /** Status of a customer or a document, with the colours of the design (text on background ≥ 4.5:1). */
@@ -115,27 +122,24 @@ export function statementRows(statement) {
 
 // ---- WhatsApp, by hand (F3 will schedule reminders) ----
 
-/** Colombian mobile numbers only (10 digits starting with 3, with or without 57): anything else has no button. */
-export function whatsappNumber(phone) {
-  const digits = String(phone ?? "").replace(/\D/g, "");
-  if (/^3\d{9}$/.test(digits)) return `57${digits}`;
-  if (/^573\d{9}$/.test(digits)) return digits;
-  return null;
-}
+/** The number for wa.me, read with the country of the business; null: no button. */
+export const whatsappNumber = (phone, country) => normalizeWhatsappPhone(phone, country)?.slice(1) ?? null;
 const firstName = name => name.trim().split(/\s+/)[0] ?? "";
 /** wa.me link with a message written for the owner to send (nothing is sent automatically). */
-export function whatsappLink(phone, message) {
-  const number = whatsappNumber(phone);
+export function whatsappLink(phone, message, country) {
+  const number = whatsappNumber(phone, country);
   return number ? `https://wa.me/${number}?text=${encodeURIComponent(message)}` : null;
 }
+const greeting = (fullName, business) => `Hola ${firstName(fullName)}${business ? `, te escribe ${business}. ` : ", "}`;
+const start = (text, business) => business ? text[0].toUpperCase() + text.slice(1) : text;
 /** Reminder: the balance and the nearest due date (the oldest one if something is overdue). */
-export function reminderMessage({ fullName, debt, dueDate, overdue }, format) {
+export function reminderMessage({ fullName, debt, dueDate, overdue }, format, business = "") {
   const when = dueDate ? overdue ? `, vencido desde el ${formatDay(dueDate)}` : `, que vence el ${formatDay(dueDate)}` : "";
-  return `Hola ${firstName(fullName)}, te recuerdo que tienes un saldo pendiente de ${format(debt)}${when}. Cualquier abono es bienvenido. ¡Gracias!`;
+  return `${greeting(fullName, business)}${start("te recuerdo", business)} que tienes un saldo pendiente de ${format(debt)}${when}. Cualquier abono es bienvenido. ¡Gracias!`;
 }
 /** Receipt after an abono: amount, date and the new balance. */
-export function receiptMessage({ fullName, amount, receivedOn, balance }, format) {
-  return `Hola ${firstName(fullName)}, recibimos tu abono de ${format(amount)} el ${formatDay(receivedOn)}. ${BigInt(balance) > 0n ? `Tu saldo pendiente es ${format(balance)}.` : "Quedas al día."} ¡Gracias!`;
+export function receiptMessage({ fullName, amount, receivedOn, balance }, format, business = "") {
+  return `${greeting(fullName, business)}${start("recibimos", business)} tu abono de ${format(amount)} el ${formatDay(receivedOn)}. ${BigInt(balance) > 0n ? `Tu saldo pendiente es ${format(balance)}.` : "Quedas al día."} ¡Gracias!`;
 }
 /** For the reminder of a list row: the nearest relevant due date. */
 export function reminderOf(row, today) {

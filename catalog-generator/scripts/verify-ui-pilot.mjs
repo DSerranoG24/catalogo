@@ -107,9 +107,6 @@ async function checkTrap(role) {
     assert.ok(await evaluate(`document.querySelector('[role="${role}"]').contains(document.activeElement)`), "Shift+Tab stays inside dialog");
   }
 }
-async function fill(selector, value) {
-  await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-}
 async function clickText(text) {
   await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
 }
@@ -196,7 +193,7 @@ try {
   await command("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   if (paletteSettings) {
     await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });
-    result.paletteSettings = await verifyPaletteSettings({ command, evaluate, poll, pause, fill, clickText, base, folder, saves: paletteSaves });
+    result.paletteSettings = await verifyPaletteSettings({ command, evaluate, poll, pause, clickText, base, folder, saves: paletteSaves });
   }
   if (!publicCards && !publicThemes && !publicStore && !paletteSettings) {
   await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });

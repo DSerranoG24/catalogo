@@ -12,10 +12,13 @@ class Fail extends Error { constructor(status, code, extra = {}) { super(code); 
 const TAKEN = "celulares", day = offset => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date(Date.now() + offset * 86400000));
 const art = (color, glyph) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="${color}"/><text x="40" y="53" font-size="38" text-anchor="middle">${glyph}</text></svg>`)}`;
 
-let store, categories, products, banners, dropNext = false, deployed = true;
+let store, business, categories, products, banners, dropNext = false, deployed = true;
 const profile = ["description", "logoUrl", "nit", "quotationTerms", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl", "themePreset", "layoutPreset", "archivedAt"];
+// «Mi negocio» (C-7): the store answers the data of the ficha.
+const FICHA = ["description", "logoUrl", "nit", "quotationTerms", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl"];
+const ficha = data => ({ ...Object.fromEntries(FICHA.map(key => [key, null])), businessName: "", country: "CO", ...data });
 function seed() {
-  store = null; banners = []; receipts.clear(); mutations.length = 0;
+  store = null; business = null; banners = []; receipts.clear(); mutations.length = 0;
   categories = ["Celulares", "Accesorios", "Audio", "Repuestos"].map(name => ({ id: randomUUID(), name, hidden: false }));
   const add = (name, category, photo, variants, extra = {}) => ({ id: randomUUID(), name, categoryId: categories.find(c => c.name === category)?.id ?? null, photo, hidden: false, featuredAt: null, variants, ...extra });
   products = [
@@ -49,7 +52,11 @@ function listProducts(q) {
 const tally = list => ({ productCount: list.length, visibleCount: list.filter(shownIn).length });
 const listCategories = () => ({ categories: categories.map(c => ({ id: c.id, name: c.name, icon: null, hidden: c.hidden, ...tally(rows().filter(r => r.category?.id === c.id)) })), withoutCategory: tally(rows().filter(r => !r.category)) });
 const featured = () => products.filter(p => p.featuredAt !== null).sort((a, b) => b.featuredAt - a.featuredAt).map(view);
-const storeView = () => store && { ...store, missing: [!store.name && "NAME", !store.whatsappPhone && "WHATSAPP"].filter(Boolean) };
+function storeView() {
+  if (!store) return null;
+  if (business) { store.name = business.businessName; for (const key of FICHA) store[key] = business[key]; }
+  return { ...store, businessSaved: Boolean(business), missing: [!store.name && "NAME", !store.whatsappPhone && "WHATSAPP"].filter(Boolean) };
+}
 const target = b => { const found = b.linkType === "PRODUCT" ? rows().find(r => r.id === b.linkValue) : b.linkType === "CATEGORY" ? listCategories().categories.find(c => c.id === b.linkValue) : null; return found ? { name: found.name, visible: "store" in found ? found.store.visible : found.visibleCount > 0 } : null; };
 /** The answer of the public API: only what is shown, never a number of units. */
 function publicCatalog() {
@@ -69,7 +76,9 @@ function mutate(method, p, body) {
   if (method === "POST" && p === "/api/store") return once(body, () => {
     if (store) throw new Fail(409, "STORE_EXISTS");
     if (body.link === TAKEN) throw new Fail(409, "STORE_LINK_TAKEN");
-    store = { id: randomUUID(), ...Object.fromEntries(profile.map(key => [key, null])), publicId: body.link, slug: body.link, name: body.name, template: body.template, whatsappPhone: body.whatsappPhone, active: false, published: false };
+    store = { id: randomUUID(), ...Object.fromEntries(profile.map(key => [key, null])), publicId: body.link, slug: body.link, template: body.template, active: false, published: false };
+    if (!business?.businessName && !body.name) throw new Fail(400, "INVALID_STORE_INPUT");
+    business = ficha({ ...business, businessName: business?.businessName || body.name, whatsappPhone: business?.whatsappPhone ?? body.whatsappPhone ?? null });
     return { store: storeView() };
   });
   if (method === "PUT" && p === "/api/store/publication") return once(body, () => {
@@ -99,6 +108,7 @@ function read(url) {
   if (p === "/api/me") return { user: { emailVerifiedAt: new Date().toISOString(), hasLocalPassword: true } };
   if (p === "/api/dashboard/summary") return { success: true, today: { date: day(0), salesTotal: "0", salesCount: 0, yesterdaySalesTotal: "0" } };
   if (p.startsWith("/api/store") && !deployed) throw new Fail(404, "ROUTE_NOT_FOUND");
+  if (p === "/api/business-profile") { if (!deployed) throw new Fail(404, "ROUTE_NOT_FOUND"); return { result: { saved: Boolean(business), version: business ? 1 : 0, profile: business ?? ficha() } }; }
   if (p === "/api/store") return { result: { store: storeView() } };
   if (p === "/api/store/link") return { result: { link: q.get("link"), available: q.get("link") !== TAKEN } };
   if (p === "/api/store/products") return { result: listProducts(q) };
@@ -149,12 +159,12 @@ try {
     const choose = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${js(selector)});Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,${js(value)});e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     const exists = selector => evaluate(`Boolean(document.querySelector(${js(selector)}))`);
     const viewport = async width => { await command("Emulation.setDeviceMetricsOverride", { width, height: width < 768 ? 812 : 1024, deviceScaleFactor: 1, mobile: width < 768 }); await new Promise(r => setTimeout(r, 350)); };
-    const shot = async (name, full = false) => {
+    const shot = async (name, full = false, top = true) => {
       const folder = process.env.STORE_SCREENSHOTS; if (!folder) return;
       const width = await evaluate("window.innerWidth"), height = await evaluate("window.innerHeight");
       // The whole page in a taller window, so the preview stays drawn.
       if (full) await command("Emulation.setDeviceMetricsOverride", { width, height: Math.min(await evaluate("document.documentElement.scrollHeight"), 3000), deviceScaleFactor: 1, mobile: width < 768 });
-      await evaluate("window.scrollTo(0,0)"); await new Promise(r => setTimeout(r, 1200));
+      if (top) await evaluate("window.scrollTo(0,0)"); await new Promise(r => setTimeout(r, 1200));
       const { data } = await command("Page.captureScreenshot", { format: "png" });
       if (full) await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 768 });
       fs.writeFileSync(path.join(folder, `${name}.png`), Buffer.from(data, "base64"));
@@ -189,20 +199,20 @@ try {
       await fill("#store-name", "Celulares DSerrano"); await waitFor("document.querySelector('#store-link').value==='celulares-dserrano'", "enlace del nombre");
       await fill("#store-link", "Celulares"); await press("[data-wizard-next]"); await waitText("Ese enlace ya está en uso. Elige otro.", "#store-link-error");
       await fits("wizard 1"); await touch("wizard 1"); await shot(`${width}-asistente-1`);
-      await fill("#store-link", "celulares-dserrano"); await fill("#store-phone", "3001234567"); await press("[data-wizard-next]"); await waitText("Escribe el WhatsApp con +", "#store-phone-error");
+      await fill("#store-link", "celulares-dserrano"); assert.equal(await exists("[data-wizard-business]"), false); await fill("#store-phone", "601 234 5678"); await press("[data-wizard-next]"); await waitText("Escribe un celular de 10 dígitos", "#store-phone-error");
       await fill("#store-phone", "+57 "); await press("[data-wizard-next]"); await waitText("Paso 2 de 2", "[data-store-wizard]");
       await press("[data-wizard-template=TECH] input"); await fits("wizard 2"); await touch("wizard 2"); await shot(`${width}-asistente-2`, phone);
       // The reply is lost: the same operation answers with the store already created.
       dropNext = true; await press("[data-wizard-create]"); await pressText("Reintentar"); await waitText("Tu tienda está en borrador", "[data-store-draft]");
       const created = writes("/api/store"); assert.equal(created.length, 2); assert.equal(created[0].body.operationId, created[1].body.operationId);
-      assert.deepEqual([store.publicId, store.template, store.whatsappPhone, store.published], ["celulares-dserrano", "TECH", null, false]);
+      assert.deepEqual([store.publicId, store.template, business.businessName, business.whatsappPhone, store.published], ["celulares-dserrano", "TECH", "Celulares DSerrano", null, false], "the name is kept in the ficha");
       checks.push(`${width}: the wizard checks name, link (taken) and WhatsApp, and a lost reply does not create two stores`);
 
       // ---- A draft: what is missing, no public links, the preview works.
       await waitText("Para publicarla falta el WhatsApp.", "[data-store-missing]"); for (const selector of ["[data-publish]", "[data-copy-link]", "[data-view-store]"]) assert.equal(await exists(selector), false, selector);
       await withPreview(() => inPreview("Forro iPhone 13 Pro"));
-      await press("[data-complete-store]"); await waitFor("document.activeElement?.id==='store-whatsapp'", "WhatsApp enfocado");
-      await fill("#store-whatsapp", "+57 300 123 4567"); await pressText("Guardar cambios"); await waitText("Cambios guardados."); assert.equal(store.whatsappPhone, "+573001234567");
+      await press("[data-complete-store]"); await waitFor("location.pathname==='/dashboard/cuenta/negocio'&&document.querySelector('#business-whatsappPhone')", "Mi negocio");
+      Object.assign(business, { whatsappPhone: "+573001234567", address: "Calle 10 # 4-21, Bogotá", businessHours: "Lunes a sábado, 9:00 a. m. a 7:00 p. m.", email: "hola@example.invalid", instagramUrl: "https://instagram.com/dserrano" }); await go("/dashboard/catalogo");
       await waitText("Solo tú la ves.", "[data-store-missing]"); await shot(`${width}-borrador`, phone);
       await press("[data-publish]"); await waitText("Tu tienda ya es pública", "[data-store-notice]"); await gone("[data-store-draft]");
       assert.equal(await evaluate("document.querySelector('[data-view-store]').getAttribute('href')"), "http://localhost:4338/c/celulares-dserrano"); assert.equal(await exists("[data-copy-link]"), true);
@@ -230,8 +240,12 @@ try {
       await tab("diseno"); await waitText("Elige cómo se ve tu tienda"); await evaluate("[...document.querySelectorAll('[role=radiogroup][aria-label=\"Plantilla de la tienda\"] [role=radio]')].find(e=>e.innerText.includes('Glamour')).click()");
       await withPreview(async () => { await waitText("Es una prueba", "[data-store-preview]"); await waitFor(`${frame}?.querySelector('[data-store-frame=GLAMOUR]')`, "plantilla de prueba"); }); assert.equal(store.template, "TECH", "a trial is not saved");
       await fits("design"); await touch("design"); await shot(`${width}-diseno`, true); await pressText("Guardar cambios"); await waitText("Cambios guardados."); assert.equal(store.template, "GLAMOUR");
-      // What is typed and not saved survives a look at another tab.
-      await fill('input[placeholder="hola@mitienda.com"]', "hola@example.invalid"); await tab("productos"); await tab("diseno"); assert.equal(await evaluate(`document.querySelector('input[placeholder="hola@mitienda.com"]').value`), "hola@example.invalid"); assert.equal(store.email, null);
+      // C-7: the data of the business are only a summary, and a save of the design does not carry them.
+      await waitText("+57 300 123 4567", "[data-business-summary]"); await waitText("Calle 10 # 4-21, Bogotá", "[data-business-summary]"); assert.equal(await evaluate("document.querySelector('[data-edit-business]').getAttribute('href')"), "/dashboard/cuenta/negocio");
+      assert.deepEqual(Object.keys(mutations.findLast(x => x.path === `/api/catalogs/${store.id}`).body).sort(), ["layoutPreset", "template", "themePreset"]); assert.equal(await exists("#business-whatsappPhone, form input[type=tel], form input[type=email], form textarea"), false);
+      await evaluate("document.querySelector('[data-business-summary]').scrollIntoView({block:'center'})"); await shot(`${width}-diseno-resumen`, false, false);
+      // What is chosen and not saved survives a look at another tab.
+      await evaluate(`document.querySelector('input[name="catalog-layout"][value="sidebar"]').click()`); await tab("productos"); await tab("diseno"); assert.equal(await evaluate(`document.querySelector('input[name="catalog-layout"][value="sidebar"]').checked`), true); assert.equal(store.layoutPreset, null);
       // From the preview: a template opens Diseño with it chosen.
       await tab("productos");
       if (phone) await press("[data-open-preview]");
@@ -269,10 +283,16 @@ try {
 
       // ---- Danger zone.
       await tab("diseno"); await press("[data-unpublish]"); await waitText("Tu tienda está en borrador"); await gone("[data-view-store]"); assert.equal(store.published, false);
-      await press("[data-delete-store]"); await waitText("Tus clientes, tus ventas y tu inventario se conservan.", "[role=alertdialog]"); await fits("delete"); await shot(`${width}-eliminar`);
+      await press("[data-delete-store]"); await waitText("Los datos de Mi negocio, tus clientes, tus ventas y tu inventario se conservan.", "[role=alertdialog]"); await fits("delete"); await shot(`${width}-eliminar`);
       await fill("#delete-catalog-name", "Celulares DSerrano"); await pressText("Eliminar definitivamente"); await waitFor("document.querySelector('[data-store-wizard]')", "asistente tras eliminar"); assert.equal(products.length, 8, "the inventory stays");
+      // ---- With the ficha, the wizard asks only for what is missing.
+      await waitText("Celulares DSerrano · +57 300 123 4567", "[data-wizard-business]"); assert.deepEqual([await exists("#store-name"), await exists("#store-phone"), await evaluate("document.querySelector('#store-link').value")], [false, false, "celulares-dserrano"]);
+      await fits("wizard with ficha"); await touch("wizard with ficha"); await shot(`${width}-asistente-con-ficha`);
+      business.whatsappPhone = null; await go("/dashboard/catalogo"); await waitFor("document.querySelector('#store-phone')", "pide el WhatsApp"); assert.equal(await exists("#store-name"), false);
+      await fill("#store-phone", "300 999 8877"); await press("[data-wizard-next]"); await waitText("Paso 2 de 2", "[data-store-wizard]"); await press("[data-wizard-create]"); await waitFor("document.querySelector('[data-publish]')", "lista para publicar");
+      const { name: sentName, whatsappPhone: sentPhone } = writes("/api/store").at(-1).body; assert.deepEqual([sentName, sentPhone, business.whatsappPhone], [undefined, "+573009998877", "+573009998877"]);
       assert.doesNotMatch(await text(), /[A-Z]{4,}_[A-Z]+/);
-      checks.push(`${width}: back to draft and deletion from the danger zone; the wizard returns`);
+      checks.push(`${width}: back to draft and deletion from the danger zone; the wizard returns, uses the ficha and asks only for what it lacks`);
     }
   });
   assert.deepEqual(unknown, [], "every call is a known route");

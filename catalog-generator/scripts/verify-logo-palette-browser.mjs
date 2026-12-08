@@ -50,7 +50,6 @@ try {
       const chunks=[];for await(const c of req)chunks.push(c);const bytes=Buffer.concat(chunks);
       const multipart=req.headers['content-type']?.startsWith('multipart/form-data');
       const data=multipart?Object.fromEntries(await new Request('http://localhost',{method:'POST',headers:{'Content-Type':req.headers['content-type']},body:bytes}).formData()):bytes.length?JSON.parse(bytes):{};
-      if(url.pathname===`/api/catalogs/${id}/logo`){catalog.logoUrl=req.method==='DELETE'?null:'https://127.0.0.1:4339/logo.png?upload='+ ++uploads;return reply({logoUrl:catalog.logoUrl},req.method==='POST'?201:200);}
       if(catalog.archivedAt)return reply({message:'Reactiva el catálogo antes de gestionar sus anuncios.'},409);
       if(url.pathname.startsWith('/api/products/')&&req.method==='PUT'){
         const product=products.find(p=>p.id===url.pathname.split('/').pop());if(!product)return reply({message:'Producto no encontrado'},404);
@@ -88,26 +87,25 @@ try {
   stage='workspace';await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});
   await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await pause(150);
   report.weights.initial=weight();
-  stage='settings';assert.equal(await click('Diseño'),true);await poll(()=>evaluate(`Boolean([...document.querySelectorAll('h3')].find(e=>e.textContent==='Información del negocio'))`));await pause(300);
+  stage='settings';assert.equal(await click('Diseño'),true);await poll(()=>evaluate(`Boolean(document.querySelector('[data-business-summary]'))`));await pause(300);
   report.weights.settings=weight();
   report.weights.modules={};for(const url of scriptUrls){const file=path.join(root,'.next',new URL(url).pathname.replace('/_next/',''));if(fs.existsSync(file)){const b=fs.readFileSync(file);if(b.includes(Buffer.from('#FCD34D')))report.weights.modules.paletteRegistry={bytes:b.length,gzip:gzipSync(b).length};}}
   const suggestion = `[data-logo-suggestion]`;
   async function openSettings(){await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await click('Diseño');await poll(()=>evaluate(`Boolean(document.querySelector('[data-logo-palette]'))`));}
   async function makePng(kind='green',size=10){return evaluate(`(async()=>{const c=document.createElement('canvas');c.width=c.height=${size};const x=c.getContext('2d');if(${JSON.stringify(kind)}==='white-background'){x.fillStyle='#ffffff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#166534';x.fillRect(2,2,6,6);}else if(${JSON.stringify(kind)}==='transparent'){x.fillStyle='#166534';x.fillRect(2,2,6,6);}else if(${JSON.stringify(kind)}!=='empty'){x.fillStyle=({white:'#ffffff',black:'#000000',gray:'#888888',green:'#166534',mint:'#5EEAD4',multi:'#166534'})[${JSON.stringify(kind)}];x.fillRect(0,0,c.width,c.height);if(${JSON.stringify(kind)}==='multi'){x.fillStyle='#1D4ED8';x.fillRect(0,0,2,c.height)}}return c.toDataURL('image/png').split(',')[1]})()`);}
-  async function upload(kind,size=10){const b64=await makePng(kind,size);await evaluate(`(async()=>{const b=await(await fetch('data:image/png;base64,${b64}')).blob();const d=new DataTransfer();d.items.add(new File([b],'logo.png',{type:'image/png'}));const e=document.querySelector('input[type=file][accept="image/jpeg,image/png,image/webp"]');e.files=d.files;e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await poll(()=>evaluate(`document.body.textContent.includes('Logo actualizado.')&&!document.querySelector('[data-logo-palette] button').disabled`));await pause(200);}
+  async function upload(kind,size=10){logoBytes=Buffer.from(await makePng(kind,size),'base64');catalog.logoUrl='https://127.0.0.1:4339/logo.png?upload='+ ++uploads;await openSettings();await pause(500);}
   async function suggested(name='Bosque'){await poll(()=>evaluate(`document.querySelector('${suggestion}')?.textContent.includes(${JSON.stringify(name)})`));}
   stage='no-logo';assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);
-  assert.ok(await evaluate(`document.querySelector('[data-logo-palette] button').disabled`));
+  assert.equal(await evaluate(`document.querySelectorAll('[data-logo-palette]').length`),0,'Without a logo there is nothing to calculate');
   await command('Page.addScriptToEvaluateOnNewDocument',{source:`window.__logoDimensions=[];const draw=CanvasRenderingContext2D.prototype.drawImage;CanvasRenderingContext2D.prototype.drawImage=function(...args){if(args[0] instanceof ImageBitmap)window.__logoDimensions.push([this.canvas.width,this.canvas.height]);return draw.apply(this,args)}`});
   await evaluate(`window.__logoDimensions=[];const draw=CanvasRenderingContext2D.prototype.drawImage;CanvasRenderingContext2D.prototype.drawImage=function(...args){if(args[0] instanceof ImageBitmap)window.__logoDimensions.push([this.canvas.width,this.canvas.height]);return draw.apply(this,args)}`);
   for(const kind of ['white-background','transparent','multi','white','black','gray','empty']){
-    stage='file:'+kind;const count=uploads;await upload(kind);await poll(()=>uploads===count+1);
+    stage='file:'+kind;await upload(kind);
     if(['white-background','transparent','multi'].includes(kind))await suggested();else assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);
     assert.equal(layoutSaves.length,0);
   }
   stage='small-file';await upload('green',2);await suggested();assert.deepEqual(await evaluate(`window.__logoDimensions.at(-1)`),[2,2]);
-  assert.equal(imageReads.filter(r=>r.cors).length,0,'New local files do not fetch logo pixels');
-  report.checks.push('local uploads: light/transparent backgrounds, multicolor majority, white/black/gray/empty abstention, native 2x2; no extra CORS request and no palette writes');
+  report.checks.push('logos of «Mi negocio»: light/transparent backgrounds, multicolor majority, white/black/gray/empty abstention, native 2x2; no palette writes');
   stage='choose-other';await click('Elegir otra');assert.equal(layoutSaves.length,0);assert.equal(await evaluate(`document.activeElement.name`),'themePreset');
   await click('Recalcular paleta según el logo');await suggested();
   stage='accept-draft';await click('Usar esta paleta');await poll(()=>evaluate(`document.querySelector('input[name="themePreset"][value="forest"]').checked&&document.activeElement?.value==='forest'`));assert.equal(layoutSaves.length,0);
@@ -118,15 +116,13 @@ try {
   stage='existing-cors-logo';logoBytes=Buffer.from(await makePng(),'base64');catalog.themePreset=null;catalog.logoUrl='https://127.0.0.1:4339/logo.png?existing=1';await openSettings();await suggested();assert.ok(imageReads.some(r=>r.cors));assert.ok(imageReads.every(r=>!r.credentials));assert.equal(layoutSaves.length,1);
   stage='persisted-choice';catalog.themePreset='ocean';catalog.logoUrl='https://127.0.0.1:4339/logo.png?existing=2';const corsBefore=imageReads.filter(r=>r.cors).length;await openSettings();await pause(300);assert.equal(imageReads.filter(r=>r.cors).length,corsBefore);assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);
   await click('Recalcular paleta según el logo');await suggested();assert.ok(await evaluate(`document.querySelector('input[name="themePreset"][value="ocean"]').checked`));assert.equal(layoutSaves.length,1);
-  for(const change of ['template','palette','logo']){
+  for(const change of ['template','palette']){
     stage='late-result:'+change;logoDelay=700;await click('Recalcular paleta según el logo');await pause(80);
     if(change==='template')await evaluate(`document.querySelectorAll('[role="radiogroup"][aria-label="Plantilla de la tienda"] button')[2].click()`);
     if(change==='palette')await evaluate(`document.querySelector('input[name="themePreset"][value="violet"]').click()`);
-    if(change==='logo')await click('Quitar');
     await pause(900);assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);assert.equal(layoutSaves.length,1);logoDelay=0;
   }
-  report.checks.push('existing logo read with CORS and no credentials; persisted palette prevents automatic analysis; late results discarded after template/palette/logo changes');
-  stage='persisted-palette-new-upload';const decodedBefore=await evaluate('window.__logoDimensions.length');await upload('green');assert.equal(await evaluate('window.__logoDimensions.length'),decodedBefore);assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);assert.equal(layoutSaves.length,1);
+  report.checks.push('existing logo read with CORS and no credentials; persisted palette prevents automatic analysis; late results discarded after template/palette changes');
   stage='tech-compatibility';catalog.template='TECH';catalog.themePreset=null;logoBytes=Buffer.from(await makePng('mint'),'base64');catalog.logoUrl='https://127.0.0.1:4339/logo.png?mint=1';await openSettings();await suggested('Menta noche');await click('Usar esta paleta');assert.ok(await evaluate(`document.querySelector('input[name="themePreset"][value="night-mint"]').checked`));assert.equal(layoutSaves.length,1);
   stage='cors-failure';allowLogoCors=false;catalog.logoUrl='https://127.0.0.1:4339/logo.png?blocked=1';await openSettings();await pause(600);assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);assert.equal(await evaluate(`document.querySelectorAll('[data-logo-palette] [role=alert]').length`),0);assert.equal(layoutSaves.length,1);
   report.checks.push('TECH only night-mint suggestion; CORS failure silent; all analyses leave persisted values untouched');

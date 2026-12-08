@@ -5,6 +5,8 @@ export type PanelEntry = {
   id: "inicio" | "vender" | "inventario" | "catalogo" | "gastos" | "cartera" | "ajustes";
   label: string;
   href: string;
+  /** Route whose pages also belong to the entry, when it opens one of them. */
+  base?: string;
   icon: LucideIcon;
   /** null: shown above the groups (Inicio). */
   group: PanelGroup | null;
@@ -25,8 +27,8 @@ export const PANEL_NAVIGATION: PanelEntry[] = [
   { id: "gastos", label: "Gastos", href: "/dashboard/gastos", icon: CircleDollarSign, group: "Dinero", enabled: true, mobileBar: false },
   // Cartera F2-4b (what customers owe): in Dinero and, on mobile, in the bottom bar.
   { id: "cartera", label: "Cartera", href: "/dashboard/cartera", icon: CreditCard, group: "Dinero", enabled: true, mobileBar: true },
-  // Ajustes points to the existing account page for now.
-  { id: "ajustes", label: "Ajustes", href: "/dashboard/cuenta", icon: SlidersHorizontal, group: "Análisis", enabled: true, mobileBar: false },
+  // Ajustes opens «Mi negocio» (C-7); Cuenta is its other section.
+  { id: "ajustes", label: "Ajustes", href: "/dashboard/cuenta/negocio", base: "/dashboard/cuenta", icon: SlidersHorizontal, group: "Análisis", enabled: true, mobileBar: false },
 ];
 // Servicio técnico and Reportes have no route yet and are deliberately absent.
 
@@ -35,5 +37,6 @@ export const isEnabled = (id: PanelEntry["id"]) => PANEL_NAVIGATION.some(entry =
 
 /** Inicio is active only on /dashboard; the rest also on their sub-routes. */
 export function isActive(entry: PanelEntry, pathname: string) {
-  return entry.href === "/dashboard" ? pathname === "/dashboard" : pathname === entry.href || pathname.startsWith(`${entry.href}/`);
+  const base = entry.base ?? entry.href;
+  return base === "/dashboard" ? pathname === "/dashboard" : pathname === base || pathname.startsWith(`${base}/`);
 }
