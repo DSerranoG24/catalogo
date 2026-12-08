@@ -120,7 +120,7 @@ export default function StorePage() {
           : <button type="button" data-publish disabled={Boolean(publication.busy)} onClick={() => publish(true)} className={`${primary} w-full sm:w-auto`}>{publication.busy ?? "Publicar tienda"}</button>}
       </section>}
       <Figures counts={counts} />
-      <nav aria-label="Secciones de Catálogo" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"><ul className="inline-flex gap-1 rounded-2xl bg-[#E6ECF8] p-1.5">{TABS.map(item => <li key={item.id}><button type="button" data-tab={item.id} aria-current={tab === item.id ? "page" : undefined} onClick={() => open(item.id)}
+      <nav aria-label="Secciones de Catálogo" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"><ul className="inline-flex gap-1 rounded-2xl bg-[#E6ECF8] p-1.5">{TABS.map(item => <li key={item.id}><button type="button" data-tab={item.id} aria-current={tab === item.id ? "page" : undefined} onClick={event => { open(item.id); event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }); }}
         className={`min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-semibold sm:text-base ${tab === item.id ? "bg-white text-[var(--vy-text)] shadow-sm" : "text-[#4A5A7D] hover:text-[var(--vy-text)]"} ${focus}`}>{item.text}</button></li>)}</ul></nav>
       {tab === "productos" && <ProductsTab query={query} onQuery={setQuery} list={list} current={list?.key === listKey} onChanged={changed} onReload={() => setRevision(value => value + 1)} />}
       {tab === "diseno" && <DesignTab key={store.id} store={store} chosen={chosen} askWhatsapp={askWhatsapp} publishing={publication.busy} onDesign={setDesign} onUnpublish={() => publish(false)}

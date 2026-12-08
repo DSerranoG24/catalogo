@@ -92,11 +92,11 @@ export default function CatalogBannersPanel({ catalogId, archived, onChanged }: 
       {banner.target !== undefined && banner.linkType !== "EXTERNAL" && <p data-banner-target className="break-words text-sm text-[var(--vy-text-muted)]">Lleva a {banner.target ? banner.target.name : "un destino que ya no existe"}</p>}
       {banner.target !== undefined && banner.linkType !== "EXTERNAL" && !banner.target?.visible && <p data-banner-hidden className="mt-1 rounded-lg bg-[#FFF6ED] px-3 py-2 text-sm font-medium text-[#B93815]">No sale: su destino no se ve en la tienda.</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" disabled={archived || busy || !ready || editor !== null || index === 0} aria-label={`Subir ${banner.title}`} onClick={() => void move(index, -1)}>Subir</Button>
-        <Button variant="outline" size="sm" disabled={archived || busy || !ready || editor !== null || index === banners.length - 1} aria-label={`Bajar ${banner.title}`} onClick={() => void move(index, 1)}>Bajar</Button>
-        <Button variant="secondary" size="sm" disabled={archived || busy || !ready || editor !== null} aria-label={`Editar ${banner.title}`} onClick={() => setEditor({ banner })}>Editar</Button>
-        <Button variant="outline" size="sm" disabled={archived || busy || !ready || editor !== null} aria-label={`${banner.active ? "Desactivar" : "Activar"} ${banner.title}`} onClick={() => void mutate(() => apiRequest<unknown>(`/catalogs/${catalogId}/banners/${banner.id}`, { method: "PUT", body: JSON.stringify({ active: !banner.active }) }), "Estado del banner actualizado.")}>{banner.active ? "Desactivar" : "Activar"}</Button>
-        <Button variant="destructive-ghost" size="sm" disabled={archived || busy || !ready || editor !== null} aria-label={`Eliminar ${banner.title}`} onClick={() => setDeleting(banner)}>Eliminar</Button>
+        <Button variant="outline" disabled={archived || busy || !ready || editor !== null || index === 0} aria-label={`Subir ${banner.title}`} onClick={() => void move(index, -1)}>Subir</Button>
+        <Button variant="outline" disabled={archived || busy || !ready || editor !== null || index === banners.length - 1} aria-label={`Bajar ${banner.title}`} onClick={() => void move(index, 1)}>Bajar</Button>
+        <Button variant="secondary" disabled={archived || busy || !ready || editor !== null} aria-label={`Editar ${banner.title}`} onClick={() => setEditor({ banner })}>Editar</Button>
+        <Button variant="outline" disabled={archived || busy || !ready || editor !== null} aria-label={`${banner.active ? "Desactivar" : "Activar"} ${banner.title}`} onClick={() => void mutate(() => apiRequest<unknown>(`/catalogs/${catalogId}/banners/${banner.id}`, { method: "PUT", body: JSON.stringify({ active: !banner.active }) }), "Estado del banner actualizado.")}>{banner.active ? "Desactivar" : "Activar"}</Button>
+        <Button variant="destructive-ghost" disabled={archived || busy || !ready || editor !== null} aria-label={`Eliminar ${banner.title}`} onClick={() => setDeleting(banner)}>Eliminar</Button>
       </div>
     </li>)}</ul>
     {editor && <BannerEditor key={editor.banner?.id ?? "new"} banner={editor.banner} categories={categories} disabled={busy || archived || !ready} onSave={save} onCancel={closeEditor} />}

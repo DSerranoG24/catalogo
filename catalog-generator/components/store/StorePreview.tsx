@@ -16,7 +16,7 @@ type Device = keyof typeof DEVICES;
  */
 export default function StorePreview({ store, design, revision, onTemplate, onAll }: { store: OwnerStore; design: Design | null; revision: number; onTemplate: (id: CatalogTemplateId) => void; onAll: () => void }) {
   const [device, setDevice] = useState<Device>("phone"), [box, width] = useWidth<HTMLDivElement>();
-  const size = DEVICES[device], phone = device === "phone", frame = phone ? Math.min(width, 280) : width, scale = frame / size.width;
+  const size = DEVICES[device], phone = device === "phone", inner = (phone ? Math.min(width, 280) - 16 : width - 2), scale = inner / size.width;
   const shown = design ?? store, current = normalizeCatalogTemplate(shown.template as OwnerStore["template"]);
   const query = new URLSearchParams({ v: String(revision), ...(design ? { plantilla: design.template, tema: design.themePreset ?? "", distribucion: design.layoutPreset ?? "" } : {}) });
   // The current one always among the three.
@@ -28,8 +28,8 @@ export default function StorePreview({ store, design, revision, onTemplate, onAl
         className={`min-h-11 rounded-xl px-3 text-sm font-semibold ${device === id ? "bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "text-[var(--vy-text-muted)] hover:bg-[var(--vy-surface-soft)]"} ${focus}`}>{DEVICES[id].text}</button>)}</div>
     </div>
     <div className={`rounded-3xl bg-[#EEF3FB] ${phone ? "px-4 py-4" : "p-3"}`}><div ref={box}>
-      {width > 0 && <div className={`mx-auto overflow-hidden bg-white shadow-[0_24px_40px_-24px_rgba(1,28,79,0.6)] ${phone ? "box-content rounded-[2.25rem] border-8 border-[#0B1737]" : "rounded-xl border border-[var(--vy-border)]"}`} style={{ width: phone ? frame - 16 : frame - 2, height: size.height * scale }}>
-        <iframe key={query.toString()} title={`Vista previa de ${store.name} en ${size.text.toLowerCase()}`} src={`/vista-previa?${query}`} loading="lazy" className="origin-top-left border-0" style={{ width: size.width, height: size.height, transform: `scale(${(phone ? frame - 16 : frame - 2) / size.width})` }} />
+      {width > 0 && <div className={`mx-auto overflow-hidden bg-white shadow-[0_24px_40px_-24px_rgba(1,28,79,0.6)] ${phone ? "box-content rounded-[2.25rem] border-8 border-[#0B1737]" : "rounded-xl border border-[var(--vy-border)]"}`} style={{ width: inner, height: size.height * scale }}>
+        <iframe key={query.toString()} title={`Vista previa de ${store.name} en ${size.text.toLowerCase()}`} src={`/vista-previa?${query}`} loading="lazy" className="origin-top-left border-0" style={{ width: size.width, height: size.height, transform: `scale(${scale})` }} />
       </div>}
     </div></div>
     {design && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Es una prueba: tus clientes la verán cuando guardes los cambios.</p>}

@@ -32,5 +32,5 @@ export default function StorePreviewFrame() {
   }, [template, theme, layout]);
   if (!view) return <p role="status" className="p-6 text-center text-sm text-[#5B6B8C]">Cargando la vista previa…</p>;
   if ("error" in view) return <p role="alert" className="p-6 text-center text-sm text-[#B42318]">No se pudo cargar la vista previa. {view.error}.</p>;
-  return <StorePreviewContext value={true}><div inert data-store-frame={view.catalog.template}><PublicCatalogPage publicId={view.catalog.publicId} initialCatalog={view.catalog} themeStyle={view.themeStyle} /></div></StorePreviewContext>;
+  return <StorePreviewContext value={true}><style>{"html{scrollbar-width:none}"}</style><div inert data-store-frame={view.catalog.template}><PublicCatalogPage publicId={view.catalog.publicId} initialCatalog={view.catalog} themeStyle={view.themeStyle} /></div></StorePreviewContext>;
 }

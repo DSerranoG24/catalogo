@@ -2,7 +2,7 @@ import { catalogLayouts, type CatalogLayout } from "@/lib/catalog-layout";
 
 export default function CatalogLayoutSelector({ value, onChange, disabled }: { value: CatalogLayout; onChange: (value: CatalogLayout) => void; disabled: boolean }) {
   return (
-    <fieldset disabled={disabled} className="space-y-3 border-t border-[var(--vy-border)] pt-6">
+    <div className="border-t border-[var(--vy-border)] pt-6"><fieldset disabled={disabled} className="space-y-3">
       <legend className="text-sm font-semibold text-[var(--vy-text)]">Distribución de tu tienda</legend>
       <p className="text-xs text-[var(--vy-text-muted)]">En móvil, las tres opciones conservan la navegación horizontal.</p>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -20,6 +20,6 @@ export default function CatalogLayoutSelector({ value, onChange, disabled }: { v
           <span className="mt-2 block text-xs font-semibold">{value === option.id ? "Seleccionada" : "Elegir distribución"}</span>
         </label>)}
       </div>
-    </fieldset>
+    </fieldset></div>
   );
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { clientView, linkError, linkText, missingText, parseFeatured, parseOwnerStore, parseSavedStore, parseStoreCategories, parseStoreProducts, rowDetail, storeFailure, storePrice, whatsappInput } from "../lib/owner-store-ui.mjs";
 
 // C-6 (docs/catalog-contract.md, 4.6, 4.7b and 5): what the screen of Catálogo says, without a browser.
-const plain = value => value?.replace(/s/g, " ") ?? value;
+const plain = value => value?.replace(/\s/g, " ") ?? value;
 const row = change => ({ id: "p", name: "Forro", category: { id: "c", name: "Accesorios" }, imageUrl: null, featured: false, store: { visible: true, reasons: [] }, variantCount: 4, visibleVariants: 4, offerVariants: 0, lowVariants: 0, outVariants: 0, availability: "AVAILABLE", price: { min: "25000", max: "45000", listPrice: null, offerEndsOn: null }, ...change });
 const none = Object.fromEntries(["description", "logoUrl", "nit", "quotationTerms", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl", "themePreset", "layoutPreset", "archivedAt"].map(key => [key, null]));
 const store = { id: "s", publicId: "mi-tienda", name: "Mi tienda", slug: "mi-tienda", template: "TECH", ...none, published: false, missing: ["WHATSAPP", "FUTURE"] };

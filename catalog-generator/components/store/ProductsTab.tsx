@@ -16,7 +16,7 @@ const CHIPS: { id: StoreFilter; text: string; tone: string }[] = [
   { id: "noPhoto", text: "Sin foto", tone: "text-[#B93815]" }, { id: "noPrice", text: "Sin precio", tone: "text-[#B42318]" }, { id: "offer", text: "En oferta", tone: "text-[#5925DC]" },
 ];
 const REASONS = [["HIDDEN", "Oculto", TONES.muted], ["CATEGORY_HIDDEN", "Categoría oculta", TONES.muted], ["NO_PHOTO", "Sin foto", TONES.low], ["NO_PRICE", "Sin precio", TONES.out]] as const;
-const GRID = "@3xl:grid-cols-[minmax(0,1fr)_9.5rem_8.5rem_10.5rem]";
+const GRID = "@min-[40rem]:grid-cols-[minmax(0,1fr)_9.25rem_8rem_8.75rem] @min-[40rem]:gap-x-2 @4xl:grid-cols-[minmax(0,1fr)_11rem_10rem_11rem]";
 
 export default function ProductsTab({ query, onQuery, list, current, onChanged, onReload }: { query: ProductQuery; onQuery: Dispatch<SetStateAction<ProductQuery>>; list: ProductList | null; current: boolean; onChanged: (message?: string) => void; onReload: () => void }) {
   const [text, setText] = useState(query.q), [categories, setCategories] = useState<Category[]>([]);
@@ -62,19 +62,19 @@ export default function ProductsTab({ query, onQuery, list, current, onChanged, 
       {!list && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando productos…</p>}
       {current && !list?.failure && rows.length === 0 && <Empty><p>{filtered ? "Ningún producto coincide con la búsqueda o el filtro." : "Tu inventario todavía no tiene productos para la tienda."}</p>{!filtered && <Link href="/dashboard/inventario" className={secondary}>Agregar en Inventario</Link>}</Empty>}
       {rows.length > 0 && <>
-        <div aria-hidden="true" className={`hidden gap-3 border-b border-[var(--vy-border)] pb-3 text-xs font-bold uppercase tracking-wide text-[var(--vy-text-muted)] @3xl:grid ${GRID}`}><span>Producto</span><span>Precio en tienda</span><span>Lo que ve el cliente</span><span>Mostrar en tienda</span></div>
+        <div aria-hidden="true" className={`hidden gap-3 border-b border-[var(--vy-border)] pb-3 text-xs font-bold uppercase tracking-wide text-[var(--vy-text-muted)] @min-[40rem]:grid ${GRID}`}><span>Producto</span><span>Precio en tienda</span><span>Lo que ve el cliente</span><span>Mostrar en tienda</span></div>
         <ul aria-label="Productos de la tienda" className="divide-y divide-[var(--vy-border)]">{rows.map(row => {
           const price = storePrice(row), client = clientView(row), reason = REASONS.find(([code]) => row.store.reasons.includes(code));
           return <li key={row.id} data-store-row={row.id} className={`grid grid-cols-2 items-center gap-x-3 gap-y-2 py-3.5 ${GRID}`}>
-            <div className="col-span-2 flex min-w-0 items-center gap-3 @3xl:col-span-1"><Thumb url={row.imageUrl} />
+            <div className="col-span-2 flex min-w-0 items-center gap-3 @min-[40rem]:col-span-1"><Thumb url={row.imageUrl} />
               <div className="min-w-0"><Link href={`/dashboard/inventario?producto=${row.id}`} className={`font-bold text-[var(--vy-text)] hover:text-[var(--vy-blue-700)] ${focus}`}><span className="break-words">{row.name}</span><span className="sr-only">, abrir en Inventario</span></Link>
                 {row.featured && <span data-row-featured className="ml-1.5 inline-block align-text-bottom"><Star aria-hidden="true" className="size-4 fill-[#F5A700] text-[#F5A700]" /><span className="sr-only">Destacado</span></span>}
                 <p className="text-sm text-[var(--vy-text-muted)]">{rowDetail(row)}</p></div></div>
             <div data-row-price className="min-w-0"><span className="sr-only">Precio en tienda: </span>{price.main ? <p className="font-bold text-[var(--vy-text)]"><span className="whitespace-nowrap">{price.main}</span>{price.list && <span className="ml-1.5 rounded-full bg-[#FDE7F0] px-2 py-0.5 text-xs font-semibold text-[#B01552]">Oferta</span>}</p> : <p className="font-semibold text-[#B42318]">Sin precio</p>}
               {(price.list || price.detail) && <p className="text-xs text-[var(--vy-text-muted)]">{price.list && <><span className="sr-only">antes </span><s>{price.list}</s> </>}{price.detail}</p>}</div>
             <div data-row-client={row.availability}><span className="sr-only">Lo que ve el cliente: </span><span className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${TONES[client.tone]}`}>{client.label}</span>{client.detail && <p className="mt-0.5 text-xs text-[var(--vy-text-muted)]">{client.detail}</p>}</div>
-            <div className="col-span-2 flex items-center gap-2 @3xl:col-span-1"><Switch checked={shownByOwner(row.store)} busy={Boolean(command.busy) && sending === row.id} label={`Mostrar ${row.name} en la tienda`} describedBy={`store-state-${row.id}`} onToggle={() => toggle(row)} />
-              <span id={`store-state-${row.id}`} data-row-state className={row.store.visible ? "text-sm font-medium text-[var(--vy-text)]" : `inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${reason?.[2] ?? TONES.muted}`}>{row.store.visible ? "En tienda" : reason?.[1] ?? "No sale"}</span></div>
+            <div className="col-span-2 flex items-center gap-1 @min-[40rem]:col-span-1"><Switch checked={shownByOwner(row.store)} busy={Boolean(command.busy) && sending === row.id} label={`Mostrar ${row.name} en la tienda`} describedBy={`store-state-${row.id}`} onToggle={() => toggle(row)} />
+              <span id={`store-state-${row.id}`} data-row-state className={row.store.visible ? "text-sm font-medium text-[var(--vy-text)]" : `inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${reason?.[2] ?? TONES.muted}`}>{row.store.visible ? "En tienda" : reason?.[1] ?? "No sale"}</span></div>
           </li>;
         })}</ul></>}
       {(query.page > 1 || list?.data?.hasMore) && <div className="mt-3 flex items-center justify-between gap-2"><button type="button" disabled={query.page === 1} onClick={() => onQuery(value => ({ ...value, page: value.page - 1 }))} className={secondary}>Anterior</button><span className="text-sm">Página {query.page}</span>
