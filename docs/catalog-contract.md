@@ -233,6 +233,10 @@ Ninguna.
 
 **Precio al convertir un pedido e interruptor global** (decisiones del dueño, 2026-12-07): D17 y D18, en la sección 3.
 
+**Filtro «No salen en tienda»** (decisión del dueño, 2026-12-08): no incluye los ocultos (4.4).
+
+**Pantalla Pedidos** (decisión del dueño, 2026-12-08): su rediseño es la fase R3b, no C-6.
+
 **Oferta frente a precio de lista** (decisión del dueño, 2026-12-07): la base valida la oferta solo al crearla o cambiarla, con un trigger. Bajar el precio de lista se permite y la oferta deja de aplicar sin borrarse (4.2).
 
 Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).

@@ -284,9 +284,18 @@ En `main` (`9879561`), sin migración. El precio sale de una sola función, `pre
 
 - **Borrador (`PATCH /sales/:id`):** el precio de lista de la línea es el precio vigente del día de Bogotá. La rebaja se mide contra él: un precio final por debajo del de lista pero por encima de la oferta responde `PRICE_ABOVE_LIST`. El motivo sigue siendo obligatorio. La línea guarda `offerApplied`. El costo no cambia.
 - **Confirmar:** si el precio guardado ya no es el vigente, 409 `PRICE_CHANGED` con un mensaje en español y sin mover nada. Volver a guardar las mismas líneas escribe el precio de hoy.
-- **Borrador de un pedido convertido:** conserva el precio del pedido, que ya se aceptó al convertir. Mientras nadie lo edite, confirmar solo compara la versión de la ficha. Al editarlo toma el precio vigente, como antes.
+- **Borrador de un pedido convertido:** conserva el precio del pedido, que ya se aceptó al convertir. Mientras nadie lo edite, confirmar solo compara la versión de la ficha. Al editarlo toma el precio vigente, como antes; lo cambia V-2 (sección 17).
 - **Servicios:** su precio de lista copiado (`listPrice`) también es el vigente. El precio cobrado sigue siendo libre.
 - **Vender:** tras `PRICE_CHANGED`, «Actualizar precios» vuelve a guardar el ticket y muestra el precio nuevo. Antes, «Entendido» solo cerraba el aviso y el cobro fallaba de nuevo hasta cambiar una línea.
 - **Vender con ofertas (C-5):** las tarjetas, las variantes y la línea del ticket muestran el precio vigente, la etiqueta «Oferta» y el precio de lista tachado, también en un borrador restaurado y en un servicio. Antes, las tarjetas mostraban el precio de lista. La rebaja de V-1 se sigue midiendo contra el precio vigente, y el editor lo llama «Precio de oferta». El precio de lista es solo para mostrar: no se envía ni se guarda en la línea.
 
 Pruebas: `npm.cmd run test:store-offers-browser` (C-5), `npm.cmd run test:offers-postgres`, `src/services/current-price.test.ts`, `sale-integrity.test.ts`, `sale-customer.test.ts`, `sale-conversion.test.ts` y `npm.cmd run test:price-cut-browser`.
+
+## 17. Borrador de un pedido editado en Vender (V-2, pendiente)
+
+Decisión del dueño (08/12/2026), sin implementar. Al editar en Vender un borrador creado desde un pedido:
+
+- Las líneas que vienen del pedido conservan el precio del pedido.
+- Las líneas nuevas usan el precio vigente.
+
+Hasta V-2, editar el borrador pone el precio vigente en todas las líneas, y la pantalla de Pedidos lo avisa al convertir.
