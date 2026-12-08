@@ -54,7 +54,8 @@ Referencia visual: `inicio-escritorio.png`, la maqueta de Inicio. Pendiente de c
 | `/dashboard/inventario`, `/hoja`, `/lotes` | Inventario |
 | `/dashboard/catalogo` | Catálogo: diseño de la tienda |
 | `/dashboard/catalogos/...` | Redirige a `/dashboard/catalogo` |
-| `/dashboard/cuenta` | Ajustes (la página de cuenta existente) |
+| `/dashboard/cuenta/negocio` | Ajustes → Mi negocio (C-7) |
+| `/dashboard/cuenta` | Ajustes → Cuenta |
 
 **Configuración:** `catalog-generator/lib/panel-navigation.ts`, `PANEL_NAVIGATION`. Cada entrada tiene `id`, `label`, `href`, `icon` (lucide), `group`, `enabled` y `mobileBar`.
 
@@ -66,7 +67,7 @@ Referencia visual: `inicio-escritorio.png`, la maqueta de Inicio. Pendiente de c
 | Catálogo | Productos | `/dashboard/catalogo` | Sí | No (va en «Más») |
 | Gastos | Dinero | `/dashboard/gastos` | Sí (F1a y F1b) | No (va en «Más») |
 | Cartera | Dinero | `/dashboard/cartera` | Sí (F2-4b) | Sí |
-| Ajustes | Análisis | `/dashboard/cuenta` | Sí | No (va en «Más») |
+| Ajustes | Análisis | `/dashboard/cuenta/negocio` | Sí | No (va en «Más») |
 
 - Servicio técnico y Reportes no tienen ruta y no figuran en la configuración.
 - La barra móvil tiene una columna por entrada más «Más» (con Cartera: Inicio, Vender, Inventario, Cartera y Más), siempre en una sola fila.

@@ -893,7 +893,7 @@ Implementada el 01/12/2026 en la rama `f2-4b`, sobre `main` en `851294d` (F2-4a 
 | Deuda inicial | Crear (monto, vencimiento, nota), cambiar el vencimiento (motivo y `expectedVersion`) y anular con motivo. | `…/opening-debts`, `…/void`, `…/due-date` |
 | Cupo | «Editar cupo»; vacío = sin cupo. | `PATCH /customers/:id` |
 | Plazo del negocio | «Plazo de fiado: N días · Cambiar», con `expectedVersion`. | `PUT /receivables/settings` |
-| WhatsApp | Manual: `wa.me` con el saldo y la fecha más próxima, o el comprobante del abono. Sin celular colombiano válido, no hay botón. | — |
+| WhatsApp | Manual: `wa.me` con el saldo y la fecha más próxima, o el comprobante del abono. Desde C-7 dice el nombre del negocio y lee el número con el país de «Mi negocio». Sin un número válido, no hay botón. | — |
 | Inicio | «Te deben» lleva a Cartera; «n cuentas vencidas · Cobrar» lleva a Cartera filtrada por vencidos. | — |
 | Detalle de la venta | En una venta entregada fiada (con seguimiento, cliente y saldo), «Abonar» sustituye a «Registrar pago» y abre el abono de Cartera con esa venta elegida (`?cliente=…&abonar=<venta>`). El nombre del cliente abre su cuenta en Cartera. | — |
 

@@ -6,11 +6,11 @@ Primero se registra y confirma el pedido `PENDING`, sus precios y sus líneas. S
 
 Una emisión exitosa asigna un número `COT-000001` por catálogo, fecha real de emisión y validez comercial de 15 días desde esa fecha. El PDF indica **Solicitud sujeta a confirmación**. No es una confirmación del vendedor y no cambia inventario, precios ni transiciones de estado. Cambiar a `CONFIRMED` no emite otro documento.
 
-`Catalog.nit` y `Catalog.quotationTerms` son opcionales y editables en la configuración existente. La garantía forma parte de `quotationTerms`; no hay campo independiente. El NIT admite números, puntos, espacios y guion (hasta 30 caracteres); condiciones son texto plano de hasta 4000 caracteres. Ambos se validan en controlador y repositorio.
+Desde C-7, los datos del vendedor salen de «Mi negocio» (Ajustes) o, si la cuenta no ha guardado su ficha, de la tienda ([contrato del Catálogo, 4.7](catalog-contract.md)). El NIT y las condiciones son opcionales. La garantía forma parte de `quotationTerms`; no hay campo independiente. El NIT admite números, puntos, espacios y guion (hasta 30 caracteres); condiciones son texto plano de hasta 4000 caracteres. Ambos se validan en el servidor.
 
 Al emitir exitosamente se congelan en `Order.quotationSellerSnapshot` nombre, NIT, teléfono, WhatsApp, dirección, horario, correo, redes y condiciones actuales del vendedor. La fecha se guarda en `quotationIssuedAt`, sin fechar retrospectivamente al registro del pedido. Si la primera emisión falla y se reintenta después, se usan los datos comerciales de la emisión posterior. Cliente, nombre del producto, cantidades, precios unitarios, subtotales y total proceden del pedido persistido, nunca de precios enviados por el navegador. Los importes se muestran en COP y las fechas en `America/Bogota`.
 
-El logo es deliberadamente el **actual** del catálogo, incluso al volver a descargar una solicitud anterior. No se conserva el logo histórico ni se necesita recuperar un objeto eliminado. Si no hay NIT o logo, se omiten sin bloquear la emisión. La fuente estándar cubre español y caracteres latinos; controles se eliminan y caracteres fuera de ese repertorio, incluidos emojis, se sustituyen por `?` en el PDF.
+El logo es deliberadamente el **actual** del negocio (la ficha o, sin ella, la tienda), incluso al volver a descargar una solicitud anterior. No se conserva el logo histórico ni se necesita recuperar un objeto eliminado. Si no hay NIT o logo, se omiten sin bloquear la emisión. La fuente estándar cubre español y caracteres latinos; controles se eliminan y caracteres fuera de ese repertorio, incluidos emojis, se sustituyen por `?` en el PDF.
 
 ## Consecutivo e idempotencia
 

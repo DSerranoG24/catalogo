@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración) C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 está terminada en la rama `c-7`, sin migración y sin publicar.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -118,7 +118,23 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 
 **Columnas (C-2):** `businessName` (100), `logoUrl` (2048), `description` (500), `whatsappPhone` (16), `whatsappMessage` (500), `phone` (30), `email` (254), `address` (250), `businessHours` (500), `mapUrl`, `instagramUrl`, `facebookUrl` y `tiktokUrl` (2048), `nit` (30), `quotationTerms` (4000) y `country` (2 letras mayúsculas, `CO`). Son los nombres y largos que ya usa el catálogo. Además, `version`, `createdAt` y `updatedAt`.
 
-**Al guardar el primer logo o dato (C-7)** hay que añadir `business_profiles` al cierre de cuenta (son datos personales) y `logoUrl` a los archivos en uso (`readStorageReferences` e `isStoredFileInUse`); si no, la limpieza de huérfanos lo borraría.
+**Implementación (C-7, sin migración).** Rutas privadas, siempre de la ficha de la cuenta que tiene la sesión:
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /business-profile` | `{ saved, version, profile }`, con el logo firmado. Sin ficha, `saved` es `false`, `version` es 0 y `profile` propone los datos de la tienda. No escribe |
+| `PUT /business-profile` | Guarda la ficha completa, con `operationId` y `expectedVersion` (0 la primera vez). El primer guardado la crea y conserva el logo de la propuesta |
+| `POST` y `DELETE /business-profile/logo` | Sube o quita el logo, con `operationId` y `expectedVersion`. El archivo va a `<cuenta>/business/` |
+
+- **Errores:** 400 `INVALID_BUSINESS_INPUT`, con un mensaje en español por campo en `fields`; 409 `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `BUSINESS_NOT_SAVED` (logo antes que los datos) y `BUSINESS_NEEDED_BY_STORE` (quitar el WhatsApp de una tienda publicada).
+- **Un solo lector:** `datosDelNegocio(ownerId)` devuelve la ficha o, si la cuenta no tiene, los datos de la tienda. Lo usan la tienda pública y su vista previa, la cotización, los pedidos, Cartera, la regla de publicación y el borrado de la tienda. Con ficha no se mezclan: un campo vacío queda vacío aunque la tienda vieja lo tuviera.
+- **Nada se copia solo.** Solo crean o cambian la ficha el dueño al guardar y el asistente de «Crear tienda», con los datos que pidió.
+- **Cotizaciones emitidas:** conservan su copia del vendedor. Solo el logo es siempre el actual ([cotizaciones](quotations.md)).
+- **Página abierta antes de C-7:** con ficha, `PUT /catalogs/:id` guarda el diseño si los datos del negocio llegan iguales; si son otros, o si cambia el logo, responde 409 `BUSINESS_ELSEWHERE` y no escribe nada.
+- **Recibos:** `compatibility_operations` no se puede modificar ni borrar. Los recibos de la ficha, de crear la tienda y de publicarla guardan solo versiones e identificadores, nunca datos del negocio.
+- **WhatsApp y país:** con `+` se acepta un número de cualquier país (`+57` exige 10 dígitos). Sin `+`, solo un celular colombiano, y solo si el país de la ficha es Colombia. La regla está en `whatsapp-phone` de la API y del panel. **Deuda:** los números locales de otros países.
+- **Cierre de cuenta:** borra la ficha y encola su logo. La limpieza de huérfanos lo cuenta como archivo en uso.
+- **Pantalla:** Ajustes → Mi negocio, en `/dashboard/cuenta/negocio`. Cuenta sigue en `/dashboard/cuenta`. En Catálogo → Diseño queda un resumen con «Editar en Mi negocio».
 
 ### 4.7b Tienda nueva
 - Una por dueño (`@@unique([userId])` en la tienda). Se crea desde la pantalla Catálogo con un asistente corto: nombre visible, enlace (slug) y plantilla.
@@ -130,7 +146,7 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 |---|---|
 | `GET /store` | La tienda de la cuenta, o `null`. Incluye `published` y `missing` (`NAME`, `WHATSAPP`) |
 | `GET /store/link?link=` | Dice si el enlace está libre |
-| `POST /store` | Crea la tienda en borrador: `name`, `link`, `template` y `whatsappPhone` opcional. Errores: `STORE_EXISTS`, `STORE_LINK_TAKEN` |
+| `POST /store` | Crea la tienda en borrador: `link`, `template` y, solo si faltan en «Mi negocio», `name` y `whatsappPhone`, que se guardan allí. Errores: `STORE_EXISTS`, `STORE_LINK_TAKEN` |
 | `PUT /store/publication` | Publica o pasa a borrador. Sin nombre o WhatsApp responde `STORE_INCOMPLETE` con lo que falta |
 | `GET /store/products` | Cifras y lista de las referencias, con filtro, búsqueda y categoría (24 por página) |
 | `GET` y `PUT /store/featured` | Destacados: hasta 5 (`FEATURED_LIMIT`) |
@@ -139,7 +155,7 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 
 - **Borrador** es `catalogs.active = false`. Publicar también quita `archivedAt`.
 - **El enlace se guarda en `publicId`** (y en `slug`). `publicId` ya es único en toda la base, así que dos cuentas no pueden tener el mismo. La tienda queda en `/c/<enlace>` y el enlace no se puede cambiar después. Las tiendas con `publicId` en formato UUID siguen funcionando.
-- **Hasta C-7**, el nombre, el WhatsApp y los demás datos del negocio se guardan en el catálogo, como antes. Se editan en la pestaña Diseño.
+- **Desde C-7**, el nombre, el WhatsApp y los demás datos del negocio son los de «Mi negocio» (4.7). `GET /store` dice en `businessSaved` si la cuenta ya tiene ficha.
 - `PUT /catalogs/:id` tampoco publica una tienda incompleta ni le quita el WhatsApp a una publicada. Una tienda que ya era pública sin WhatsApp se puede seguir editando. `POST /catalogs` (pantalla anterior) crea en borrador y responde 409 si la cuenta ya tiene tienda.
 - **Cifras:** cada referencia cuenta en un solo grupo, en este orden: oculta (ella o su categoría), sin foto, sin precio, en tienda.
 - **Categorías:** una nueva aparece de primera hasta que el dueño guarda el orden.
@@ -162,6 +178,7 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 - Orden del borrado: cola de archivos → operaciones de cliente → líneas de pedido → pedidos → marcadores de borrado → publicaciones → reseñas → fotos → productos → categorías → banners → catálogo → recibo.
 - Solo se encolan archivos de la carpeta del catálogo. El trabajador comprueba que ninguna fila use el archivo antes de quitarlo.
 - `DELETE /catalogs/:id` sigue para las páginas ya abiertas: rechaza un catálogo con pedidos y ahora también encola sus archivos.
+- **Desde C-7**, el nombre que se escribe es el de «Mi negocio», si hay ficha. La ficha y su logo se conservan al borrar la tienda; sin ficha, los datos del negocio se borran con ella.
 - Huérfanos: `GET /admin/storage/orphans` y `POST /admin/storage/orphans/delete`, en la pantalla `/admin`. Recorre `product-images`, el único bucket que usa la aplicación. Detalle: [informe de huérfanos](product-image-orphan-report.md).
 
 ### 4.8 Pedidos
@@ -187,8 +204,8 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 - **Catálogo (R6), solo diseño:** vista previa, enlace para compartir, plantilla y tema, banners, destacados, orden y visibilidad de categorías, y una lista de productos con interruptor «Mostrar en tienda» y filtros (En tienda, Ocultos, Sin foto, Sin precio). Al tocar un producto se abre su ficha en **Inventario**; no se edita nada del producto desde aquí.
 - **Inventario:** interruptor «Mostrar en tienda» y motivo si no es elegible; oferta en la variante (precio y fechas) con aviso si el precio de lista la anula.
 - **Vender:** muestra el precio de oferta y una etiqueta «Oferta» en la línea.
-- **Ajustes → Mi negocio.**
-- **Crear tienda:** asistente corto (nombre, enlace, plantilla) cuando la cuenta no tiene tienda.
+- **Ajustes → Mi negocio:** identidad, contacto, ubicación y horario, redes y cotizaciones, con un solo «Guardar».
+- **Crear tienda:** asistente corto (enlace y plantilla, más el nombre y el WhatsApp si «Mi negocio» no los tiene) cuando la cuenta no tiene tienda.
 - Se retira del Catálogo: crear o editar productos, precios, stock, importar/exportar y «Publicar en catálogo».
 
 ## 6. Casos límite
@@ -207,7 +224,8 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 
 - Toda lectura y escritura de ajustes filtra por `ownerId`; FK compuestas con `ownerId`.
 - La API pública usa una lista blanca de campos (4.1). Pruebas que fallan si aparece costo, SKU, IMEI o un número de stock.
-- El cierre de cuenta borra fotos del inventario y del logo de «Mi negocio» (C-1).
+- El cierre de cuenta borra las fotos del inventario (C-1) y la ficha de «Mi negocio» con su logo (C-7).
+- Los recibos de `POST /store` y `PUT /store/publication` creados entre C-6 y C-7 guardan el nombre y el WhatsApp de la tienda. La tabla no admite cambios: limpiarlos exige una migración (pendiente de decisión).
 - Lecturas públicas no escriben; ningún código de error en crudo.
 
 ## 8. Integración
@@ -229,7 +247,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-4 (publicada, `1fa4c7f`) | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 (publicada, `02a1b8d`) | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta; Pedidos dice qué precio usa al convertir. | No |
 | C-6 (publicada, `da57b98`) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
-| C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
+| C-7 (terminada en `c-7`, sin publicar) | Ajustes → «Mi negocio»; tienda, cotizaciones, pedidos, Cartera y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.

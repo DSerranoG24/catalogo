@@ -12,6 +12,7 @@ Rutas de la API bajo `/api`. Las tablas usan el nombre SQL real: los modelos de 
 | Cierre de cuenta | `account_closure_jobs` | `POST /auth/close` | `/dashboard/cuenta`, `/cuenta-cerrada` |
 | Administración y métricas de plataforma | `users.role` (agregados, sin tabla propia) | `/admin` | `/admin` |
 | Tienda: diseño, qué se muestra, destacados, categorías y banners | `catalogs`, `store_category_settings`, `catalog_banners` e inventario | `/store`, `/catalogs` | `/dashboard/catalogo` |
+| «Mi negocio»: nombre, logo, contacto, NIT, condiciones y país | `business_profiles` | `/business-profile` | `/dashboard/cuenta/negocio` |
 | Productos de catálogo: fotos, edición masiva, importación Excel, reseñas | `products`, `product_images`, `product_reviews`, `product_image_cleanup_tasks` | `/products`, `/product-images`, `/reviews` | Sin pantalla desde C-6; se retira en C-8 |
 | Catálogo público y carrito | Lectura de `catalogs`/`products` | `/public/catalogs` | `/c/[publicId]` |
 | Pedidos, idempotencia y privacidad | `orders`, `order_items`, `order_deletion_markers` | `/orders` (incluye `anonymize`) | `/dashboard/ventas/pedidos` |
@@ -244,6 +245,17 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
+Catálogo C-7, «Mi negocio» en Ajustes (08/12/2026, rama `c-7`, **sin publicar y sin migración**; [contrato, 4.7](catalog-contract.md)):
+- **Una ficha por cuenta** con los datos del negocio. La tienda, las cotizaciones nuevas, los pedidos, Cartera y la regla de publicación la leen con una sola función del servidor.
+- **Cuenta sin ficha:** todo sigue usando los datos de la tienda. Ajustes los propone, marcados como no guardados, y la ficha nace cuando el dueño guarda.
+- **Catálogo:** Diseño ya no edita datos del negocio; muestra un resumen. El asistente pide solo lo que falta y lo guarda en la ficha.
+- **Mensajes:** los recordatorios, los recibos de abono y el comprobante de un pedido dicen el nombre del negocio. Un número sin código solo se toma como colombiano si el negocio está en Colombia.
+- **Cierre de cuenta y huérfanos:** el cierre borra la ficha y su logo; la limpieza de huérfanos no lo toca mientras se usa.
+- **Despliegue simultáneo:** con el frontend nuevo y la API anterior, Mi negocio dice que se está publicando y el asistente pide todo. Con el frontend anterior y la API nueva, Diseño sigue guardando; si ya hay ficha, cambiar allí los datos del negocio responde un aviso claro.
+- **Si hay que volver a la API anterior:** se leerían otra vez los datos guardados en la tienda, anteriores a la ficha. Una tienda creada con C-7 quedaría sin WhatsApp hasta volver a C-7 o escribirlo en Diseño.
+- **Pruebas:** `test:business-profile-postgres` y `test:business-browser` (nuevas), y `verify-business-profile-ui.mjs` en `npm.cmd test` ([detalle](testing.md)).
+- **Comprobaciones:** API `npm.cmd test` 512/512 y `npm.cmd run build` (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
+
 Catálogo C-6, pantalla Catálogo (R6) y tienda nueva (08/12/2026, en `main`, `da57b98`, **sin migración**; [contrato, 4.6 y 4.7b](catalog-contract.md)):
 - **Tienda nueva:** un asistente de dos pasos la crea en borrador, con nombre, enlace propio, WhatsApp y plantilla. No se publica sin nombre y WhatsApp.
 - **Pantalla:** Productos, Diseño, Banners y destacados, y Categorías, con vista previa de celular y computador. No edita datos del producto: cada fila abre su ficha en Inventario.
@@ -392,11 +404,11 @@ Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin me
 - **Inventario v2 I-2:** en `main` (`82c0efa`), sin migración. Falta, si se quiere, el conjunto de compatibilidades por referencia, con su migración.
 - **Inventario v2 I-3:** en `main` (`6d288a8`).
 - **Inventario v2 I-5a:** en `main` (`35316ef`), con su migración aplicada en producción según el responsable (03/12/2026).
-- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en `main` (`79d0283`), sin migración. C-2 está en `main` (`bd6261b`), con su migración aplicada y verificada por el dueño el 07/12/2026 ([runbook](despliegue-c-2.md)). El dueño confirmó ese día que sus 6 catálogos están borrados. C-3 está en `main` (`9879561`), sin migración. C-4 está en `main` (`1fa4c7f`), sin migración: la tienda lee del inventario, las respuestas ya no llevan `stock` y «Últimas unidades» usa el umbral final. C-5 (Inventario y Vender) está en `main` (`02a1b8d`), sin migración. C-6 (Catálogo) está en `main` (`da57b98`), sin migración. Sigue C-7 («Mi negocio»).
+- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en `main` (`79d0283`), sin migración. C-2 está en `main` (`bd6261b`), con su migración aplicada y verificada por el dueño el 07/12/2026 ([runbook](despliegue-c-2.md)). El dueño confirmó ese día que sus 6 catálogos están borrados. C-3 está en `main` (`9879561`), sin migración. C-4 está en `main` (`1fa4c7f`), sin migración: la tienda lee del inventario, las respuestas ya no llevan `stock` y «Últimas unidades» usa el umbral final. C-5 (Inventario y Vender) está en `main` (`02a1b8d`), sin migración. C-6 (Catálogo) está en `main` (`da57b98`), sin migración. C-7 («Mi negocio») está terminada en la rama `c-7`, sin migración, y espera la autorización del dueño. Sigue C-8.
 - **Deudas de C-6:** las métricas de `/admin` siguen contando como publicados los catálogos con `products` antiguos, así que una tienda del inventario no cuenta. El aviso «Verificación de correo» del panel no tiene prueba de navegador: la única que lo miraba se retiró con la pantalla anterior de productos.
 - **Decisiones del dueño (08/12/2026):** el enlace de la tienda queda fijo después de crearla. Las reseñas se quedan sin pantalla hasta su propia fase.
 - **Deuda de C-1b:** los recibos idempotentes del borrado de catálogos están en `compatibility_operations` (`resourceKind = CATALOG_DELETE`), una tabla con nombre de otro módulo. C-2 no los mueve; pasarlos a una tabla propia o renombrarla exige una migración aparte.
-- **Deuda para C-7:** incluir `business_profiles` en el cierre de cuenta y su `logoUrl` en los archivos en uso antes de guardar el primer dato ([contrato, 4.7](catalog-contract.md)).
+- **Deudas de C-7:** los números locales de WhatsApp de países distintos de Colombia (hoy se escriben con `+`). Los recibos de crear y publicar la tienda anteriores a C-7 guardan el nombre y el WhatsApp, y limpiarlos exige una migración. Las columnas del negocio en `catalogs` siguen para las cuentas sin ficha.
 - **Ventas V-2 (pendiente, sin empezar):** al editar en Vender un borrador creado desde un pedido, las líneas del pedido conservan su precio y las nuevas usan el vigente ([contrato de ventas, 17](sales-contract.md#17-borrador-de-un-pedido-editado-en-vender-v-2-pendiente)).
 - **Pedidos R3b (pendiente):** rediseño de la pantalla de Pedidos. No forma parte de C-6.
 - **Ventas V-1:** rama `v-1` (sobre I-7), sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-v-1.md) y después autoriza el push. Fuera de V-1: rebaja al total, cambiar la rebaja de una venta confirmada, ofertas (Catálogo), reportes de rebajas y límites configurables.
