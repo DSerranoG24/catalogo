@@ -18,7 +18,7 @@ function fixture() {
   let products = [{ id: productId, catalogId, name: "Producto", updatedAt: date, price: 100, salePrice: null,
     saleStartsAt: null, saleEndsAt: null, categoryId: null, needsCompletion: false, active: true }];
   let tasks: { id: string; path: string; bucket: string; catalogId: string; attempts: number; nextAttemptAt: Date }[] = [];
-  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", catalogBanner: "imagePath", category: "imageUrl", catalog: "logoUrl" };
+  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", catalogBanner: "imagePath", category: "imageUrl", catalog: "logoUrl", businessProfile: "logoUrl" };
   let active = false, failEnqueue = false, failCommit = false;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
@@ -53,7 +53,7 @@ function fixture() {
       delete: async () => { assert.ok(active); return tasks.shift(); },
     };
     // The other tables that name files: the worker asks them all before removing.
-    if (key === "inventoryItemImage" || key === "catalogBanner" || key === "category" || key === "catalog") return {
+    if (key === "inventoryItemImage" || key === "catalogBanner" || key === "category" || key === "catalog" || key === "businessProfile") return {
       findFirst: async (args: { where: Record<string, string> }) => { assert.ok(active); const [column, value] = Object.entries(args.where)[0]!; return used[key] === value && column === columns[key] ? { id: "row" } : null; },
     };
     throw new Error(`Unexpected delegate ${String(key)}`);
@@ -118,7 +118,8 @@ test("only owned product paths are accepted, including jpg/jpeg/png/webp", () =>
 
 test("worker removes logos, categories, banners and inventory photos once no row uses them", async () => {
   for (const [table, other] of [["catalog", `${catalogId}/branding/${fileId}.jpg`], ["category", `${catalogId}/categories/${productId}/${fileId}.jpg`],
-    ["catalogBanner", `${catalogId}/banners/${fileId}.jpg`], ["inventoryItemImage", `${catalogId}/inventory/${productId}/${fileId}.jpg`]] as const) {
+    ["catalogBanner", `${catalogId}/banners/${fileId}.jpg`], ["inventoryItemImage", `${catalogId}/inventory/${productId}/${fileId}.jpg`],
+    ["businessProfile", `${catalogId}/business/${fileId}.jpg`]] as const) {
     const f = fixture(); await deleteProductImage("image", "owner", f.database); f.tasks[0].path = other; f.used[table] = other;
     const removed: string[] = [], storage = { remove: async (paths: string[]) => { removed.push(...paths); } };
     assert.equal(await runProductImageCleanupBatch(storage, f.database), false, `${table} still uses it`);

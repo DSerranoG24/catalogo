@@ -11,6 +11,7 @@ export async function readStorageReferences(database = prisma) {
       ...(await tx.inventoryItemImage.findMany({ select: { storagePath: true } })).map(row => row.storagePath),
       ...(await tx.catalogBanner.findMany({ select: { imagePath: true } })).map(row => row.imagePath),
       ...(await tx.catalog.findMany({ where: { logoUrl: { not: null } }, select: { logoUrl: true } })).map(row => row.logoUrl!),
+      ...(await tx.businessProfile.findMany({ where: { logoUrl: { not: null } }, select: { logoUrl: true } })).map(row => row.logoUrl!),
       ...(await tx.category.findMany({ where: { imageUrl: { not: null } }, select: { imageUrl: true } })).map(row => row.imageUrl!),
     ];
     const pending = [

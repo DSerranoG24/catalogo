@@ -1,4 +1,6 @@
 import { prisma } from "../config/prisma";
+import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
+import { isStoredFilePath } from "./storage-path";
 
 export type ClosureStorage = {
   list(prefix: string, offset: number): Promise<{ name: string; folder: boolean }[]>;
@@ -6,10 +8,10 @@ export type ClosureStorage = {
 };
 
 /**
- * Storage folders of an account: its catalogs (listed before they are deleted) and its inventory photos. Derived on every batch, so
+ * Storage folders of an account: its catalogs (listed before they are deleted) its inventory photos and the logo of «Mi negocio». Derived on every batch, so
  * the periodic reconciliation also cleans the accounts closed before C-1, whose jobs only list catalogs.
  */
-export const closureFolders = (job: { userId: string; catalogIds: string[] }) => [...job.catalogIds, `${job.userId}/inventory`];
+export const closureFolders = (job: { userId: string; catalogIds: string[] }) => [...job.catalogIds, `${job.userId}/inventory`, `${job.userId}/business`];
 
 export function assertOwnedStoragePath(path: string, folders: string[]) {
   if (!folders.some(id => path.startsWith(`${id}/`)) || path.split("/").some(part => !part || part === "." || part === "..") || path.includes("\\")) throw new Error("INVALID_CLEANUP_PATH");
@@ -69,6 +71,10 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
       await tx.$executeRaw`SET LOCAL app.account_closure_worker = 'on'`;
       // Their files are gone; the items stay, as the history of sales and movements.
       await tx.inventoryItemImage.deleteMany({ where: { item: { userId: job.userId } } });
+      // «Mi negocio» is personal data. Its logo may be the one of a store already deleted, outside the folders above: the queue removes it.
+      const business = await tx.businessProfile.findUnique({ where: { ownerId: job.userId }, select: { logoUrl: true } });
+      if (business?.logoUrl && isStoredFilePath(business.logoUrl)) await enqueueStoredFiles(tx, [business.logoUrl]);
+      await tx.businessProfile.deleteMany({ where: { ownerId: job.userId } });
       // Before products and catalogs: their foreign keys are RESTRICT and one publication would block the closure forever (4.15).
       await tx.inventoryPublication.deleteMany({ where: { userId: job.userId } });
       await tx.product.deleteMany({ where: { catalog: { userId: job.userId } } });

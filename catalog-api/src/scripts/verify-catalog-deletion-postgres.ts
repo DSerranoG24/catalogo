@@ -172,6 +172,8 @@ async function main() {
       const service = makeStorageOrphansService();
       const photo = file(`${owner.user.id}/inventory/${item.id}`);
       await db.inventoryItemImage.create({ data: { inventoryItemId: item.id, storagePath: photo } });
+      const business = file(`${owner.user.id}/business`);
+      await db.businessProfile.create({ data: { ownerId: owner.user.id, businessName: "Huérfanos", logoUrl: business } });
       // Files left without a row by other checks are removed first, so this list is exact.
       await service.remove(await service.list()); await drain();
       assert.equal((await service.list()).total, 0, "ningún archivo en uso aparece");
@@ -188,7 +190,7 @@ async function main() {
       await due();
       for (let batch = 0; batch < 5; batch++) await runProductImageCleanupBatch(closureStorage);
       assert.deepEqual(orphans.map(path => storage.objects.has(path)), [true, false, false]);
-      assert.ok([...files, photo, recent].every(path => storage.objects.has(path)));
+      assert.ok([...files, photo, recent, business].every(path => storage.objects.has(path)));
     });
   } finally {
     await disconnect();

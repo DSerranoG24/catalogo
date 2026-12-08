@@ -31,6 +31,7 @@ async function main() {
     const { prisma } = await import("../config/prisma.js");
     const { requestAccountClosure } = await import("../services/account-closure.service.js");
     const { runAccountClosureBatch } = await import("../services/account-closure-worker.js");
+    const { runProductImageCleanupBatch } = await import("../services/product-image-cleanup-worker.js");
     const { closureStorage } = await import("../services/storage.service.js");
     const { makeInventoryPublicationService } = await import("../services/inventory-publication.service.js");
     disconnect = () => prisma.$disconnect();
@@ -216,6 +217,22 @@ async function main() {
       await requestAccountClosure(closing.user.id, {}, undefined, reauthenticated);
       await run(closing.user.id);
       assert.deepEqual(owned(closing.user.id), []);
+    });
+    await check("CIERRE_BORRA_MI_NEGOCIO_Y_SU_LOGO", async () => {
+      const closing = await account("Con negocio"), kept = await account("Con negocio también");
+      // The logo came from a store deleted before: its folder is not one of the closure. The other file was replaced and lost its row.
+      const logo = `${randomUUID()}/branding/${randomUUID()}.png`, replaced = `${closing.user.id}/business/${randomUUID()}.png`, foreignLogo = `${kept.user.id}/business/${randomUUID()}.png`;
+      for (const path of [logo, replaced, foreignLogo]) storage.objects.add(path);
+      await db.businessProfile.create({ data: { ownerId: closing.user.id, businessName: "Con negocio", whatsappPhone: "+573000000000", logoUrl: logo } });
+      await db.businessProfile.create({ data: { ownerId: kept.user.id, businessName: "Otro", logoUrl: foreignLogo } });
+      await requestAccountClosure(closing.user.id, {}, undefined, reauthenticated);
+      await run(closing.user.id);
+      assert.equal(await db.businessProfile.count({ where: { ownerId: closing.user.id } }), 0, "queda la ficha de una cuenta cerrada");
+      assert.equal(await db.productImageCleanupTask.count({ where: { path: logo } }), 1, "el cierre encola el logo");
+      await db.productImageCleanupTask.updateMany({ data: { nextAttemptAt: new Date(0) } });
+      while (await runProductImageCleanupBatch(closureStorage));
+      assert.deepEqual([storage.objects.has(logo), storage.objects.has(replaced), storage.objects.has(foreignLogo)], [false, false, true]);
+      assert.equal(await db.businessProfile.count({ where: { ownerId: kept.user.id } }), 1);
     });
     await check("CUENTA_CERRADA_ANTES_DE_C1", async () => {
       // The job as the previous version left it: complete, with only catalog folders. The periodic reconciliation cleans it.

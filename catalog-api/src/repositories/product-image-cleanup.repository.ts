@@ -38,7 +38,8 @@ export async function isStoredFileInUse(tx: Prisma.TransactionClient, path: stri
     ?? await tx.inventoryItemImage.findFirst({ where: { storagePath: path }, select: { id: true } })
     ?? await tx.catalogBanner.findFirst({ where: { imagePath: path }, select: { id: true } })
     ?? await tx.category.findFirst({ where: { imageUrl: path }, select: { id: true } })
-    ?? await tx.catalog.findFirst({ where: { logoUrl: path }, select: { id: true } }));
+    ?? await tx.catalog.findFirst({ where: { logoUrl: path }, select: { id: true } })
+    ?? await tx.businessProfile.findFirst({ where: { logoUrl: path }, select: { ownerId: true } }));
 }
 
 export async function enqueueDeletedProductImages(tx: Prisma.TransactionClient, catalogId: string, productIds: string[]) {

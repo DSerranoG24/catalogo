@@ -64,6 +64,7 @@ test("unresolved or unreviewed orders block closure before any data is changed",
 
 type JobState = { id: string; userId: string; phase: string; attempts: number; catalogIds: string[]; pendingPaths: string[]; scanQueue: string[]; scanOffset: number };
 
+const businessLogo = "11111111-1111-4111-8111-111111111111/branding/22222222-2222-4222-8222-222222222222.png";
 function workerStore(initial?: JobState, reconcileComplete = false) {
   let job: JobState = initial ?? { id: "job", userId: "owner", phase: "PENDING", attempts: 0, catalogIds: ["catalog"], pendingPaths: [], scanQueue: ["catalog"], scanOffset: 0 };
   const actions: string[] = [];
@@ -82,6 +83,9 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "$executeRaw") return async () => 0;
     if (key === "accountClosureJob") return { findUniqueOrThrow: async () => structuredClone(job), update,
       updateMany: async (args: Prisma.AccountClosureJobUpdateArgs) => { update(args); return { count: 1 }; } };
+    if (key === "businessProfile") return { findUnique: async (args: Prisma.BusinessProfileFindUniqueArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); return { logoUrl: businessLogo }; },
+      deleteMany: async (args: Prisma.BusinessProfileDeleteManyArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); actions.push("business"); return { count: 1 }; } };
+    if (key === "productImageCleanupTask") return { createMany: async (args: { data: { path: string }[] }) => { actions.push(...args.data.map(task => `queue:${task.path}`)); return { count: args.data.length }; } };
     if (key === "inventoryItemImage") return { deleteMany: async (args: Prisma.InventoryItemImageDeleteManyArgs) => { assert.deepEqual(args.where, { item: { userId: "owner" } }); actions.push("inventoryPhotos"); return { count: 1 }; } };
     if (key === "inventoryPublication") return { deleteMany: async (args: Prisma.InventoryPublicationDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner" }); actions.push("publications"); return { count: 1 }; } };
     if (key === "product" || key === "category" || key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
@@ -123,6 +127,8 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   assert.equal(removed.length, 1);
   assert.ok(restarted.actions.includes("deleteEmptyCatalogs"));
   assert.ok(restarted.actions.includes("inventoryPhotos"));
+  // The logo of «Mi negocio» can be in the folder of a store deleted before: it is queued by its path.
+  assert.deepEqual(restarted.actions.filter(action => action === "business" || action.startsWith("queue:")), [`queue:${businessLogo}`, "business"]);
   assert.ok(restarted.actions.indexOf("publications") >= 0 && restarted.actions.indexOf("publications") < restarted.actions.indexOf("product"), "publications restrict products");
 });
 
@@ -135,7 +141,7 @@ test("cleanup refuses arbitrary bucket paths and keeps the job pending", async (
 });
 
 test("cleanup of inventory photos never leaves the owner's inventory folder", async () => {
-  for (const path of ["other/inventory/item/file.png", "owner/file.png", "owner/inventory-old/file.png", "owner/inventory/../file.png"]) {
+  for (const path of ["other/inventory/item/file.png", "other/business/file.png", "owner/file.png", "owner/inventory-old/file.png", "owner/inventory/../file.png"]) {
     const store = workerStore({ id: "job", userId: "owner", phase: "CLEANING", attempts: 0, catalogIds: [], pendingPaths: [path], scanQueue: [], scanOffset: 0 });
     let removes = 0;
     assert.equal(await runAccountClosureBatch({ list: async () => [], remove: async () => { removes++; } }, store.database), false);
@@ -149,11 +155,12 @@ test("completed cleanup is periodically reconciled to catch late uploads and orp
   const storage: ClosureStorage = { list: async () => [{ name: "late-upload.png", folder: false }], remove: async paths => { removed.push(...paths); } };
   await runAccountClosureBatch(storage, store.database);
   assert.equal(store.job.phase, "PENDING");
-  // A job closed before C-1 only lists catalogs: the reconciliation adds the inventory folder.
-  assert.deepEqual(store.job.scanQueue, ["catalog", "owner/inventory"]);
+  // A job closed before C-1 only lists catalogs: the reconciliation adds the folders of the account.
+  assert.deepEqual(store.job.scanQueue, ["catalog", "owner/inventory", "owner/business"]);
   await runAccountClosureBatch(storage, store.database);
   await runAccountClosureBatch(storage, store.database);
   await runAccountClosureBatch(storage, store.database);
   await runAccountClosureBatch(storage, store.database);
-  assert.deepEqual(removed, ["catalog/late-upload.png", "owner/inventory/late-upload.png"]);
+  await runAccountClosureBatch(storage, store.database);
+  assert.deepEqual(removed, ["catalog/late-upload.png", "owner/inventory/late-upload.png", "owner/business/late-upload.png"]);
 });

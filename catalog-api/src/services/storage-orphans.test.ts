@@ -10,6 +10,7 @@ const catalog = uuid(1), user = uuid(2), HOUR = 3_600_000, start = Date.parse("2
 const paths = {
   product: `${catalog}/${uuid(10)}/${uuid(20)}.png`, logo: `${catalog}/branding/${uuid(21)}.png`, banner: `${catalog}/banners/${uuid(22)}.webp`,
   category: `${catalog}/categories/${uuid(11)}/${uuid(23)}.jpg`, inventory: `${user}/inventory/${uuid(12)}/${uuid(24)}.jpeg`,
+  business: `${user}/business/${uuid(25)}.png`,
 };
 
 /** In-memory Storage with folders, and the references of the database. */
