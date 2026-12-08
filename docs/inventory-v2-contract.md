@@ -185,7 +185,7 @@ Una sola caja, usada igual en Inventario, Vender y Servicio técnico:
 - Convertir una variante `QUANTITY` con stock a `UNIT` exige registrar tantos IMEI como stock. Si no, se rechaza. Convertir a `SERVICE` exige stock 0 en todos los cubos.
 - Un IMEI repetido en la cuenta se rechaza y muestra a qué variante pertenece.
 - Vender una unidad que otra venta acaba de tomar: bloqueo y `UNIT_NOT_AVAILABLE`. Se elige otra.
-- Precio que cambia entre agregar al ticket y confirmar: se conserva el comportamiento actual, la confirmación se **rechaza con 409 `PRICE_CHANGED`** y Vender recarga el precio. Cuando existan ofertas (fase de Catálogo), la comprobación al confirmar compara el **precio vigente calculado**, no solo la versión de los términos: una oferta que empieza o vence en medio también da `PRICE_CHANGED`.
+- Precio que cambia entre agregar al ticket y confirmar: se conserva el comportamiento actual, la confirmación se **rechaza con 409 `PRICE_CHANGED`** y Vender recarga el precio. Desde C-3, la comprobación al confirmar compara el **precio vigente calculado**, no solo la versión de los términos: una oferta que empieza o vence en medio también da `PRICE_CHANGED`.
 - Una referencia archivada con stock avisa y no se archiva hasta que todos sus cubos estén en 0.
 - Importar con perfil viejo (INV1) sigue funcionando para `QUANTITY`. Para `UNIT` se agrega un perfil de importación de IMEI aparte, en una fase posterior.
 - Pedidos del catálogo con una variante `UNIT`: el IMEI se elige al convertir el pedido (que confirma la venta).
@@ -656,6 +656,19 @@ Detalle visual: [diseño, I-7](diseno/README.md#vender-con-variantes-categorías
 - Frontend: `verify-sell-catalog.mjs` (en `npm test`), `npm.cmd run test:sell-v2-browser` (nuevo, 9 bloques, 1440 y 375 px) y `test:inventory-browser` (alta de un servicio).
 
 Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comerciales y su activación a la vez en Vender y la tienda, el retiro de sobrescrituras y ofertas del catálogo, el asistente de productos solo del catálogo y el precio en `BigInt`) va después de I-3. Servicio técnico (F4) después de I-6.
+
+### 9.9 Ofertas de la variante (Catálogo, C-3)
+
+Reglas en el [contrato del Catálogo, 4.2 y 4.3](catalog-contract.md). Sin migración y sin pantalla (la pantalla es C-5).
+
+| Ruta | Cuerpo | Respuesta (`result`) | Errores propios |
+| --- | --- | --- | --- |
+| `PUT /inventory/variants/:id/offer` (nueva) | `operationId`, `requestId?`, `expectedTermsVersion`, `price` (cadena, mayor que 0), `startsOn`, `endsOn` (`AAAA-MM-DD`, incluidos) | `itemId`, `termsVersion`, `listPrice`, `currentPrice`, `offerApplied`, `offer` (`price`, `startsOn`, `endsOn`, `status`) | 400 `OFFER_DATES_INVALID`; 404 `VARIANT_NOT_FOUND`; 409 `OFFER_NOT_BELOW_LIST_PRICE`, `OFFER_LIST_PRICE_REQUIRED`, `TERMS_VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT` |
+| `POST /inventory/variants/:id/offer/remove` (nueva) | `operationId`, `requestId?`, `expectedTermsVersion` | Igual, con `offer: null`. Sin oferta responde lo mismo y no cambia nada | 404 `VARIANT_NOT_FOUND`; 409 `OFFER_LIST_PRICE_REQUIRED`, `TERMS_VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT` |
+
+- Las dos toman el bloqueo de dinero de la cuenta, el de identidad, el recibo y la variante `FOR UPDATE`. Cambiar la oferta sube `termsVersion`, como el precio. Repetir una operación devuelve la respuesta guardada, con el `status` de ese momento.
+- Bajar el precio de lista con una oferta activa se permite por cualquier vía: la oferta queda `PAUSED` y vuelve a `ACTIVE` si el precio sube y sigue en fecha.
+- **Lecturas:** cada variante de `GET /products`, `GET /products/:id`, `GET /search` y de las respuestas de escritura añade `currentPrice`, `offerApplied` y `offer`; `price` sigue siendo el de lista. El resumen de la referencia añade `minCurrentPrice` y `maxCurrentPrice`. `POST /prices`, `GET /items`, `PATCH /items/:id` y `GET` y `PUT /items/:id/commercial-terms` añaden los mismos tres campos. Los planes de los lotes y la hoja no cambian.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

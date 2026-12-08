@@ -42,7 +42,7 @@ stateDiagram-v2
 | Origen | Acción | Destino | Comprobaciones y efecto | Error si no procede |
 | --- | --- | --- | --- | --- |
 | `DRAFT` | `PATCH /sales/:id` | `DRAFT` | Reemplaza todas las líneas, recalcula y sube la versión. Sin stock. | `INVALID_TRANSITION` si no es borrador; `VERSION_CONFLICT` |
-| `DRAFT` | `confirm` | `CONFIRMED` o `DELIVERED` | Stock suficiente y misma versión de ficha comercial en cada línea; `OUT` por línea. | `VERSION_CONFLICT`, `STOCK_INSUFFICIENT`, `PRICE_CHANGED` |
+| `DRAFT` | `confirm` | `CONFIRMED` o `DELIVERED` | Stock suficiente, misma versión de ficha comercial y mismo precio vigente en cada línea; `OUT` por línea. | `VERSION_CONFLICT`, `STOCK_INSUFFICIENT`, `PRICE_CHANGED` |
 | `CONFIRMED` | `deliver` | `DELIVERED` | Solo fecha y versión. | `INVALID_TRANSITION` |
 | `CONFIRMED` | `cancel` | `CANCELLED` | Motivo de 3 a 300 caracteres; `IN` por la cantidad íntegra de cada línea. | `INVALID_TRANSITION` (también si la venta está `DELIVERED`) |
 | `DELIVERED` | `returns` | `DELIVERED` o `RETURNED` | Cualquier subconjunto de líneas y cantidades; nunca más de lo pendiente por línea. Pasa a `RETURNED` (con `returnedAt`) cuando todas las líneas quedan devueltas por completo. | `INVALID_TRANSITION`, `RETURN_EXCEEDS_SOLD`, `RETURN_LINE_DUPLICATE`, `RETURN_LINE_NOT_FOUND` |
@@ -67,7 +67,7 @@ discountTotal = Σ unitDiscount × quantity
 total         = subtotal − discountTotal
 ```
 
-Confirmar compara la versión de la ficha guardada en cada línea (`commercialTermsVersion`) con la vigente; si cambió, `PRICE_CHANGED`. No compara nombre ni SKU. Tras confirmar solo cuentan las instantáneas de la línea (`itemName`, `sku`, `unitPrice`, `unitCost`, `unitDiscount`, `lineTotal`). Una devolución no recalcula importes de la venta.
+Confirmar compara la versión de la ficha guardada en cada línea (`commercialTermsVersion`) con la vigente y, desde C-3, el precio guardado (`listPrice` en un servicio, `unitPrice` en un producto) con el precio vigente del día; si algo cambió, `PRICE_CHANGED`. Así se detecta una oferta que empieza o vence sin cambiar la versión (sección 16). No compara nombre ni SKU. Tras confirmar solo cuentan las instantáneas de la línea (`itemName`, `sku`, `unitPrice`, `unitCost`, `unitDiscount`, `lineTotal`). Una devolución no recalcula importes de la venta.
 
 ### Restricciones en base de datos
 
@@ -164,7 +164,7 @@ Otros flujos: `POST /sales` usa un advisory lock por propietario (`sale-create-v
 
 - Cuerpo: `operationId`, `requestId` (deben ser distintos), `customerId?`, `mode` (`DRAFT` por defecto, `CONFIRMED` o `DELIVERED`) y `acceptPriceDifference` (por defecto `false`).
 - El pedido debe ser del propietario (`ORDER_NOT_FOUND`), no haberse convertido ya (`409 ORDER_ALREADY_CONVERTED`) y estar `PENDING` o `CONFIRMED` (`ORDER_STATUS_NOT_CONVERTIBLE`). Cada línea necesita un producto vinculado a un artículo de inventario (`ORDER_ITEM_NOT_INVENTORY`) con ficha comercial (`PRICE_REQUIRED`).
-- El precio de la venta es el **congelado en el pedido**, con descuento 0. Si difiere del precio vigente de la ficha (leído bajo bloqueo en `CONFIRMED`/`DELIVERED`), exige `acceptPriceDifference: true` (`PRICE_DIFFERENCE_REQUIRES_CONFIRMATION`).
+- El precio de la venta es el **congelado en el pedido**, con descuento 0. Si difiere del precio vigente del día, oferta incluida (leído bajo bloqueo en `CONFIRMED`/`DELIVERED`), exige `acceptPriceDifference: true` (`PRICE_DIFFERENCE_REQUIRES_CONFIRMATION`).
 - Las instantáneas del comprador salen del pedido. Un `customerId` explícito solo crea el vínculo operativo, nunca sustituye esas instantáneas. Un teléfono de más de 24 caracteres se rechaza sin recortarlo.
 - `sourceOrderId` es único: un pedido produce como máximo una venta. Dos conversiones del mismo pedido con claves distintas se serializan por el bloqueo del pedido; la segunda recibe `ORDER_ALREADY_CONVERTED`. La conversión no modifica el pedido.
 - En `CONFIRMED`/`DELIVERED` descuenta stock y registra `SALE_CONFIRMATION`, igual que `confirm`.
@@ -243,7 +243,7 @@ Rama `v-1`, migración `20261206100000_sale_line_discount_reason` ([runbook](des
 | Campo | Regla |
 | --- | --- |
 | `unitDiscount` | Como antes: el descuento por unidad, entero como cadena. Ahora es opcional: cada línea envía **`unitDiscount` o `finalUnitPrice`, uno de los dos** (`INVALID_SALE_INPUT` si llegan los dos o ninguno). Los cuerpos anteriores (siempre con `unitDiscount`) se validan y se resumen igual: su `requestHash` no cambia. |
-| `finalUnitPrice` | Solo en productos. El precio por unidad tras la rebaja; el servidor guarda `unitDiscount = precio de lista − finalUnitPrice` (el precio de lista es el de la ficha comercial vigente, como siempre). Mayor que el de lista: `PRICE_ABOVE_LIST`. Igual al de lista: no hay rebaja. Cero es válido (neto cero). |
+| `finalUnitPrice` | Solo en productos. El precio por unidad tras la rebaja; el servidor guarda `unitDiscount = precio de lista − finalUnitPrice` (el precio de lista de la línea es el **precio vigente**, oferta incluida: sección 16). Mayor que el de lista: `PRICE_ABOVE_LIST`. Igual al de lista: no hay rebaja. Cero es válido (neto cero). |
 | `discountReason` | Texto de 3 a 200 caracteres (se recortan los espacios de los extremos). **Obligatorio en toda rebaja de un producto**, venga de `finalUnitPrice` o de `unitDiscount` (`DISCOUNT_REASON_REQUIRED`). Sin rebaja, se descarta: la línea queda sin motivo. |
 | `discountReasonCode` | Opcional: `NEGOTIATION` («Negociación con el cliente»), `FREQUENT_CUSTOMER` («Cliente frecuente»), `PRODUCT_DETAIL` («Producto con detalle») u `OTHER`. Un código rápido sin texto guarda su etiqueta; `OTHER` exige el texto. |
 
@@ -271,9 +271,21 @@ Vender: el precio de cada producto se toca y abre «Precio final (c/u)» con el 
 
 ### 15.5 Fuera de alcance
 
-Rebaja al total de la venta; cambiar la rebaja de una venta confirmada o entregada; ofertas (fase de Catálogo); reportes de rebajas; límites configurables.
+Rebaja al total de la venta; cambiar la rebaja de una venta confirmada o entregada; ofertas (sección 16); reportes de rebajas; límites configurables.
 
 ### 15.6 Pruebas
 
 - `npm.cmd run test:price-cut-postgres` (PostgreSQL local, guarda primero): migración con la consulta previa antes y después y sin deriva; el `INSERT` y el descuento sin motivo de la API publicada; precio final convertido en rebaja; motivo obligatorio; precio sobre la lista; aviso de costo; servicios; reglas de la base; reintento idempotente; mensajes HTTP; aislamiento entre cuentas.
 - API: `src/services/sale-customer.test.ts` (reglas con un doble de Prisma). Frontend: `scripts/verify-price-cut-ui.mjs` (en `npm test`) y `npm.cmd run test:price-cut-browser`.
+
+## 16. Precio vigente y ofertas (Catálogo C-3)
+
+Rama `c-3`, sin migración. El precio sale de una sola función, `precioVigente` ([contrato del Catálogo, 4.3](catalog-contract.md)).
+
+- **Borrador (`PATCH /sales/:id`):** el precio de lista de la línea es el precio vigente del día de Bogotá. La rebaja se mide contra él: un precio final por debajo del de lista pero por encima de la oferta responde `PRICE_ABOVE_LIST`. El motivo sigue siendo obligatorio. La línea guarda `offerApplied`. El costo no cambia.
+- **Confirmar:** si el precio guardado ya no es el vigente, 409 `PRICE_CHANGED` con un mensaje en español y sin mover nada. Volver a guardar las mismas líneas escribe el precio de hoy.
+- **Borrador de un pedido convertido:** conserva el precio del pedido, que ya se aceptó al convertir. Mientras nadie lo edite, confirmar solo compara la versión de la ficha. Al editarlo toma el precio vigente, como antes.
+- **Servicios:** su precio de lista copiado (`listPrice`) también es el vigente. El precio cobrado sigue siendo libre.
+- **Vender:** tras `PRICE_CHANGED`, «Actualizar precios» vuelve a guardar el ticket y muestra el precio nuevo. Antes, «Entendido» solo cerraba el aviso y el cobro fallaba de nuevo hasta cambiar una línea.
+
+Pruebas: `npm.cmd run test:offers-postgres`, `src/services/current-price.test.ts`, `sale-integrity.test.ts`, `sale-customer.test.ts`, `sale-conversion.test.ts` y `npm.cmd run test:price-cut-browser`.

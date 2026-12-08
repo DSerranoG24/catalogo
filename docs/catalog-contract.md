@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`) y C-2 (`bd6261b`, con la migración aplicada) están publicadas.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`) y C-2 (`bd6261b`, con la migración aplicada) están publicadas. C-3 está implementada en la rama `c-3`, sin publicar y sin migración.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -55,6 +55,14 @@ La usan **la tienda, la creación de pedidos y Vender**. Nadie más calcula prec
 - Vender: el precio de lista de la línea es el precio vigente. La rebaja de V-1 se mide contra él (no se puede subir por encima; motivo obligatorio igual que hoy).
 - La línea de venta guarda además si había oferta (`offerApplied`) para reportes.
 - `PRICE_CHANGED` compara contra el precio vigente, así que detecta ofertas que empiezan o vencen.
+
+**Implementación (C-3):** `catalog-api/src/services/current-price.ts`.
+- `precioVigente(términos, díaBogotá)` devuelve `{ listPrice, currentPrice, offerApplied, offer }`. El `status` de la oferta es `ACTIVE`, `SCHEDULED`, `EXPIRED` o `PAUSED` (en fecha, pero el precio de lista no la supera). El día sale de `bogotaToday`.
+- La usan el borrador y el cobro de Vender, la conversión de pedidos, la cotización y el pedido de la tienda, los productos publicados y todas las lecturas de Inventario.
+- **Leen el precio de lista a propósito:** editar el precio (ficha, alta, precio masivo), la hoja y su exportación, el valor de las existencias y la copia de «Publicar en catálogo», que dejaría fija una oferta ya vencida.
+- **Pedidos:** en un producto vinculado al inventario, la línea guarda `offerApplied` si se cobró la oferta de la variante. El precio propio de la publicación sigue mandando. Una promoción más baja del producto del catálogo también gana, y entonces no es la oferta. La respuesta pública no cambia hasta C-4.
+- **Pedido → venta:** se compara con el precio vigente al convertir. Si difiere, se pide confirmar y la venta conserva el precio del pedido ([contrato de ventas, 9](sales-contract.md#9-conversión-de-pedidos)).
+- **API de ofertas:** [contrato de inventario, 9.9](inventory-v2-contract.md#99-ofertas-de-la-variante-catálogo-c-3).
 
 ### 4.4 Visibilidad en la tienda (nuevo, en la referencia)
 - `storeHidden boolean`: `false` por defecto para referencias nuevas; la migración lo pone en `true` para todas las existentes (D7).
@@ -154,7 +162,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-1 (publicada) | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
 | C-1b (publicada) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
 | C-2 (publicada, `bd6261b`; migración aplicada, [runbook](despliegue-c-2.md)) | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
-| C-3 | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
+| C-3 (implementada, rama `c-3`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
 | C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». | No |
