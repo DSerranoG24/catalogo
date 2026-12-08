@@ -12,13 +12,13 @@ export const DISCOUNT_REASONS = [
 ];
 const LABELS = new Map(DISCOUNT_REASONS.map(reason => [reason.code, reason.label]));
 
-/** «60.000», «$ 60.000» or «60000» → "60000"; never above the list price. */
-export function parseFinalPrice(input, listPrice) {
+/** «60.000», «$ 60.000» or «60000» → "60000"; never above the price of today (`listPrice`: the list price, or the offer). */
+export function parseFinalPrice(input, listPrice, offerApplied = false) {
   const raw = String(input ?? "").trim().replace(/[.\s$]/g, "");
   if (!/^\d{1,13}$/.test(raw)) return { error: "Escribe el precio final en pesos, sin decimales." };
   const value = BigInt(raw);
   if (value > MAX) return { error: "El precio no puede pasar de $ 1.000.000.000.000." };
-  if (value > BigInt(listPrice)) return { error: `El precio final no puede ser mayor que el de lista (${formatPesos(listPrice)}).` };
+  if (value > BigInt(listPrice)) return { error: `El precio final no puede ser mayor que el de ${offerApplied ? "oferta" : "lista"} (${formatPesos(listPrice)}).` };
   return { price: value.toString() };
 }
 
@@ -26,8 +26,8 @@ export function parseFinalPrice(input, listPrice) {
  * What «Aplicar» puts on the ticket line: null when the final price is the list price (no cut), the cut with its reason, or the
  * errors to show. A quick reason sends its label; «Otro» sends the typed text (3 to 200 characters).
  */
-export function checkCut({ listPrice, finalText, code, other }) {
-  const parsed = parseFinalPrice(finalText, listPrice);
+export function checkCut({ listPrice, finalText, code, other, offerApplied }) {
+  const parsed = parseFinalPrice(finalText, listPrice, offerApplied);
   if (parsed.error) return { errors: [parsed.error], cut: null };
   if (parsed.price === BigInt(listPrice).toString()) return { errors: [], cut: null };
   if (!code || !LABELS.has(code)) return { errors: ["Elige el motivo de la rebaja."], cut: null };

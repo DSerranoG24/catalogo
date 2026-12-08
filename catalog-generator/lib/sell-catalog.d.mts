@@ -1,10 +1,10 @@
-export type SellVariant = { id: string; productId: string; name: string; sku: string; label: string; condition: string; price: string | null; stock: number; minimumStock: number;
+export type SellVariant = { id: string; productId: string; name: string; sku: string; label: string; condition: string; /** What is charged today; an offer (C-3) is below listPrice. */ price: string | null; listPrice: string | null; offerApplied: boolean; stock: number; minimumStock: number;
   kind: "QUANTITY" | "UNIT" | "SERVICE"; imageUrl: string | null };
 export type SellGroup = { id: string; name: string; kind: "QUANTITY" | "UNIT" | "SERVICE"; imageUrl: string | null; categoryId: string | null; variants: SellVariant[] };
 export type SellExact = { productId: string; variantId: string; matchedBy: string; unitId: string | null };
 export function parseSellProducts(value: unknown): { groups: SellGroup[]; hasMore: boolean };
 export function parseSellSearch(value: unknown): { exact: SellExact | null; groups: SellGroup[] };
-export function groupsFromItems(items: { id: string; name: string; sku: string; stock: number; minimumStock: number; price: string | null; kind?: string; imageUrl?: string | null }[]): SellGroup[];
+export function groupsFromItems(items: { id: string; name: string; sku: string; stock: number; minimumStock: number; price: string | null; listPrice: string | null; offerApplied: boolean; kind?: string; imageUrl?: string | null }[]): SellGroup[];
 export function groupPrice(group: SellGroup): string | null;
 export function chipText(variant: SellVariant): string;
 export function variantsOf(groups: SellGroup[]): SellVariant[];

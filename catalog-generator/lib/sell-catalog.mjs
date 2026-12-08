@@ -2,6 +2,7 @@
 // range; with several variants it opens chips («diseño · precio · disponible») to pick one with a tap. Money stays as digit strings.
 import { formatPesos } from "./pos-ui.mjs";
 import { formatCopCompact } from "./dashboard-ui.mjs";
+import { parseCurrentPrice } from "./inventory-v2-ui.mjs";
 
 const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = value => typeof value === "string";
@@ -13,8 +14,10 @@ const label = attributes => Array.isArray(attributes) ? attributes.filter(pair =
 
 function variant(raw, product, stock) {
   if (!object(raw) || !text(raw.id) || !text(raw.sku)) return null;
+  // C-5: what is charged today is the price; the list price is shown crossed out next to an offer.
+  const listPrice = digits(raw.price) ? raw.price : null, { currentPrice, offerApplied } = parseCurrentPrice(raw, listPrice);
   return { id: raw.id, productId: product.id, name: text(raw.name) ? raw.name : product.name, sku: raw.sku, label: label(raw.attributes), condition: text(raw.condition) ? raw.condition : "NEW",
-    price: digits(raw.price) ? raw.price : null, stock: int(stock) ? stock : 0, minimumStock: int(raw.minimumStock) ? raw.minimumStock : 0, kind: product.kind,
+    price: currentPrice, listPrice, offerApplied, stock: int(stock) ? stock : 0, minimumStock: int(raw.minimumStock) ? raw.minimumStock : 0, kind: product.kind,
     imageUrl: text(raw.imageUrl) ? raw.imageUrl : product.imageUrl };
 }
 function group(raw, variants) {

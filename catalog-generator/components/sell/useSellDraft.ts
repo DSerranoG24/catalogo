@@ -10,9 +10,10 @@ import { cutFields, lineCut, sameCut, type DiscountReasonCode, type TicketCut } 
  * I-7: a SERVICE line's `price` is its list price and `chargedPrice` the price typed in the ticket (sent as unitPrice).
  * V-1: a product line's `cut` (final price and reason) is sent as finalUnitPrice and discountReason; `unitDiscount` stays "0" except
  * on a draft saved before V-1 with a discount and no reason, which keeps it as it was.
+ * C-5: `price` is the price of today; `offerApplied` says it is an offer and `listPrice` is only shown crossed out. Neither is sent.
  */
 export type TicketLine = { itemId: string; name: string; sku: string; price: string; quantity: number; unitDiscount: string; kind?: string; chargedPrice?: string;
-  cut?: TicketCut; imageUrl?: string | null; units?: { id: string; imei1: string; condition: string }[] };
+  offerApplied?: boolean; listPrice?: string | null; cut?: TicketCut; imageUrl?: string | null; units?: { id: string; imei1: string; condition: string }[] };
 export type TicketCustomer = { id: string; fullName: string; phone: string };
 type Wanted = { lines: { inventoryItemId: string; quantity: number; unitDiscount?: string; unitPrice?: string; finalUnitPrice?: string; discountReason?: string; discountReasonCode?: string }[];
   customerId: string | null };
@@ -66,7 +67,8 @@ export function useSellDraft() {
   /** The reference price of each line is the one the server saved (the price of today): the price and its cut read from it. */
   const adoptPrices = useCallback((saved: Sale) => setLines(current => current.map(line => {
     const row = saved.lines.find(item => item.inventoryItemId === line.itemId), price = row ? row.listPrice ?? row.unitPrice : line.price;
-    return price === line.price ? line : { ...line, price };
+    const offerApplied = row?.offerApplied ?? line.offerApplied ?? false;
+    return price === line.price && offerApplied === (line.offerApplied ?? false) ? line : { ...line, price, offerApplied };
   })), []);
 
   // Restores the draft of an interrupted ticket (another tab, a reload) if it is still a DRAFT.
@@ -83,7 +85,7 @@ export function useSellDraft() {
       // A line with a list price is a service (I-7): its list price stays as the reference and the saved price is the charged one.
       // V-1: a product line's cut comes back with its reason; one saved before V-1 (no reason) keeps its discount until it is edited.
       setLines(found.lines.map(line => { const cut = lineCut(line);
-        return { itemId: line.inventoryItemId, name: line.itemName, sku: line.sku, quantity: line.quantity,
+        return { itemId: line.inventoryItemId, name: line.itemName, sku: line.sku, quantity: line.quantity, offerApplied: line.offerApplied ?? false,
           ...(line.listPrice != null ? { kind: "SERVICE", price: line.listPrice, chargedPrice: line.unitPrice, unitDiscount: line.unitDiscount }
             : cut?.reason ? { price: line.unitPrice, unitDiscount: "0", cut: { finalPrice: cut.finalPrice, reason: cut.reason, reasonCode: (cut.reasonCode ?? "OTHER") as DiscountReasonCode } }
             : { price: line.unitPrice, unitDiscount: line.unitDiscount }) }; }));

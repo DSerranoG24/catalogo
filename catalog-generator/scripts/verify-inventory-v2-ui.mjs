@@ -96,3 +96,41 @@ assert.deepEqual(movementLines(history).map(line => [line.title, line.detail.rep
   ["Marcado como averiado", "Disponible → Averiado", null, false], ["Dado de baja", "Averiado · 3 → 1", "24000", false], ["Baja (proveedor)", "En proveedor · 1 → 0", null, true], ["Devolución dañada", "Averiado · 1 → 2", null, false]]);
 assert.throws(() => movementsOf({ result: { total: 1, movements: [{ id: "x", type: "TRANSFER", bucket: "BROKEN", quantity: 1, previousStock: 0, resultingStock: 1, reason: "x", createdAt: at }] } }));
 console.log("PASS buckets: available per action, loss preview, older APIs, history with transfers and write-offs");
+
+// C-5: the store and the offers.
+{
+  const { offerInput, offerPausedBy, offerStatus, parseProduct, parseStoreVisibility, pauseWarning, storeDetail, storeTag, variantStoreText, visibilityMessage } = ui;
+  const of = (reasons, overrides = {}, variants = [variant()]) => parseProduct(product(variants, { store: { visible: reasons.length === 0, reasons }, ...overrides }));
+  const old = parseProduct(product([variant()]));
+  assert.deepEqual([old.store, storeTag(old), storeDetail(old), old.variants[0].currentPrice, old.variants[0].offer, old.variants[0].store], [null, null, null, "25000", null, null], "an API before C-3 or C-5");
+  assert.deepEqual([[], ["HIDDEN"], ["HIDDEN", "NO_PRICE", "NO_PHOTO"], ["NO_PRICE", "NO_PHOTO"], ["NO_PRICE"], ["CATEGORY_HIDDEN"]].map(reasons => storeTag(of(reasons)).label), ["En tienda", "Oculto", "Oculto", "Sin foto", "Sin precio", "Categoría oculta"]);
+  assert.equal(storeTag(of(["SERVICE"], { kind: "SERVICE" })), null); assert.equal(storeTag(of(["ARCHIVED"], { status: "ARCHIVED" })), null);
+  assert.equal(storeDetail(of(["HIDDEN"])), "Oculto: tus clientes no lo ven.");
+  assert.equal(storeDetail(of(["NO_PRICE", "NO_PHOTO"])), "No sale en la tienda. Le falta foto y precio. Se mostrará cuando tenga foto y precio.");
+  assert.equal(storeDetail(of(["CATEGORY_HIDDEN"])), "No sale en la tienda. Su categoría está oculta en la tienda.");
+  const partial = of([], {}, [variant({ store: { eligible: true, reasons: [] } }), variant({ id: "v2", price: null, cost: null, store: { eligible: false, reasons: ["NO_PRICE"] } })]);
+  assert.match(storeDetail(partial), /^Sale en la tienda\. 1 variante no sale/); assert.deepEqual(partial.variants.map(variantStoreText), [null, "Sin precio"]);
+  const row = (...reasons) => ({ id: "p", store: { visible: reasons.length === 0, reasons } });
+  assert.deepEqual(parseStoreVisibility({ result: { result: { products: [row("NO_PHOTO")], changed: 1 } } }), [row("NO_PHOTO")]);
+  assert.throws(() => parseStoreVisibility({ result: {} }));
+  assert.equal(visibilityMessage([row("NO_PHOTO")], false), "Se mostrará cuando tenga foto y precio.");
+  assert.equal(visibilityMessage([row(), row(), row("NO_PRICE"), row("CATEGORY_HIDDEN")], false), "2 productos salen en la tienda. 1 producto se mostrará cuando tenga foto y precio. 1 producto no sale porque su categoría está oculta.");
+  assert.equal(visibilityMessage([row("HIDDEN"), row("HIDDEN")], true), "2 productos ocultos de la tienda.");
+
+  const offer = (status, extra = {}) => ({ price: "20000", startsOn: "2026-12-01", endsOn: "2026-12-31", status, ...extra }), today = "2026-12-08";
+  assert.deepEqual(["ACTIVE", "SCHEDULED", "EXPIRED", "PAUSED"].map(status => offerStatus(offer(status), today).label), ["Activa (hasta 31/12)", "Programada (desde 01/12)", "Vencida", "En pausa: el precio de lista es igual o menor que la oferta"]);
+  assert.equal(offerStatus(offer("ACTIVE", { endsOn: "2027-01-05" }), today).label, "Activa (hasta 05/01/2027)", "another year is said");
+  assert.match(plain(offerStatus(offer("PAUSED"), today).detail), /volverá a aplicar si subes el precio de lista por encima de \$ 20\.000 y sigue en fecha \(hasta el 31\/12\)/);
+  // The pause: equal or under the offer, only for an offer that would apply.
+  assert.deepEqual(["20001", "20000", "19999", null, "PRICE_REQUIRED"].map(price => Boolean(offerPausedBy({ offer: offer("ACTIVE") }, price))), [false, true, true, false, false]);
+  assert.deepEqual(["SCHEDULED", "EXPIRED", "PAUSED"].map(status => Boolean(offerPausedBy({ offer: offer(status) }, "1"))), [true, false, false]); assert.equal(offerPausedBy({ offer: null }, "1"), null);
+  assert.match(pauseWarning(offer("ACTIVE")), /quedará en pausa/);
+  const input = extra => offerInput({ price: "20.000", startsOn: "2026-12-08", endsOn: "2026-12-08", listPrice: "25000", ...extra }, today);
+  assert.deepEqual(input({}).offer, { price: "20000", startsOn: "2026-12-08", endsOn: "2026-12-08" });
+  for (const [extra, error] of [[{ price: "" }, /mayor que cero/], [{ price: "0" }, /mayor que cero/], [{ price: "25.000" }, /menor que el precio de lista/], [{ startsOn: "" }, /fecha de inicio/], [{ endsOn: "" }, /fecha de fin/],
+    [{ endsOn: "2026-12-07" }, /no puede ser anterior/], [{ startsOn: "2026-11-01", endsOn: "2026-12-07" }, /ya pasó/]]) assert.match(input(extra).errors.join(), error);
+  for (const code of ["OFFER_LIST_PRICE_REQUIRED", "OFFER_NOT_BELOW_LIST_PRICE", "OFFER_DATES_INVALID"]) assert.doesNotMatch(JSON.stringify(inventoryFailure({ status: 409, code })), /OFFER_/);
+  const priced = parseProduct(product([variant({ currentPrice: "20000", offerApplied: true, offer: offer("ACTIVE") })])).variants[0];
+  assert.deepEqual([priced.price, priced.currentPrice, priced.offerApplied, priced.offer], ["25000", "20000", true, offer("ACTIVE")]);
+}
+console.log("PASS store labels and messages, offer states, pause warning and offer form");

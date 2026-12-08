@@ -6,6 +6,7 @@ import { AlertTriangle, Ban, Check, ChevronUp, Layers, Minus, Package, Plus, Sca
 import { availability, formatPesos } from "@/lib/pos-ui.mjs";
 import { chipText, groupPrice, type SellGroup, type SellVariant } from "@/lib/sell-catalog.mjs";
 import { focus } from "./CustomerField";
+import { ListPrice, OfferTag } from "./PriceCut";
 
 const TONES = { out: "bg-[#FEF3F2] text-[#B42318]", low: "bg-[#FFF6ED] text-[#B93815]", ok: "text-[var(--vy-blue-700)]" } as const;
 
@@ -68,6 +69,7 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
           <div className="mt-auto flex flex-wrap items-end justify-between gap-2">
             <div className="min-w-0 space-y-1">
             <p className="text-lg font-bold text-[var(--vy-blue-600)]">{item.price === null ? <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Sin precio</span> : formatPesos(item.price)}</p>
+            {item.offerApplied && item.price !== null && <p className="flex flex-wrap items-center gap-1.5"><ListPrice listPrice={item.listPrice} price={item.price} /><OfferTag /></p>}
             {inTicket > 0 && !short
               ? <span className="flex items-center gap-1 text-xs font-semibold text-[var(--vy-blue-700)]"><ShoppingCart aria-hidden="true" className="size-4" />En el ticket: {inTicket}</span>
               : <Availability variant={item} />}
@@ -93,6 +95,7 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
             <h3 className="min-w-0 break-words font-semibold leading-snug text-[var(--vy-text)]">{group.name}</h3>
             <p className="text-xs text-[var(--vy-text-muted)]">{group.variants.length} {group.kind === "UNIT" ? "versiones" : "diseños"}{group.kind !== "SERVICE" ? ` · ${stock} disponibles` : ""}</p>
             <p className="text-lg font-bold text-[var(--vy-blue-600)]">{price ?? <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Sin precio</span>}</p>
+            {group.variants.some(variant => variant.offerApplied) && <OfferTag />}
           </div>
         </div>
         {inTicket > 0 && !expanded && <span className="flex items-center gap-1 text-xs font-semibold text-[var(--vy-blue-700)]"><ShoppingCart aria-hidden="true" className="size-4" />En el ticket: {inTicket}</span>}
@@ -103,9 +106,10 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
           {group.variants.map(variant => { const count = quantities.get(variant.id) ?? 0, can = !disabled && canSell(variant, count);
             const tone = variant.kind === "SERVICE" || variant.price === null ? "ok" : availability(variant.stock, variant.minimumStock).tone;
             return <button key={variant.id} type="button" data-variant-chip={variant.sku} disabled={!can} onClick={() => onAdd(variant)}
-              aria-label={`${addLabel(variant)}${variant.price ? `, ${formatPesos(variant.price)}` : ""}${variant.kind !== "SERVICE" ? `, ${variant.stock} disponibles` : ""}`}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-sm disabled:opacity-50 ${count ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : tone === "out" ? "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" : tone === "low" ? "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]" : "border-[var(--vy-border)] bg-white"} ${focus}`}>
+              aria-label={`${addLabel(variant)}${variant.price ? `, ${formatPesos(variant.price)}` : ""}${variant.offerApplied ? `, en oferta${variant.listPrice ? `, precio de lista ${formatPesos(variant.listPrice)}` : ""}` : ""}${variant.kind !== "SERVICE" ? `, ${variant.stock} disponibles` : ""}`}
+              className={`inline-flex min-h-11 max-w-full flex-wrap items-center gap-1.5 rounded-xl border px-3 py-1 text-sm disabled:opacity-50 ${count ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : tone === "out" ? "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" : tone === "low" ? "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]" : "border-[var(--vy-border)] bg-white"} ${focus}`}>
               <span className="font-semibold">{chipText(variant)}</span><span aria-hidden="true">·</span><strong>{variant.price ? formatPesos(variant.price) : "Sin precio"}</strong>
+              {variant.offerApplied && variant.price && <><ListPrice listPrice={variant.listPrice} price={variant.price} /><OfferTag /></>}
               {variant.kind !== "SERVICE" && <><span aria-hidden="true">·</span><span>{variant.stock}<span className="sr-only"> disponibles</span></span></>}
               {count > 0 && <span className="rounded-full bg-[var(--vy-blue-600)] px-1.5 text-xs font-bold text-white">{count}</span>}</button>; })}
         </div>}

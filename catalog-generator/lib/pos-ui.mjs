@@ -156,9 +156,10 @@ export function parsePosItems(value) {
   if (!Array.isArray(items)) throw new Error("No se pudo validar la lista de productos.");
   return items.map(raw => {
     if (!raw || typeof raw.id !== "string" || typeof raw.name !== "string" || typeof raw.sku !== "string" || !Number.isSafeInteger(raw.stock)) throw new Error("No se pudo validar la lista de productos.");
-    const price = raw.commercialTerms?.unitSalePrice;
+    const list = raw.commercialTerms?.unitSalePrice, listPrice = typeof list === "string" && /^[0-9]+$/.test(list) ? list : null;
     return { id: raw.id, name: raw.name, sku: raw.sku, stock: raw.stock, minimumStock: Number.isSafeInteger(raw.minimumStock) ? raw.minimumStock : 0,
-      price: typeof price === "string" && /^[0-9]+$/.test(price) ? price : null,
+      // C-5: the price of today, the offer included (an API before C-3 only has the list price).
+      price: typeof raw.currentPrice === "string" && /^[0-9]+$/.test(raw.currentPrice) ? raw.currentPrice : listPrice, listPrice, offerApplied: raw.offerApplied === true,
       // I-5b: UNIT (a phone by IMEI) asks for its units before confirming; an older API sends no kind (QUANTITY).
       kind: ["UNIT", "QUANTITY", "SERVICE"].includes(raw.kind) ? raw.kind : "QUANTITY", imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : null };
   });

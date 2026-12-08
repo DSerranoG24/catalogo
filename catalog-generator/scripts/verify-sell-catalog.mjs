@@ -60,4 +60,9 @@ assert.ok(servicePrice("1.000.000.000.001").error);
 assert.ok(servicePrice("12,5").error);
 assert.ok(servicePrice("").error);
 assert.ok(servicePrice("-5").error);
+
+// C-5: the card charges the price of today; the list price stays to cross it out. An API before C-3 has no offer.
+const priced = parseSellProducts({ result: { products: [product("p9", "QUANTITY", [{ ...v("o", "50000", 3), currentPrice: "40000", offerApplied: true, offer: { price: "40000" } }, v("n", "45000", 3)])], hasMore: false } }).groups[0];
+assert.deepEqual(priced.variants.map(row => [row.price, row.listPrice, row.offerApplied]), [["40000", "50000", true], ["45000", "45000", false]]);
+assert.match(groupPrice(priced), /40\.000 – 45\.000/);
 console.log("sell catalog: ok");

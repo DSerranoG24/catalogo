@@ -20,6 +20,7 @@
     "test:sell-browser": "node scripts/verify-sell-browser.mjs",
     "test:sell-v2-browser": "node scripts/verify-sell-v2-browser.mjs",
     "test:price-cut-browser": "node scripts/verify-price-cut-browser.mjs",
+    "test:store-offers-browser": "node scripts/verify-store-offers-browser.mjs",
     "test:sale-detail-browser": "node scripts/verify-sale-detail-browser.mjs",
     "test:fiado-browser": "node scripts/verify-fiado-browser.mjs",
     "test:cartera-browser": "node scripts/verify-cartera-browser.mjs",

@@ -89,7 +89,10 @@ function fakeApi() {
     const failure = conversionFailure(new ApiError(code, 409, code, { error: code, message: code }));
     assert.equal(JSON.stringify(failure).includes(code), false, `raw ${code}`);
   }
-  assert.deepEqual(conversionFailure(new ApiError("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", 409, "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", {})), { kind: "priceConfirmation" });
+  assert.deepEqual(conversionFailure(new ApiError("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", 409, "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", {})), { kind: "priceConfirmation", lines: [] }, "an API before C-5 has no prices");
+  const line = { productName: "Forro", quantity: 2, orderPrice: "20000", currentPrice: "25000" };
+  assert.deepEqual(conversionFailure(new ApiError("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", 409, "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", { lines: [line, { productName: "Malo", orderPrice: 1 }] })),
+    { kind: "priceConfirmation", lines: [{ productName: "Forro", orderPrice: "20000", currentPrice: "25000" }] });
   checks.push("ORDER_ALREADY_CONVERTED: «Este pedido ya se convirtió en venta» with ?venta=<uuid> when the API sends saleId, a Historial link when it does not (older API); invalid ids ignored; no raw codes");
 }
 

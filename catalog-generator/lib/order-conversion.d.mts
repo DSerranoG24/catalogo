@@ -8,7 +8,7 @@ export class ConversionKeys {
 export function isDefinitiveFailure(error: unknown): boolean;
 export type ConversionFailure =
   | { kind: "alreadyConverted"; message: string; saleId: string | null }
-  | { kind: "priceConfirmation" }
+  | { kind: "priceConfirmation"; lines: { productName: string; orderPrice: string; currentPrice: string }[] }
   | { kind: "message"; message: string }
   | { kind: "unitsRequired"; lines: { inventoryItemId: string; quantity: number }[] }
   | { kind: "unitTaken"; message: string; unitIds: string[] };

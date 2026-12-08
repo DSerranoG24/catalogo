@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Layers, Minus, Plus, Tag, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Layers, Minus, Plus, Tag, Trash2 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import { parseAmountText, formatPesos } from "@/lib/pos-ui.mjs";
-import { BUCKETS, BUCKET_ACTIONS, CONDITIONS, bucketAvailable, lossPreview, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
+import { BUCKETS, BUCKET_ACTIONS, CONDITIONS, bucketAvailable, lossPreview, offerPausedBy, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
   type BucketAction, type Category, type Condition, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { field, focus, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
 import { unitWarranty } from "@/lib/inventory-units-ui.mjs";
@@ -99,7 +99,9 @@ const MODES: { id: PriceChange["mode"]; text: string; hint: string }[] = [
 export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone, onReload }: { open: boolean; onOpenChange: (open: boolean) => void; product: Product; variants: Variant[]; onDone: (message: string) => void; onReload: () => void }) {
   const [mode, setMode] = useState<PriceChange["mode"]>("SET"), [value, setValue] = useState(""), [preview, setPreview] = useState<PriceChange | null>(null), [error, setError] = useState("");
   const command = useInventoryCommand(() => { onOpenChange(false); onReload(); });
-  const rows = preview ? variants.map(variant => ({ variant, next: previewPrice(variant.price, preview) })) : [];
+  // C-5: an offer the new price would pause is said per row and above, before confirming.
+  const rows = preview ? variants.map(variant => { const next = previewPrice(variant.price, preview); return { variant, next, paused: offerPausedBy(variant, next) }; }) : [];
+  const pausedCount = rows.filter(row => row.paused).length;
   const blocked = rows.some(row => row.next === null || row.next === "PRICE_REQUIRED");
   function review() {
     const parsed = mode === "SET" ? priceChange(mode, value.replace(/\./g, "")) : priceChange(mode, value);
@@ -126,10 +128,13 @@ export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone,
       {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
       {!preview && <button type="button" data-bulk-review onClick={review} className={`${secondary} w-full`}>Ver vista previa</button>}
       {preview && <>
+        {pausedCount > 0 && <p role="status" data-bulk-pause className="flex items-start gap-1.5 rounded-xl border border-[#F9DBAF] bg-[#FFF6ED] px-3 py-2 text-sm font-medium text-[#B93815]"><AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {pausedCount === 1 ? "1 oferta quedará en pausa" : `${pausedCount} ofertas quedarán en pausa`}: el precio nuevo es igual o menor que la oferta. No se borran: vuelven a aplicar si subes el precio y siguen en fecha.</p>}
         <table className="w-full text-sm" aria-label="Vista previa de precios"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]"><th className="py-2 font-semibold">Variante</th><th className="py-2 text-right font-semibold">Ahora</th><th className="py-2 text-right font-semibold">Nuevo</th></tr></thead>
-          <tbody>{rows.map(({ variant, next }) => <tr key={variant.id} data-preview-row={variant.id} className="border-t border-[var(--vy-border)]">
+          <tbody>{rows.map(({ variant, next, paused }) => <tr key={variant.id} data-preview-row={variant.id} className="border-t border-[var(--vy-border)]">
             <td className="py-2 pr-2">{variantLabel(variant, product)}</td><td className="py-2 text-right text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</td>
-            <td className="py-2 text-right font-bold">{next === "PRICE_REQUIRED" ? <span className="text-[#B42318]">Necesita precio</span> : next === null ? <span className="text-[#B42318]">Quedaría negativo</span> : formatPesos(next)}</td></tr>)}</tbody></table>
+            <td className="py-2 pl-3 text-right font-bold">{next === "PRICE_REQUIRED" ? <span className="text-[#B42318]">Necesita precio</span> : next === null ? <span className="text-[#B42318]">Quedaría negativo</span> : formatPesos(next)}
+              {paused && <span data-row-pause className="block text-xs font-semibold text-[#B93815]">La oferta de {formatPesos(paused.price)} quedará en pausa</span>}</td></tr>)}</tbody></table>
         {blocked && <p role="alert" className="text-sm text-[#B42318]">Corrige el ajuste: alguna variante no tiene precio o quedaría por debajo de cero.</p>}
         {command.failureView}
         {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}

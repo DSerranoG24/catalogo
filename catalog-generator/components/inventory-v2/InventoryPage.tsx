@@ -3,28 +3,34 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Box, Download, Layers, Minus, Plus, ScanLine, Search, Settings2, TrendingUp, Wrench } from "lucide-react";
+import { AlertTriangle, Box, Download, EyeOff, Layers, Minus, Plus, ScanLine, Search, Settings2, Store, TrendingUp, Wrench, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import FitAmount from "@/components/common/FitAmount";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
-import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel,
+import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, parseStoreVisibility, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel, visibilityMessage,
   type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { inBusiness, parseLookup, UNIT_STATUS } from "@/lib/inventory-units-ui.mjs";
 import { formatDay } from "@/lib/fiado-ui.mjs";
 import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
-import { Notice, Pill, Thumb, focus, primary, secondary } from "./shared";
+import { Notice, Pill, Thumb, focus, primary, secondary, useInventoryCommand } from "./shared";
+import { STORE_VISIBILITY_PATH, StoreTag } from "./store";
 
-type Chip = "all" | "phones" | "accessories" | "services" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used";
+type Chip = "all" | "phones" | "accessories" | "services" | "lowStock" | "outOfStock" | "damaged" | "noPrice" | "used" | "inStore" | "storeHidden" | "storeMissing";
 // Celulares (UNIT) and Accesorios (QUANTITY) since I-5b; Servicios (SERVICE) since I-7. Averiados since I-4.
 const CHIPS: { id: Chip; text: string; tone: string }[] = [
   { id: "all", text: "Todos", tone: "text-[var(--vy-text)]" }, { id: "phones", text: "Celulares", tone: "text-[var(--vy-text)]" }, { id: "accessories", text: "Accesorios", tone: "text-[var(--vy-text)]" },
   { id: "services", text: "Servicios", tone: "text-[var(--vy-text)]" },
   { id: "lowStock", text: "Stock bajo", tone: "text-[#B93815]" }, { id: "outOfStock", text: "Agotados", tone: "text-[#B42318]" },
   { id: "damaged", text: "Averiados", tone: "text-[#B42318]" }, { id: "noPrice", text: "Sin precio", tone: "text-[var(--vy-text)]" }, { id: "used", text: "Usados", tone: "text-[#5925DC]" },
+  // C-5: only with an API that knows the store (see storeReady).
+  { id: "inStore", text: "En tienda", tone: "text-[var(--vy-blue-700)]" }, { id: "storeHidden", text: "Ocultos", tone: "text-[var(--vy-text)]" }, { id: "storeMissing", text: "No salen en tienda", tone: "text-[#B93815]" },
 ];
-const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, phones: { kind: "UNIT" }, accessories: { kind: "QUANTITY" }, services: { kind: "SERVICE" }, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" } };
+const STORE_CHIPS: Chip[] = ["inStore", "storeHidden", "storeMissing"];
+const MAX_VISIBILITY = 100;
+const CHIP_QUERY: Record<Chip, Record<string, string>> = { all: {}, phones: { kind: "UNIT" }, accessories: { kind: "QUANTITY" }, services: { kind: "SERVICE" }, lowStock: { lowStock: "true" }, outOfStock: { outOfStock: "true" }, damaged: { damaged: "true" }, noPrice: { noPrice: "true" }, used: { condition: "USED" },
+  inStore: { store: "visible" }, storeHidden: { store: "hidden" }, storeMissing: { store: "missing" } };
 const CHIP_TONES = { ok: "border-[var(--vy-border)] bg-white", low: "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]", out: "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" } as const;
 const BAR = { ok: "bg-[var(--vy-blue-600)]", low: "bg-[#F79009]", out: "bg-[#B42318]" } as const;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -43,7 +49,7 @@ function VariantChip({ variant, product }: { variant: Variant; product: Product 
     <span className="truncate">{variantLabel(variant, product)}</span><span aria-hidden="true">·</span>
     {/* I-5b: a phone's variant shows its condition, as in the design («Negro · Nuevo · $ 1.450.000 · 4»). */}
     {product.kind === "UNIT" && <><span className={`rounded-md px-1.5 text-xs font-semibold ${variant.condition === "NEW" ? "bg-[var(--vy-surface-soft)]" : "bg-[#FFF6ED] text-[#B93815]"}`}>{CONDITIONS[variant.condition]}</span><span aria-hidden="true">·</span></>}
-    <strong className="whitespace-nowrap">{variant.price ? shortPesos(variant.price) : "Sin precio"}</strong><span aria-hidden="true">·</span>
+    <strong className="whitespace-nowrap">{variant.currentPrice ? shortPesos(variant.currentPrice) : "Sin precio"}</strong>{variant.offerApplied && <span data-chip-offer className="rounded-md bg-[#E8EFFE] px-1.5 text-xs font-semibold text-[var(--vy-blue-700)]">Oferta</span>}<span aria-hidden="true">·</span>
     <span className="whitespace-nowrap">{variant.stock}<span className="sr-only"> en stock</span></span>
   </span>;
 }
@@ -71,6 +77,9 @@ export default function InventoryPage() {
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
+  // C-5: an API before it sends no store state (and rejects the filter): without it there are no labels, filters nor actions.
+  const [storeReady, setStoreReady] = useState(false), [storeResult, setStoreResult] = useState(""), [panelRefresh, setPanelRefresh] = useState(0);
+  const visibility = useInventoryCommand(refresh);
 
   // The search waits until the owner stops typing; only a new text goes back to page 1.
   useEffect(() => { const timer = setTimeout(() => { const next = query.trim(); if (next !== q) { setQ(next); setPage(1); } }, 300); return () => clearTimeout(timer); }, [query, q]);
@@ -86,7 +95,7 @@ export default function InventoryPage() {
     let active = true;
     const search = new URLSearchParams({ page: String(page), ...(q ? { q } : {}), ...(categoryId ? { categoryId } : {}), ...CHIP_QUERY[chip] });
     apiRequest<unknown>(`/inventory/products?${search}`).then(parseProductPage).then(
-      value => { if (active) setList({ key: listKey, products: value.products, hasMore: value.hasMore, error: null }); },
+      value => { if (active && value.products.some(product => product.store)) setStoreReady(true); if (active) setList({ key: listKey, products: value.products, hasMore: value.hasMore, error: null }); },
       cause => { if (active) setList(current => ({ key: listKey, products: current?.products ?? [], hasMore: false, error: inventoryFailure(cause) })); });
     return () => { active = false; };
   }, [q, chip, categoryId, page, listKey]);
@@ -115,15 +124,27 @@ export default function InventoryPage() {
     } catch (cause) { const failure = inventoryFailure(cause); setNotice(`${failure.title}. ${failure.detail}`); }
   }
   const changed = (message?: string) => { if (message) setNotice(message); refresh(); };
-  const toggle = (product: Product) => setSelected(current => { const next = new Map(current); if (next.has(product.id)) next.delete(product.id); else next.set(product.id, product); return next; });
+  /** C-5: shows or hides every selected reference in one call. Services never go to the store, so they are not sent. */
+  const storable = [...selected.values()].filter(product => product.kind !== "SERVICE");
+  function setVisibility(hidden: boolean) {
+    const ids = storable.map(product => product.id), services = selected.size - ids.length;
+    if (!ids.length || ids.length > MAX_VISIBILITY) return;
+    void visibility.send({ action: "storeVisibility", resourceId: "bulk", path: STORE_VISIBILITY_PATH, label: hidden ? "Ocultando de la tienda…" : "Mostrando en la tienda…", body: { productIds: ids, storeHidden: hidden } }, reply => {
+      setStoreResult([visibilityMessage(parseStoreVisibility(reply), hidden), services ? `${plural(services, "servicio no cambió", "servicios no cambiaron")}: los servicios no salen en la tienda.` : ""].filter(Boolean).join(" "));
+      setSelected(new Map()); refresh();
+      if (openId && ids.includes(openId)) setPanelRefresh(value => value + 1);
+    });
+  }
+  const select = (change: (next: Map<string, Product>) => void) => { setStoreResult(""); visibility.clearFailure(); setSelected(current => { const next = new Map(current); change(next); return next; }); };
+  const toggle = (product: Product) => select(next => { if (next.has(product.id)) next.delete(product.id); else next.set(product.id, product); });
 
   const current = list && list.key === listKey ? list : null;
   const products = current?.products ?? list?.products ?? [];
   const loading = !current;
   const filtered = Boolean(q || categoryId || chip !== "all");
-  const panel = openId ? <ProductPanel key={`${openId}:${openVariant ?? ""}:${openUnit ?? ""}`} productId={openId} variantId={openVariant} unitId={openUnit} categories={categories} onClose={() => open(null)} onChanged={changed} inSheet={!desktop} /> : null;
+  const panel = openId ? <ProductPanel key={`${openId}:${openVariant ?? ""}:${openUnit ?? ""}`} productId={openId} variantId={openVariant} unitId={openUnit} categories={categories} onClose={() => open(null)} onChanged={changed} inSheet={!desktop} refreshKey={panelRefresh} /> : null;
 
-  return <main className="vy-theme mx-auto w-full max-w-7xl space-y-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4">
+  return <main className={`vy-theme mx-auto w-full max-w-7xl space-y-5 px-4 pt-5 sm:px-8 lg:pt-4 ${selected.size || storeResult ? "pb-80 lg:pb-48" : "pb-28 lg:pb-8"}`}>
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-4">
         <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-2xl bg-[linear-gradient(135deg,#EEF4FF,#D6E2FF)] text-[var(--vy-blue-600)] shadow-[0_12px_24px_-16px_rgba(4,80,229,0.7)]"><Box className="size-7" /></span>
@@ -176,7 +197,7 @@ export default function InventoryPage() {
     <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar productos">
       {CHIPS.map(item => { const figures = summary && summary !== "unavailable" ? summary : null;
         const active = item.id === chip, count = figures && item.id === "lowStock" ? figures.lowStock : figures && item.id === "outOfStock" ? figures.outOfStock : figures && item.id === "damaged" ? figures.buckets?.damagedUnits ?? null : null;
-        if (item.id === "damaged" && !figures?.buckets) return null;
+        if ((item.id === "damaged" && !figures?.buckets) || (STORE_CHIPS.includes(item.id) && !storeReady)) return null;
         return <button key={item.id} type="button" aria-pressed={active} data-chip={item.id} onClick={() => { setChip(item.id); setPage(1); }}
           className={`min-h-11 rounded-2xl border px-4 text-sm font-semibold ${active ? "border-[var(--vy-blue-600)] bg-[var(--vy-blue-600)] text-white" : `border-[var(--vy-border)] bg-white ${item.tone} hover:border-[var(--vy-blue-600)]`} ${focus}`}>
           {item.text}{count ? ` · ${count}` : ""}</button>; })}
@@ -193,22 +214,24 @@ export default function InventoryPage() {
           <p>{filtered ? "Ningún producto coincide con la búsqueda o el filtro." : "Aún no tienes productos. Agrega el primero o impórtalos desde Excel."}</p>
           {!filtered && <button type="button" onClick={() => setDialog("new")} className={primary}><Plus aria-hidden="true" className="size-5" />Agregar producto</button>}
         </div>}
+        {products.length > 0 && <label data-select-page className="inline-flex min-h-11 cursor-pointer items-center gap-3 px-3 text-sm font-semibold"><input type="checkbox" checked={products.every(product => selected.has(product.id))}
+          onChange={event => { const all = event.target.checked; select(next => { for (const product of products) { if (all) next.set(product.id, product); else next.delete(product.id); } }); }} className="size-5" />Seleccionar esta página</label>}
         {products.length > 0 && <ul aria-label="Productos" className="space-y-2">{products.map(product => {
           const status = productStatus(product), bar = stockBar(product), margin = marginRange(product), active = product.id === openId, single = product.variants.length === 1 ? product.variants[0]! : null;
           const photo = product.primaryImage?.imageUrl ?? product.variants.find(variant => variant.imageUrl)?.imageUrl ?? null;
           return <li key={product.id} data-product-row={product.id} className={`grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-2xl border p-3 @3xl:grid-cols-[2.25rem_minmax(0,1fr)_9rem_9rem_7rem] @3xl:items-center ${active ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"}`}>
-            <input type="checkbox" aria-label={`Seleccionar ${product.name} para agrupar`} checked={selected.has(product.id)} onChange={() => toggle(product)} className="mt-4 size-5 justify-self-center @3xl:mt-0" />
+            <input type="checkbox" aria-label={`Seleccionar ${product.name}`} checked={selected.has(product.id)} onChange={() => toggle(product)} className="mt-4 size-5 justify-self-center @3xl:mt-0" />
             <div className="flex min-w-0 items-start gap-3">
               <Thumb url={photo} />
               <div className="min-w-0 space-y-1.5">
                 <button type="button" onClick={() => open(product.id)} aria-current={active ? "true" : undefined} className={`block max-w-full text-left text-base font-bold text-[var(--vy-text)] hover:text-[var(--vy-blue-700)] ${focus}`}><span className="line-clamp-2 break-words">{product.name}</span></button>
-                <p className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--vy-text-muted)]"><Pill tone="muted">{KINDS[product.kind]}</Pill>{[product.category?.name, product.brand].filter(Boolean).join(" · ")}</p>
+                <p className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--vy-text-muted)]"><Pill tone="muted">{KINDS[product.kind]}</Pill><StoreTag product={product} />{[product.category?.name, product.brand].filter(Boolean).join(" · ")}</p>
                 {product.variants.length > 1 || product.variants[0]?.attributes.length ? <p className="flex flex-wrap gap-1.5">{product.variants.slice(0, 6).map(variant => <VariantChip key={variant.id} variant={variant} product={product} />)}
                   {product.variants.length > 6 && <span className="self-center text-sm text-[var(--vy-text-muted)]">+{product.variants.length - 6}</span>}</p>
                   : <p className="text-sm text-[var(--vy-text-muted)]">SKU {product.variants[0]?.sku}</p>}
               </div>
             </div>
-            <div className="col-start-2 @3xl:col-start-auto"><p className="font-bold whitespace-nowrap">{priceRange(product)}</p>{margin && <p className="text-sm font-semibold text-[#067647]">{margin}</p>}</div>
+            <div className="col-start-2 @3xl:col-start-auto"><p className="font-bold whitespace-nowrap">{priceRange(product)}</p>{single?.offerApplied && single.currentPrice && <p data-row-offer className="text-sm font-semibold text-[var(--vy-blue-700)]">Oferta {shortPesos(single.currentPrice)}</p>}{margin && <p className="text-sm font-semibold text-[#067647]">{margin}</p>}</div>
             {product.kind === "SERVICE" ? <div data-row-service className="col-start-2 text-sm text-[var(--vy-text-muted)] @3xl:col-start-auto">Sin existencias</div> : <div className="col-start-2 @3xl:col-start-auto">
               <p><strong className="text-lg">{bar.stock}</strong> <span className="text-sm text-[var(--vy-text-muted)]">{product.kind === "UNIT" ? (bar.stock === 1 ? "equipo" : "equipos") : "disp."}</span></p>
               <div aria-hidden="true" className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-[#E6EEFF]"><div className={`h-full rounded-full ${BAR[bar.tone]}`} style={{ width: `${bar.width}%` }} /></div>
@@ -233,11 +256,24 @@ export default function InventoryPage() {
       {panel && desktop && <aside aria-label="Ficha del producto" data-inventory-panel className="rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">{panel}</aside>}
     </div>
 
-    {selected.size > 0 && <div data-group-bar className="fixed inset-x-4 bottom-24 z-40 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--vy-text)] p-3 text-white shadow-2xl lg:bottom-6">
-      <span className="font-semibold">{plural(selected.size, "producto seleccionado", "productos seleccionados")}</span>
-      <span className="flex gap-2"><button type="button" onClick={() => setSelected(new Map())} className={`min-h-11 rounded-xl px-3 font-semibold ${focus}`}>Quitar</button>
-        <button type="button" data-open-group disabled={selected.size < 2} onClick={() => setDialog({ group: Date.now() })} className={`inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 font-semibold text-[var(--vy-text)] disabled:opacity-60 ${focus}`}><Layers aria-hidden="true" className="size-5" />Agrupar en una referencia</button></span>
+    {selected.size > 0 && <div data-group-bar className="fixed inset-x-4 bottom-24 z-40 mx-auto max-w-3xl space-y-2 rounded-2xl bg-[var(--vy-text)] p-3 text-white shadow-2xl lg:bottom-6">
+      <div className="flex items-center justify-between gap-2"><span className="font-semibold">{plural(selected.size, "producto seleccionado", "productos seleccionados")}</span>
+        <button type="button" onClick={() => { setSelected(new Map()); visibility.clearFailure(); }} className={`min-h-11 rounded-xl px-3 font-semibold ${focus}`}>Quitar</button></div>
+      {visibility.failureView}
+      {visibility.busy && <p role="status" className="text-sm font-semibold">{visibility.busy}</p>}
+      {storeReady && storable.length > MAX_VISIBILITY && <p className="text-sm">Elige hasta {MAX_VISIBILITY} productos para mostrarlos u ocultarlos.</p>}
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        {storeReady && ([[false, "Mostrar en tienda", Store], [true, "Ocultar de la tienda", EyeOff]] as const).map(([hidden, text, Icon]) => <button key={text} type="button" data-store-action={hidden ? "hide" : "show"}
+          disabled={Boolean(visibility.busy) || !storable.length || storable.length > MAX_VISIBILITY} onClick={() => setVisibility(hidden)}
+          className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold disabled:opacity-60 sm:flex-1 sm:whitespace-nowrap ${hidden ? "bg-white text-[var(--vy-text)]" : "bg-[var(--vy-blue-600)] text-white"} ${focus}`}><Icon aria-hidden="true" className="size-5 shrink-0" />{text}</button>)}
+        <button type="button" data-open-group disabled={selected.size < 2} onClick={() => setDialog({ group: Date.now() })} className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/60 px-3 text-sm font-semibold text-white disabled:opacity-60 sm:flex-1 sm:whitespace-nowrap ${focus}`}><Layers aria-hidden="true" className="size-5 shrink-0" />Agrupar en una referencia</button>
+      </div>
     </div>}
+    {/* C-5: the result stays next to where the action was: the list may be scrolled far from the notice above. */}
+    <div className={storeResult ? "fixed inset-x-4 bottom-24 z-40 mx-auto flex max-w-xl items-start justify-between gap-2 rounded-2xl border border-[#C7D7FE] bg-white p-3 pl-4 shadow-2xl lg:bottom-6" : "sr-only"}>
+      <p role="status" data-store-result className="self-center text-sm font-semibold text-[var(--vy-text)]">{storeResult}</p>
+      {storeResult && <button type="button" aria-label="Cerrar el aviso" onClick={() => setStoreResult("")} className={`grid size-11 shrink-0 place-items-center rounded-xl hover:bg-[var(--vy-surface-soft)] ${focus}`}><X aria-hidden="true" className="size-5" /></button>}
+    </div>
 
     <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title="Ficha del producto">{!desktop && panel}</Sheet>
     <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={(id, kind) => { setDialog(null); changed(kind === "UNIT" ? "Producto creado. Registra sus equipos con el IMEI en la pestaña Equipos." : kind === "SERVICE" ? "Servicio creado. Ya aparece en Vender con su precio de lista." : "Producto creado. Registra una entrada para cargar existencias."); open(id); }} />

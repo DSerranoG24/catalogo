@@ -169,7 +169,7 @@ const ERRORS = {
   INVALID_DISCOUNT: { title: "Descuento no válido", detail: "El descuento unitario no puede superar el precio.", action: null },
   // V-1: the price cut with its reason; I-7: the price of a service.
   DISCOUNT_REASON_REQUIRED: { title: "Falta el motivo de la rebaja", detail: "Toca el precio de la línea rebajada y elige o escribe el motivo.", action: null },
-  PRICE_ABOVE_LIST: { title: "Precio final no válido", detail: "El precio final no puede ser mayor que el precio de lista. Toca el precio y corrígelo.", action: null },
+  PRICE_ABOVE_LIST: { title: "Precio final no válido", detail: "El precio final no puede ser mayor que el precio de hoy (el de lista o el de oferta). Toca el precio y corrígelo.", action: null },
   DISCOUNT_NOT_FOR_SERVICE: { title: "Rebaja no válida", detail: "El precio de un servicio se cambia directamente en su línea.", action: null },
   PRICE_NOT_EDITABLE: { title: "Precio no editable", detail: "Solo el precio de un servicio se cambia directamente; a un producto se le hace una rebaja con motivo.", action: null },
   SERVICE_PRICE_OUT_OF_RANGE: { title: "Precio del servicio no válido", detail: "Escribe un valor entero entre $ 0 y $ 1.000.000.000.000.", action: null },

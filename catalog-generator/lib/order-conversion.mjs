@@ -44,7 +44,8 @@ const MESSAGES = {
 /**
  * What the panel shows for a failed conversion:
  * - alreadyConverted: the message, and the sale to open when the API sent its saleId (older APIs do not: link to Historial);
- * - priceConfirmation: ask to accept the current prices;
+ * - priceConfirmation: the prices of today are not the ones of the order; the sale keeps the ones of the order (D17). `lines` has
+ *   both prices of each product (empty with an API before C-5);
  * - message: plain words, with a retry hint when the answer was not definitive.
  */
 export function conversionFailure(error) {
@@ -54,7 +55,11 @@ export function conversionFailure(error) {
     const details = typeof error?.details === "object" && error.details !== null ? error.details : {};
     return { kind: "alreadyConverted", message: ALREADY_CONVERTED, saleId: saleIdFrom(details.saleId) };
   }
-  if (code === "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION") return { kind: "priceConfirmation" };
+  if (code === "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION") {
+    const amount = value => typeof value === "string" && /^\d+$/.test(value);
+    return { kind: "priceConfirmation", lines: (Array.isArray(error?.details?.lines) ? error.details.lines : []).filter(line => typeof line?.productName === "string" && amount(line.orderPrice) && amount(line.currentPrice))
+      .map(line => ({ productName: line.productName, orderPrice: line.orderPrice, currentPrice: line.currentPrice })) };
+  }
   // I-5b: a phone of the order needs its unit (IMEI): the panel asks for them and sends again; one taken meanwhile asks again.
   const details = typeof error?.details === "object" && error.details !== null ? error.details : {};
   if (code === "UNITS_REQUIRED" && Array.isArray(details.lines)) return { kind: "unitsRequired", lines: details.lines.filter(line => typeof line?.inventoryItemId === "string" && Number.isSafeInteger(line?.quantity)).map(line => ({ inventoryItemId: line.inventoryItemId, quantity: line.quantity })) };

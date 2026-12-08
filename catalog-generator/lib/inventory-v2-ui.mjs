@@ -3,6 +3,7 @@
 import { describeFailure } from "./sales-ui.mjs";
 import { formatPesos } from "./pos-ui.mjs";
 import { formatCopCompact } from "./dashboard-ui.mjs";
+import { bogotaToday, formatDay, isCalendarDay } from "./fiado-ui.mjs";
 
 const invalid = what => { throw new Error(`No se pudo validar ${what}.`); };
 const digits = value => typeof value === "string" && /^[0-9]+$/.test(value);
@@ -17,6 +18,17 @@ const UNIT_COUNT_KEYS = ["available", "reserved", "sold", "damaged", "inRepair",
 /** I-5b: units per status of a UNIT variant; null for other kinds or an API before I-5a. */
 const parseUnitCounts = raw => object(raw) && UNIT_COUNT_KEYS.every(key => int(raw[key])) ? Object.fromEntries(UNIT_COUNT_KEYS.map(key => [key, raw[key]])) : null;
 
+const STORE_REASONS = ["ARCHIVED", "HIDDEN", "SERVICE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"];
+const OFFER_STATUSES = ["ACTIVE", "SCHEDULED", "EXPIRED", "PAUSED"];
+/** C-5: { visible, reasons } of a reference, or { eligible, reasons } of a variant; null with an API before C-5. */
+const parseStore = (raw, flag) => object(raw) && typeof raw[flag] === "boolean" && Array.isArray(raw.reasons) ? { [flag]: raw[flag], reasons: raw.reasons.filter(reason => STORE_REASONS.includes(reason)) } : null;
+/** C-3: the price of today and the offer, as the server computed them. An API before C-3 has no offers: the price is the list price. */
+export function parseCurrentPrice(raw, listPrice) {
+  const offer = object(raw.offer) && digits(raw.offer.price) && isCalendarDay(raw.offer.startsOn) && isCalendarDay(raw.offer.endsOn) && OFFER_STATUSES.includes(raw.offer.status)
+    ? { price: raw.offer.price, startsOn: raw.offer.startsOn, endsOn: raw.offer.endsOn, status: raw.offer.status } : null;
+  return { currentPrice: digits(raw.currentPrice) ? raw.currentPrice : listPrice, offerApplied: raw.offerApplied === true, offer };
+}
+
 function parseVariant(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !text(raw.sku) || !nullable(raw.barcode, text) || !Array.isArray(raw.attributes)
     || !raw.attributes.every(pair => object(pair) && text(pair.name) && text(pair.value)) || !(raw.condition in CONDITIONS) || !int(raw.warrantyDays)
@@ -26,7 +38,8 @@ function parseVariant(raw) {
     condition: raw.condition, warrantyDays: raw.warrantyDays, stock: raw.stock, minimumStock: raw.minimumStock,
     // I-4 buckets; an API before I-4 has none (0).
     damagedStock: int(raw.damagedStock) ? raw.damagedStock : 0, atSupplierStock: int(raw.atSupplierStock) ? raw.atSupplierStock : 0, dataVersion: raw.dataVersion, stockVersion: raw.stockVersion,
-    price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null, units: parseUnitCounts(raw.units) };
+    price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null, units: parseUnitCounts(raw.units),
+    ...parseCurrentPrice(raw, raw.price), store: parseStore(raw.store, "eligible") };
 }
 export function parseProduct(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !(raw.kind in KINDS) || !["ACTIVE", "ARCHIVED"].includes(raw.status) || !int(raw.version)
@@ -40,7 +53,7 @@ export function parseProduct(raw) {
     summary: { variantCount: summary.variantCount, stock: summary.stock, minPrice: summary.minPrice, maxPrice: summary.maxPrice, withoutPrice: summary.withoutPrice,
       damagedStock: int(summary.damagedStock) ? summary.damagedStock : 0, atSupplierStock: int(summary.atSupplierStock) ? summary.atSupplierStock : 0,
       reservedUnits: int(summary.reservedUnits) ? summary.reservedUnits : 0 },
-    variants: raw.variants.map(parseVariant) };
+    store: parseStore(raw.store, "visible"), variants: raw.variants.map(parseVariant) };
 }
 /** GET /inventory/products → { products, page, hasMore }. */
 export function parseProductPage(value) {
@@ -238,7 +251,88 @@ export function movementLines(movements) {
   return lines;
 }
 
+// ---- C-5: the store and the offers (docs/catalog-contract.md, 4.3 and 4.4). The server decides; these only put it in words. ----
+const STORE_LABELS = { HIDDEN: "Oculto", NO_PHOTO: "Sin foto", NO_PRICE: "Sin precio", CATEGORY_HIDDEN: "Categoría oculta" };
+export const SHOWN_LATER = "Se mostrará cuando tenga foto y precio";
+/** True while the owner shows the reference (the switch), whether it is in the store or not. */
+export const shownByOwner = store => !store.reasons.includes("HIDDEN");
+/** Label of a row: «En tienda» or the first reason. None for a service, an archived reference or an API before C-5. */
+export function storeTag(product) {
+  if (!product.store || product.kind === "SERVICE" || product.status === "ARCHIVED") return null;
+  if (product.store.visible) return { tone: "in", label: "En tienda" };
+  const reason = ["HIDDEN", "NO_PHOTO", "NO_PRICE", "CATEGORY_HIDDEN"].find(code => product.store.reasons.includes(code));
+  return reason ? { tone: reason === "HIDDEN" ? "hidden" : "missing", label: STORE_LABELS[reason] } : null;
+}
+/** Under the switch of the ficha: what the customers see now and what is missing. */
+export function storeDetail(product) {
+  const { store } = product;
+  if (!store) return null;
+  if (store.visible) {
+    const out = product.variants.filter(variant => variant.store && !variant.store.eligible).length;
+    return out ? `Sale en la tienda. ${out === 1 ? "1 variante no sale" : `${out} variantes no salen`}: revisa su foto y su precio.` : "Sale en la tienda.";
+  }
+  const has = code => store.reasons.includes(code);
+  const missing = [has("NO_PHOTO") && "foto", has("NO_PRICE") && "precio"].filter(Boolean).join(" y ");
+  const parts = [has("HIDDEN") ? "Oculto: tus clientes no lo ven." : "No sale en la tienda.", missing && `Le falta ${missing}.`, has("CATEGORY_HIDDEN") && "Su categoría está oculta en la tienda.",
+    missing && !has("HIDDEN") && `${SHOWN_LATER}.`];
+  return parts.filter(Boolean).join(" ");
+}
+/** The reasons of a variant of its own: the ones of the reference are said once, above. */
+export const variantStoreText = variant => ["NO_PHOTO", "NO_PRICE"].filter(code => variant.store?.reasons.includes(code)).map(code => STORE_LABELS[code]).join(" · ") || null;
+/** POST /inventory/products/store-visibility → the store state of each reference. */
+export function parseStoreVisibility(value) {
+  const list = value?.result?.result?.products;
+  if (!Array.isArray(list)) invalid("la respuesta");
+  return list.map(row => { const store = parseStore(row?.store, "visible"); if (!text(row?.id) || !store) invalid("la respuesta"); return { id: row.id, store }; });
+}
+/** What happened after showing or hiding: how many are in the store and how many wait for something. */
+export function visibilityMessage(rows, hidden) {
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  if (hidden) return rows.length === 1 ? "Producto oculto de la tienda." : `${rows.length} productos ocultos de la tienda.`;
+  const shown = rows.filter(row => row.store.visible).length, waiting = rows.filter(row => row.store.reasons.some(code => code === "NO_PHOTO" || code === "NO_PRICE")).length, blocked = rows.length - shown - waiting;
+  if (rows.length === 1) return shown ? "El producto ya sale en la tienda." : waiting ? `${SHOWN_LATER}.` : "No sale todavía: su categoría está oculta en la tienda.";
+  return [shown && `${count(shown, "producto sale", "productos salen")} en la tienda.`, waiting && (waiting === 1 ? "1 producto se mostrará cuando tenga foto y precio." : `${waiting} productos se mostrarán cuando tengan foto y precio.`),
+    blocked && `${count(blocked, "producto no sale", "productos no salen")} porque su categoría está oculta.`].filter(Boolean).join(" ");
+}
+
+/** «31/12», with the year only when it is not the current one. */
+export function offerDay(day, today = bogotaToday()) {
+  const full = formatDay(day);
+  return full && day.slice(0, 4) === today.slice(0, 4) ? full.slice(0, 5) : full;
+}
+/** The four states of an offer in words. */
+export function offerStatus(offer, today = bogotaToday()) {
+  if (offer.status === "ACTIVE") return { tone: "active", label: `Activa (hasta ${offerDay(offer.endsOn, today)})`, detail: null };
+  if (offer.status === "SCHEDULED") return { tone: "scheduled", label: `Programada (desde ${offerDay(offer.startsOn, today)})`, detail: null };
+  if (offer.status === "EXPIRED") return { tone: "expired", label: "Vencida", detail: `Terminó el ${offerDay(offer.endsOn, today)}. Cambia las fechas para usarla de nuevo.` };
+  return { tone: "paused", label: "En pausa: el precio de lista es igual o menor que la oferta",
+    detail: `No se borró: volverá a aplicar si subes el precio de lista por encima de ${formatPesos(offer.price)} y sigue en fecha (hasta el ${offerDay(offer.endsOn, today)}).` };
+}
+/** The offer a new list price would pause: the active one now, or the scheduled one when it starts. Null: none (or it already was). */
+export function offerPausedBy(variant, nextPrice) {
+  const offer = variant.offer;
+  return offer && digits(nextPrice) && (offer.status === "ACTIVE" || offer.status === "SCHEDULED") && BigInt(nextPrice) <= BigInt(offer.price) ? offer : null;
+}
+export const pauseWarning = offer => offer.status === "SCHEDULED"
+  ? `Con este precio, la oferta programada de ${formatPesos(offer.price)} no aplicará: quedará en pausa.`
+  : `Con este precio, la oferta de ${formatPesos(offer.price)} quedará en pausa: se cobrará el precio de lista.`;
+/** The offer form → what the API takes, or the errors. The server checks everything again. */
+export function offerInput({ price, startsOn, endsOn, listPrice }, today = bogotaToday()) {
+  const errors = [], raw = String(price ?? "").trim().replace(/[.\s$]/g, ""), value = /^\d{1,13}$/.test(raw) ? BigInt(raw) : null;
+  if (value === null || value <= 0n) errors.push("Escribe el precio de oferta en pesos, mayor que cero.");
+  else if (value >= BigInt(listPrice)) errors.push(`La oferta debe ser menor que el precio de lista (${formatPesos(listPrice)}).`);
+  if (!isCalendarDay(startsOn)) errors.push("Elige la fecha de inicio.");
+  if (!isCalendarDay(endsOn)) errors.push("Elige la fecha de fin.");
+  else if (isCalendarDay(startsOn) && endsOn < startsOn) errors.push("La fecha de fin no puede ser anterior a la de inicio.");
+  else if (endsOn < today) errors.push("La fecha de fin ya pasó: elige hoy o un día posterior.");
+  return errors.length ? { errors, offer: null } : { errors, offer: { price: value.toString(), startsOn, endsOn } };
+}
+
 const ERRORS = {
+  // C-5: offers.
+  OFFER_LIST_PRICE_REQUIRED: { title: "La variante no tiene precio de lista", detail: "Ponle un precio de lista antes de crear la oferta.", action: "reload" },
+  OFFER_NOT_BELOW_LIST_PRICE: { title: "La oferta debe ser menor que el precio de lista", detail: "Baja el precio de oferta o recarga el producto si su precio cambió.", action: "reload" },
+  OFFER_DATES_INVALID: { title: "Revisa las fechas de la oferta", detail: "La fecha de fin no puede ser anterior a la de inicio.", action: null },
   CATEGORY_NAME_TAKEN: { title: "Ya tienes una categoría con ese nombre", detail: "Usa otro nombre o renombra la que ya existe.", action: null },
   CATEGORY_IN_USE: { title: "La categoría tiene productos", detail: "Cámbialos de categoría antes de eliminarla.", action: null },
   CATEGORY_LIST_CHANGED: { title: "Las categorías cambiaron", detail: "Recarga la lista y vuelve a ordenarla.", action: "reload" },

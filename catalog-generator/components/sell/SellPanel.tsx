@@ -20,7 +20,7 @@ import UnitPicker, { type UnitNeed } from "./UnitPicker";
 import { CONDITIONS } from "@/lib/inventory-v2-ui.mjs";
 import { dropUnits, isImei, linesNeedingUnits, normalizeImei, parseLookup, saleUnitsBody, UNIT_STATUS, type PickedUnit } from "@/lib/inventory-units-ui.mjs";
 import { useSellDraft, type TicketLine } from "./useSellDraft";
-import PriceCutEditor, { BelowCostNotice, PriceButton } from "./PriceCut";
+import PriceCutEditor, { BelowCostNotice, ListPrice, OfferTag, PriceButton } from "./PriceCut";
 import { belowCostWarning, type TicketCut } from "@/lib/price-cut-ui.mjs";
 
 type Done = { kind: "delivered" | "confirmed"; saleId: string; total: string; change: bigint; paid: string | null; balance: string | null;
@@ -143,6 +143,20 @@ export default function SellPanel() {
   const quantities = useMemo(() => new Map(lines.map(line => [line.itemId, line.quantity])), [lines]);
   // Stock facts of the ticket: products only (a service is never out of stock).
   const stockOf = useMemo(() => new Map(variantsOf(items ?? []).filter(item => item.kind !== "SERVICE").map(item => [item.id, item.stock])), [items]);
+  // C-5: the list price of a line in offer: from the cards, or asked once when the line came from a saved draft.
+  const listOf = useMemo(() => new Map(variantsOf(items ?? []).map(item => [item.id, item.listPrice])), [items]);
+  const listAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!items) return;
+    for (const line of lines) {
+      if (!line.offerApplied || line.listPrice || listOf.get(line.itemId) || listAsked.current.has(line.itemId)) continue;
+      listAsked.current.add(line.itemId);
+      void apiRequest<unknown>(`/inventory/items?page=1&q=${encodeURIComponent(line.sku)}`).then(parsePosItems).then(found => {
+        const listPrice = found.find(item => item.id === line.itemId)?.listPrice;
+        if (listPrice) setLines(current => current.map(row => row.itemId === line.itemId ? { ...row, listPrice } : row));
+      }, () => undefined);
+    }
+  }, [items, lines, listOf, setLines]);
   const busy = command.busy !== null;
   const total = synced && sale ? sale.total : null;
   const fiadoOn = fiadoTerm !== null;
@@ -154,10 +168,10 @@ export default function SellPanel() {
   const units = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   function edit(next: (current: TicketLine[]) => TicketLine[]) { setDone(null); setMessage(""); command.clearFailure(); setLines(next); }
-  function addItem(item: Pick<SellVariant, "id" | "name" | "sku" | "price" | "kind"> & { imageUrl?: string | null }, unit?: PickedUnit) {
+  function addItem(item: Pick<SellVariant, "id" | "name" | "sku" | "price" | "listPrice" | "offerApplied" | "kind"> & { imageUrl?: string | null }, unit?: PickedUnit) {
     if (item.price === null) return;
     edit(current => current.some(line => line.itemId === item.id) ? current.map(line => line.itemId === item.id ? { ...line, kind: item.kind, quantity: line.quantity + 1, ...(unit ? { units: [...(line.units ?? []), unit] } : {}) } : line)
-      : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, quantity: 1, unitDiscount: "0", kind: item.kind, imageUrl: item.imageUrl ?? null, ...(unit ? { units: [unit] } : {}) }]);
+      : [...current, { itemId: item.id, name: item.name, sku: item.sku, price: item.price!, listPrice: item.listPrice, offerApplied: item.offerApplied, quantity: 1, unitDiscount: "0", kind: item.kind, imageUrl: item.imageUrl ?? null, ...(unit ? { units: [unit] } : {}) }]);
   }
   /** V-1: the product line whose «Precio final» is open; «Aplicar» puts the cut (or none) on the line and the draft saves it. */
   const [cutOpen, setCutOpen] = useState<string | null>(null);
@@ -319,7 +333,8 @@ export default function SellPanel() {
       {credit !== null && BigInt(credit) > ZERO && <p data-customer-credit className="-mt-2 text-sm text-[#6D28D9]">Saldo a favor del cliente: <strong>{formatPesos(credit)}</strong></p>}
       {lines.length === 0 ? <p className="rounded-2xl border border-dashed border-[var(--vy-border)] px-4 py-6 text-center text-sm text-[var(--vy-text-muted)]">El ticket está vacío. Toca + en un producto para agregarlo.</p>
         : <ul aria-label="Líneas del ticket" className="divide-y divide-[var(--vy-border)]">
-          {lines.map(line => {
+          {lines.map(row => {
+            const line = { ...row, listPrice: listOf.get(row.itemId) ?? row.listPrice };
             const saved = synced ? sale?.lines.find(row => row.inventoryItemId === line.itemId) : null, stock = stockOf.get(line.itemId);
             return <li key={line.itemId} data-ticket-line={line.sku} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-3">
               <Thumb name={line.name} size="sm" url={line.imageUrl ?? null} />
@@ -328,10 +343,10 @@ export default function SellPanel() {
                 {line.kind === "SERVICE" ? <div data-service-price className="mt-1 space-y-1">
                   <label htmlFor={`${prefix}-price-${line.itemId}`} className="text-xs font-semibold text-[var(--vy-text)]">Precio cobrado (c/u)</label>
                   <div className="max-w-40"><AmountInput id={`${prefix}-price-${line.itemId}`} value={amountText(line.chargedPrice ?? line.price)} onChange={value => setCharged(line.itemId, value)} placeholder="0" /></div>
-                  <p className="text-xs text-[var(--vy-text-muted)]">Precio de lista {formatPesos(line.price)}{line.unitDiscount !== "0" ? ` · descuento ${formatPesos(line.unitDiscount)}` : ""}</p>
+                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--vy-text-muted)]">{line.offerApplied ? <>Precio de oferta {formatPesos(line.price)} <ListPrice listPrice={line.listPrice} price={line.price} /><OfferTag /></> : `Precio de lista ${formatPesos(line.price)}`}{line.unitDiscount !== "0" ? ` · descuento ${formatPesos(line.unitDiscount)}` : ""}</p>
                   {priceErrors[line.itemId] && <p role="alert" className="text-xs font-semibold text-[#B42318]">{priceErrors[line.itemId]}</p>}
                 </div> : <div data-product-price className="mt-0.5">
-                  <PriceButton id={`${prefix}-cut-${line.itemId}`} name={line.name} price={line.price} cut={line.cut} legacyDiscount={line.unitDiscount} open={cutOpen === line.itemId} disabled={busy}
+                  <PriceButton id={`${prefix}-cut-${line.itemId}`} name={line.name} price={line.price} offerApplied={line.offerApplied} listPrice={line.listPrice} cut={line.cut} legacyDiscount={line.unitDiscount} open={cutOpen === line.itemId} disabled={busy}
                     onToggle={() => setCutOpen(current => current === line.itemId ? null : line.itemId)} />
                   {cutOpen === line.itemId && <PriceCutEditor key={`${line.itemId}:${line.cut?.finalPrice ?? ""}`} id={`${prefix}-cut-${line.itemId}`} line={line}
                     unitCost={sale?.lines.find(row => row.inventoryItemId === line.itemId)?.unitCost ?? null} onApply={cut => applyCut(line.itemId, cut)} onClose={() => setCutOpen(null)} />}

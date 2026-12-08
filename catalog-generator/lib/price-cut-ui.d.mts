@@ -2,8 +2,8 @@ export type DiscountReasonCode = "NEGOTIATION" | "FREQUENT_CUSTOMER" | "PRODUCT_
 /** V-1: a cut on a ticket line: the final price per unit and its reason (the label of a quick reason, or the typed text). */
 export type TicketCut = { finalPrice: string; reason: string; reasonCode: DiscountReasonCode };
 export const DISCOUNT_REASONS: { code: DiscountReasonCode; label: string }[];
-export function parseFinalPrice(input: string, listPrice: string): { price: string; error?: undefined } | { error: string; price?: undefined };
-export function checkCut(input: { listPrice: string; finalText: string; code: DiscountReasonCode | null; other: string }): { errors: string[]; cut: TicketCut | null };
+export function parseFinalPrice(input: string, listPrice: string, offerApplied?: boolean): { price: string; error?: undefined } | { error: string; price?: undefined };
+export function checkCut(input: { listPrice: string; finalText: string; code: DiscountReasonCode | null; other: string; offerApplied?: boolean }): { errors: string[]; cut: TicketCut | null };
 export function cutText(listPrice: string, finalPrice: string): string;
 export function belowCost(finalPrice: string, unitCost: string | null | undefined): boolean;
 export function lineCut(line: { unitPrice: string; unitDiscount: string; listPrice?: string | null; discountReason?: string | null; discountReasonCode?: string | null }):

@@ -34,3 +34,8 @@ assert.equal(sameCut(product, cutFields({ unitDiscount: "0", cut })), true);
 assert.equal(sameCut(product, cutFields({ unitDiscount: "0", cut: { ...cut, reason: "Otro motivo", reasonCode: "OTHER" } })), false);
 assert.equal(sameCut({ ...product, unitDiscount: "0", discountReason: null, discountReasonCode: null }, { unitDiscount: "0" }), true);
 console.log("price-cut-ui: ok");
+
+// C-5: with an offer, the reference of the cut is the offer, and the error says so.
+assert.match(parseFinalPrice("60.000", "55000", true).error, /mayor que el de oferta \(\$\s55\.000\)/);
+assert.deepEqual(checkCut({ listPrice: "55000", finalText: "55.000", code: null, other: "", offerApplied: true }), { errors: [], cut: null });
+console.log("PASS cut measured against the offer");

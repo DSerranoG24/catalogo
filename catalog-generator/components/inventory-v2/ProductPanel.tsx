@@ -6,11 +6,12 @@ import { apiRequest } from "@/lib/api";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
-import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel,
+import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
   type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog, VariantFields, emptyVariant, variantBody, type VariantDraft } from "./dialogs";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 import { ConvertDialog, UnitsTab } from "./units";
+import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
 
 // I-5b: a UNIT product shows «Equipos» where a QUANTITY one shows «Existencias» (same tab id: the link and the tests keep working).
 const TAB_SETS = {
@@ -61,8 +62,9 @@ function MovementList({ itemId, revision, limit }: { itemId: string; revision: n
  * Ficha of one reference (I-3, design docs/diseno/inventario.png): tabs Variantes, Existencias, Ficha and Movimientos.
  * Side panel on desktop, bottom sheet on mobile. Every write goes through useSafeCommand.
  */
-export default function ProductPanel({ productId, variantId, unitId = null, categories, onClose, onChanged, inSheet = false }: {
+export default function ProductPanel({ productId, variantId, unitId = null, categories, onClose, onChanged, inSheet = false, refreshKey = 0 }: {
   productId: string; variantId: string | null; unitId?: string | null; categories: Category[]; onClose: () => void; onChanged: (message?: string) => void; inSheet?: boolean;
+  /** C-5: the list changed this product (shown or hidden in the store): read it again, keeping the tab. */ refreshKey?: number;
 }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ revision: number; product: Product | null; models: CompatibleModel[]; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
@@ -86,7 +88,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       value => { if (active) setState({ revision, product: value.product, models: value.compatibleModels, error: null }); },
       cause => { if (active) setState(current => ({ revision, product: current?.product ?? null, models: current?.models ?? [], error: inventoryFailure(cause) })); });
     return () => { active = false; };
-  }, [productId, revision]);
+  }, [productId, revision, refreshKey]);
   const product = state?.product ?? null;
   const variant = product?.variants.find(row => row.id === currentId) ?? product?.variants[0] ?? null;
 
@@ -141,6 +143,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
     {command.failureView}
     {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
 
+    <StoreSwitch product={product} command={command} onSaved={changed} />
     <div role="tablist" aria-label="Secciones del producto" className="grid grid-cols-4 gap-1 rounded-2xl bg-[var(--vy-surface-soft)] p-1">
       {TABS.map((item, index) => <button key={item.id} ref={element => { tabs.current[index] = element; }} type="button" role="tab" id={`tab-${item.id}`} aria-controls={`panel-${item.id}`} aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1}
         onClick={() => setTab(item.id)} onKeyDown={event => onTabKey(event, index)} className={`min-h-11 rounded-xl px-0.5 text-xs font-semibold sm:px-1 sm:text-sm ${tab === item.id ? "bg-white text-[var(--vy-text)] shadow-sm" : "text-[var(--vy-text-muted)]"} ${focus}`}>{item.text}</button>)}
@@ -161,8 +164,11 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         <tbody>{product.variants.map(row => <tr key={row.id} data-variant-row={row.id} aria-current={row.id === variant?.id ? "true" : undefined} className={`border-t border-[var(--vy-border)] ${row.id === variant?.id ? "bg-[#F5F8FF]" : ""}`}>
           <td className="py-2"><input type="checkbox" aria-label={`Seleccionar ${variantLabel(row, product)}`} checked={checked.has(row.id)} disabled={archived}
             onChange={event => setChecked(current => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} className="size-5" /></td>
-          <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span></button></td>
-          <td className="py-2 text-right"><span className="block font-semibold">{row.price ? formatPesos(row.price) : "Sin precio"}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.cost ? formatPesos(row.cost) : "—"}</span></td>
+          <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span></button>
+            {(row.offer || (!service && variantStoreText(row))) && <span className="mt-1 flex flex-wrap gap-1">{row.offer && <OfferState offer={row.offer} short />}
+              {!service && variantStoreText(row) && <span data-variant-store className="rounded-full border border-[#F9DBAF] bg-[#FFF6ED] px-2 py-0.5 text-xs font-semibold text-[#B93815]">{variantStoreText(row)}</span>}</span>}</td>
+          <td className="py-2 text-right"><span className="block font-semibold">{row.currentPrice ? formatPesos(row.currentPrice) : "Sin precio"}</span>
+            {row.offerApplied && row.price && <s className="block text-xs text-[var(--vy-text-muted)]"><span className="sr-only">Precio de lista </span>{formatPesos(row.price)}</s>}<span className="block text-xs text-[var(--vy-text-muted)]">{row.cost ? formatPesos(row.cost) : "—"}</span></td>
           {service ? <td className="py-2 pl-3 text-right text-[var(--vy-text-muted)]">—</td> : <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td>}</tr>)}</tbody></table>
       {selected.length > 0 && <div data-selection-bar className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E8EFFE] p-3">
         <span className="flex items-center gap-2 font-semibold text-[var(--vy-blue-700)]"><Tag aria-hidden="true" className="size-5" />{selected.length} {selected.length === 1 ? "seleccionada" : "seleccionadas"}</span>
@@ -218,7 +224,11 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
 
     {tab === "card" && variant && <div role="tabpanel" id="panel-card" aria-labelledby="tab-card" className="space-y-5">
       <ReferenceForm key={`${product.id}:${product.version}`} product={product} categories={categories} command={command} onSaved={changed} />
-      <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.termsVersion}`} product={product} variant={variant} command={command} onSaved={changed} />
+      {product.variants.length > 1 && <label htmlFor="card-variant" className={label}>Variante<select id="card-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
+        {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
+      {/* Keyed by what each form edits: saving the offer does not clear an unsaved change of the variant, nor the other way round. */}
+      <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.price}:${variant.cost}`} product={product} variant={variant} command={command} onSaved={changed} />
+      {product.store && <OfferSection key={`offer-${variant.id}:${variant.offer ? `${variant.offer.price}:${variant.offer.startsOn}:${variant.offer.endsOn}` : ""}`} product={product} variant={variant} command={command} onSaved={changed} />}
       <Photos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       <section aria-labelledby="compatible-title" className="space-y-2">
         <h3 id="compatible-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Compatible con</h3>
@@ -303,6 +313,7 @@ function VariantForm({ product, variant, command, onSaved }: { product: Product;
       <label htmlFor="card-barcode" className={label}>Código de barras<input id="card-barcode" maxLength={64} value={barcode} onChange={e => setBarcode(e.target.value)} className={field} /></label>
       <label htmlFor="card-price" className={label}>Precio de venta<AmountInput id="card-price" value={price} onChange={setPrice} placeholder="0" /></label>
       <label htmlFor="card-cost" className={label}>Costo<AmountInput id="card-cost" value={cost} onChange={setCost} placeholder="0" /></label>
+      <PauseNotice variant={variant} nextPrice={parseAmountText(price)?.toString() ?? null} className="sm:col-span-2" />
       <label htmlFor="card-condition" className={label}>Condición<select id="card-condition" value={condition} onChange={e => setCondition(e.target.value as Condition)} className={panelSelect}>{Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
       <label htmlFor="card-warranty" className={label}>Garantía (días)<input id="card-warranty" inputMode="numeric" maxLength={4} value={warranty} onChange={e => setWarranty(e.target.value)} className={field} /></label>
       <label htmlFor="card-minimum" className={label}>Stock mínimo<input id="card-minimum" inputMode="numeric" maxLength={9} value={minimum} onChange={e => setMinimum(e.target.value)} className={field} /></label>
