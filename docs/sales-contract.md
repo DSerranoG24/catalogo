@@ -280,7 +280,7 @@ Rebaja al total de la venta; cambiar la rebaja de una venta confirmada o entrega
 
 ## 16. Precio vigente y ofertas (Catálogo C-3)
 
-Rama `c-3`, sin migración. El precio sale de una sola función, `precioVigente` ([contrato del Catálogo, 4.3](catalog-contract.md)).
+En `main` (`9879561`), sin migración. El precio sale de una sola función, `precioVigente` ([contrato del Catálogo, 4.3](catalog-contract.md)).
 
 - **Borrador (`PATCH /sales/:id`):** el precio de lista de la línea es el precio vigente del día de Bogotá. La rebaja se mide contra él: un precio final por debajo del de lista pero por encima de la oferta responde `PRICE_ABOVE_LIST`. El motivo sigue siendo obligatorio. La línea guarda `offerApplied`. El costo no cambia.
 - **Confirmar:** si el precio guardado ya no es el vigente, 409 `PRICE_CHANGED` con un mensaje en español y sin mover nada. Volver a guardar las mismas líneas escribe el precio de hoy.

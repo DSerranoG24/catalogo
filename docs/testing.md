@@ -31,7 +31,7 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
-**Desde C-3 (07/12/2026, rama `c-3`):** son 28 suites `test:*-postgres`, con la nueva `test:offers-postgres`. `makeSaleService(db, today)` recibe el día de Bogotá de los precios: los ensayos lo adelantan para vencer una oferta sin tocar sus fechas, que subirían la versión.
+**Desde C-3 (07/12/2026):** son 28 suites `test:*-postgres`, con la nueva `test:offers-postgres`. `makeSaleService(db, today)` recibe el día de Bogotá de los precios: los ensayos lo adelantan para vencer una oferta sin tocar sus fechas, que subirían la versión.
 
 **Desde C-2 (07/12/2026):** son 27 suites `test:*-postgres`, con la nueva `test:c-2-migration-postgres`, y pasan todas. Cada cuenta tiene un solo catálogo: `test:catalog-deletion-postgres` y `test:order-idempotency-postgres` crean una cuenta por catálogo. `test:sales-postgres` escribe con SQL los precios de su esquema intermedio (el cliente nombra las columnas de la oferta). Los importes de los pedidos llegan como texto.
 

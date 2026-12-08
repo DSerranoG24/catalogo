@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`) y C-2 (`bd6261b`, con la migración aplicada) están publicadas. C-3 está implementada en la rama `c-3`, sin publicar y sin migración.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada) y C-3 (`9879561`, sin migración) están publicadas.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -34,6 +34,8 @@ El Catálogo pasa a ser **solo la tienda**: cómo se ve, qué se muestra y en qu
 | D12 | Como no hay otros usuarios, el cambio se hace para toda la plataforma de una vez (sin interruptor por cuenta). Se conserva un interruptor global solo para volver atrás. |
 | D13 | Los pedidos guardan la variante pedida. |
 | D14 | Categorías: las del inventario; el catálogo solo las oculta y las ordena. |
+| D17 | Precio al convertir un pedido en venta: se respeta el del pedido, el que vio el cliente ([contrato de ventas, 9](sales-contract.md#9-conversión-de-pedidos)). Si el precio vigente es distinto, la pantalla lo avisa. El texto «La venta usará la ficha comercial vigente» se corrige en C-5 (2026-12-07). |
+| D18 | Interruptor global: como ya no quedan catálogos antiguos, desde C-4 la tienda lee del inventario por defecto. El interruptor solo sirve para volver al código anterior y se retira en C-8 (2026-12-07). |
 
 ## 4. Modelo
 
@@ -162,12 +164,12 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-1 (publicada) | Arreglo del 500 por oferta, preparar el retiro del stock exacto, cierre borra fotos del inventario, líneas base visuales. | No |
 | C-1b (publicada) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
 | C-2 (publicada, `bd6261b`; migración aplicada, [runbook](despliegue-c-2.md)) | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
-| C-3 (implementada, rama `c-3`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
+| C-3 (publicada, `9879561`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
 | C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». | No |
 | C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
-| C-8 | Encender el interruptor global, retirar la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
+| C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
 
@@ -189,6 +191,8 @@ Varias tiendas por cuenta; carrito con pago en línea; reserva de stock por pedi
 ## 12. Decisiones abiertas
 
 Ninguna.
+
+**Precio al convertir un pedido e interruptor global** (decisiones del dueño, 2026-12-07): D17 y D18, en la sección 3.
 
 **Oferta frente a precio de lista** (decisión del dueño, 2026-12-07): la base valida la oferta solo al crearla o cambiarla, con un trigger. Bajar el precio de lista se permite y la oferta deja de aplicar sin borrarse (4.2).
 
