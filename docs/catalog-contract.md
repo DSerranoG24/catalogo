@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración) y C-4 (`1fa4c7f`, sin migración) están publicadas.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración) y C-4 (`1fa4c7f`, sin migración) están publicadas. C-5 está en la rama `c-5`, sin publicar y sin migración.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -34,7 +34,7 @@ El Catálogo pasa a ser **solo la tienda**: cómo se ve, qué se muestra y en qu
 | D12 | Como no hay otros usuarios, el cambio se hace para toda la plataforma de una vez (sin interruptor por cuenta). Se conserva un interruptor global solo para volver atrás. |
 | D13 | Los pedidos guardan la variante pedida. |
 | D14 | Categorías: las del inventario; el catálogo solo las oculta y las ordena. |
-| D17 | Precio al convertir un pedido en venta: se respeta el del pedido, el que vio el cliente ([contrato de ventas, 9](sales-contract.md#9-conversión-de-pedidos)). Si el precio vigente es distinto, la pantalla lo avisa. El texto «La venta usará la ficha comercial vigente» se corrige en C-5 (2026-12-07). |
+| D17 | Precio al convertir un pedido en venta: se respeta el del pedido, el que vio el cliente ([contrato de ventas, 9](sales-contract.md#9-conversión-de-pedidos)). Si el precio vigente es distinto, la pantalla lo avisa. Desde C-5, la pantalla dice que se respeta el precio del pedido y muestra los dos precios (2026-12-07). |
 | D18 | Interruptor global: como ya no quedan catálogos antiguos, desde C-4 la tienda lee del inventario por defecto. El interruptor solo sirve para volver al código anterior y se retira en C-8 (2026-12-07). |
 
 ## 4. Modelo
@@ -75,6 +75,11 @@ La usan **la tienda, la creación de pedidos y Vender**. Nadie más calcula prec
 **Implementación (C-4):** `catalog-api/src/services/store-eligibility.ts` es el único módulo que decide y devuelve los motivos (`ARCHIVED`, `HIDDEN`, `SERVICE`, `CATEGORY_HIDDEN`, `NO_PRICE`, `NO_PHOTO`).
 - No existe un estado «activa» por variante: una variante está activa si su referencia lo está.
 - La foto de otra variante no cuenta: sin foto principal en la referencia, la variante necesita la suya.
+
+**Implementación (C-5), para el dueño** ([rutas](inventory-v2-contract.md#910-mostrar-en-la-tienda-catálogo-c-5)):
+- `storeState`, en el mismo módulo, resume la referencia: sale si una variante es elegible; si no, lleva los motivos de todas.
+- «Mostrar en tienda» solo cambia `storeHidden`. Mostrar algo sin foto o sin precio se permite: «Se mostrará cuando tenga foto y precio».
+- Filtros de Inventario: «En tienda»; «Ocultos» (los ocultó el dueño o la migración); «No salen en tienda» (no están ocultos, pero les falta foto o precio, o su categoría está oculta). Un servicio no está en ninguno de los tres ni lleva etiqueta.
 
 ### 4.5 Existencias públicas
 Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas unidades»; si no → «Disponible». Umbral = `minimumStock` si es > 0, si no 2. Por referencia (tarjeta): el mejor estado de sus variantes. La API pública devuelve solo el estado, nunca el número.
@@ -198,7 +203,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-2 (publicada, `bd6261b`; migración aplicada, [runbook](despliegue-c-2.md)) | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
 | C-3 (publicada, `9879561`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 (publicada, `1fa4c7f`) | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
-| C-5 | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
+| C-5 (rama `c-5`, sin publicar) | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
 | C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). | No |
 | C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |

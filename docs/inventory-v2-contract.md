@@ -659,7 +659,7 @@ Catálogo (R6 + F1f, incluidas las columnas de oferta en los términos comercial
 
 ### 9.9 Ofertas de la variante (Catálogo, C-3)
 
-Reglas en el [contrato del Catálogo, 4.2 y 4.3](catalog-contract.md). Sin migración y sin pantalla (la pantalla es C-5).
+Reglas en el [contrato del Catálogo, 4.2 y 4.3](catalog-contract.md). Sin migración. La pantalla es de C-5 (9.10).
 
 | Ruta | Cuerpo | Respuesta (`result`) | Errores propios |
 | --- | --- | --- | --- |
@@ -669,6 +669,28 @@ Reglas en el [contrato del Catálogo, 4.2 y 4.3](catalog-contract.md). Sin migra
 - Las dos toman el bloqueo de dinero de la cuenta, el de identidad, el recibo y la variante `FOR UPDATE`. Cambiar la oferta sube `termsVersion`, como el precio. Repetir una operación devuelve la respuesta guardada, con el `status` de ese momento.
 - Bajar el precio de lista con una oferta activa se permite por cualquier vía: la oferta queda `PAUSED` y vuelve a `ACTIVE` si el precio sube y sigue en fecha.
 - **Lecturas:** cada variante de `GET /products`, `GET /products/:id`, `GET /search` y de las respuestas de escritura añade `currentPrice`, `offerApplied` y `offer`; `price` sigue siendo el de lista. El resumen de la referencia añade `minCurrentPrice` y `maxCurrentPrice`. `POST /prices`, `GET /items`, `PATCH /items/:id` y `GET` y `PUT /items/:id/commercial-terms` añaden los mismos tres campos. Los planes de los lotes y la hoja no cambian.
+
+### 9.10 Mostrar en la tienda (Catálogo, C-5)
+
+Reglas en el [contrato del Catálogo, 4.4](catalog-contract.md). Sin migración.
+
+| Ruta | Cuerpo | Respuesta (`result`) | Errores propios |
+| --- | --- | --- | --- |
+| `POST /inventory/products/store-visibility` (nueva) | `operationId`, `requestId?`, `productIds` (1 a 100, sin repetir), `storeHidden` | `products[]` (`id`, `store`, `variants[]` con `id` y `store`) y `changed` | 400 con más de 100 o repetidos; 404 `PRODUCT_NOT_FOUND`; 409 `IDEMPOTENCY_CONFLICT` |
+| `GET /inventory/products` | Parámetro nuevo `store`: `visible`, `hidden` o `missing` | Igual | 400 con otro valor |
+
+- Una referencia ajena o inexistente da 404 y no cambia ninguna del lote. Poner el valor que ya tenía no es un error (`changed` no la cuenta).
+- La visibilidad no es dinero ni existencias: no toma el bloqueo de dinero, no pide `version` ni la cambia. Usa los recibos de siempre.
+- **Lecturas:** cada referencia de la lista, de la ficha y de las respuestas de escritura añade `store: { visible, reasons }`; cada variante, `store: { eligible, reasons }`. Motivos: `HIDDEN`, `NO_PHOTO`, `NO_PRICE`, `SERVICE`, `ARCHIVED`, `CATEGORY_HIDDEN`. `GET /search` no cambia.
+
+**Pantalla**
+- **Lista:** etiqueta «En tienda» o el primer motivo, tres filtros, «Seleccionar esta página» y las acciones «Mostrar en tienda» y «Ocultar de la tienda». Los servicios elegidos no se envían, y el aviso lo dice.
+- **Ficha:** interruptor con el motivo. En la pestaña Ficha, la sección **Oferta** de la variante elegida: precio, fechas (las dos incluidas, en Bogotá), «Guardar» y «Quitar oferta».
+- **Estados de la oferta:** «Activa (hasta dd/mm)», «Programada (desde dd/mm)», «Vencida» y «En pausa: el precio de lista es igual o menor que la oferta». El año solo aparece si no es el actual.
+- **Aviso de pausa:** al escribir un precio de lista igual o menor que una oferta activa o programada, antes de guardar, y en la vista previa del precio masivo, por fila y en total. No bloquea.
+- **Con una API anterior a C-5** no salen las etiquetas, los filtros, las acciones, el interruptor ni la sección Oferta.
+
+Pruebas: `npm.cmd run test:store-visibility-postgres` (API) y `npm.cmd run test:store-offers-browser` (frontend).
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
