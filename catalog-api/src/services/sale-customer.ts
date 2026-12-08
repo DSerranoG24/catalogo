@@ -3,6 +3,8 @@ import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
 import { createSaleSchema, DISCOUNT_REASON_CODES, DISCOUNT_REASON_LABELS, updateDraftSaleSchema } from "../schemas/sales.schema";
+import { precioVigente } from "./current-price";
+import { bogotaToday } from "./expense-dates";
 import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
 import { saleLineUnitsInclude, saleLineWarrantiesInclude } from "./sale-units";
 
@@ -69,7 +71,7 @@ export async function createInternalSale(userId: string, raw: z.infer<typeof cre
   });
 }
 
-export async function updateInternalSaleDraft(userId: string, saleId: string, raw: z.infer<typeof updateDraftSaleSchema>, database = prisma) {
+export async function updateInternalSaleDraft(userId: string, saleId: string, raw: z.infer<typeof updateDraftSaleSchema>, database = prisma, today = () => bogotaToday()) {
   const input = updateDraftSaleSchema.parse(raw);
   return database.$transaction(async tx => {
     await lockInventoryOwner(tx, userId);
@@ -96,6 +98,7 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
     if (items.length !== input.lines.length) throw new Error("ITEM_NOT_FOUND");
     await tx.saleLine.deleteMany({ where: { saleId } });
     let subtotal = 0n, discountTotal = 0n;
+    const day = today();
     for (const line of input.lines) {
       const item = items.find(item => item.id === line.inventoryItemId);
       if (!item?.commercialTerms) throw new Error("PRICE_REQUIRED");
@@ -103,8 +106,10 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
       if (line.unitPrice !== undefined && !service) throw new Error("PRICE_NOT_EDITABLE");
       // V-1: a service keeps I-7 (its price is edited directly); the final price and the reason are for products.
       if (service && (line.finalUnitPrice !== undefined || line.discountReason !== undefined || line.discountReasonCode !== undefined)) throw new Error("DISCOUNT_NOT_FOR_SERVICE");
-      const listPrice = service ? item.commercialTerms.unitSalePrice : null;
-      const price = service && line.unitPrice !== undefined ? BigInt(line.unitPrice) : item.commercialTerms.unitSalePrice;
+      // C-3: the list price of the line is the price of today, the offer included; a cut is measured against it.
+      const { currentPrice, offerApplied } = precioVigente(item.commercialTerms, day);
+      const listPrice = service ? currentPrice : null;
+      const price = service && line.unitPrice !== undefined ? BigInt(line.unitPrice) : currentPrice;
       if (line.finalUnitPrice !== undefined && BigInt(line.finalUnitPrice) > price) throw new Error("PRICE_ABOVE_LIST");
       const discount = line.finalUnitPrice !== undefined ? price - BigInt(line.finalUnitPrice) : BigInt(line.unitDiscount ?? "0");
       if (service && (price > SERVICE_PRICE_MAX || listPrice! > SERVICE_PRICE_MAX)) throw new Error("SERVICE_PRICE_OUT_OF_RANGE");
@@ -114,7 +119,7 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
       const lineTotal = (price - discount) * BigInt(line.quantity);
       subtotal += price * BigInt(line.quantity); discountTotal += discount * BigInt(line.quantity);
       await tx.saleLine.create({ data: { saleId, inventoryItemId: item.id, quantity: line.quantity, itemName: item.name, sku: item.sku,
-        unitPrice: price, unitCost: item.commercialTerms.referenceUnitCost, unitDiscount: discount, lineTotal, commercialTermsVersion: item.commercialTerms.version, ...(service ? { listPrice } : {}),
+        unitPrice: price, unitCost: item.commercialTerms.referenceUnitCost, unitDiscount: discount, lineTotal, commercialTermsVersion: item.commercialTerms.version, offerApplied, ...(service ? { listPrice } : {}),
         ...(reason ? { discountReason: reason.text, discountReasonCode: reason.code } : {}) } });
     }
     const updated = await tx.sale.update({ where: { id: saleId, userId }, data: { ...customer, subtotal, discountTotal, total: subtotal - discountTotal, version: { increment: 1 } }, include: saleCustomerInclude(userId) });

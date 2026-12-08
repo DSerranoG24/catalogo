@@ -5,7 +5,7 @@ import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  productListSchema, receiveUnitsSchema, reorderCategoriesSchema, searchSchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
+  productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
 import { createProductImageSignedUrls } from "../services/storage.service";
@@ -31,6 +31,10 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   PRICE_VERSION_CONFLICT: [409, "El precio de algunas variantes cambió. No se aplicó ningún cambio; recarga y vuelve a intentarlo."],
   PRICE_REQUIRED: [409, "Algunas variantes no tienen precio: un ajuste en pesos o en porcentaje necesita un precio. No se aplicó ningún cambio."],
   PRICE_OUT_OF_RANGE: [409, "El ajuste deja algún precio por debajo de cero o fuera del límite. No se aplicó ningún cambio."],
+  // C-3: the offer of a variant.
+  OFFER_LIST_PRICE_REQUIRED: [409, "La variante no tiene precio. Ponle un precio de lista antes de crear la oferta."],
+  OFFER_NOT_BELOW_LIST_PRICE: [409, "La oferta debe ser menor que el precio de lista."],
+  OFFER_DATES_INVALID: [400, "La fecha final no puede ser anterior a la inicial."],
   PRODUCT_ARCHIVED: [409, "El producto está archivado."],
   PRODUCT_HAS_STOCK: [409, "El producto tiene existencias (disponibles, averiadas o en el proveedor). Déjalas en cero antes de archivarlo."],
   INSUFFICIENT_BUCKET_STOCK: [409, "No hay suficientes unidades en ese estado para mover esa cantidad."],
@@ -100,6 +104,8 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
         const code = target.includes("barcode") ? "BARCODE_TAKEN" : target.includes("sku") ? "SKU_TAKEN" : target.includes("imei") ? "IMEI_TAKEN" : target.includes("serial") ? "SERIAL_TAKEN" : "IDEMPOTENCY_CONFLICT";
         return res.status(409).json({ error: code, message: INVENTORY_V2_ERRORS[code]![1] });
       }
+      // The database's own offer rule (trigger item_commercial_terms_offer_guard), if a write ever reaches it.
+      if (error instanceof Error && error.message.includes("ITEM_OFFER_NOT_BELOW_LIST_PRICE")) return res.status(409).json({ error: "OFFER_NOT_BELOW_LIST_PRICE", message: INVENTORY_V2_ERRORS.OFFER_NOT_BELOW_LIST_PRICE![1] });
       // Only the code goes to the log.
       console.error("INVENTORY_UNAVAILABLE", error instanceof Prisma.PrismaClientKnownRequestError ? error.code : "UNKNOWN");
       return res.status(500).json({ error: "INVENTORY_UNAVAILABLE", message: "No se pudo completar la operación de inventario. Puedes reintentar." });
@@ -120,6 +126,8 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/products/:id/group", authentication, body, route((owner, req) => repository.groupVariants(owner, id(req), groupVariantsSchema.parse(req.body))));
   router.post("/variants/:id/buckets", authentication, body, route((owner, req) => repository.bucketAction(owner, id(req), bucketActionSchema.parse(req.body))));
   router.patch("/variants/:id", authentication, body, route((owner, req) => repository.updateVariant(owner, id(req), updateVariantSchema.parse(req.body))));
+  router.put("/variants/:id/offer", authentication, body, route((owner, req) => repository.setOffer(owner, id(req), setOfferSchema.parse(req.body))));
+  router.post("/variants/:id/offer/remove", authentication, body, route((owner, req) => repository.removeOffer(owner, id(req), removeOfferSchema.parse(req.body))));
   router.get("/summary", authentication, route((owner, req) => { if (Object.keys(req.query).length) throw new z.ZodError([]); return repository.summary(owner); }, true));
   router.get("/search", authentication, route((owner, req) => { const query = searchSchema.parse(req.query); return repository.search(owner, query.q, query.limit); }, true));
   router.post("/prices", authentication, body, route((owner, req) => repository.bulkPrice(owner, bulkPriceSchema.parse(req.body))));

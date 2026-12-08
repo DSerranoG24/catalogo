@@ -199,7 +199,7 @@ test("public repository scopes publication and active relations; HTTP signs in o
       assert.ok(p && typeof p === "object"); assert.deepEqual(p.where, { active: true });
       assert.ok(p.select && typeof p.select === "object");
       assert.equal(p.select.stock, true);
-      assert.deepEqual(p.select.inventoryItem, { select: { userId: true, stock: true, minimumStock: true, commercialTerms: { select: { userId: true, unitSalePrice: true } }, images: {
+      assert.deepEqual(p.select.inventoryItem, { select: { userId: true, stock: true, minimumStock: true, commercialTerms: { select: { userId: true, unitSalePrice: true, offerPrice: true, offerStartsOn: true, offerEndsOn: true } }, images: {
         where: { isPrimary: true }, select: { id: true, storagePath: true, alt: true, position: true },
         orderBy: [{ position: "asc" }, { id: "asc" }], take: 1,
       } } });

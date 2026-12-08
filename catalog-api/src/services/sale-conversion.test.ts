@@ -4,11 +4,11 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { makeSaleService, OrderAlreadyConvertedError } from "./sale.service";
 
-type Setup = { status?: string; stock?: number; orderPrice?: number; currentPrice?: number; inventory?: boolean; owner?: boolean };
+type Setup = { status?: string; stock?: number; orderPrice?: number; currentPrice?: number; inventory?: boolean; owner?: boolean; offer?: object };
 function setup(options: Setup = {}) {
   const ids = { order: randomUUID(), product: randomUUID(), item: randomUUID(), sale: randomUUID(), line: randomUUID(), customer: randomUUID() };
   const state: any = { stock: options.stock ?? 5, sales: [], lines: [], operations: [], movements: [], entries: [], order: { id: ids.order, status: options.status ?? "PENDING", customerName: "Cliente", customerPhone: "300", customerEmail: "buyer@example.invalid", catalogId: "catalog", items: [] } };
-  const item = options.inventory === false ? null : { id: ids.item, name: "Producto", sku: "SKU", stock: state.stock, commercialTerms: { unitSalePrice: BigInt(options.currentPrice ?? options.orderPrice ?? 100), referenceUnitCost: 20n, version: 1 } };
+  const item = options.inventory === false ? null : { id: ids.item, name: "Producto", sku: "SKU", stock: state.stock, commercialTerms: { unitSalePrice: BigInt(options.currentPrice ?? options.orderPrice ?? 100), referenceUnitCost: 20n, version: 1, ...options.offer } };
   state.order.items = [{ id: randomUUID(), productId: options.inventory === false ? null : ids.product, product: options.owner === false ? null : { id: ids.product, catalogId: "catalog", inventoryItem: item }, productName: "Nombre pedido", quantity: 2, unitPrice: BigInt(options.orderPrice ?? 100), subtotal: 200n }];
   state.customer = { id: ids.customer, ownerId: "owner", fullName: "Ficha interna", phone: "3110000000", email: "internal@example.invalid", archivedAt: null };
   const locks: string[] = [];
@@ -58,7 +58,7 @@ function setup(options: Setup = {}) {
     },
   };
   const database = { $transaction: async (fn: (client: any) => unknown) => { const before = structuredClone(state); try { return await fn(tx); } catch (error) { Object.keys(state).forEach(key => { state[key] = before[key]; }); throw error; } } } as any;
-  return { ids, state, locks, service: makeSaleService(database), input: { operationId: randomUUID(), requestId: randomUUID(), mode: "DRAFT", acceptPriceDifference: false } as any };
+  return { ids, state, locks, service: makeSaleService(database, () => "2026-12-07"), input: { operationId: randomUUID(), requestId: randomUUID(), mode: "DRAFT", acceptPriceDifference: false } as any };
 }
 
 test("order conversion creates draft snapshots at the frozen order price without stock movement", async () => { const f = setup(); const result = await f.service.convertOrderToSale("owner", f.ids.order, f.input); assert.equal(result.sale.status, "DRAFT"); assert.equal(result.sale.customerId, null); assert.equal(result.sale.customerNameSnapshot, "Cliente"); assert.equal(result.sale.customerPhoneSnapshot, "300"); assert.equal(result.sale.customerEmailSnapshot, "buyer@example.invalid"); assert.equal(result.sale.customerName, "Cliente"); assert.equal(result.sale.subtotal, 200n); assert.equal(result.sale.total, 200n); assert.equal(f.state.lines[0].unitPrice, 100n); assert.equal(f.state.lines[0].lineTotal, 200n); assert.equal(f.state.stock, 5); assert.equal(f.state.movements.length, 0); assert.equal(f.state.lines[0].itemName, "Producto"); assert.equal(f.state.order.items[0].productName, "Nombre pedido"); });
@@ -216,4 +216,23 @@ test("conversion (F2a-4): another account never learns the saleId of a converted
     assert.equal(JSON.stringify(error).includes(first.sale.id), false);
   }
   assert.equal(f.state.sales.length, 1);
+});
+
+test("conversion compares with the price of today, the offer included, and records on the line whether the price was the offer", async () => {
+  const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+  const offer = (endsOn: string) => ({ offerPrice: 80n, offerStartsOn: day("2026-12-01"), offerEndsOn: day(endsOn) });
+  // Ordered at the offer, still active: nothing to accept.
+  const same = setup({ orderPrice: 80, currentPrice: 100, offer: offer("2026-12-07") });
+  let result = await same.service.convertOrderToSale("owner", same.ids.order, { ...same.input, mode: "CONFIRMED" });
+  assert.deepEqual([result.sale.lines[0].unitPrice, same.state.lines[0].offerApplied], [80n, true]);
+  // Ordered at the list price and the offer is active now: the difference is accepted and the order keeps its price.
+  const list = setup({ orderPrice: 100, currentPrice: 100, offer: offer("2026-12-07") });
+  await assert.rejects(() => list.service.convertOrderToSale("owner", list.ids.order, list.input), /PRICE_DIFFERENCE_REQUIRES_CONFIRMATION/);
+  result = await list.service.convertOrderToSale("owner", list.ids.order, { ...list.input, acceptPriceDifference: true });
+  assert.deepEqual([result.sale.lines[0].unitPrice, list.state.lines[0].offerApplied], [100n, false]);
+  // Ordered at an offer that ended: the line remembers it.
+  const ended = setup({ orderPrice: 80, currentPrice: 100, offer: offer("2026-12-06") }); ended.state.order.items[0].offerApplied = true;
+  await assert.rejects(() => ended.service.convertOrderToSale("owner", ended.ids.order, ended.input), /PRICE_DIFFERENCE_REQUIRES_CONFIRMATION/);
+  result = await ended.service.convertOrderToSale("owner", ended.ids.order, { ...ended.input, acceptPriceDifference: true });
+  assert.deepEqual([result.sale.lines[0].unitPrice, ended.state.lines[0].offerApplied], [80n, true]);
 });

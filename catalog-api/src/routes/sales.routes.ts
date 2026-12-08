@@ -23,6 +23,8 @@ const PAYMENT_CONFLICTS = ["PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "LEGAC
 const SPANISH: Record<string, [number, string]> = {
   VOID_REQUIRES_REPLACEMENT: [409, "En una venta entregada, anula el pago y registra el pago correcto (anular y reemplazar)."],
   REPLACEMENT_AMOUNT_MISMATCH: [409, "El pago que reemplaza debe ser por el mismo monto que el pago anulado."],
+  // C-3: the terms changed, or an offer started, ended or was paused, after the ticket was saved.
+  PRICE_CHANGED: [409, "El precio de un producto cambió desde que armaste la venta (cambió su precio, o su oferta empezó o terminó). Actualiza los precios, revisa el total y cobra de nuevo."],
   PAYMENTS_REQUIRED: [400, "Indica cómo se pagó la venta: envía los pagos (un anticipo de 0 es payments: [])."],
   // I-7: the price is editable only on a service line, a whole number from 0 to 1.000.000.000.000.
   PRICE_NOT_EDITABLE: [400, "Solo el precio de un servicio se puede cambiar en la venta; los productos usan su precio y el descuento."],
@@ -61,7 +63,7 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
       if (code === "CUSTOMER_NOT_FOUND") return res.status(404).json({ error: code, message: "Cliente no encontrado." });
       if (code === "CUSTOMER_ARCHIVED") return res.status(409).json({ error: code, message: "El cliente está archivado. Selecciona otro cliente o crea la venta sin cliente." });
       if (code === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
-      if (["VERSION_CONFLICT", "INVALID_TRANSITION", "STOCK_INSUFFICIENT", "PRICE_CHANGED", "IDEMPOTENCY_CONFLICT", "RETURN_EXCEEDS_SOLD"].includes(code)) return res.status(409).json({ error: code, message: code });
+      if (["VERSION_CONFLICT", "INVALID_TRANSITION", "STOCK_INSUFFICIENT", "IDEMPOTENCY_CONFLICT", "RETURN_EXCEEDS_SOLD"].includes(code)) return res.status(409).json({ error: code, message: code });
       if (SPANISH[code]) return res.status(SPANISH[code][0]).json({ error: code, message: SPANISH[code][1] });
       // Fiado (F2-2): CREDIT_LIMIT_EXCEEDED carries creditLimit, currentBalance and resultingBalance.
       if (["CREDIT_LIMIT_EXCEEDED", "CREDIT_AMOUNT_MISMATCH", "CREDIT_NOT_ENABLED"].includes(code) && sendReceivablesError(res, error)) return;

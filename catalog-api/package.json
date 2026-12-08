@@ -36,6 +36,7 @@
     "test:platform-metrics-postgres": "node dist/scripts/verify-platform-metrics-postgres.js",
     "test:order-idempotency-postgres": "node dist/scripts/verify-order-idempotency-postgres.js",
     "test:public-store-postgres": "node dist/scripts/verify-public-store-postgres.js",
+    "test:offers-postgres": "node dist/scripts/verify-offers-postgres.js",
     "test:catalog-deletion-postgres": "node dist/scripts/verify-catalog-deletion-postgres.js",
     "test:c-2-migration-postgres": "node dist/scripts/verify-c-2-migration-postgres.js",
     "start": "node dist/server.js",

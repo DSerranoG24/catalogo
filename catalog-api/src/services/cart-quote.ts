@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
-import { resolvePublicProductPrice } from "./public-product-price";
+import { resolvePublicPrice } from "./public-product-price";
+import { pricedTermsSelect } from "./current-price";
+import { bogotaToday } from "./expense-dates";
 import { getPublicProductPricing } from "./product-pricing";
 import { publicAvailability } from "./public-availability";
 import { calculatePublicOrder } from "./order-calculation";
@@ -12,7 +14,8 @@ export class QuoteChangedError extends Error {
   }
 }
 
-export async function resolveCartQuote(
+/** The quote the buyer sees and, apart, the products charged at the offer of their variant: that never leaves the server nor enters the token. */
+export async function resolveCart(
   tx: Prisma.TransactionClient,
   catalog: { id: string; userId: string },
   requested: { productId: string; quantity: number }[],
@@ -23,15 +26,18 @@ export async function resolveCartQuote(
     select: {
       id: true, name: true, stock: true, price: true, salePrice: true, saleStartsAt: true, saleEndsAt: true,
       inventoryItemId: true,
-      inventoryItem: { select: { userId: true, stock: true, minimumStock: true, commercialTerms: { select: { userId: true, unitSalePrice: true } } } },
+      inventoryItem: { select: { userId: true, stock: true, minimumStock: true, commercialTerms: { select: { userId: true, ...pricedTermsSelect } } } },
       publication: { select: { id: true, userId: true, inventoryItemId: true, status: true, priceOverride: true } },
     },
   });
+  const offers = new Set<string>();
   const lines = [...requested].sort((a, b) => a.productId.localeCompare(b.productId)).map(item => {
     const product = products.find(product => product.id === item.productId);
-    const basePrice = product ? resolvePublicProductPrice(product, catalog.userId) : null;
-    if (!product || basePrice === null) return { productId: item.productId, quantity: item.quantity, product: null };
-    const pricing = getPublicProductPricing({ ...product, price: basePrice }, now);
+    const base = product ? resolvePublicPrice(product, catalog.userId, bogotaToday(now)) : null;
+    if (!product || base === null) return { productId: item.productId, quantity: item.quantity, product: null };
+    const basePrice = base.price, pricing = getPublicProductPricing({ ...product, price: basePrice }, now);
+    // A promotion of the catalog product below the offer is what the buyer pays: then the offer was not the price.
+    if (base.offerApplied && pricing.price === basePrice) offers.add(product.id);
     const stock = product.inventoryItem?.stock ?? product.stock;
     return {
       productId: item.productId, quantity: item.quantity,
@@ -47,8 +53,9 @@ export async function resolveCartQuote(
   // Stock is informative and can be ordered at 0: a sale at the counter must not invalidate what the buyer confirmed.
   const confirmed = lines.map(line => line.product === null ? line : { ...line, product: { ...line.product, stock: undefined, availability: undefined } });
   const token = "q1." + createHash("sha256").update(JSON.stringify({ catalogId: catalog.id, owner: catalog.userId, lines: confirmed })).digest("hex");
-  return { token, lines: lines.map(({ productId, quantity, product }) => ({ productId, quantity, product })), available: lines.every(line => line.product !== null) };
+  return { offers, quote: { token, lines: lines.map(({ productId, quantity, product }) => ({ productId, quantity, product })), available: lines.every(line => line.product !== null) } };
 }
+export const resolveCartQuote = async (...input: Parameters<typeof resolveCart>) => (await resolveCart(...input)).quote;
 
 // Only when creating the order: lock all mutable sources until it commits. Product locks also protect its inventory relationship.
 export async function lockCartQuote(tx: Prisma.TransactionClient, catalogId: string, items: { productId: string }[]) {
@@ -69,6 +76,7 @@ export async function getCartQuote(publicId: string, items: { productId: string;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
-export function quoteOrder(quote: Awaited<ReturnType<typeof resolveCartQuote>>) {
-  return calculatePublicOrder(quote.lines.map(line => ({ productId: line.productId, quantity: line.quantity })), quote.lines.flatMap(line => line.product ? [{ ...line.product, salePrice: null, saleStartsAt: null, saleEndsAt: null }] : []));
+export function quoteOrder(quote: Awaited<ReturnType<typeof resolveCartQuote>>, offers: ReadonlySet<string> = new Set()) {
+  const order = calculatePublicOrder(quote.lines.map(line => ({ productId: line.productId, quantity: line.quantity })), quote.lines.flatMap(line => line.product ? [{ ...line.product, salePrice: null, saleStartsAt: null, saleEndsAt: null }] : []));
+  return { ...order, items: order.items.map(item => ({ ...item, offerApplied: offers.has(item.productId) })) };
 }

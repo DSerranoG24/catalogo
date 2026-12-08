@@ -4,6 +4,7 @@ import { assertCatalogThemeCompatibility } from "../schemas/catalog-theme";
 import { resolvePublicHighlights } from "../services/public-catalog-highlights";
 import { publicAvailability } from "../services/public-availability";
 import { resolvePublicProductPrice } from "../services/public-product-price";
+import { pricedTermsSelect } from "../services/current-price";
 
 export async function createCatalog(data: {
   userId: string;
@@ -192,7 +193,7 @@ export async function findPublicCatalog(publicId: string, database = prisma) {
               userId: true,
               stock: true,
               minimumStock: true,
-              commercialTerms: { select: { userId: true, unitSalePrice: true } },
+              commercialTerms: { select: { userId: true, ...pricedTermsSelect } },
               images: {
                 where: { isPrimary: true },
                 select: { id: true, storagePath: true, alt: true, position: true },

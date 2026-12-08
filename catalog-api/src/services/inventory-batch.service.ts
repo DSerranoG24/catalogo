@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
-import { applyInventoryBatchMovements, inventoryItemView, lockInventoryIdentity, lockInventoryOwner } from "../repositories/inventory.repository";
+import { applyInventoryBatchMovements, inventoryItemView, pricedInventoryItemView, lockInventoryIdentity, lockInventoryOwner } from "../repositories/inventory.repository";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { batchApplySchema, batchChunkSchema, batchCreateSchema, inventoryEditSchema, inventoryPlanSchema, inventoryTermsSchema, inventoryValuesSchema } from "../schemas/inventory-batch.schema";
 import { buildInventoryPlan, canonical, inventoryHash, inventoryJson } from "./inventory-batch-plan";
@@ -157,7 +157,7 @@ export async function editInventoryItem(userId: string, id: string, input: z.inf
     await tx.$queryRaw`SELECT id FROM inventory_items WHERE id=${id} AND "userId"=${userId} FOR UPDATE`;
     const item = await tx.inventoryItem.findFirst({ where: { id, userId } }); if (!item) throw new Error("NOT_FOUND");
     if (item.dataVersion !== input.expectedVersion) throw new Error("VERSION_CONFLICT");
-    return inventoryItemView(await tx.inventoryItem.update({ where: { id }, data: { name: input.name, sku: input.sku, minimumStock: input.minimumStock }, include: { commercialTerms: true } }));
+    return pricedInventoryItemView(await tx.inventoryItem.update({ where: { id }, data: { name: input.name, sku: input.sku, minimumStock: input.minimumStock }, include: { commercialTerms: true } }));
   });
 }
 export async function setInventoryTerms(userId: string, id: string, input: z.infer<typeof inventoryTermsSchema>) {
@@ -167,6 +167,6 @@ export async function setInventoryTerms(userId: string, id: string, input: z.inf
     const item = await tx.inventoryItem.findFirst({ where: { id, userId }, include: { commercialTerms: true } }); if (!item) throw new Error("NOT_FOUND");
     if ((item.commercialTerms?.version ?? null) !== input.expectedVersion || input.unitSalePrice === undefined || input.referenceUnitCost === undefined) throw new Error("VERSION_CONFLICT");
     await tx.itemCommercialTerms.upsert({ where: { itemId: id }, create: { itemId: id, userId, unitSalePrice: BigInt(input.unitSalePrice), referenceUnitCost: input.referenceUnitCost === null ? null : BigInt(input.referenceUnitCost) }, update: { unitSalePrice: BigInt(input.unitSalePrice), referenceUnitCost: input.referenceUnitCost === null ? null : BigInt(input.referenceUnitCost) } });
-    return inventoryItemView(await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { commercialTerms: true } }));
+    return pricedInventoryItemView(await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { commercialTerms: true } }));
   });
 }

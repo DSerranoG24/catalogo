@@ -18,7 +18,7 @@ function fixture() {
     phone: "3000000000", email: "original@example.invalid", address: null, notes: null, archivedAt: null, creditLimit: null, createdAt: new Date(0), updatedAt: new Date(0) }));
   let sales: Sale[] = [], lines: SaleLine[] = [];
   let operations: { id: string; requestId: string; saleId: string; userId: string; type: string; requestHash: string; status: string }[] = [];
-  let failOperation = false, failLine = false;
+  let offer: object = {}, failOperation = false, failLine = false;
   const locks: string[] = [];
   const view = (sale: Sale) => ({ ...structuredClone(sale), lines: structuredClone(lines.filter(line => line.saleId === sale.id)),
     customer: structuredClone(customers.find(customer => customer.id === sale.customerId && customer.ownerId === sale.userId) ?? null) });
@@ -89,7 +89,7 @@ function fixture() {
     };
     if (key === "inventoryItem") return { findMany: async (args: Prisma.InventoryItemFindManyArgs) => {
       assert.equal(args.where?.userId, owner);
-      return [{ id: itemId, name: "Item", sku: "SKU", commercialTerms: { unitSalePrice: 100n, referenceUnitCost: 20n, version: 1 } }];
+      return [{ id: itemId, name: "Item", sku: "SKU", commercialTerms: { unitSalePrice: 100n, referenceUnitCost: 20n, version: 1, ...offer } }];
     } };
     if (key === "saleLine") return {
       deleteMany: async (args: Prisma.SaleLineDeleteManyArgs) => { lines = lines.filter(line => line.saleId !== args.where?.saleId); return { count: 0 }; },
@@ -108,7 +108,7 @@ function fixture() {
     if (key === "warrantyClaim") return { findMany: async () => [] };
     throw new Error(`Unexpected database delegate ${String(key)}`);
   } });
-  return { database, customers, locks, service: makeSaleService(database), get sales() { return sales; }, get lines() { return lines; }, get operations() { return operations; }, failOperation() { failOperation = true; }, failLine() { failLine = true; } };
+  return { database, customers, locks, service: makeSaleService(database, () => "2026-12-07"), setOffer(value: object) { offer = value; }, get sales() { return sales; }, get lines() { return lines; }, get operations() { return operations; }, failOperation() { failOperation = true; }, failLine() { failLine = true; } };
 }
 
 test("sales without a customer preserve legacy input and leave all new columns null", async () => {
@@ -267,4 +267,20 @@ test("V-1: a final price becomes the cut, needs a reason, never exceeds the list
   assert.equal(updateDraftSaleSchema.safeParse(line({})).success, false, "one of the two");
   assert.equal(updateDraftSaleSchema.safeParse(line({ finalUnitPrice: "9", discountReason: "ab" })).success, false, "3 characters at least");
   assert.equal(updateDraftSaleSchema.safeParse(line({ finalUnitPrice: "9", discountReason: "x".repeat(201) })).success, false, "200 at most");
+});
+
+test("C-3: the line's list price is the price of today; a cut is measured against the offer and the line records it", async () => {
+  const f = fixture(); const sale = await f.service.create(owner, createInput());
+  const day = new Date("2026-12-07T00:00:00.000Z");
+  const line = (more: object) => ({ lines: [{ inventoryItemId: itemId, quantity: 2, ...more }] });
+  f.setOffer({ offerPrice: 80n, offerStartsOn: day, offerEndsOn: day });
+  let saved = await f.service.updateDraft(owner, sale.id, updateInput());
+  assert.deepEqual([saved.total, f.lines[0]?.unitPrice, f.lines[0]?.unitDiscount, f.lines[0]?.unitCost, f.lines[0]?.offerApplied], [80n, 80n, 0n, 20n, true]);
+  await assert.rejects(f.service.updateDraft(owner, sale.id, { ...updateInput(2), ...line({ finalUnitPrice: "90", discountReasonCode: "NEGOTIATION" }) }), /PRICE_ABOVE_LIST/, "below the list price but above the offer");
+  await assert.rejects(f.service.updateDraft(owner, sale.id, { ...updateInput(2), ...line({ finalUnitPrice: "70" }) }), /DISCOUNT_REASON_REQUIRED/);
+  saved = await f.service.updateDraft(owner, sale.id, { ...updateInput(2), ...line({ finalUnitPrice: "70", discountReason: "Cliente frecuente" }) });
+  assert.deepEqual([saved.subtotal, saved.discountTotal, saved.total, f.lines[0]?.unitDiscount, f.lines[0]?.offerApplied], [160n, 20n, 140n, 10n, true]);
+  f.setOffer({ offerPrice: 80n, offerStartsOn: new Date("2026-12-08"), offerEndsOn: new Date("2026-12-09") });
+  saved = await f.service.updateDraft(owner, sale.id, updateInput(3));
+  assert.deepEqual([saved.total, f.lines[0]?.offerApplied], [100n, false], "a scheduled offer does not apply yet");
 });

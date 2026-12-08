@@ -59,7 +59,8 @@ function fixture() {
         },
       },
       saleOperation: {
-        async findFirst({ where }: any) { assert.ok(where.userId); assert.equal(where.OR, undefined, "receipts are looked up by operationId only"); await tick(); return structuredClone(state.operations.find(op => op.userId === where.userId && op.id === where.id) ?? null); },
+        async findFirst({ where }: any) { assert.ok(where.userId); assert.equal(where.OR, undefined, "receipts are looked up by operationId only"); await tick();
+          if (where.type) return structuredClone(state.operations.find(op => op.userId === where.userId && op.saleId === where.saleId && op.type === where.type && op.status === where.status) ?? null); return structuredClone(state.operations.find(op => op.userId === where.userId && op.id === where.id) ?? null); },
         async create({ data }: any) { if (state.operations.some(op => op.id === data.id || (op.userId === data.userId && op.requestId === data.requestId))) throw Object.assign(new Error("P2002"), { code: "P2002" }); return structuredClone(push(state.operations, { ...data, responseSnapshot: null })); },
         async update({ where, data }: any) { const op = state.operations.find(o => o.id === where.id); assert.ok(op); assert.doesNotThrow(() => JSON.stringify(data.responseSnapshot), "receipts are stored as plain JSON: BigInt amounts as decimal strings, the format replayed to clients"); patch(op, data); return structuredClone(op); },
       },
@@ -123,7 +124,8 @@ function fixture() {
   }
   /** Delivering a confirmed sale pays what is left of it (fiado is off): the total of the sale in cash. */
   const pay = (saleId: string) => ({ payments: [{ method: "CASH" as const, amount: String(state.sales.find(s => s.id === saleId)!.total) }] });
-  return { state, events, service: makeSaleService(database), item, draft, pay };
+  const clock = { day: "2026-12-07" };
+  return { state, events, clock, service: makeSaleService(database, () => clock.day), item, draft, pay };
 }
 // F2a-3c: every confirmation sends its payments; an advance of 0 is payments: [].
 const confirmInput = (version = 2) => ({ operationId: randomUUID(), requestId: randomUUID(), expectedVersion: version, deliverImmediately: false, payments: [] as { method: "CASH"; amount: string }[] });
@@ -368,4 +370,37 @@ test("F2a-3c: confirming without payments is rejected and writes nothing; an adv
   assert.deepEqual([f.state.sales[0].status, f.state.items[0].stock, f.state.movements.length, f.state.operations.length], ["DRAFT", 3, 0, 0]);
   const confirmed: any = await f.service.confirm(owner, sale, confirmInput());
   assert.deepEqual([confirmed.status, f.state.sales[0].paymentMode, confirmed.payments.mode, confirmed.payments.balance], ["CONFIRMED", "TRACKED", "TRACKED", 100n]);
+});
+
+test("PRICE_CHANGED: an offer that starts, ends or is paused after the ticket was saved stops the charge, with the same terms version", { timeout: 5000 }, async () => {
+  const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+  const offer = { offerPrice: 80n, offerStartsOn: day("2026-12-07"), offerEndsOn: day("2026-12-08") };
+  const ticket = (unitPrice: bigint, more: object = {}) => {
+    const f = fixture(), itemId = f.item(3), id = f.draft([{ itemId, quantity: 1 }]);
+    Object.assign(f.state.items[0].commercialTerms, offer); Object.assign(f.state.lines[0], { unitPrice, lineTotal: unitPrice, ...more }); Object.assign(f.state.sales[0], { subtotal: unitPrice, total: unitPrice });
+    return { ...f, id };
+  };
+  const refused = async (f: ReturnType<typeof ticket>) => {
+    await assert.rejects(f.service.confirm(owner, f.id, confirmInput()), /PRICE_CHANGED/);
+    assert.deepEqual([f.state.items[0].stock, f.state.movements.length, f.state.operations.length, f.state.sales[0].status], [3, 0, 0, "DRAFT"]);
+  };
+  // Saved with the offer: charged on its last day, refused the day after.
+  const ended = ticket(80n); ended.clock.day = "2026-12-09"; await refused(ended);
+  ended.clock.day = "2026-12-08"; assert.equal((await ended.service.confirm(owner, ended.id, confirmInput())).status, "CONFIRMED");
+  // Saved the day before, at the list price.
+  const started = ticket(100n); await refused(started);
+  started.clock.day = "2026-12-06"; assert.equal((await started.service.confirm(owner, started.id, confirmInput())).status, "CONFIRMED");
+  // A service line compares the list price it copied, not the price typed.
+  const service = ticket(30n, { listPrice: 80n }); assert.equal((await service.service.confirm(owner, service.id, confirmInput())).status, "CONFIRMED");
+  await refused(ticket(80n, { listPrice: 100n }));
+});
+
+test("a draft converted from an order keeps its accepted price until someone edits it", { timeout: 5000 }, async () => {
+  for (const edited of [false, true]) {
+    const f = fixture(), id = f.draft([{ itemId: f.item(3), quantity: 1 }]);
+    f.state.sales[0].sourceOrderId = randomUUID(); f.state.items[0].commercialTerms.unitSalePrice = 120n; // accepted when converting
+    if (edited) f.state.operations.push({ id: randomUUID(), requestId: randomUUID(), userId: owner, saleId: id, type: "UPDATE_DRAFT", status: "SUCCEEDED" });
+    if (edited) await assert.rejects(f.service.confirm(owner, id, confirmInput()), /PRICE_CHANGED/);
+    else assert.equal((await f.service.confirm(owner, id, confirmInput())).status, "CONFIRMED");
+  }
 });

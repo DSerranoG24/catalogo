@@ -10,6 +10,8 @@ import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSale
 import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, PaymentError, recordPayments, reversedIds, saleMoneyState, settleSale } from "./sale-payment";
 import { checkCreditLimit, defaultTermDays } from "./receivables.service";
 import { dateValue, dueDateFor } from "./receivables";
+import { precioVigente } from "./current-price";
+import { bogotaToday } from "./expense-dates";
 import { lockUnits, UnitOperationError } from "../repositories/inventory-units";
 import { lockInventoryIdentity } from "../repositories/inventory.repository";
 import { claimsOfSale, writeDeliveryWarranties } from "./warranty.service";
@@ -27,7 +29,8 @@ const byItem = <T extends { inventoryItemId: string }>(lines: T[]) => [...lines]
 // I-5a: each line carries its units (IMEI and serial, never the unit's cost).
 export const saleResultInclude = { lines: { include: { units: saleLineUnitsInclude, warranties: saleLineWarrantiesInclude } }, returns: { include: { lines: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.SaleInclude;
 
-export function makeSaleService(database = prisma) {
+/** `today`: the Bogotá day of the prices; the tests move it to the day after an offer. */
+export function makeSaleService(database = prisma, today = () => bogotaToday()) {
   async function own(tx: any, userId: string, id: string) { const sale = await tx.sale.findFirst({ where: { id, userId }, include: saleCustomerInclude(userId) }); if (!sale) throw new Error("NOT_FOUND"); return sale; }
   async function operation(tx: any, userId: string, saleId: string, input: { operationId: string; requestId?: string; expectedVersion?: number | null }, type: string) {
     return tx.saleOperation.create({ data: { id: input.operationId, saleId, userId, type, requestId: input.requestId ?? input.operationId, expectedSaleVersion: input.expectedVersion ?? null, requestHash: saleCommandHash(input), status: "PREPARED" } });
@@ -111,7 +114,9 @@ export function makeSaleService(database = prisma) {
       const bases = order.items.map((line: any) => { const item = line.product?.inventoryItem; if (!line.productId || !item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); return { line, item }; });
       // Confirmed/delivered conversions read stock, terms and cost only after locking the items in id order.
       const locked = input.mode === "DRAFT" ? null : await lockItems(tx, userId, bases.map(row => row.item.id));
-      const lines = bases.map(({ line, item: base }) => { const item = locked ? locked.get(base.id) : base; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); if (!item.commercialTerms) throw new Error("PRICE_REQUIRED"); const currentPrice = BigInt(item.commercialTerms.unitSalePrice); if (currentPrice !== BigInt(line.unitPrice) && !input.acceptPriceDifference) throw new Error("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION"); const orderPrice = BigInt(line.unitPrice); const discount = 0n; return { line, item, orderPrice, discount, total: orderPrice * BigInt(line.quantity) }; }).sort((a, b) => compare(a.item.id, b.item.id));
+      // C-3: compared with the price of today (precioVigente). The order keeps its frozen price (sales contract, 9) and whether it was an offer.
+      const day = today();
+      const lines = bases.map(({ line, item: base }) => { const item = locked ? locked.get(base.id) : base; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); if (!item.commercialTerms) throw new Error("PRICE_REQUIRED"); const { currentPrice, offerApplied } = precioVigente(item.commercialTerms, day); const orderPrice = BigInt(line.unitPrice); if (currentPrice !== orderPrice && !input.acceptPriceDifference) throw new Error("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION"); const discount = 0n; return { line, item, orderPrice, discount, offerApplied: line.offerApplied === true || (offerApplied && orderPrice === currentPrice), total: orderPrice * BigInt(line.quantity) }; }).sort((a, b) => compare(a.item.id, b.item.id));
       // I-7: a service line has no stock: no check and no movement (contract 1.2 #4).
       const isService = (item: any) => item?.product?.kind === "SERVICE";
       if (locked) for (const row of lines) if (!isService(row.item) && row.item.stock < row.line.quantity) throw new Error("STOCK_INSUFFICIENT");
@@ -124,7 +129,7 @@ export function makeSaleService(database = prisma) {
       const subtotal = lines.reduce((sum: bigint, row: any) => sum + row.total, 0n);
       const sale = await tx.sale.create({ data: { userId, sourceOrderId: order.id, customerId: customer?.id ?? null, ...orderBuyerSnapshots(order), customerName: order.customerName, customerPhone: order.customerPhone, subtotal, discountTotal: 0n, total: subtotal, status: "DRAFT" } });
       const saleLines = new Map();
-      for (const row of lines) saleLines.set(row.item.id, await tx.saleLine.create({ data: { saleId: sale.id, inventoryItemId: row.item.id, quantity: row.line.quantity, itemName: row.item.name, sku: row.item.sku, unitPrice: row.orderPrice, unitCost: row.item.commercialTerms.referenceUnitCost, unitDiscount: row.discount, lineTotal: row.total, commercialTermsVersion: row.item.commercialTerms.version } }));
+      for (const row of lines) saleLines.set(row.item.id, await tx.saleLine.create({ data: { saleId: sale.id, inventoryItemId: row.item.id, quantity: row.line.quantity, itemName: row.item.name, sku: row.item.sku, unitPrice: row.orderPrice, unitCost: row.item.commercialTerms.referenceUnitCost, unitDiscount: row.discount, lineTotal: row.total, commercialTermsVersion: row.item.commercialTerms.version, offerApplied: row.offerApplied } }));
       const op = await tx.saleOperation.create({ data: { id: input.operationId, saleId: sale.id, userId, type: "ORDER_CONVERSION", requestId: input.requestId, expectedSaleVersion: 1, requestHash: saleCommandHash(input), status: "PREPARED" } });
       if (input.mode !== "DRAFT") {
         for (const row of lines) {
@@ -151,7 +156,7 @@ export function makeSaleService(database = prisma) {
       // V-1: BELOW_COST warnings of the lines (a restored ticket shows them again).
       return { ...withPriceWarnings(sale), warrantyClaims: await claimsOfSale(tx, userId, saleId) }; }); },
     create: (userId: string, input: z.infer<typeof createSaleSchema>) => createInternalSale(userId, input, database),
-    updateDraft: (userId: string, saleId: string, input: z.infer<typeof updateDraftSaleSchema>) => updateInternalSaleDraft(userId, saleId, input, database),
+    updateDraft: (userId: string, saleId: string, input: z.infer<typeof updateDraftSaleSchema>) => updateInternalSaleDraft(userId, saleId, input, database, today),
     async confirm(userId: string, saleId: string, input: z.input<typeof confirmSaleSchema>) { return database.$transaction(async tx => {
       const { sale, replayed } = await begin(tx, userId, saleId, input, "CONFIRM"); if (replayed !== undefined) return replayed;
       // F2a-3c: every new confirmation records how it was paid (TRACKED). An advance of 0 is payments: [].
@@ -162,7 +167,13 @@ export function makeSaleService(database = prisma) {
       const lines = byItem(sale.lines); const items = await lockItems(tx, userId, lines.map(line => line.inventoryItemId));
       // I-7: a service line skips the stock check and its movement (contract 1.2 #4); its terms version is still checked.
       const service = (item: any) => item?.product?.kind === "SERVICE";
-      for (const line of lines) { const item = items.get(line.inventoryItemId); if (!item || (!service(item) && item.stock < line.quantity)) throw new Error("STOCK_INSUFFICIENT"); if (!item.commercialTerms || item.commercialTerms.version !== line.commercialTermsVersion) throw new Error("PRICE_CHANGED"); }
+      // C-3: the price saved in the ticket must still be the price of today. A draft converted from an order and not edited since
+      // keeps the order's frozen price, whose difference was accepted when converting: only its terms version is checked.
+      const day = today();
+      const frozen = Boolean(sale.sourceOrderId) && !await tx.saleOperation.findFirst({ where: { userId, saleId, type: "UPDATE_DRAFT", status: "SUCCEEDED" }, select: { id: true } });
+      for (const line of lines) { const item = items.get(line.inventoryItemId); if (!item || (!service(item) && item.stock < line.quantity)) throw new Error("STOCK_INSUFFICIENT"); if (!item.commercialTerms || item.commercialTerms.version !== line.commercialTermsVersion) throw new Error("PRICE_CHANGED");
+        // An offer starts or ends without a new version. A service line charges its own price: its list price is the one compared.
+        if (!frozen && precioVigente(item.commercialTerms, day).currentPrice !== BigInt(line.listPrice ?? line.unitPrice)) throw new Error("PRICE_CHANGED"); }
       // I-5a (contract 1.2 #2): each UNIT line brings its chosen units, as many as its quantity; they are locked after the items.
       const picks = planUnitPicks(lines.map(line => ({ inventoryItemId: line.inventoryItemId, quantity: line.quantity, kind: items.get(line.inventoryItemId)?.product?.kind })), input.units);
       const units = picks.size ? await takeUnits(tx, userId, picks) : new Map();

@@ -622,7 +622,7 @@ model SaleLine {
   /// reason for every cut; the database does not (lines saved before V-1 have none). NULL on service lines.
   discountReason String? @db.VarChar(200)
   discountReasonCode String? @db.VarChar(30)
-  /// C-2 (contract 4.3): the line was sold at the offer price. Nothing writes it until C-3.
+  /// C-2 (contract 4.3): the line was sold at the offer price.
   offerApplied Boolean @default(false)
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
@@ -694,7 +694,7 @@ model ItemCommercialTerms {
   currency String @default("COP")
   unitSalePrice BigInt
   referenceUnitCost BigInt?
-  /// C-2 (contract 4.2): offer of the variant, all three or none; Bogotá days, both included. Nothing writes them until C-3.
+  /// C-2 (contract 4.2): offer of the variant, all three or none; Bogotá days, both included.
   /// The trigger item_commercial_terms_offer_guard wants it below the list price when it is created or changed; the list price may go down
   /// later, and then the offer is kept but does not apply.
   offerPrice BigInt?

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isoDate } from "./expense.schema";
 
 // Inventario v2, I-2 (docs/inventory-v2-contract.md). Strict bodies; money as strings of COP digits.
 const operation = { operationId: z.uuid(), requestId: z.uuid().optional() };
@@ -93,6 +94,10 @@ export const searchSchema = z.object({
   q: z.string().trim().min(1).max(160),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 }).strict();
+
+// ---- Offer of a variant (C-3): Bogotá days, both included. The order of the days and the list price are checked with their own message ----
+export const setOfferSchema = z.object({ ...operation, expectedTermsVersion: version, price: money.refine(value => value !== "0"), startsOn: isoDate, endsOn: isoDate }).strict();
+export const removeOfferSchema = z.object({ ...operation, expectedTermsVersion: version }).strict();
 
 // ---- Bulk price ----
 export const bulkPriceSchema = z.object({

@@ -10,10 +10,12 @@ import {
 } from "../services/inventory-v2";
 import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
 import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
+import { currentPriceView, precioVigente } from "../services/current-price";
+import { toDbDate } from "../services/expense-dates";
 import { unitWarranty } from "../services/warranty.service";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  ProductListQuery, receiveUnitsSchema, reorderCategoriesSchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
+  ProductListQuery, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
 } from "../schemas/inventory-v2.schema";
 
 /**
@@ -52,19 +54,22 @@ export function variantView(item: VariantRow, fallbackImage: string | null = nul
     id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition,
     warrantyDays: item.warrantyDays, stock: item.stock, damagedStock: item.damagedStock, atSupplierStock: item.atSupplierStock, minimumStock: item.minimumStock, dataVersion: item.dataVersion, stockVersion: item.stockVersion,
     price: item.commercialTerms?.unitSalePrice.toString() ?? null, cost: item.commercialTerms?.referenceUnitCost?.toString() ?? null,
+    // C-3: `price` stays the list price; currentPrice is what is charged today.
+    ...currentPriceView(item.commercialTerms),
     termsVersion: item.commercialTerms?.version ?? null, imagePath: item.images[0]?.storagePath ?? fallbackImage, units: units.get(item.id) ?? null,
   };
 }
 export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map()) {
   const variants = product.variants.map(variant => variantView(variant, product.primaryImage?.storagePath ?? null, units));
-  const prices = variants.flatMap(variant => variant.price === null ? [] : [BigInt(variant.price)]).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  const sorted = (key: "price" | "currentPrice") => variants.flatMap(variant => variant[key] === null ? [] : [BigInt(variant[key])]).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  const prices = sorted("price"), current = sorted("currentPrice");
   return {
     id: product.id, name: product.name, kind: product.kind, status: product.status, archivedAt: product.archivedAt?.toISOString() ?? null, version: product.version,
     brand: product.brand, description: product.description, category: product.category ? { id: product.category.id, name: product.category.name } : null,
     primaryImage: product.primaryImage ? { id: product.primaryImage.id, imagePath: product.primaryImage.storagePath } : null,
     summary: { variantCount: variants.length, stock: variants.reduce((total, variant) => total + variant.stock, 0),
       damagedStock: variants.reduce((total, variant) => total + variant.damagedStock, 0), atSupplierStock: variants.reduce((total, variant) => total + variant.atSupplierStock, 0),
-      minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(variant => variant.price === null).length,
+      minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, minCurrentPrice: current[0]?.toString() ?? null, maxCurrentPrice: current.at(-1)?.toString() ?? null, withoutPrice: variants.filter(variant => variant.price === null).length,
       // I-5a: a UNIT reference also counts its reserved units (sold to deliver); null for other kinds.
       reservedUnits: product.kind === "UNIT" ? variants.reduce((total, variant) => total + (variant.units?.reserved ?? 0), 0) : null },
     variants,
@@ -167,6 +172,15 @@ export function makeInventoryV2Repository(database = prisma) {
     return tx.$queryRaw<{ id: string; productId: string; stock: number; damagedStock: number; atSupplierStock: number; dataVersion: number }[]>(Prisma.sql`
       SELECT id, "productId", stock, "damagedStock", "atSupplierStock", "dataVersion" FROM inventory_items WHERE "userId" = ${ownerId} AND id IN (${Prisma.join([...new Set(ids)].sort())}) ORDER BY id FOR UPDATE`);
   }
+  /** The terms of one owned variant, locked, at the version the caller read; null when it has no price yet. */
+  async function offerTerms(tx: Tx, ownerId: string, itemId: string, expectedVersion: number) {
+    if (!(await lockItems(tx, ownerId, [itemId])).length) fail("VARIANT_NOT_FOUND");
+    const terms = await tx.itemCommercialTerms.findFirst({ where: { itemId, userId: ownerId } });
+    if (terms && terms.version !== expectedVersion) fail("TERMS_VERSION_CONFLICT");
+    return terms;
+  }
+  const offerView = (terms: Prisma.ItemCommercialTermsGetPayload<object>) =>
+    ({ itemId: terms.itemId, termsVersion: terms.version, listPrice: precioVigente(terms).listPrice.toString(), ...currentPriceView(terms) });
   async function category(tx: Tx, ownerId: string, id: string | null | undefined) {
     if (!id) return;
     if (!await tx.inventoryCategory.findFirst({ where: { id, ownerId }, select: { id: true } })) fail("CATEGORY_NOT_FOUND");
@@ -604,7 +618,7 @@ export function makeInventoryV2Repository(database = prisma) {
           const variants = hit.variantIds.map(id => product.variants.find(variant => variant.id === id)!).filter(Boolean).map(variant => {
             const matchedBy = variant.sku === sku ? "SKU" as const : variant.barcode !== null && variant.barcode === raw ? "BARCODE" as const : null;
             if (matchedBy) exacts.push({ productId: product.id, variantId: variant.id, matchedBy });
-            return { id: variant.id, name: variant.name, sku: variant.sku, attributes: variant.attributes, condition: variant.condition, price: variant.price, minimumStock: variant.minimumStock,
+            return { id: variant.id, name: variant.name, sku: variant.sku, attributes: variant.attributes, condition: variant.condition, price: variant.price, currentPrice: variant.currentPrice, offerApplied: variant.offerApplied, offer: variant.offer, minimumStock: variant.minimumStock,
               available: variant.stock, damaged: variant.damagedStock, imagePath: variant.imagePath, exact: matchedBy !== null };
           });
           // I-7: kind tells Vender a service (no stock, editable price) and a phone (its unit).
@@ -782,6 +796,26 @@ export function makeInventoryV2Repository(database = prisma) {
       });
     },
 
+    // ---- Offers (C-3, docs/catalog-contract.md 4.2) ----
+    /** Creates or changes the offer of a variant. Under the money lock, like every price that sales read; the terms version guards it. */
+    setOffer(ownerId: string, itemId: string, input: z.infer<typeof setOfferSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_OFFER_SET", itemId, input, "money", async tx => {
+        const terms = await offerTerms(tx, ownerId, itemId, input.expectedTermsVersion);
+        if (!terms) fail("OFFER_LIST_PRICE_REQUIRED");
+        if (input.endsOn < input.startsOn) fail("OFFER_DATES_INVALID");
+        if (BigInt(input.price) >= terms!.unitSalePrice) fail("OFFER_NOT_BELOW_LIST_PRICE");
+        return { result: offerView(await tx.itemCommercialTerms.update({ where: { itemId }, data: { offerPrice: BigInt(input.price), offerStartsOn: toDbDate(input.startsOn), offerEndsOn: toDbDate(input.endsOn) } })) };
+      });
+    },
+    /** Removes the offer in any state. Without one, the answer is the same and nothing changes. */
+    removeOffer(ownerId: string, itemId: string, input: z.infer<typeof removeOfferSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_OFFER_REMOVE", itemId, input, "money", async tx => {
+        const terms = await offerTerms(tx, ownerId, itemId, input.expectedTermsVersion);
+        if (!terms) fail("OFFER_LIST_PRICE_REQUIRED");
+        return { result: offerView(terms!.offerPrice === null ? terms! : await tx.itemCommercialTerms.update({ where: { itemId }, data: { offerPrice: null, offerStartsOn: null, offerEndsOn: null } })) };
+      });
+    },
+
     // ---- Bulk price ----
     bulkPrice(ownerId: string, input: z.infer<typeof bulkPriceSchema>) {
       const ids = input.items.map(item => item.itemId).sort();
@@ -804,7 +838,7 @@ export function makeInventoryV2Repository(database = prisma) {
             ? await tx.itemCommercialTerms.update({ where: { itemId: row.itemId }, data: { unitSalePrice: price } })
             : await tx.itemCommercialTerms.create({ data: { itemId: row.itemId, userId: ownerId, unitSalePrice: price, referenceUnitCost: null } });
           results.push({ itemId: row.itemId, previousPrice: row.current?.unitSalePrice.toString() ?? null, price: saved.unitSalePrice.toString(), termsVersion: saved.version,
-            changed: row.current?.unitSalePrice !== price });
+            ...currentPriceView(saved), changed: row.current?.unitSalePrice !== price });
         }
         return { result: { items: results, changed: results.filter(row => row.changed).length } };
       });

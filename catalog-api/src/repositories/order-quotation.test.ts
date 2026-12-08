@@ -62,7 +62,7 @@ test("catalog orders freeze the current linked inventory price without trusting 
   });
   await createPublicOrder("catalog-public", { ...input, quoteToken: (await getCartQuote("catalog-public", input.items, database)).token }, database);
   assert.equal(created?.data.total, 2600);
-  assert.deepEqual(created?.data.items, { create: [{ productId: "product", productName: "Vinculado", quantity: 2, unitPrice: 1300, subtotal: 2600 }] });
+  assert.deepEqual(created?.data.items, { create: [{ productId: "product", productName: "Vinculado", quantity: 2, unitPrice: 1300, subtotal: 2600, offerApplied: false }] });
   assert.equal(linked.inventoryItem.commercialTerms.unitSalePrice, 1300n);
 
   const foreign = databaseFixture({

@@ -1,7 +1,7 @@
 import { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { recoverIdempotentOrder } from "./order-idempotency";
-import { lockCartQuote, resolveCartQuote, quoteOrder, QuoteChangedError } from "../services/cart-quote";
+import { lockCartQuote, resolveCart, quoteOrder, QuoteChangedError } from "../services/cart-quote";
 import { deletedOrderKeyHash } from "./order-privacy.repository";
 const publicOrderReceipt = {
   id: true,
@@ -54,11 +54,11 @@ export async function createPublicOrder(
       where: { id: catalog.id, userId: catalog.userId, active: true, archivedAt: null }, select: { id: true },
     });
     if (!currentCatalog) throw new QuoteChangedError(null);
-    const quote = await resolveCartQuote(transaction, catalog, data.items);
+    const { quote, offers } = await resolveCart(transaction, catalog, data.items);
     if (!data.quoteToken) throw new QuoteChangedError(quote, "QUOTE_REQUIRED");
     if (!/^q1\.[a-f0-9]{64}$/.test(data.quoteToken)) throw new QuoteChangedError(quote, "QUOTE_INVALID");
     if (quote.token !== data.quoteToken || !quote.available) throw new QuoteChangedError(quote);
-    const { items, total } = quoteOrder(quote);
+    const { items, total } = quoteOrder(quote, offers);
 
     return transaction.order.create({
       data: {

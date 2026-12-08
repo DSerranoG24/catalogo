@@ -3988,7 +3988,7 @@
           }
         ],
         "summary": "Referencias agrupadas con sus variantes",
-        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits. I-5b: filtro kind (UNIT, QUANTITY, SERVICE).",
+        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits. I-5b: filtro kind (UNIT, QUANTITY, SERVICE). C-3: cada variante añade currentPrice, offerApplied y offer {price, startsOn, endsOn, status}; summary añade minCurrentPrice y maxCurrentPrice.",
         "responses": {
           "200": {
             "description": "{result:{products:[{id,name,kind,status,version,brand,description,category,primaryImage,summary,variants}], page, pageSize, hasMore}}"
@@ -4346,6 +4346,112 @@
         }
       }
     },
+    "/api/inventory/variants/{id}/offer": {
+      "put": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Crear o cambiar la oferta de una variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. C-3: precio menor que el de lista y dos días de Bogotá (AAAA-MM-DD) incluidos. status: ACTIVE, SCHEDULED, EXPIRED o PAUSED (en fecha, pero el precio de lista no la supera). expectedTermsVersion es la versión del precio.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedTermsVersion, price, startsOn, endsOn}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{itemId, termsVersion, listPrice, currentPrice, offerApplied, offer:{price, startsOn, endsOn, status}|null}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT, OFFER_DATES_INVALID"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "TERMS_VERSION_CONFLICT, OFFER_NOT_BELOW_LIST_PRICE, OFFER_LIST_PRICE_REQUIRED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/offer/remove": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Quitar la oferta de una variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. C-3: sirve en cualquier estado; sin oferta responde igual y no cambia nada. No toca ventas ni pedidos hechos.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedTermsVersion}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{itemId, termsVersion, listPrice, currentPrice, offerApplied, offer:{price, startsOn, endsOn, status}|null}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "TERMS_VERSION_CONFLICT, OFFER_LIST_PRICE_REQUIRED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
     "/api/inventory/search": {
       "get": {
         "security": [
@@ -4354,7 +4460,7 @@
           }
         ],
         "summary": "Búsqueda rápida",
-        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}. I-7: cada grupo trae kind (QUANTITY, UNIT o SERVICE) y cada variante minimumStock; Vender agrega sin clics la variante exacta (código de barras, SKU o IMEI).",
+        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}. I-7: cada grupo trae kind (QUANTITY, UNIT o SERVICE) y cada variante minimumStock; Vender agrega sin clics la variante exacta (código de barras, SKU o IMEI). C-3: price es el precio de lista; currentPrice, offerApplied y offer, el precio vigente.",
         "responses": {
           "200": {
             "description": "{result:{exact:{productId,variantId,matchedBy}|null, products:[{id,name,category,brand,imageUrl,exact,relevance,available,variantCount,variants:[{id,name,sku,attributes,condition,price,available,imageUrl,exact}]}]}}"
@@ -4393,7 +4499,7 @@
         },
         "responses": {
           "200": {
-            "description": "{result:{result:{items:[{itemId, previousPrice, price, termsVersion, changed}], changed}, idempotent}}"
+            "description": "{result:{result:{items:[{itemId, previousPrice, price, termsVersion, currentPrice, offerApplied, offer, changed}], changed}, idempotent}}"
           },
           "400": {
             "description": "INVALID_INVENTORY_INPUT"

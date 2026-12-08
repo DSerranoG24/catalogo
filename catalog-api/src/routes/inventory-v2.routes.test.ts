@@ -253,3 +253,28 @@ test("unit routes: lookup before :id, conversion only to UNIT, bucket actions wi
     assert.equal(calls.length, before, "invalid bodies never reach the repository");
   } finally { await api.close(); }
 });
+
+test("offers (C-3): strict bodies, the owner from the session, Spanish errors and the database rule translated", async () => {
+  const body = () => ({ ...op(), expectedTermsVersion: 3, price: "40000", startsOn: "2026-12-07", endsOn: "2026-12-10" });
+  const path = `/variants/${itemA}/offer`;
+  const failures: unknown[] = [new InventoryV2Error("OFFER_NOT_BELOW_LIST_PRICE"), new InventoryV2Error("OFFER_DATES_INVALID"), new InventoryV2Error("TERMS_VERSION_CONFLICT"), new InventoryV2Error("VARIANT_NOT_FOUND"),
+    new Prisma.PrismaClientUnknownRequestError('ERROR: ITEM_OFFER_NOT_BELOW_LIST_PRICE (SqlState 23514)', { clientVersion: "x" })];
+  const { repository, calls } = strictRepository({ setOffer: () => { const failure = failures.shift(); if (failure) throw failure; return { result: { itemId: itemA }, idempotent: false }; }, removeOffer: () => ({ result: { itemId: itemA }, idempotent: true }) });
+  const api = await serve(repository);
+  try {
+    for (const change of [{ price: "0" }, { price: 40000 }, { price: "40.000" }, { startsOn: "07/12/2026" }, { endsOn: "2026-02-30" }, { endsOn: undefined }, { expectedTermsVersion: null }, { ownerId: owner }]) {
+      const reply = await api.call(path, "PUT", { ...body(), ...change });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(change));
+    }
+    assert.equal((await api.call(`${path}/remove`, "POST", op())).status, 400);
+    assert.deepEqual(calls, []);
+    const replies = [];
+    for (let i = 0; i < 5; i++) { const reply = await api.call(path, "PUT", body()); replies.push([reply.status, reply.body?.message]); }
+    assert.deepEqual(replies, [[409, "La oferta debe ser menor que el precio de lista."], [400, "La fecha final no puede ser anterior a la inicial."], [409, "El precio cambió. Recarga antes de guardar."],
+      [404, "No encontramos una de las variantes."], [409, "La oferta debe ser menor que el precio de lista."]]);
+    const sent = body();
+    assert.deepEqual((await api.call(path, "PUT", sent)).body, { result: { result: { itemId: itemA }, idempotent: false } });
+    assert.deepEqual(calls.at(-1), { method: "setOffer", args: [owner, itemA, sent] });
+    assert.equal((await api.call(`${path}/remove`, "POST", { ...op(), expectedTermsVersion: 4 })).status, 200);
+  } finally { await api.close(); }
+});

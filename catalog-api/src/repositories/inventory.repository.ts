@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { inventoryItemSchema, type InventoryMovementInput } from "../schemas/inventory.schema";
 import { inventoryBalance } from "../services/inventory-calculation";
+import { currentPriceView } from "../services/current-price";
 import { randomUUID } from "node:crypto";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 
@@ -25,6 +26,9 @@ export function inventoryItemView(item: InventoryWithTerms) {
   return { id: item.id, name: item.name, sku: item.sku, stock: item.stock, minimumStock: item.minimumStock, dataVersion: item.dataVersion, stockVersion: item.stockVersion,
     commercialTerms: item.commercialTerms ? { unitSalePrice: item.commercialTerms.unitSalePrice.toString(), referenceUnitCost: item.commercialTerms.referenceUnitCost?.toString() ?? null, currency: "COP" as const, version: item.commercialTerms.version } : null };
 }
+
+/** C-3: the answer of the item endpoints. Apart from inventoryItemView, which is stored and compared in the plans of the batches. */
+export const pricedInventoryItemView = (item: InventoryWithTerms) => ({ ...inventoryItemView(item), ...currentPriceView(item.commercialTerms) });
 
 export async function applyInventoryMovement(tx: Prisma.TransactionClient, userId: string, itemId: string, input: InventoryMovementInput, batch?: { id: string; rowId: string; operationId: string }) {
   // I-5a: the reference's kind comes with the lock; a UNIT variant's stock only moves with its units (IMEI).
@@ -75,7 +79,7 @@ export async function listInventory(userId: string, page: number, q: string, dat
     items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { where: { isPrimary: true }, orderBy: [{ position: "asc" }, { id: "asc" }], take: 1, select: { storagePath: true } },
       product: { select: { kind: true, primaryImage: { select: { storagePath: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
       // I-5b: kind (new, optional): Vender asks for the phones of a UNIT line before confirming.
-      .map(item => ({ ...inventoryItemView(item), kind: item.product.kind, imagePath: item.images[0]?.storagePath ?? item.product.primaryImage?.storagePath ?? null })),
+      .map(item => ({ ...pricedInventoryItemView(item), kind: item.product.kind, imagePath: item.images[0]?.storagePath ?? item.product.primaryImage?.storagePath ?? null })),
     total: await tx.inventoryItem.count({ where }), page,
   }), { isolationLevel: "RepeatableRead" });
 }

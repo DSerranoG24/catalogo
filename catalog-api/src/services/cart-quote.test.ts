@@ -10,7 +10,7 @@ function fixture(linked = false) {
   let active = true;
   const product = { id: "product", name: "Product", price: 100, stock: 10, salePrice: null as number | null,
     saleStartsAt: null as Date | null, saleEndsAt: null as Date | null, inventoryItemId: linked ? "inventory" : null,
-    inventoryItem: linked ? { userId: "owner", stock: 10, minimumStock: 2, commercialTerms: { userId: "owner", unitSalePrice: 150n } } : null,
+    inventoryItem: linked ? { userId: "owner", stock: 10, minimumStock: 2, commercialTerms: { userId: "owner", unitSalePrice: 150n, offerPrice: null as bigint | null, offerStartsOn: null as Date | null, offerEndsOn: null as Date | null } } : null,
     publication: linked ? { id: "publication", userId: "owner", inventoryItemId: "inventory", status: "PUBLISHED", priceOverride: null as number | null } : null };
   let writes = 0;
   let saved: Prisma.OrderCreateArgs | undefined;
@@ -28,6 +28,7 @@ function fixture(linked = false) {
   } });
   return { catalog, product, db, deactivate() { active = false; }, get writes() { return writes; }, get saved() { return saved; } };
 }
+const offer = (offerPrice: bigint) => ({ offerPrice, offerStartsOn: new Date("2020-01-01"), offerEndsOn: new Date("2099-01-01") });
 const input = { customerName: "Test", customerPhone: "0000000", customerAddress: "Test address", consent: true as const,
   items: [{ productId: "product", quantity: 2 }] };
 
@@ -40,7 +41,7 @@ test("valid deterministic quote freezes historical and inventory prices", async 
     const unitPrice = linked ? 150 : 100;
     assert.equal(f.writes, 1);
     assert.equal(f.saved?.data.total, unitPrice * 2);
-    assert.deepEqual(f.saved?.data.items, { create: [{ productId: "product", productName: "Product", quantity: 2, unitPrice, subtotal: unitPrice * 2 }] });
+    assert.deepEqual(f.saved?.data.items, { create: [{ productId: "product", productName: "Product", quantity: 2, unitPrice, subtotal: unitPrice * 2, offerApplied: false }] });
     if (linked) assert.equal(f.product.inventoryItem?.commercialTerms.unitSalePrice, 150n);
   }
 });
@@ -54,6 +55,7 @@ const mutations: Record<string, (f: ReturnType<typeof fixture>) => void> = {
   owner: f => { if (f.product.inventoryItem) f.product.inventoryItem.userId = "foreign"; },
   catalog: f => { f.catalog.id = "other-catalog"; },
   catalogOwner: f => { f.catalog.userId = "other-owner"; },
+  offer: f => { if (f.product.inventoryItem) Object.assign(f.product.inventoryItem.commercialTerms, offer(120n)); },
   unpublishable: f => { if (f.product.inventoryItem) f.product.inventoryItem.commercialTerms.unitSalePrice = -1n; },
 };
 for (const [name, mutate] of Object.entries(mutations)) test(`rejects ${name} change without creating order`, async () => {
@@ -128,4 +130,16 @@ test("override and active promotion use existing precedence and freeze the disco
   f.product.saleEndsAt = new Date("2098-01-01");
   await assert.rejects(createPublicOrder("public", { ...input, quoteToken: quote.token }, f.db), /QUOTE_CHANGED/);
   assert.equal(f.writes, 1);
+});
+
+test("an order of a linked product charges the variant's offer and records it; a lower promotion of the catalog product is not the offer", async () => {
+  for (const [salePrice, unitPrice, offerApplied] of [[null, 120, true], [130, 120, true], [90, 90, false]] as const) {
+    const f = fixture(true);
+    Object.assign(f.product.inventoryItem!.commercialTerms, offer(120n));
+    if (salePrice !== null) Object.assign(f.product, { salePrice, saleStartsAt: new Date(0), saleEndsAt: new Date("2099-01-01") });
+    const quote = await getCartQuote("public", input.items, f.db);
+    assert.doesNotMatch(JSON.stringify(quote), /offer/i, "the public answer does not change (C-4)");
+    await createPublicOrder("public", { ...input, quoteToken: quote.token }, f.db);
+    assert.deepEqual(f.saved?.data.items, { create: [{ productId: "product", productName: "Product", quantity: 2, unitPrice, subtotal: unitPrice * 2, offerApplied }] });
+  }
 });

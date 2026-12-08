@@ -7,7 +7,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import { batchApplySchema, batchChunkSchema, batchCreateSchema, batchRevisionSchema, inventoryEditSchema, inventoryTermsSchema } from "../schemas/inventory-batch.schema";
 import { editInventoryItem, makeInventoryBatchService, setInventoryTerms } from "../services/inventory-batch.service";
 import { exportInventory, inventoryReportCsv } from "../services/inventory-export.service";
-import { inventoryItemView, lockInventoryOwner } from "../repositories/inventory.repository";
+import { pricedInventoryItemView, lockInventoryOwner } from "../repositories/inventory.repository";
 import { prisma } from "../config/prisma";
 
 const batch = makeInventoryBatchService();
@@ -54,7 +54,7 @@ export function makeInventoryBatchRouter() {
   router.patch("/items/:id", authenticate, small, handle((req, user) => editInventoryItem(user, id(req), inventoryEditSchema.parse(req.body))));
   router.put("/items/:id/commercial-terms", authenticate, small, handle((req, user) => setInventoryTerms(user, id(req), inventoryTermsSchema.parse(req.body))));
   router.get("/items/:id/commercial-terms", authenticate, handle((req, user) => prisma.$transaction(async tx => {
-    await lockInventoryOwner(tx, user); const item = await tx.inventoryItem.findFirst({ where: { id: id(req), userId: user }, include: { commercialTerms: true } }); if (!item) throw new Error("NOT_FOUND"); return inventoryItemView(item);
+    await lockInventoryOwner(tx, user); const item = await tx.inventoryItem.findFirst({ where: { id: id(req), userId: user }, include: { commercialTerms: true } }); if (!item) throw new Error("NOT_FOUND"); return pricedInventoryItemView(item);
   })));
   router.get("/export", authenticate, exports, async (req: AuthenticatedRequest, res) => {
     res.setHeader("Cache-Control", "private, no-store"); if (!req.user) return res.sendStatus(401);
