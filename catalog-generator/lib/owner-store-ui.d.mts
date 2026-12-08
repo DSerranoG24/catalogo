@@ -1,0 +1,31 @@
+import type { Catalog } from "./api";
+import type { Failure } from "./sales-ui.mjs";
+
+export type StoreFilter = "all" | "visible" | "hidden" | "noPhoto" | "noPrice" | "offer";
+export const STORE_FILTERS: StoreFilter[];
+export type StoreMissing = "NAME" | "WHATSAPP";
+export type OwnerStore = Catalog & { published: boolean; missing: StoreMissing[] };
+export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
+export type StoreRow = {
+  id: string; name: string; category: { id: string; name: string } | null; imageUrl: string | null; featured: boolean; store: { visible: boolean; reasons: StoreReason[] };
+  variantCount: number; visibleVariants: number; offerVariants: number; lowVariants: number; outVariants: number; availability: "AVAILABLE" | "LOW" | "OUT";
+  price: { min: string; max: string; listPrice: string | null; offerEndsOn: string | null } | null;
+};
+export type StoreCounts = Record<StoreFilter | "featured", number>;
+export type StoreProducts = { counts: StoreCounts; products: StoreRow[]; total: number; hasMore: boolean };
+export type StoreCategory = { id: string; name: string; hidden: boolean; productCount: number; visibleCount: number };
+export type StoreCategories = { categories: StoreCategory[]; withoutCategory: { productCount: number; visibleCount: number } };
+export function parseOwnerStore(value: unknown): OwnerStore | null;
+export function parseSavedStore(value: unknown): OwnerStore;
+export function parseStoreProducts(value: unknown): StoreProducts;
+export function parseFeatured(value: unknown): { products: StoreRow[]; limit: number; minimum: number };
+export function parseStoreCategories(value: unknown): StoreCategories;
+export function storePrice(row: StoreRow, today?: string): { main: string | null; list: string | null; detail: string | null };
+export function rowDetail(row: StoreRow): string;
+export function clientView(row: StoreRow): { tone: "ok" | "low" | "out"; label: string; detail: string | null };
+export const LINK_MAX: number;
+export function linkText(value: string, typing?: boolean): string;
+export function linkError(link: string): string;
+export function whatsappInput(value: string): { phone: string | null; error: string };
+export function missingText(missing: StoreMissing[]): string;
+export function storeFailure(error: unknown): Failure;

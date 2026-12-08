@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { CircleDollarSign, Package, Plus, RefreshCw, Wallet } from "lucide-react";
-import { apiRequest, type Catalog, useStoredSession } from "@/lib/api";
+import { apiRequest, useStoredSession } from "@/lib/api";
 import { isEnabled } from "@/lib/panel-navigation";
 import { bogotaTime, parseDashboardSummary, type DashboardDays, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
 import SummaryCards from "@/components/dashboard/SummaryCards";
@@ -69,17 +69,6 @@ export default function HomePage() {
   const error = settled?.error ?? null;
   const retry = () => setRevision(v => v + 1);
 
-  // «Revisar» goes to the only catalog, or to the list when there are several (or before knowing).
-  const pending = (data?.attention.pendingOrdersCount ?? 0) > 0;
-  const [catalogs, setCatalogs] = useState<Catalog[] | null>(null);
-  useEffect(() => {
-    if (!pending) return;
-    let active = true;
-    apiRequest<{ catalogs: Catalog[] }>("/catalogs").then(result => { if (active && Array.isArray(result.catalogs)) setCatalogs(result.catalogs); }, () => undefined);
-    return () => { active = false; };
-  }, [pending]);
-  const ordersHref = catalogs?.length === 1 && catalogs[0] ? `/dashboard/catalogos/${catalogs[0].id}` : "/dashboard/catalogos";
-
   const seriesForRange = data && data.salesSeries.length === days ? data.salesSeries : null;
   return (
     <main className="mx-auto w-full max-w-6xl space-y-6 px-5 py-6 sm:px-8 lg:py-4">
@@ -119,7 +108,7 @@ export default function HomePage() {
         <FirstSteps setup={data.setup} />
         <SummaryCards data={data} />
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] xl:items-start">
-          <AttentionCard attention={data.attention} ordersHref={ordersHref} scheduled={data.modules.scheduledExpenses === true} receivables={data.receivables} />
+          <AttentionCard attention={data.attention} ordersHref="/dashboard/ventas/pedidos" scheduled={data.modules.scheduledExpenses === true} receivables={data.receivables} />
           <SalesChart series={seriesForRange} days={days} loading={loading} onDays={setDays} />
         </div>
         <RecentSales recent={data.recent} today={data.today.date} />

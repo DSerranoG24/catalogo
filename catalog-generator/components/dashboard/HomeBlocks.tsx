@@ -33,7 +33,7 @@ export function RecentSales({ recent, today }: { recent: DashboardSummary["recen
 export function FirstSteps({ setup }: { setup: DashboardSummary["setup"] }) {
   const tasks = [
     isEnabled("inventario") && { key: "inventory", done: setup.hasInventoryItems, text: "Registra tu primer artículo en Inventario", href: "/dashboard/inventario" },
-    isEnabled("catalogo") && { key: "catalog", done: setup.hasPublishedCatalog, text: "Publica un catálogo con productos activos", href: "/dashboard/catalogos" },
+    isEnabled("catalogo") && { key: "catalog", done: setup.hasPublishedCatalog, text: "Crea y publica tu tienda", href: "/dashboard/catalogo" },
     isEnabled("vender") && { key: "sale", done: setup.hasSales, text: "Registra tu primera venta", href: "/dashboard/ventas" },
   ].filter(task => task !== false);
   if (tasks.every(task => task.done)) return null;

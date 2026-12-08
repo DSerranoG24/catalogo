@@ -2,8 +2,10 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { use } from "react";
 import type { PublicProduct } from "@/lib/api";
 import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
+import { StorePreviewContext } from "./store-preview";
 import styles from "./PublicProductCard.module.css";
 
 export default function PublicProductCard({
@@ -21,6 +23,8 @@ export default function PublicProductCard({
   onAdd: (product: PublicProduct) => void;
   imageSizes?: string;
 }) {
+  // The default of Next.js outside the preview.
+  const prefetch = use(StorePreviewContext) ? false : undefined;
   const image = product.images[0];
   const detailHref = `/c/${encodeURIComponent(catalogPublicId)}/producto/${encodeURIComponent(product.slug)}`;
   const isOnSale = product.regularPrice !== null && product.discountPercent !== null;
@@ -29,7 +33,7 @@ export default function PublicProductCard({
 
   return (
     <article data-product-card data-layout={layout} className={styles.card}>
-      <Link href={detailHref} className={styles.detailLink} aria-label={`Ver detalles de ${product.name}`}>
+      <Link href={detailHref} prefetch={prefetch} className={styles.detailLink} aria-label={`Ver detalles de ${product.name}`}>
         <div data-product-image className={styles.media}>
           {image ? <Image src={image.url} alt={image.alt || product.name} fill unoptimized sizes={imageSizes} className={styles.image} /> :
             <div className={styles.placeholder}><span>{product.name}</span><span>Fotografía por añadir</span></div>}
@@ -46,7 +50,7 @@ export default function PublicProductCard({
           {isOnSale && <p className={styles.previousPrice}>${product.regularPrice?.toLocaleString("es-CO")}</p>}
         </div>
         {product.availability && <p data-product-availability={product.availability} className={styles.availability}>{cartAvailabilityText(product)}</p>}
-        {product.variantId === null ? <Link href={detailHref} aria-label={`Ver opciones de ${product.name}`} className={`${styles.add} ${styles.choose}`}>Ver opciones</Link> : <button type="button" onClick={() => onAdd(product)} aria-label={`Añadir ${product.name} a la orden`} className={styles.add}>
+        {product.variantId === null ? <Link href={detailHref} prefetch={prefetch} aria-label={`Ver opciones de ${product.name}`} className={`${styles.add} ${styles.choose}`}>Ver opciones</Link> : <button type="button" onClick={() => onAdd(product)} aria-label={`Añadir ${product.name} a la orden`} className={styles.add}>
           {quantity > 0 ? `Agregar · ${quantity}` : "Agregar"}
         </button>}
       </div>

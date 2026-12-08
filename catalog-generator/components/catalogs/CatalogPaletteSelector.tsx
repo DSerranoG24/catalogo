@@ -40,7 +40,7 @@ export default function CatalogPaletteSelector({ template, value, persistedValue
 
   return <section className={styles.section}>
     <fieldset role="radiogroup" aria-labelledby="catalog-palette-title" aria-describedby={!compatible ? "catalog-palette-warning" : undefined} disabled={disabled}>
-      <legend id="catalog-palette-title" className={styles.title}>Colores de tu catálogo</legend>
+      <legend id="catalog-palette-title" className={styles.title}>Colores de tu tienda</legend>
       <p className={styles.description}>Elige una paleta para tu marca. Los cambios se publican al guardar.</p>
       {!compatible && <p id="catalog-palette-warning" role="alert" className={styles.warning}>La paleta seleccionada no es compatible con este diseño. Elige una opción compatible o Predeterminado antes de guardar. Tu selección se conserva hasta que decidas.</p>}
       {!palettes && !loadError && <p role="status" className={styles.description}>Cargando vistas previas…</p>}

@@ -15,8 +15,8 @@ const errorText = (failure: unknown, fallback: string) => {
   return failure instanceof Error ? failure.message : fallback;
 };
 
-/** «Eliminar catálogo definitivamente»: what is deleted, and the name of the catalog as confirmation. Mount it only while open. */
-export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { catalog: Pick<Catalog, "id" | "name" | "slug">; onClose: () => void; onDeleted: () => void }) {
+/** «Eliminar la tienda»: what is deleted, and the name of the store as confirmation. Mount it only while open. */
+export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { catalog: Pick<Catalog, "id" | "name">; onClose: () => void; onDeleted: () => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reload, setReload] = useState(0);
   const [name, setName] = useState("");
@@ -29,7 +29,7 @@ export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { c
     const controller = new AbortController();
     apiRequest<{ preview: Preview }>(`/catalogs/${catalog.id}/deletion-preview`, { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setPreview(result.preview); })
-      .catch(failure => { if (!controller.signal.aborted) setError(errorText(failure, "No se pudo leer el catálogo.")); });
+      .catch(failure => { if (!controller.signal.aborted) setError(errorText(failure, "No se pudo leer la tienda.")); });
     return () => controller.abort();
   }, [catalog.id, reload]);
 
@@ -46,22 +46,24 @@ export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { c
       onDeleted();
     } catch (failure) {
       if (failure instanceof ApiError && failure.status < 500 && ![408, 429].includes(failure.status)) operation.current = null;
-      setError(errorText(failure, "No se pudo eliminar el catálogo."));
+      setError(errorText(failure, "No se pudo eliminar la tienda."));
       setBusy(false);
     }
   }
 
-  const rows: [string, number][] = preview ? [["Productos", preview.products], ["Fotos de productos", preview.photos], ["Pedidos", preview.orders], ["Banners", preview.banners], ["Categorías", preview.categories], ["Reseñas", preview.reviews]] : [];
-  return <AlertDialog theme="panel" open onOpenChange={open => { if (!open && !busy) onClose(); }} busy={busy} title="Eliminar catálogo definitivamente"
-    description={<>Vas a borrar «{catalog.name}» (/{catalog.slug}) con todo su contenido. No se puede deshacer.</>}>
+  const rows: [string, number][] = preview ? [["Pedidos", preview.orders], ["Banners", preview.banners],
+    // Of the catalog before the inventory: only the accounts that had one still keep them.
+    ...([["Productos del catálogo anterior", preview.products], ["Fotos del catálogo anterior", preview.photos], ["Categorías del catálogo anterior", preview.categories], ["Reseñas", preview.reviews]] as [string, number][]).filter(([, value]) => value > 0)] : [];
+  return <AlertDialog theme="panel" open onOpenChange={open => { if (!open && !busy) onClose(); }} busy={busy} title="Eliminar la tienda definitivamente"
+    description={<>Vas a borrar «{catalog.name}» con todo su contenido. No se puede deshacer.</>}>
     {!preview && !error && <p role="status" className="mt-4 text-sm text-[var(--vy-text-muted)]">Contando lo que se borrará…</p>}
     {preview && <>
       <dl className="mt-4 grid grid-cols-2 gap-2">
         {rows.map(([label, value]) => <div key={label} className="rounded-xl bg-[var(--vy-surface-soft)] px-3 py-2"><dt className="text-xs text-[var(--vy-text-muted)]">{label}</dt><dd className="text-lg font-semibold tabular-nums text-[var(--vy-text)]">{value.toLocaleString("es-CO")}</dd></div>)}
       </dl>
-      <p className="mt-3 text-sm leading-6 text-[var(--vy-text-muted)]">También se borran el logo y las demás imágenes del catálogo. Tus clientes, tus ventas y tu inventario se conservan.</p>
+      <p className="mt-3 text-sm leading-6 text-[var(--vy-text-muted)]">También se borran el logo y las imágenes de los banners. Tus clientes, tus ventas y tu inventario se conservan.</p>
     </>}
-    {blocked && <p className={dialogStyles.warning}>{preview!.ordersWithSale === 1 ? "Un pedido de este catálogo se convirtió en venta" : `${preview!.ordersWithSale} pedidos de este catálogo se convirtieron en ventas`}, así que no se puede eliminar. Puedes archivarlo: deja de ser público y conserva su historial.</p>}
+    {blocked && <p className={dialogStyles.warning}>{preview!.ordersWithSale === 1 ? "Un pedido de esta tienda se convirtió en venta" : `${preview!.ordersWithSale} pedidos de esta tienda se convirtieron en ventas`}, así que no se puede eliminar. Puedes pasarla a borrador: deja de ser pública y conserva su historial.</p>}
     <form onSubmit={remove}>
       {preview && !blocked && <div className="mt-5">
         <label htmlFor="delete-catalog-name" className="text-sm font-medium text-[var(--vy-text)]">Escribe <strong className="break-words">{visibleName(preview.name)}</strong> para confirmar</label>

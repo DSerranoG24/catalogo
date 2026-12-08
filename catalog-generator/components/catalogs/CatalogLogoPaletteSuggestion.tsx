@@ -42,7 +42,7 @@ export default function CatalogLogoPaletteSuggestion({ logoUrl, logoFile, templa
   const name = catalogThemeChoices.find(item => item.id === suggestion?.id)?.name;
   return <div className="mt-4 space-y-3" data-logo-palette>
     <Button variant="outline" type="button" disabled={disabled || !source} onClick={() => { setResult(undefined); setRequest(current => current + 1); }}>Recalcular paleta según el logo</Button>
-    {suggestion && <section aria-label="Paleta sugerida según tu logo" className="space-y-3 rounded-xl border border-[#cbd5cd] bg-[#f4f7f2] p-4 text-[#202b27]" data-logo-suggestion>
+    {suggestion && <section aria-label="Paleta sugerida según tu logo" className="space-y-3 rounded-xl border border-[#C7D7FE] bg-[#F5F8FF] p-4 text-[var(--vy-text)]" data-logo-suggestion>
       <h4 className="text-sm font-semibold">Paleta sugerida según tu logo</h4>
       <p className="text-sm font-semibold">{name}</p>
       <div aria-hidden="true" className="flex gap-2">{suggestion.colors.map((color, index) => <span key={index} className="h-8 w-10 rounded border border-black/20" style={{ backgroundColor: color }} />)}</div>

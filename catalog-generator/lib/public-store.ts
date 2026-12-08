@@ -37,6 +37,8 @@ function product(value: unknown): PublicProduct | null {
     categoryId: value.category.id, category: { id: value.category.id, name: value.category.name }, images: value.images, availability: value.availability,
     ...pricing(value.price.min, value.price.listPrice, value.price.offerEndsOn as string | null),
     priceFrom: value.price.min !== value.price.max, hasOffer: value.hasOffer, variantId: value.variantId as string | null,
+    // Absent in the detail of a product and with an API before C-6.
+    variantLabels: Array.isArray(value.variantLabels) ? value.variantLabels.filter(text) : [],
   };
 }
 

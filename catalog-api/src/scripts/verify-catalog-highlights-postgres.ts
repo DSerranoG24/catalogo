@@ -9,6 +9,9 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { Prisma, PrismaClient } from "@prisma/client";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 const requireModule = createRequire(__filename);
 const schema = `highlights_verify_${randomUUID().replaceAll("-", "")}`;
 const reportPath = process.argv[2] ?? path.join(tmpdir(), "catalog-highlights-postgres-results.json");

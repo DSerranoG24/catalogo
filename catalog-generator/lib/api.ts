@@ -122,6 +122,8 @@ export type PublicProduct = {
   offerEndsOn?: string | null;
   /** What is added to the cart; null: the buyer chooses in the page of the product. */
   variantId?: string | null;
+  /** C-6: the labels of the variants shown, for the search of the store. */
+  variantLabels?: string[];
   variants?: PublicVariant[];
 };
 

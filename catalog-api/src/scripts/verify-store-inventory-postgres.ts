@@ -113,7 +113,7 @@ async function main() {
       const { images, ...card } = product(cover.id);
       assert.equal(images.length, 1);
       assert.deepEqual(card, { id: cover.id, name: "Forro iPhone 13", brand: "Genérica", description: "Silicona", category: { id: cases.id, name: "Forros" }, featured: true,
-        price: { min: "40000", max: "60000", listPrice: "50000", offerEndsOn: plus(1) }, hasOffer: true, availability: "AVAILABLE", variantCount: 3, variantId: null });
+        price: { min: "40000", max: "60000", listPrice: "50000", offerEndsOn: plus(1) }, hasOffer: true, availability: "AVAILABLE", variantCount: 3, variantId: null, variantLabels: ["Mármol negro", "Rojo", "Azul"] });
       assert.deepEqual([product(phone.id).availability, product(phone.id).price.min, product(phone.id).variantId], ["AVAILABLE", "2400000000", phone.variants[0]]);
       assert.deepEqual([product(cable.id).availability, product(cable.id).category], ["LOW", { id: "otros", name: "Otros" }]);
       assert.deepEqual([product(paused.id).price, product(paused.id).hasOffer], [{ min: "24000", max: "24000", listPrice: null, offerEndsOn: null }, false], "a paused offer is not shown");

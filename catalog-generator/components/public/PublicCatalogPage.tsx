@@ -3,7 +3,7 @@
 import PublicCatalogCartLink from "./PublicCatalogCartLink";
 import LegalLinks from "@/components/legal/LegalLinks";
 
-import { startTransition, useDeferredValue, useEffect, useState, type ComponentType } from "react";
+import { startTransition, use, useDeferredValue, useEffect, useState, type ComponentType } from "react";
 import { PublicCatalog, PublicProduct, rememberPublicCatalogTemplate } from "@/lib/api";
 import EditorialTemplate from "@/components/public/EditorialTemplate";
 import { ProductSortOrder } from "@/components/public/PublicProductToolbar";
@@ -16,6 +16,8 @@ import { CatalogTemplateId, normalizeCatalogTemplate } from "@/lib/catalogTempla
 import { PublicCatalogTemplateProps } from "@/components/public/PublicCatalogTemplateProps";
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
+import { matchesStoreSearch } from "@/lib/public-search";
+import { StorePreviewContext } from "./store-preview";
 import { validPublicCategory } from "@/lib/public-category";
 import { CATALOG_CART, VARIANT_CART, parsePublicCart, publicCartQuantities, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
 
@@ -29,12 +31,13 @@ const templateComponents: Record<CatalogTemplateId, ComponentType<PublicCatalogT
 export default function PublicCatalogPage({ publicId, initialCatalog: catalog, themeStyle, initialCategory = "" }: { publicId: string; initialCatalog: PublicCatalog; themeStyle?: CatalogThemeStyle; initialCategory?: string }) {
   // In the store from the inventory the cart keeps variants: the only one of a product, or the one chosen in its page.
   const fromInventory = catalog.source === "INVENTORY", cartVersion = fromInventory ? VARIANT_CART : CATALOG_CART;
+  const preview = use(StorePreviewContext);
   const [cart, setCart] = useState<PublicCart>({ version: cartVersion, items: {} });
   const [cartReady, setCartReady] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(() => validPublicCategory(catalog.categories, initialCategory));
   const [searchQuery, setSearchQuery] = useState("");
   const [sortOrder, setSortOrder] = useState<ProductSortOrder>("store");
-  const deferredSearchQuery = useDeferredValue(searchQuery.trim().toLocaleLowerCase("es"));
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [page, setPage] = useState(1);
   const cartStorageKey = `catalogo-cart-${publicId}`;
 
@@ -59,7 +62,7 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
   }
 
   useEffect(() => {
-    if (!catalog) return;
+    if (!catalog || preview) return;
     try {
       const storedCart = sessionStorage.getItem(cartStorageKey);
       if (storedCart) {
@@ -76,26 +79,18 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
         startTransition(() => setCartReady(true));
       }
     }
-  }, [cartStorageKey, cartVersion, catalog]);
+  }, [cartStorageKey, cartVersion, catalog, preview]);
 
   useEffect(() => {
     if (cartReady) sessionStorage.setItem(cartStorageKey, serializePublicCart(cart));
   }, [cart, cartReady, cartStorageKey]);
 
   useEffect(() => {
-    rememberPublicCatalogTemplate(publicId, catalog.template);
-  }, [publicId, catalog.template]);
+    if (!preview) rememberPublicCatalogTemplate(publicId, catalog.template);
+  }, [publicId, catalog.template, preview]);
 
   const filteredProducts = [...(catalog?.products ?? [])]
-    .filter((product) => {
-      if (selectedCategory && product.categoryId !== selectedCategory) return false;
-      if (!deferredSearchQuery) return true;
-      const searchableText = [product.name, product.brand, product.model, product.description, product.category?.name]
-        .filter(Boolean)
-        .join(" ")
-        .toLocaleLowerCase("es");
-      return searchableText.includes(deferredSearchQuery);
-    })
+    .filter(product => (!selectedCategory || product.categoryId === selectedCategory) && matchesStoreSearch(product, deferredSearchQuery))
     .sort((left, right) => {
       if (sortOrder === "price-asc") return left.price - right.price;
       if (sortOrder === "price-desc") return right.price - left.price;

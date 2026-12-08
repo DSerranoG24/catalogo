@@ -12,6 +12,7 @@ const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 try {
   const { normalizePublicCatalog } = require("../lib/public-catalog-data.ts");
   const { asksNewQuote, initialVariant, isStoreProductId, normalizeStoreBusiness, normalizeStoreProduct, requestStoreQuote, variantText } = require("../lib/public-store.ts");
+  const { matchesStoreSearch } = require("../lib/public-search.ts");
   const image = { id: "i", url: "https://example.invalid/i.png", alt: null }, category = { id: "otros", name: "Otros" };
   const product = (n, change = {}) => ({ id: id(n), name: `Referencia ${n}`, brand: null, description: null, category, images: [image], featured: false, price: { min: "40000", max: "60000", listPrice: "50000", offerEndsOn: "2026-12-10" }, hasOffer: true, availability: "LOW", variantCount: 2, variantId: null, ...change });
   const business = { source: "INVENTORY", publicId: "demo", name: "Demo", slug: "demo", template: "TECH", themePreset: null, layoutPreset: null };
@@ -26,6 +27,10 @@ try {
   assert.deepEqual(store.featuredProducts.map(item => item.id), [id(3), id(1), id(2)]); assert.deepEqual(store.banners.map(item => item.id), ["b0"]);
   const single = normalizePublicCatalog({ ...raw, products: [product(1, { price: { min: "1000", max: "1000", listPrice: null, offerEndsOn: null }, hasOffer: false, variantId: id(7) })] }).products[0];
   assert.deepEqual([single.priceFrom, single.regularPrice, single.discountPercent, single.variantId], [false, null, null, id(7)]);
+  // C-6: the search reads the labels of the variants shown; never what the API does not send (SKU, barcode) even if it came.
+  const marble = normalizePublicCatalog({ ...raw, products: [product(1, { name: "Forro iPhone 13", brand: "Genérica", variantLabels: ["Mármol negro", "Rojo"], sku: "FORRO-MN", barcode: "7701234567890", searchKey: "clave" })] }).products[0];
+  assert.deepEqual(["marmol", "MÁRMOL", "forro rojo", "generica", "", "azul", "FORRO-MN", "7701234567890", "clave", "forro azul"].map(query => matchesStoreSearch(marble, query)), [true, true, true, true, true, false, false, false, false, false]);
+  assert.deepEqual(card.variantLabels, [], "an API before C-6 sends no labels"); assert.equal(matchesStoreSearch(card, "referencia 1"), true);
   for (const bad of [{ ...raw, products: [product(1, { price: 1000 })] }, { ...raw, products: [product(1, { availability: "5" })] }, { ...raw, categories: null }, { ...raw, template: "X" }]) assert.equal(normalizePublicCatalog(bad), null);
   assert.deepEqual([normalizeStoreBusiness(business).products, normalizeStoreBusiness({ ...business, source: undefined })], [[], null]);
 

@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Resolve public metadata (and missing resources) before streaming a successful response.
   htmlLimitedBots: /.*/,
+  // C-6: one store per account, in /dashboard/catalogo. The old screens were per catalog; temporary, as a step back would need them.
+  async redirects() {
+    return [{ source: "/dashboard/catalogos/:path*", destination: "/dashboard/catalogo", permanent: false }];
+  },
   async headers() {
     const headers = [
       { key: "X-Content-Type-Options", value: "nosniff" },
@@ -15,7 +19,8 @@ const nextConfig: NextConfig = {
       headers.push({ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" });
     }
 
-    return [{ source: "/:path*", headers }, { source: "/admin/:path*", headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }] }, ...["/verificar-correo", "/restablecer-contrasena", "/recuperar-contrasena"].map(source => ({
+    return [{ source: "/:path*", headers }, // The preview of Catálogo is framed by the panel itself.
+      { source: "/vista-previa", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }, { key: "Cache-Control", value: "private, no-store, max-age=0" }] }, { source: "/admin/:path*", headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }] }, ...["/verificar-correo", "/restablecer-contrasena", "/recuperar-contrasena"].map(source => ({
       source, headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store, max-age=0" }],
     }))];
   },

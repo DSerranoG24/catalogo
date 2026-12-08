@@ -243,7 +243,7 @@ async function main() {
   const response = { status(code: number) { answer.status = code; return response; }, json(body: unknown) { answer.body = body; return response; } };
   const log = console.error; console.error = () => undefined;
   try { await createCatalogController({ user: { id: a }, body: { name: "Otra", slug: "otra" } } as never, response as never); } finally { console.error = log; await prisma.$disconnect(); }
-  assert.deepEqual(answer, { status: 400, body: { success: false, message: "No se pudo crear el catálogo" } });
+  assert.deepEqual(answer, { status: 409, body: { success: false, message: "Ya tienes una tienda. Cada cuenta tiene una sola." } });
   passed("One store per owner: a second catalog is refused, also with the first one archived; the API answers 400 in Spanish, without a raw code");
 
   stage = "ORDER_LINES";

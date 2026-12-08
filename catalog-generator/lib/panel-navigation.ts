@@ -20,7 +20,7 @@ export const PANEL_NAVIGATION: PanelEntry[] = [
   { id: "inicio", label: "Inicio", href: "/dashboard", icon: Home, group: null, enabled: true, mobileBar: true },
   { id: "vender", label: "Vender", href: "/dashboard/ventas", icon: ShoppingCart, group: "Día a día", enabled: true, mobileBar: true },
   { id: "inventario", label: "Inventario", href: "/dashboard/inventario", icon: Package, group: "Productos", enabled: true, mobileBar: true },
-  { id: "catalogo", label: "Catálogo", href: "/dashboard/catalogos", icon: Tag, group: "Productos", enabled: true, mobileBar: false },
+  { id: "catalogo", label: "Catálogo", href: "/dashboard/catalogo", icon: Tag, group: "Productos", enabled: true, mobileBar: false },
   // Gastos F1a (categories and one-off expenses).
   { id: "gastos", label: "Gastos", href: "/dashboard/gastos", icon: CircleDollarSign, group: "Dinero", enabled: true, mobileBar: false },
   // Cartera F2-4b (what customers owe): in Dinero and, on mobile, in the bottom bar.
