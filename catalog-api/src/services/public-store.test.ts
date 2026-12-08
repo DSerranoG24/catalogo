@@ -11,7 +11,7 @@ import { createPublicOrderSchema, storeQuoteSchema } from "../schemas/order.sche
 import { toDbDate } from "./expense-dates";
 import { bestAvailability, publicAvailability } from "./public-availability";
 import { productPage, resolveVariantCart, StoreCartError, storePage, variantLabel, variantOrder, type CartVariant, type StoreCatalog, type StoreReferenceWithVariants, type StoreVariant } from "./public-store";
-import { eligibleVariants, variantExclusions } from "./store-eligibility";
+import { eligibleVariants, storeState, variantExclusions } from "./store-eligibility";
 
 const DAY = "2026-12-07";
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -52,6 +52,16 @@ test("eligibility: each reason leaves the variant out, and all of them are told"
   }
   const everything = reference("r", { status: "ARCHIVED", storeHidden: true, kind: "SERVICE", category: category("c", 0, { hidden: true, position: 0 }) });
   assert.deepEqual(variantExclusions(everything, variant("v", { commercialTerms: null, images: [] })), ["ARCHIVED", "HIDDEN", "SERVICE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"]);
+});
+
+test("C-5, what the owner reads: one eligible variant is enough; without any, every reason once", () => {
+  const good = variant("good"), noPrice = variant("no-price", { commercialTerms: null }), noPhoto = variant("no-photo", { images: [] });
+  const mixed = storeState(reference("r", { variants: [good, noPrice] }));
+  assert.deepEqual(mixed.store, { visible: true, reasons: [] });
+  assert.deepEqual([mixed.variants.get("good"), mixed.variants.get("no-price")], [{ eligible: true, reasons: [] }, { eligible: false, reasons: ["NO_PRICE"] }]);
+  assert.deepEqual(storeState(reference("r", { variants: [noPrice, noPhoto] })).store, { visible: false, reasons: ["NO_PRICE", "NO_PHOTO"] });
+  assert.deepEqual(storeState(reference("r", { storeHidden: true, variants: [good, noPhoto] })).store, { visible: false, reasons: ["HIDDEN", "NO_PHOTO"] });
+  assert.deepEqual(storeState(reference("r", { storeHidden: true, variants: [] })).store, { visible: false, reasons: ["HIDDEN"] });
 });
 
 test("eligibility: the photo of the reference is enough, a variant without stock stays and a visible category does not hide", () => {

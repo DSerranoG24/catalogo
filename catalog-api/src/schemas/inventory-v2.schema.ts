@@ -69,6 +69,9 @@ export const updateProductSchema = z.object({
   primaryImageId: z.uuid().nullable().optional(),
 }).strict().refine(value => ["name", "categoryId", "brand", "description", "primaryImageId"].some(key => (value as Record<string, unknown>)[key] !== undefined), "Nada que cambiar");
 export const archiveProductSchema = z.object({ ...operation, expectedVersion: version }).strict();
+/** C-5: «Mostrar en tienda» of one or several references. */
+export const storeVisibilitySchema = z.object({ ...operation, productIds: z.array(z.uuid()).min(1).max(100), storeHidden: z.boolean() }).strict()
+  .refine(value => new Set(value.productIds).size === value.productIds.length, "Productos repetidos");
 export const groupVariantsSchema = z.object({
   ...operation,
   expectedVersion: version,
@@ -87,6 +90,8 @@ export const productListSchema = z.object({
   damaged: flag,
   /** I-5b: «Celulares» (UNIT) or «Accesorios» (QUANTITY). */
   kind: z.enum(["UNIT", "QUANTITY", "SERVICE"]).optional(),
+  /** C-5: in the store, hidden by the owner, or shown by the owner but out of it (no photo, no price, hidden category). */
+  store: z.enum(["visible", "hidden", "missing"]).optional(),
   status: z.enum(["active", "archived", "all"]).default("active"),
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict();

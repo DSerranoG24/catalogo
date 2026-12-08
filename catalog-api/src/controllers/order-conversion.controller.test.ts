@@ -5,7 +5,7 @@ import test from "node:test";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { createConvertOrderToSaleController } from "./order.controller";
-import { OrderAlreadyConvertedError } from "../services/sale.service";
+import { OrderAlreadyConvertedError, OrderPriceDifferenceError } from "../services/sale.service";
 
 // F2a-4: HTTP answers of POST /orders/:orderId/convert-to-sale. The service is a stand-in; the real one is covered
 // in sale-conversion.test.ts and test:sale-payments-api-postgres.
@@ -40,5 +40,14 @@ test("other conversion errors carry no saleId, and another account gets a plain 
     assert.deepEqual([stock.status, stock.body], [409, { success: false, error: "STOCK_INSUFFICIENT", message: "STOCK_INSUFFICIENT" }]);
     const foreign = await api.post("00000000-0000-4000-8000-000000000002");
     assert.deepEqual([foreign.status, foreign.body], [404, { success: false, error: "ORDER_NOT_FOUND", message: "ORDER_NOT_FOUND" }]);
+  } finally { await api.close(); }
+});
+
+test("C-5: a different price answers with the price of the order and today's, as text", async () => {
+  const lines = [{ productName: "Forro · Negro", quantity: 2, orderPrice: "40000", currentPrice: "50000" }];
+  const api = await serve(async () => { throw new OrderPriceDifferenceError(lines); });
+  try {
+    const { status, body } = await api.post();
+    assert.deepEqual([status, body], [409, { success: false, error: "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION", message: "El precio de un producto cambió desde que se hizo el pedido. Confirma que la venta conserva el precio del pedido.", lines }]);
   } finally { await api.close(); }
 });

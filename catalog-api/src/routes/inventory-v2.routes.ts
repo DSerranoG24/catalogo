@@ -5,7 +5,7 @@ import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
+  productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
 import { createProductImageSignedUrls } from "../services/storage.service";
@@ -119,6 +119,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/categories/:id/delete", authentication, body, route((owner, req) => repository.deleteCategory(owner, id(req), deleteCategorySchema.parse(req.body))));
   router.get("/products", authentication, route((owner, req) => repository.listProducts(owner, productListSchema.parse(req.query)), true));
   router.post("/products", authentication, body, route((owner, req) => repository.createProduct(owner, createProductSchema.parse(req.body))));
+  router.post("/products/store-visibility", authentication, body, route((owner, req) => repository.setStoreVisibility(owner, storeVisibilitySchema.parse(req.body))));
   router.get("/products/:id", authentication, route((owner, req) => repository.getProduct(owner, id(req))));
   router.patch("/products/:id", authentication, body, route((owner, req) => repository.updateProduct(owner, id(req), updateProductSchema.parse(req.body))));
   router.post("/products/:id/archive", authentication, body, route((owner, req) => repository.archiveProduct(owner, id(req), archiveProductSchema.parse(req.body))));

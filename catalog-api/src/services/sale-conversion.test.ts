@@ -244,3 +244,13 @@ test("conversion compares with the price of today, the offer included, and recor
   result = await ended.service.convertOrderToSale("owner", ended.ids.order, { ...ended.input, acceptPriceDifference: true });
   assert.deepEqual([result.sale.lines[0].unitPrice, ended.state.lines[0].offerApplied], [80n, true]);
 });
+
+test("C-5: the price difference tells the order's price and today's of the lines that changed, before any write", async () => {
+  const f = setup({ orderPrice: 100, currentPrice: 120 });
+  await assert.rejects(() => f.service.convertOrderToSale("owner", f.ids.order, f.input), (error: any) => {
+    assert.equal(error.message, "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION");
+    assert.deepEqual(error.lines.map((line: any) => [line.quantity, line.orderPrice, line.currentPrice]), [[2, "100", "120"]]);
+    return true;
+  });
+  assert.equal(f.state.sales.length, 0);
+});

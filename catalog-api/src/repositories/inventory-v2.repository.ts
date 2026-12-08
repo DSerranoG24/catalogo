@@ -11,11 +11,12 @@ import {
 import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
 import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
 import { currentPriceView, precioVigente } from "../services/current-price";
+import { storeFilterWhere, storeState } from "../services/store-eligibility";
 import { toDbDate } from "../services/expense-dates";
 import { unitWarranty } from "../services/warranty.service";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  ProductListQuery, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
+  ProductListQuery, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
 } from "../schemas/inventory-v2.schema";
 
 /**
@@ -38,9 +39,10 @@ const PAGE_SIZE = 24;
 const ACTIVE_COMPATIBILITY = ["PENDING", "VERIFIED"] as const;
 
 // ---- Views (money as strings, dates as ISO; imagePath is turned into a signed imageUrl by the route) ----
-const variantInclude = { commercialTerms: true, images: { where: { isPrimary: true }, orderBy: [{ position: "asc" as const }, { id: "asc" as const }], take: 1, select: { storagePath: true } } } satisfies Prisma.InventoryItemInclude;
+// The photo is the one the store shows first: the main one or, without it, the first (C-5: any photo makes a variant eligible).
+const variantInclude = { commercialTerms: true, images: { orderBy: [{ isPrimary: "desc" as const }, { position: "asc" as const }, { id: "asc" as const }], take: 1, select: { storagePath: true } } } satisfies Prisma.InventoryItemInclude;
 const productInclude = {
-  category: { select: { id: true, name: true } },
+  category: { select: { id: true, name: true, storeSettings: { select: { hidden: true } } } },
   primaryImage: { select: { id: true, storagePath: true } },
   variants: { include: variantInclude, orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
 } satisfies Prisma.InventoryProductInclude;
@@ -60,13 +62,16 @@ export function variantView(item: VariantRow, fallbackImage: string | null = nul
   };
 }
 export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map()) {
-  const variants = product.variants.map(variant => variantView(variant, product.primaryImage?.storagePath ?? null, units));
+  // C-5: whether the store shows the reference and each variant, and why not.
+  const state = storeState(product);
+  const variants = product.variants.map(variant => ({ ...variantView(variant, product.primaryImage?.storagePath ?? null, units), store: state.variants.get(variant.id)! }));
   const sorted = (key: "price" | "currentPrice") => variants.flatMap(variant => variant[key] === null ? [] : [BigInt(variant[key])]).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   const prices = sorted("price"), current = sorted("currentPrice");
   return {
     id: product.id, name: product.name, kind: product.kind, status: product.status, archivedAt: product.archivedAt?.toISOString() ?? null, version: product.version,
     brand: product.brand, description: product.description, category: product.category ? { id: product.category.id, name: product.category.name } : null,
     primaryImage: product.primaryImage ? { id: product.primaryImage.id, imagePath: product.primaryImage.storagePath } : null,
+    store: state.store,
     summary: { variantCount: variants.length, stock: variants.reduce((total, variant) => total + variant.stock, 0),
       damagedStock: variants.reduce((total, variant) => total + variant.damagedStock, 0), atSupplierStock: variants.reduce((total, variant) => total + variant.atSupplierStock, 0),
       minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, minCurrentPrice: current[0]?.toString() ?? null, maxCurrentPrice: current.at(-1)?.toString() ?? null, withoutPrice: variants.filter(variant => variant.price === null).length,
@@ -366,6 +371,8 @@ export function makeInventoryV2Repository(database = prisma) {
         if (query.categoryId === "none") productFilters.push(Prisma.sql`p."categoryId" IS NULL`);
         else if (query.categoryId) productFilters.push(Prisma.sql`p."categoryId" = ${query.categoryId}`);
         if (variantFilters.length) productFilters.push(Prisma.sql`EXISTS (SELECT 1 FROM inventory_items i WHERE i."productId" = p.id AND i."userId" = ${ownerId} AND ${Prisma.join(variantFilters, " AND ")})`);
+        // C-5: the rules of the store stay in store-eligibility.ts; here only its ids.
+        if (query.store) productFilters.push(Prisma.sql`p.id = ANY(${(await tx.inventoryProduct.findMany({ where: { ownerId, ...storeFilterWhere[query.store] }, select: { id: true } })).map(row => row.id)})`);
         const ids = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT p.id FROM inventory_products p WHERE ${Prisma.join(productFilters, " AND ")}
           ORDER BY p.name, p.id LIMIT ${PAGE_SIZE + 1} OFFSET ${(query.page - 1) * PAGE_SIZE}`);
         const page = ids.slice(0, PAGE_SIZE).map(row => row.id);
@@ -428,6 +435,20 @@ export function makeInventoryV2Repository(database = prisma) {
         } });
         for (const rename of renames) await tx.inventoryItem.update({ where: { id: rename.id }, data: { name: rename.name } });
         return { result: { product: await productResult(tx, ownerId, id) } };
+      });
+    },
+    /**
+     * C-5 (docs/catalog-contract.md, 4.4): shows or hides references in the store, all or none. It sets a value, so it needs no version
+     * and does not change the one of the reference: an edit open in another tab is still valid. One that is not eligible is marked
+     * too, and its reasons say what is missing.
+     */
+    setStoreVisibility(ownerId: string, input: z.infer<typeof storeVisibilitySchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_STORE_VISIBILITY", ownerId, input, "standard", async tx => {
+        if ((await lockProducts(tx, ownerId, input.productIds)).length !== input.productIds.length) fail("PRODUCT_NOT_FOUND");
+        const { count } = await tx.inventoryProduct.updateMany({ where: { ownerId, id: { in: input.productIds }, storeHidden: !input.storeHidden }, data: { storeHidden: input.storeHidden } });
+        const rows = new Map((await tx.inventoryProduct.findMany({ where: { ownerId, id: { in: input.productIds } }, include: productInclude })).map(row => [row.id, row]));
+        return { result: { products: input.productIds.map(id => { const state = storeState(rows.get(id)!);
+          return { id, store: state.store, variants: rows.get(id)!.variants.map(variant => ({ id: variant.id, store: state.variants.get(variant.id)! })) }; }), changed: count } };
       });
     },
     archiveProduct(ownerId: string, id: string, input: z.infer<typeof archiveProductSchema>) {

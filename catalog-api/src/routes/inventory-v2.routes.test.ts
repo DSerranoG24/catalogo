@@ -278,3 +278,23 @@ test("offers (C-3): strict bodies, the owner from the session, Spanish errors an
     assert.equal((await api.call(`${path}/remove`, "POST", { ...op(), expectedTermsVersion: 4 })).status, 200);
   } finally { await api.close(); }
 });
+
+test("C-5, store visibility: strict body, 1 to 100 references, the owner from the session and the filter of the list", async () => {
+  const { repository, calls } = strictRepository({ setStoreVisibility: () => { throw new InventoryV2Error("PRODUCT_NOT_FOUND"); }, listProducts: () => ({ products: [] }) });
+  const api = await serve(repository);
+  const ids = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+  try {
+    for (const change of [{ productIds: [] }, { productIds: ids(101) }, { productIds: [productId, productId] }, { productIds: ["x"] }, { storeHidden: "true" }, { storeHidden: undefined }, { ownerId: owner }]) {
+      const reply = await api.call("/products/store-visibility", "POST", { ...op(), productIds: [productId], storeHidden: false, ...change });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(change).slice(0, 80));
+    }
+    assert.equal((await api.call("/products?store=other")).status, 400);
+    assert.equal(calls.length, 0);
+    const sent = { ...op(), productIds: ids(100), storeHidden: true }, reply = await api.call("/products/store-visibility", "POST", sent);
+    assert.deepEqual([reply.status, reply.body?.message], [404, "No encontramos ese producto."]);
+    assert.deepEqual(calls.at(-1), { method: "setStoreVisibility", args: [owner, sent] });
+    assert.equal((await api.call("/products?store=hidden")).status, 200);
+    assert.deepEqual(calls.map(call => call.method), ["setStoreVisibility", "listProducts"]);
+    assert.equal((calls[1]?.args[1] as { store: string }).store, "hidden");
+  } finally { await api.close(); }
+});

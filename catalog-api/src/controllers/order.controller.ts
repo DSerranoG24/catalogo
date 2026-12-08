@@ -5,7 +5,7 @@ import { updateOrderSchema } from "../schemas/order.schema";
 import { getOrdersForCatalog, updateOrderStatus } from "../services/order.service";
 import { z } from "zod";
 import { convertOrderToSaleSchema } from "../schemas/sales.schema";
-import { makeSaleService, OrderAlreadyConvertedError } from "../services/sale.service";
+import { makeSaleService, OrderAlreadyConvertedError, OrderPriceDifferenceError } from "../services/sale.service";
 import { UnitOperationError } from "../repositories/inventory-units";
 import { SALE_UNIT_ERRORS } from "../services/sale-units";
 
@@ -28,7 +28,8 @@ export function createConvertOrderToSaleController(saleService: ConversionServic
     if (["ORDER_NOT_FOUND", "CUSTOMER_NOT_FOUND"].includes(code)) return res.status(404).json({ success: false, error: code, message: code });
     if (["IDEMPOTENCY_CONFLICT", "STOCK_INSUFFICIENT", "ORDER_STATUS_NOT_CONVERTIBLE", "ORDER_ALREADY_CONVERTED", "CUSTOMER_ARCHIVED",
       "PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "CUSTOMER_REQUIRED_FOR_CREDIT", "CREDIT_INSUFFICIENT"].includes(code)) return res.status(409).json({ success: false, error: code, message: code });
-    if (code === "PRICE_DIFFERENCE_REQUIRES_CONFIRMATION") return res.status(409).json({ success: false, error: code, message: "El precio de un producto cambió desde que se hizo el pedido. Confirma que la venta conserva el precio del pedido." });
+    // C-5: `lines`, optional: the order's price and today's of each product that changed.
+    if (error instanceof OrderPriceDifferenceError) return res.status(409).json({ success: false, error: code, message: "El precio de un producto cambió desde que se hizo el pedido. Confirma que la venta conserva el precio del pedido.", lines: error.lines });
     if (code === "ORDER_CONVERSION_DELIVERY_REMOVED") return res.status(409).json({ success: false, error: code, message: "Un pedido ya no se convierte y entrega en un paso: conviértelo en venta confirmada y cóbrala y entrégala desde su detalle en Historial." });
     if (code === "ORDER_BUYER_PHONE_TOO_LONG") return res.status(409).json({ success: false, error: code, message: "El teléfono del pedido supera la capacidad del snapshot de la venta. No se creó la venta ni se recortó el teléfono." });
     if (["ORDER_ITEM_NOT_INVENTORY", "PRICE_REQUIRED"].includes(code)) return res.status(400).json({ success: false, error: code, message: code });

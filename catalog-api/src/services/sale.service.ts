@@ -22,6 +22,11 @@ export class OrderAlreadyConvertedError extends Error {
   constructor(readonly saleId: string) { super("ORDER_ALREADY_CONVERTED"); this.name = "OrderAlreadyConvertedError"; }
 }
 
+/** C-5: the lines whose price today is not the one of the order, with both, so the panel shows them. The order's price is the one that is kept (D17). */
+export class OrderPriceDifferenceError extends Error {
+  constructor(readonly lines: { productName: string; quantity: number; orderPrice: string; currentPrice: string }[]) { super("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION"); this.name = "OrderPriceDifferenceError"; }
+}
+
 const jsonSafe = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === "bigint" ? v.toString() : v));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const byItem = <T extends { inventoryItemId: string }>(lines: T[]) => [...lines].sort((a, b) => compare(a.inventoryItemId, b.inventoryItemId));
@@ -117,7 +122,9 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       const locked = input.mode === "DRAFT" ? null : await lockItems(tx, userId, bases.map(row => row.item.id));
       // C-3: compared with the price of today (precioVigente). The order keeps its frozen price (sales contract, 9) and whether it was an offer.
       const day = today();
-      const lines = bases.map(({ line, item: base }) => { const item = locked ? locked.get(base.id) : base; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); if (!item.commercialTerms) throw new Error("PRICE_REQUIRED"); const { currentPrice, offerApplied } = precioVigente(item.commercialTerms, day); const orderPrice = BigInt(line.unitPrice); if (currentPrice !== orderPrice && !input.acceptPriceDifference) throw new Error("PRICE_DIFFERENCE_REQUIRES_CONFIRMATION"); const discount = 0n; return { line, item, orderPrice, discount, offerApplied: line.offerApplied === true || (offerApplied && orderPrice === currentPrice), total: orderPrice * BigInt(line.quantity) }; }).sort((a, b) => compare(a.item.id, b.item.id));
+      const lines = bases.map(({ line, item: base }) => { const item = locked ? locked.get(base.id) : base; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); if (!item.commercialTerms) throw new Error("PRICE_REQUIRED"); const { currentPrice, offerApplied } = precioVigente(item.commercialTerms, day); const orderPrice = BigInt(line.unitPrice); const discount = 0n; return { line, item, orderPrice, currentPrice, discount, offerApplied: line.offerApplied === true || (offerApplied && orderPrice === currentPrice), total: orderPrice * BigInt(line.quantity) }; }).sort((a, b) => compare(a.item.id, b.item.id));
+      const different = input.acceptPriceDifference ? [] : lines.filter(row => row.currentPrice !== row.orderPrice);
+      if (different.length) throw new OrderPriceDifferenceError(different.map(row => ({ productName: row.line.productName ?? row.item.name, quantity: row.line.quantity, orderPrice: row.orderPrice.toString(), currentPrice: row.currentPrice.toString() })));
       // I-7: a service line has no stock: no check and no movement (contract 1.2 #4).
       const isService = (item: any) => item?.product?.kind === "SERVICE";
       if (locked) for (const row of lines) if (!isService(row.item) && row.item.stock < row.line.quantity) throw new Error("STOCK_INSUFFICIENT");
