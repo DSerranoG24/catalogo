@@ -1,5 +1,7 @@
 # Carga de productos por fotografías
 
+> Desde C-6, esta función no tiene pantalla: los productos se manejan en Inventario. Su API se retira en C-8 ([contrato de catálogo](catalog-contract.md)). Este documento queda como historial.
+
 ## Alcance y publicación
 
 Desde Productos, «Cargar varias fotos» acepta hasta treinta imágenes. Una fotografía crea un producto distinto: no agrupa vistas de un mismo artículo ni reconoce productos automáticamente. Los productos se crean con `active=false`, `needsCompletion=true`, precio provisional 0, sin categoría y con la fotografía en posición 0. El nombre del archivo solo se conserva si es legible; nombres de cámara, UUID y números largos se sustituyen por «Producto sin completar». El slug incluye el UUID del producto.

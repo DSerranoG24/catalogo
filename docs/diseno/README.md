@@ -44,15 +44,16 @@ Se **añadieron** a `catalog-generator/app/globals.css` sin sustituir ningún to
 
 Referencia visual: `inicio-escritorio.png`, la maqueta de Inicio. Pendiente de copiar a esta carpeta. De ella se implementan el menú, la cabecera y la pantalla de Inicio descrita en la sección siguiente.
 
-**Rutas del panel en `main` (25/11/2026):**
+**Rutas del panel (25/11/2026; Catálogo y Pedidos desde C-6):**
 
 | Ruta | Pantalla |
 | --- | --- |
 | `/dashboard` | Inicio (mínimo) |
 | `/dashboard/ventas` | Vender |
+| `/dashboard/ventas/pedidos` | Pedidos de la tienda |
 | `/dashboard/inventario`, `/hoja`, `/lotes` | Inventario |
-| `/dashboard/catalogos` | Lista de catálogos (antes en `/dashboard`) |
-| `/dashboard/catalogos/nuevo`, `/dashboard/catalogos/[id]` | Crear catálogo y espacio de trabajo |
+| `/dashboard/catalogo` | Catálogo: diseño de la tienda |
+| `/dashboard/catalogos/...` | Redirige a `/dashboard/catalogo` |
 | `/dashboard/cuenta` | Ajustes (la página de cuenta existente) |
 
 **Configuración:** `catalog-generator/lib/panel-navigation.ts`, `PANEL_NAVIGATION`. Cada entrada tiene `id`, `label`, `href`, `icon` (lucide), `group`, `enabled` y `mobileBar`.
@@ -62,7 +63,7 @@ Referencia visual: `inicio-escritorio.png`, la maqueta de Inicio. Pendiente de c
 | Inicio | — | `/dashboard` | Sí | Sí |
 | Vender | Día a día | `/dashboard/ventas` | Sí | Sí |
 | Inventario | Productos | `/dashboard/inventario` | Sí | Sí |
-| Catálogo | Productos | `/dashboard/catalogos` | Sí | No (va en «Más») |
+| Catálogo | Productos | `/dashboard/catalogo` | Sí | No (va en «Más») |
 | Gastos | Dinero | `/dashboard/gastos` | Sí (F1a y F1b) | No (va en «Más») |
 | Cartera | Dinero | `/dashboard/cartera` | Sí (F2-4b) | Sí |
 | Ajustes | Análisis | `/dashboard/cuenta` | Sí | No (va en «Más») |
@@ -224,7 +225,7 @@ Referencia visual: [`vender-escritorio.png`](vender-escritorio.png). El cobro us
 
 | Bloque | Qué muestra | Depende de |
 | --- | --- | --- |
-| Cabecera | Mosaico azul con carrito, «Vender», «Selecciona productos y arma tu venta» y las pestañas **Nueva venta**, **Pedidos** (→ `/dashboard/catalogos`, donde están los pedidos de cada catálogo) e **Historial** (→ `/dashboard/ventas/historial`, [diseño nuevo desde F2a-3b](#vender--historial-y-detalle-de-la-venta-dashboardventashistorial-f2a-3b)). Con el menú lateral común | — |
+| Cabecera | Mosaico azul con carrito, «Vender», «Selecciona productos y arma tu venta» y las pestañas **Nueva venta**, **Pedidos** (→ `/dashboard/ventas/pedidos`, desde C-6) e **Historial** (→ `/dashboard/ventas/historial`, [diseño nuevo desde F2a-3b](#vender--historial-y-detalle-de-la-venta-dashboardventashistorial-f2a-3b)). Con el menú lateral común | — |
 | Buscador | «Buscar por nombre o SKU», atajo **F1** | `GET /inventory/items?q=` (primeros 24) |
 | Productos | Tarjetas con miniatura, nombre, SKU, precio y **un solo dato de disponibilidad**: «n disponibles» (azul), «Quedan n» (naranja; ≤ 3 o ≤ el mínimo) o «Agotado» (rojo). Botón +; en el ticket: borde azul, check, «En el ticket: n» y − n +. Si el ticket pide más de lo que hay, la tarjeta vuelve a mostrar «Agotado» o «Quedan n». Sin precio o agotado: + desactivado con el motivo en su nombre accesible. Tarjeta punteada «Producto nuevo · Agregar al inventario» → Inventario | Inventario y ficha comercial |
 | Ticket | «Borrador guardado» y el cliente opcional («Buscar o crear»: busca con Enter; + crea con nombre y teléfono). Líneas con miniatura, precio c/u, descuento por unidad (plegable), − n + (hasta la existencia), subtotal y papelera. **Total grande del servidor**: mientras el borrador se guarda dice «Calculando…» y no se puede cobrar | Borrador: `POST /sales` y `PATCH /sales/:id`; clientes: `GET`/`POST /customers` |

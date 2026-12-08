@@ -1,5 +1,7 @@
 # Acciones de productos en lote
 
+> Desde C-6, esta función no tiene pantalla: los productos se manejan en Inventario. Su API se retira en C-8 ([contrato de catálogo](catalog-contract.md)). Este documento queda como historial.
+
 Implementación local del 28 de octubre de 2026. Sin cambio de esquema ni migración.
 
 ## Selección y alcance

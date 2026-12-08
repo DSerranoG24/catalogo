@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración) y C-5 (`02a1b8d`, sin migración) están publicadas.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración) y C-5 (`02a1b8d`, sin migración) están publicadas. C-6 está en la rama `c-6`, sin publicar y sin migración.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -97,7 +97,7 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 
 | Ruta | Respuesta |
 |---|---|
-| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount` y `variantId` (solo si tiene una variante) |
+| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount`, `variantId` (solo si tiene una variante) y, desde C-6, `variantLabels` |
 | `GET /?view=store` | Solo el negocio y el diseño |
 | `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn` y `availability` |
 | `POST /quote` | Recibe `items` (`inventoryItemId`, `quantity`, `unitPrice?`). Devuelve `quote`: `available`, `priceChanged`, `total` y `lines` |
@@ -109,7 +109,7 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 - Las rutas de reseñas responden 404 (D15).
 - **Deuda técnica, paginación:** la lista va en una sola respuesta. Con 10 000 variantes en 2 500 referencias y direcciones de foto de longitud real son 2,8 MB; comprimida, 439 KB con gzip o 412 KB con brotli. La página que recibe el navegador lleva la lista dentro: 3,3 MB, 459 KB con gzip. Las descripciones del ensayo son iguales entre sí, así que una tienda real de ese tamaño comprimirá menos. Paginar obliga a pasar al servidor la búsqueda, los filtros y el orden, que hoy hace el navegador.
 - **Compresión:** la API no comprime por sí misma; según su documentación, lo hace Render delante de ella, y Vercel con la página ([cómo comprobarlo](despliegue.md#comprobar-resultado-y-recuperar)).
-- **Búsqueda por variante, pendiente para C-6:** el buscador de la tienda mira nombre, marca, descripción y categoría, no las etiquetas de las variantes. `searchKey` no sirve para una búsqueda pública: incluye el SKU y el código de barras, y probando búsquedas se podrían averiguar (sección 7). C-6 debe buscar solo en las etiquetas de las variantes elegibles; no necesita migración.
+- **Búsqueda por variante (C-6):** el navegador busca todas las palabras, sin acentos ni mayúsculas, en el nombre, la marca, la descripción, la categoría y `variantLabels`, las etiquetas de las variantes elegibles. `searchKey`, el SKU, el código de barras y el IMEI no viajan en la respuesta pública, así que no se pueden buscar ni averiguar (sección 7).
 
 **Interruptor (D18):** la variable `STORE_SOURCE` de la API. Con `legacy` vuelve el código anterior; sin ella o con otro valor, la tienda lee del inventario ([cómo se cambia](despliegue.md#interruptor-de-la-tienda)).
 
@@ -123,6 +123,30 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 ### 4.7b Tienda nueva
 - Una por dueño (`@@unique([userId])` en la tienda). Se crea desde la pantalla Catálogo con un asistente corto: nombre visible, enlace (slug) y plantilla.
 - Mientras «Mi negocio» no tenga nombre y WhatsApp, la tienda queda en borrador (no pública).
+
+**Implementación (C-6, sin migración).** Rutas privadas en `/store`, siempre de la tienda de la cuenta. Las escrituras llevan `operationId` y un recibo idempotente; las lecturas no escriben.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /store` | La tienda de la cuenta, o `null`. Incluye `published` y `missing` (`NAME`, `WHATSAPP`) |
+| `GET /store/link?link=` | Dice si el enlace está libre |
+| `POST /store` | Crea la tienda en borrador: `name`, `link`, `template` y `whatsappPhone` opcional. Errores: `STORE_EXISTS`, `STORE_LINK_TAKEN` |
+| `PUT /store/publication` | Publica o pasa a borrador. Sin nombre o WhatsApp responde `STORE_INCOMPLETE` con lo que falta |
+| `GET /store/products` | Cifras y lista de las referencias, con filtro, búsqueda y categoría (24 por página) |
+| `GET` y `PUT /store/featured` | Destacados: hasta 5 (`FEATURED_LIMIT`) |
+| `GET` y `PUT /store/categories` | Orden y visibilidad. El `PUT` lleva la lista completa; si cambió en otra parte, `CATEGORY_LIST_CHANGED` y no se escribe nada |
+| `GET /store/preview` | La misma respuesta que la API pública, también en borrador y solo para el dueño |
+
+- **Borrador** es `catalogs.active = false`. Publicar también quita `archivedAt`.
+- **El enlace se guarda en `publicId`** (y en `slug`). `publicId` ya es único en toda la base, así que dos cuentas no pueden tener el mismo. La tienda queda en `/c/<enlace>` y el enlace no se puede cambiar después. Las tiendas con `publicId` en formato UUID siguen funcionando.
+- **Hasta C-7**, el nombre, el WhatsApp y los demás datos del negocio se guardan en el catálogo, como antes. Se editan en la pestaña Diseño.
+- `PUT /catalogs/:id` tampoco publica una tienda incompleta ni le quita el WhatsApp a una publicada. Una tienda que ya era pública sin WhatsApp se puede seguir editando. `POST /catalogs` (pantalla anterior) crea en borrador y responde 409 si la cuenta ya tiene tienda.
+- **Cifras:** cada referencia cuenta en un solo grupo, en este orden: oculta (ella o su categoría), sin foto, sin precio, en tienda.
+- **Categorías:** una nueva aparece de primera hasta que el dueño guarda el orden.
+- **Destacados:** uno que deja de salir en la tienda sigue ocupando cupo hasta que el dueño lo quita.
+- **Banners:** el destino es una referencia o categoría del inventario, o un enlace. Se admite un destino oculto, que la tienda omite; `GET /catalogs/:id/banners` lo dice en `target`. Se rechazan los ajenos, los servicios y los archivados.
+- **Pantalla:** `/dashboard/catalogo`, con la pestaña en `?seccion=`. Las rutas `/dashboard/catalogos/...` redirigen a ella. La lista de pedidos pasó, sin rediseño, a `/dashboard/ventas/pedidos`.
+- **Vista previa:** la página `/vista-previa`, dentro de un marco con el ancho real de cada dispositivo. Lee `/store/preview` con la sesión del dueño; no guarda nada y solo puede enmarcarla el propio panel (`X-Frame-Options: SAMEORIGIN`).
 
 ### 4.7c Borrado de catálogos antiguos
 - Acción del dueño desde la app (nunca un script de Claude contra producción): «Eliminar catálogo definitivamente», escribiendo el nombre para confirmar.
@@ -204,7 +228,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-3 (publicada, `9879561`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 (publicada, `1fa4c7f`) | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 (publicada, `02a1b8d`) | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta; Pedidos dice qué precio usa al convertir. | No |
-| C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
+| C-6 (rama `c-6`, sin publicar) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
 | C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 

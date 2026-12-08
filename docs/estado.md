@@ -11,10 +11,10 @@ Rutas de la API bajo `/api`. Las tablas usan el nombre SQL real: los modelos de 
 | Cuentas y sesión: registro, Google, verificación de correo, recuperación, rol | `users`, `account_action_tokens`, `email_delivery_budgets` | `/auth`, `/me` | `/login`, `/verificar-correo`, `/recuperar-contrasena`, `/restablecer-contrasena` |
 | Cierre de cuenta | `account_closure_jobs` | `POST /auth/close` | `/dashboard/cuenta`, `/cuenta-cerrada` |
 | Administración y métricas de plataforma | `users.role` (agregados, sin tabla propia) | `/admin` | `/admin` |
-| Catálogos, categorías y banners | `catalogs`, `categories`, `catalog_banners` | `/catalogs`, `/categories` | `/dashboard/catalogos/...` |
-| Productos de catálogo: fotos, edición masiva, importación Excel, reseñas | `products`, `product_images`, `product_reviews`, `product_image_cleanup_tasks` | `/products`, `/product-images`, `/reviews` | Editor de catálogo |
+| Tienda: diseño, qué se muestra, destacados, categorías y banners | `catalogs`, `store_category_settings`, `catalog_banners` e inventario | `/store`, `/catalogs` | `/dashboard/catalogo` |
+| Productos de catálogo: fotos, edición masiva, importación Excel, reseñas | `products`, `product_images`, `product_reviews`, `product_image_cleanup_tasks` | `/products`, `/product-images`, `/reviews` | Sin pantalla desde C-6; se retira en C-8 |
 | Catálogo público y carrito | Lectura de `catalogs`/`products` | `/public/catalogs` | `/c/[publicId]` |
-| Pedidos, idempotencia y privacidad | `orders`, `order_items`, `order_deletion_markers` | `/orders` (incluye `anonymize`) | Panel de pedidos del catálogo |
+| Pedidos, idempotencia y privacidad | `orders`, `order_items`, `order_deletion_markers` | `/orders` (incluye `anonymize`) | `/dashboard/ventas/pedidos` |
 | Cotizaciones PDF | Columnas `quotation*` de `orders` y `catalogs` | Dentro de `/orders` | Panel de pedidos |
 | Inventario: artículos y movimientos | `inventory_items`, `inventory_movements` | `/inventory/items`, `/inventory/items/:id/movements` | `/dashboard/inventario` |
 | Ficha comercial (precio y costo de referencia) | `item_commercial_terms` | `/inventory/items/:id/commercial-terms` | Detalle de inventario |
@@ -244,6 +244,17 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
+Catálogo C-6, pantalla Catálogo (R6) y tienda nueva (08/12/2026, rama `c-6`, **sin publicar y sin migración**; [contrato, 4.6 y 4.7b](catalog-contract.md)):
+- **Tienda nueva:** un asistente de dos pasos la crea en borrador, con nombre, enlace propio, WhatsApp y plantilla. No se publica sin nombre y WhatsApp.
+- **Pantalla:** Productos, Diseño, Banners y destacados, y Categorías, con vista previa de celular y computador. No edita datos del producto: cada fila abre su ficha en Inventario.
+- **Retirado de la pantalla:** crear, editar, importar y publicar productos, y la lista de catálogos. Las direcciones anteriores redirigen. La API antigua y los componentes sin uso quedan para C-8. Las reseñas se quedan sin pantalla.
+- **Pedidos:** la misma lista, en Vender → Pedidos.
+- **Tienda pública:** busca también por la etiqueta de las variantes; nunca por SKU, código o IMEI.
+- **Despliegue simultáneo:** con el frontend nuevo y la API anterior, Catálogo dice que se está publicando; Pedidos e Inventario siguen. Con el frontend anterior y la API nueva, «Crear catálogo» crea un borrador que se publica desde la pantalla nueva.
+- **Si hay que volver a la API anterior:** las cotizaciones PDF de las tiendas con enlace propio fallarían, porque esa versión solo acepta un identificador UUID.
+- **Pruebas:** `test:owner-store-postgres` y `test:store-browser` (nuevas), `verify-owner-store-ui.mjs` en `npm.cmd test`, y las suites de PostgreSQL y navegador ([detalle](testing.md)).
+- **Comprobaciones:** API `npm.cmd test` 505/505 y `npm.cmd run build` (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
+
 Catálogo C-5, Inventario y Vender con tienda y ofertas (08/12/2026, en `main`, `02a1b8d`; **sin migración**; [contrato, 4.4](catalog-contract.md) y [rutas](inventory-v2-contract.md#910-mostrar-en-la-tienda-catálogo-c-5)):
 - **API:** `POST /inventory/products/store-visibility` muestra u oculta hasta 100 referencias, y la lista y la ficha dicen si cada una sale en la tienda y por qué no. La lista filtra por `store`.
 - **Inventario:** etiquetas, filtros, selección múltiple, interruptor y la sección Oferta de cada variante, con aviso antes de que un precio de lista deje una oferta en pausa.
@@ -381,7 +392,8 @@ Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin me
 - **Inventario v2 I-2:** en `main` (`82c0efa`), sin migración. Falta, si se quiere, el conjunto de compatibilidades por referencia, con su migración.
 - **Inventario v2 I-3:** en `main` (`6d288a8`).
 - **Inventario v2 I-5a:** en `main` (`35316ef`), con su migración aplicada en producción según el responsable (03/12/2026).
-- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en `main` (`79d0283`), sin migración. C-2 está en `main` (`bd6261b`), con su migración aplicada y verificada por el dueño el 07/12/2026 ([runbook](despliegue-c-2.md)). El dueño confirmó ese día que sus 6 catálogos están borrados. C-3 está en `main` (`9879561`), sin migración. C-4 está en `main` (`1fa4c7f`), sin migración: la tienda lee del inventario, las respuestas ya no llevan `stock` y «Últimas unidades» usa el umbral final. C-5 (Inventario y Vender) está en `main` (`02a1b8d`), sin migración. Siguen C-6 (Catálogo) y C-7 («Mi negocio»).
+- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en `main` (`79d0283`), sin migración. C-2 está en `main` (`bd6261b`), con su migración aplicada y verificada por el dueño el 07/12/2026 ([runbook](despliegue-c-2.md)). El dueño confirmó ese día que sus 6 catálogos están borrados. C-3 está en `main` (`9879561`), sin migración. C-4 está en `main` (`1fa4c7f`), sin migración: la tienda lee del inventario, las respuestas ya no llevan `stock` y «Últimas unidades» usa el umbral final. C-5 (Inventario y Vender) está en `main` (`02a1b8d`), sin migración. C-6 (Catálogo) está en la rama `c-6`, sin publicar. Sigue C-7 («Mi negocio»).
+- **Deudas de C-6:** las métricas de `/admin` siguen contando como publicados los catálogos con `products` antiguos, así que una tienda del inventario no cuenta. El enlace de la tienda no se puede cambiar después de crearla.
 - **Deuda de C-1b:** los recibos idempotentes del borrado de catálogos están en `compatibility_operations` (`resourceKind = CATALOG_DELETE`), una tabla con nombre de otro módulo. C-2 no los mueve; pasarlos a una tabla propia o renombrarla exige una migración aparte.
 - **Deuda para C-7:** incluir `business_profiles` en el cierre de cuenta y su `logoUrl` en los archivos en uso antes de guardar el primer dato ([contrato, 4.7](catalog-contract.md)).
 - **Ventas V-2 (pendiente, sin empezar):** al editar en Vender un borrador creado desde un pedido, las líneas del pedido conservan su precio y las nuevas usan el vigente ([contrato de ventas, 17](sales-contract.md#17-borrador-de-un-pedido-editado-en-vender-v-2-pendiente)).
