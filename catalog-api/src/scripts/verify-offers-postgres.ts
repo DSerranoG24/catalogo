@@ -7,6 +7,9 @@ import express, { type NextFunction, type Response } from "express";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { createMigratedSchema } from "./local-migrated-schema";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 /**
  * Catálogo C-3 (docs/catalog-contract.md, 4.2 and 4.3): the price of today and the offers, on real PostgreSQL through the HTTP
  * routes. The offers are of today's Bogotá day; the sales read their day from a clock that the checks move forward.

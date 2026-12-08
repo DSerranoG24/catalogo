@@ -6,7 +6,7 @@ import { createCatalogSchema, updateCatalogSchema } from "../schemas/catalog.sch
 import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
 import { createCategorySchema, updateCategorySchema } from "../schemas/category.schema";
 import { createProductSchema, updateProductSchema } from "../schemas/product.schema";
-import { createPublicOrderSchema, updateOrderSchema } from "../schemas/order.schema";
+import { createPublicOrderSchema, storeQuoteSchema, updateOrderSchema } from "../schemas/order.schema";
 import { createProductReviewSchema, moderateProductReviewSchema } from "../schemas/product-review.schema";
 import { createCustomerSchema, updateCustomerSchema, customerListSchema } from "../schemas/customer.schema";
 import { createSaleSchema, updateDraftSaleSchema, convertOrderToSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, salePaymentsSchema,
@@ -34,6 +34,7 @@ const schemas = {
   CreateProduct: createProductSchema,
   UpdateProduct: updateProductSchema,
   CreatePublicOrder: createPublicOrderSchema,
+  StoreQuote: storeQuoteSchema,
   UpdateOrder: updateOrderSchema,
   CreateProductReview: createProductReviewSchema,
   ModerateProductReview: moderateProductReviewSchema,
@@ -407,16 +408,26 @@ const paths = {
   },
   "/api/orders/catalog/{catalogId}": { get: operation("Listar pedidos del catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }) },
   "/api/orders/{orderId}": { patch: operation("Actualizar estado del pedido", { security: secured, parameters: [{ $ref: "#/components/parameters/orderId" }], requestBody: jsonBody("UpdateOrder") }) },
-  "/api/public/catalogs/{publicId}/orders": { post: operation("Crear pedido público", { parameters: [{ $ref: "#/components/parameters/publicId" }], requestBody: jsonBody("CreatePublicOrder"), responses: { "201": response, "400": { description: "Datos inválidos" } } }) },
-  "/api/public/catalogs/{publicId}": { get: operation("Get public catalog", { parameters: [{ $ref: "#/components/parameters/publicId" }] }) },
+  "/api/public/catalogs/{publicId}/orders": { post: operation("Crear pedido público", { parameters: [{ $ref: "#/components/parameters/publicId" }], requestBody: jsonBody("CreatePublicOrder"),
+    description: "C-4: items son variantes {inventoryItemId, quantity, unitPrice}; unitPrice es el precio que vio el cliente, en texto. Idempotente por idempotencyKey. No reserva ni mueve existencias. Con STORE_SOURCE=legacy, items son {productId, quantity} y hace falta quoteToken.",
+    responses: { "201": response, "400": { description: "Datos inválidos" }, "404": { description: "Tienda no encontrada o VARIANT_NOT_FOUND, con inventoryItemIds" }, "409": { description: "PRICE_CHANGED y VARIANT_UNAVAILABLE, con quote; STORE_UPDATED; pedido eliminado" } } }) },
+  "/api/public/catalogs/{publicId}/quote": { post: operation("Cotizar el carrito", { parameters: [{ $ref: "#/components/parameters/publicId" }], requestBody: jsonBody("StoreQuote"),
+    description: "C-4: variantes y cantidades; unitPrice es opcional. {success, quote: {available, priceChanged, total, lines: [{inventoryItemId, quantity, priceChanged, subtotal, variant}]}}. Una variante que ya no está en la tienda llega con variant null.",
+    responses: { "200": response, "400": { description: "Datos inválidos" }, "404": { description: "Tienda no encontrada o VARIANT_NOT_FOUND, con inventoryItemIds" }, "409": { description: "PRICE_CHANGED, con quote; STORE_UPDATED" } } }) },
+  "/api/public/catalogs/{publicId}": { get: operation("Leer la tienda pública", { parameters: [{ $ref: "#/components/parameters/publicId" }],
+    description: "C-4: {success, catalog: {source: INVENTORY, negocio y diseño, categories, products, featuredProductIds, banners}}. Solo referencias elegibles, con el precio vigente y el estado de existencias, nunca el número. Con ?view=store, solo el negocio y el diseño.",
+    responses: { "200": response, "404": { description: "Tienda no encontrada" } } }) },
+  "/api/public/catalogs/{publicId}/products/{id}": { get: operation("Leer un producto de la tienda con sus variantes", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/id" }],
+    description: "C-4: id es el de la referencia. {success, catalog: negocio y diseño, product: {…, variants: [{id, label, images, price, listPrice, offerEndsOn, availability}]}}.",
+    responses: { "200": response, "404": { description: "Tienda o producto no encontrado" } } }) },
   "/api/reviews/{id}": {
     patch: operation("Moderar reseña", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ModerateProductReview") }),
     delete: operation("Eliminar reseña", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
   },
   "/api/reviews/catalog/{catalogId}": { get: operation("List catalog reviews", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }) },
   "/api/public/catalogs/{publicId}/products/{productSlug}/reviews": {
-    get: operation("Listar reseñas públicas", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/productSlug" }] }),
-    post: operation("Crear reseña", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/productSlug" }], requestBody: jsonBody("CreateProductReview"), responses: { "201": response, "400": { description: "Datos inválidos" } } }),
+    get: operation("Listar reseñas públicas (solo con STORE_SOURCE=legacy)", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/productSlug" }] }),
+    post: operation("Crear reseña (solo con STORE_SOURCE=legacy)", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/productSlug" }], requestBody: jsonBody("CreateProductReview"), responses: { "201": response, "400": { description: "Datos inválidos" } } }),
   },
 };
 

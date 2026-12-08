@@ -1001,7 +1001,7 @@ model OrderItem {
   unitPrice   BigInt
   subtotal    BigInt
   /// C-2 (contract 4.8): the variant ordered, its reference, the variant's label and whether an offer applied, copied with the order.
-  /// Nothing writes them until C-4. The trigger order_items_inventory_guard checks that both belong to the owner of the order's catalog.
+  /// Empty in the orders of products of the catalog. The trigger order_items_inventory_guard checks that both belong to the owner of the order's catalog.
   inventoryItemId String?
   productRefId    String?
   variantLabel    String? @db.VarChar(500)

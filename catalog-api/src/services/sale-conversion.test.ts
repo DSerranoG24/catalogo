@@ -218,6 +218,14 @@ test("conversion (F2a-4): another account never learns the saleId of a converted
   assert.equal(f.state.sales.length, 1);
 });
 
+test("C-4: an order of the store converts with the variant it saved and its own price", async () => {
+  const f = setup({ orderPrice: 80, currentPrice: 100 }), line = f.state.order.items[0];
+  // As the store writes it: no catalog product.
+  line.inventoryItemId = f.ids.item; line.inventoryItem = line.product.inventoryItem; line.productId = null; line.product = null;
+  await assert.rejects(f.service.convertOrderToSale("owner", f.ids.order, f.input), /PRICE_DIFFERENCE_REQUIRES_CONFIRMATION/);
+  const result: any = await f.service.convertOrderToSale("owner", f.ids.order, { ...f.input, acceptPriceDifference: true, mode: "CONFIRMED" });
+  assert.deepEqual([result.sale.lines[0].inventoryItemId, result.sale.lines[0].unitPrice, f.state.stock], [f.ids.item, 80n, 3]);
+});
 test("conversion compares with the price of today, the offer included, and records on the line whether the price was the offer", async () => {
   const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
   const offer = (endsOn: string) => ({ offerPrice: 80n, offerStartsOn: day("2026-12-01"), offerEndsOn: day(endsOn) });

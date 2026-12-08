@@ -222,7 +222,8 @@ test("public repository scopes publication and active relations; HTTP signs in o
     const response = await fetch(base + "published?page=2"); assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.catalog.products.length, 25);
-    assert.equal(body.catalog.products[0].stock, 4);
+    assert.equal("stock" in body.catalog.products[0], false);
+    assert.equal(body.catalog.products[0].availability, "AVAILABLE");
     assert.equal("inventoryItem" in body.catalog.products[0], false);
     assert.equal("userId" in body.catalog, false);
     assert.equal(body.catalog.featuredProducts.length, 3);
@@ -256,15 +257,15 @@ test("public stock uses current inventory for linked products and legacy stock o
   } });
 
   const first = await findPublicCatalog("owner-a-public", database);
-  assert.deepEqual(first?.products.map(product => ({ id: product.id, stock: product.stock })), [
-    { id: "legacy", stock: 3 },
-    { id: "linked", stock: 7 },
+  assert.deepEqual(first?.products.map(product => ({ id: product.id, availability: product.availability })), [
+    { id: "legacy", availability: "AVAILABLE" },
+    { id: "linked", availability: "AVAILABLE" },
   ]);
   assert.equal(first?.products.some(product => "inventoryItem" in product), false);
 
   inventoryStock = 1;
   const second = await findPublicCatalog("owner-a-public", database);
-  assert.equal(second?.products.find(product => product.id === "linked")?.stock, 1);
+  assert.equal(second?.products.find(product => product.id === "linked")?.availability, "LOW");
   assert.equal(await findPublicCatalog("owner-b-public", database), null);
 });
 
@@ -359,7 +360,7 @@ test("public prices resolve from owned publication and inventory terms without m
     assert.equal(first.some(product => product.id === "linked-missing-price"), false);
     assert.equal(first.some(product => product.id === "foreign-inventory"), false);
     assert.deepEqual(first.find(product => product.id === "linked-active-sale"), {
-      id: "linked-active-sale", featured: false, stock: 1, availability: "AVAILABLE", price: 1000, images: [], regularPrice: 1500, discountPercent: 33, saleEndsAt: activeUntil.toISOString(),
+      id: "linked-active-sale", featured: false, availability: "LOW", price: 1000, images: [], regularPrice: 1500, discountPercent: 33, saleEndsAt: activeUntil.toISOString(),
     });
     assert.equal(first.find(product => product.id === "linked-expired-sale")?.price, 1200);
     assert.equal(first.find(product => product.id === "linked-expired-sale")?.regularPrice, null);

@@ -41,7 +41,7 @@ export async function resolveCart(
     const stock = product.inventoryItem?.stock ?? product.stock;
     return {
       productId: item.productId, quantity: item.quantity,
-      product: { id: product.id, name: product.name, ...pricing, stock, availability: publicAvailability(stock, product.inventoryItem?.minimumStock) },
+      product: { id: product.id, name: product.name, ...pricing, availability: publicAvailability(stock, product.inventoryItem?.minimumStock) },
       inventoryItemId: product.inventoryItemId ?? null,
       publication: product.publication ?? null,
       basePrice,
@@ -51,7 +51,7 @@ export async function resolveCart(
     };
   });
   // Stock is informative and can be ordered at 0: a sale at the counter must not invalidate what the buyer confirmed.
-  const confirmed = lines.map(line => line.product === null ? line : { ...line, product: { ...line.product, stock: undefined, availability: undefined } });
+  const confirmed = lines.map(line => line.product === null ? line : { ...line, product: { ...line.product, availability: undefined } });
   const token = "q1." + createHash("sha256").update(JSON.stringify({ catalogId: catalog.id, owner: catalog.userId, lines: confirmed })).digest("hex");
   return { offers, quote: { token, lines: lines.map(({ productId, quantity, product }) => ({ productId, quantity, product })), available: lines.every(line => line.product !== null) } };
 }

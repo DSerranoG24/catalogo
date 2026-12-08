@@ -3,6 +3,35 @@ import { prisma } from "../config/prisma";
 import { recoverIdempotentOrder } from "./order-idempotency";
 import { lockCartQuote, resolveCart, quoteOrder, QuoteChangedError } from "../services/cart-quote";
 import { deletedOrderKeyHash } from "./order-privacy.repository";
+import { storeReadsInventory } from "../config/store-source";
+import { bogotaToday } from "../services/expense-dates";
+import { storeUpdated, variantOrder } from "../services/public-store";
+import { readVariantCart } from "./public-store.repository";
+
+type CatalogLine = { productId: string; quantity: number };
+type VariantLine = { inventoryItemId: string; quantity: number; unitPrice: string };
+const areVariants = (items: CatalogLine[] | VariantLine[]): items is VariantLine[] => "inventoryItemId" in items[0]!;
+
+/** C-4: the variants, at the price of today and only if it is the one the buyer saw. Nothing is locked: the order keeps a copy and moves no stock. */
+async function variantLines(tx: Prisma.TransactionClient, ownerId: string, items: VariantLine[]) {
+  const day = bogotaToday();
+  return variantOrder(await readVariantCart(tx, ownerId, items, day), day);
+}
+
+/** The products of the catalog (STORE_SOURCE=legacy), with the quote the buyer confirmed. */
+async function catalogLines(tx: Prisma.TransactionClient, catalog: { id: string; userId: string }, requested: CatalogLine[], quoteToken?: string) {
+  await lockCartQuote(tx, catalog.id, requested);
+  const currentCatalog = await tx.catalog.findFirst({
+    where: { id: catalog.id, userId: catalog.userId, active: true, archivedAt: null }, select: { id: true },
+  });
+  if (!currentCatalog) throw new QuoteChangedError(null);
+  const { quote, offers } = await resolveCart(tx, catalog, requested);
+  if (!quoteToken) throw new QuoteChangedError(quote, "QUOTE_REQUIRED");
+  if (!/^q1\.[a-f0-9]{64}$/.test(quoteToken)) throw new QuoteChangedError(quote, "QUOTE_INVALID");
+  if (quote.token !== quoteToken || !quote.available) throw new QuoteChangedError(quote);
+  return quoteOrder(quote, offers);
+}
+
 const publicOrderReceipt = {
   id: true,
   status: true,
@@ -23,7 +52,7 @@ export async function createPublicOrder(
     notes?: string;
     idempotencyKey?: string;
     quoteToken?: string;
-    items: { productId: string; quantity: number }[];
+    items: CatalogLine[] | VariantLine[];
   },
   database = prisma
 ) {
@@ -49,16 +78,11 @@ export async function createPublicOrder(
       if (existing) return existing;
     }
 
-    await lockCartQuote(transaction, catalog.id, data.items);
-    const currentCatalog = await transaction.catalog.findFirst({
-      where: { id: catalog.id, userId: catalog.userId, active: true, archivedAt: null }, select: { id: true },
-    });
-    if (!currentCatalog) throw new QuoteChangedError(null);
-    const { quote, offers } = await resolveCart(transaction, catalog, data.items);
-    if (!data.quoteToken) throw new QuoteChangedError(quote, "QUOTE_REQUIRED");
-    if (!/^q1\.[a-f0-9]{64}$/.test(data.quoteToken)) throw new QuoteChangedError(quote, "QUOTE_INVALID");
-    if (quote.token !== data.quoteToken || !quote.available) throw new QuoteChangedError(quote);
-    const { items, total } = quoteOrder(quote, offers);
+    // After the receipt: an order already created is answered even if the store changed its source meanwhile.
+    if (areVariants(data.items) !== storeReadsInventory()) throw storeUpdated();
+    const { items, total } = areVariants(data.items)
+      ? await variantLines(transaction, catalog.userId, data.items)
+      : await catalogLines(transaction, catalog, data.items, data.quoteToken);
 
     return transaction.order.create({
       data: {

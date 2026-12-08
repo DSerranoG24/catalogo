@@ -6,6 +6,9 @@ import { getCartQuote } from "../services/cart-quote";
 import { createPublicOrder } from "./order.repository";
 import { findQuotation, quotationStillAccessible } from "./quotation.repository";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 const input = { customerName: "Cliente de prueba", customerPhone: "3000000000", customerAddress: "Direccion de prueba", consent: true as const, items: [{ productId: "product", quantity: 2 }] };
 
 // Prisma's dynamic delegates cannot be replaced by Node's descriptor-based mock.method.

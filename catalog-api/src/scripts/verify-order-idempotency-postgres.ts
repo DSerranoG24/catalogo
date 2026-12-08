@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { createMigratedSchema } from "./local-migrated-schema";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 async function main() {
   const { close } = await createMigratedSchema("order_idempotency");
   try { await verify(); } finally { await close(); }

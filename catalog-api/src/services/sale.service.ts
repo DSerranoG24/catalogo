@@ -103,7 +103,7 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       // F2a-3c (owner's decision): a converted order becomes a CONFIRMED sale that is charged and delivered from its
       // detail in Historial; delivering in the same call is no longer offered. Earlier receipts still replay above.
       if (input.mode === "DELIVERED") throw new Error("ORDER_CONVERSION_DELIVERY_REMOVED");
-      const order = await tx.order.findFirst({ where: { id: orderId, catalog: { userId } }, include: { items: { include: { product: { include: { inventoryItem: { include: { commercialTerms: true } } } } } }, catalog: true } });
+      const order = await tx.order.findFirst({ where: { id: orderId, catalog: { userId } }, include: { items: { include: { inventoryItem: { include: { commercialTerms: true } }, product: { include: { inventoryItem: { include: { commercialTerms: true } } } } } }, catalog: true } });
       if (!order) throw new Error("ORDER_NOT_FOUND");
       // A second key for an already converted order: the order lock serializes them; answer with a conflict, not a unique-index 500.
       // F2a-4: the error carries the owner's existing sale so the panel can open it (the lookup is scoped to userId).
@@ -111,7 +111,8 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       if (existingSale) throw new OrderAlreadyConvertedError(existingSale.id);
       if (!["PENDING", "CONFIRMED"].includes(order.status)) throw new Error("ORDER_STATUS_NOT_CONVERTIBLE");
       const customer = input.customerId ? await findActiveSaleCustomer(tx, userId, input.customerId) : null;
-      const bases = order.items.map((line: any) => { const item = line.product?.inventoryItem; if (!line.productId || !item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); return { line, item }; });
+      // C-4: the variant the buyer chose. An order of a product of the catalog reaches it through the product.
+      const bases = order.items.map((line: any) => { const item = line.inventoryItem ?? line.product?.inventoryItem; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); return { line, item }; });
       // Confirmed/delivered conversions read stock, terms and cost only after locking the items in id order.
       const locked = input.mode === "DRAFT" ? null : await lockItems(tx, userId, bases.map(row => row.item.id));
       // C-3: compared with the price of today (precioVigente). The order keeps its frozen price (sales contract, 9) and whether it was an offer.

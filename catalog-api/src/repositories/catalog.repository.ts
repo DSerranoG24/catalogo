@@ -213,7 +213,7 @@ export async function findPublicCatalog(publicId: string, database = prisma) {
     },
   });
   if (!catalog) return null;
-  const products = catalog.products.flatMap(({ inventoryItem, publication, ...product }) => {
+  const products = catalog.products.flatMap(({ inventoryItem, publication, stock, ...product }) => {
     const ownedInventory = inventoryItem?.userId === catalog.userId ? inventoryItem : null;
     if (inventoryItem && !ownedInventory) return [];
     const price = resolvePublicProductPrice({ ...product, inventoryItem, publication }, catalog.userId);
@@ -222,9 +222,7 @@ export async function findPublicCatalog(publicId: string, database = prisma) {
     return [{
       ...product,
       price,
-      // The exact number stays only until C-4: the cart published before C-1 requires it.
-      stock: ownedInventory?.stock ?? product.stock,
-      availability: publicAvailability(ownedInventory?.stock ?? product.stock, ownedInventory?.minimumStock),
+      availability: publicAvailability(ownedInventory?.stock ?? stock, ownedInventory?.minimumStock),
       images: inheritedImage
         ? [{ id: inheritedImage.id, url: inheritedImage.storagePath, alt: inheritedImage.alt, position: inheritedImage.position }]
         : product.images,

@@ -1,8 +1,10 @@
 import { Request, Response } from "express";
 import { findPublicCatalog } from "../repositories/catalog.repository";
 import { getCartQuote, QuoteChangedError } from "../services/cart-quote";
-import { createPublicOrderSchema, publicQuoteSchema } from "../schemas/order.schema";
+import { createPublicOrderSchema, publicQuoteSchema, storeQuoteSchema } from "../schemas/order.schema";
 import { createPublicOrder } from "../services/order.service";
+import { StoreCartError, storeUpdated } from "../services/public-store";
+import { sendStoreCartError } from "./public-store.controller";
 import { createProductImageSignedUrls } from "../services/storage.service";
 import { getPublicProductPricing } from "../services/product-pricing";
 import { quotationBaseUrl, quotationLabel, quotationUrl } from "../services/quotation-data";
@@ -59,6 +61,7 @@ export function makePublicOrderController(deps = {
     try {
       order = await deps.create(req.params.publicId as string, parsed.data);
     } catch (error) {
+      if (error instanceof StoreCartError) return sendStoreCartError(res, error);
       if (error instanceof QuoteChangedError) {
         return res.status(409).set("Cache-Control", "no-store").json({ success: false, code: error.code,
           message: "La cotización cambió. Revisa el carrito y confirma nuevamente antes de enviar el pedido.", quote: error.quote });
@@ -109,6 +112,8 @@ export const createPublicOrderController = makePublicOrderController();
 
 export async function createCartQuoteController(req: Request, res: Response) {
   const parsed = publicQuoteSchema.safeParse(req.body);
+  // Variants: a page opened before the store went back to the products of the catalog.
+  if (!parsed.success && storeQuoteSchema.safeParse(req.body).success) return sendStoreCartError(res, storeUpdated());
   if (!parsed.success) return res.status(400).json({ success: false, message: "Revisa los productos y cantidades" });
   try {
     const quote = await getCartQuote(req.params.publicId as string, parsed.data.items);

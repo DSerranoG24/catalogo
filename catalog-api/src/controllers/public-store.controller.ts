@@ -1,0 +1,61 @@
+import { Request, Response } from "express";
+import { findStoreCatalog, findStoreReference, findStoreReferences, quoteVariantCart } from "../repositories/public-store.repository";
+import { storeQuoteSchema } from "../schemas/order.schema";
+import { bogotaToday } from "../services/expense-dates";
+import { assertSeenPrices, cartPaths, cartQuoteView, productPage, productPaths, StoreCartError, storePage, storePaths, storeUpdated, storeView, type SignedUrl } from "../services/public-store";
+import { createProductImageSignedUrls } from "../services/storage.service";
+
+export function sendStoreCartError(res: Response, error: StoreCartError) {
+  return res.status(error.status).set("Cache-Control", "no-store").json({ success: false, code: error.code, message: error.message, ...error.detail });
+}
+
+/** Public store read from the inventory (docs/catalog-contract.md, 4.1). The routes choose between this and the previous code. */
+export function makePublicStoreController(deps = {
+  catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart,
+  signAll: (paths: string[]) => createProductImageSignedUrls(paths), today: () => bogotaToday(),
+}) {
+  const signed = async (paths: string[]): Promise<SignedUrl> => { const urls = await deps.signAll(paths); return path => urls.get(path) ?? null; };
+  const notFound = (res: Response, message: string) => res.status(404).json({ success: false, message });
+  return {
+    /** The whole store. `?view=store` answers only the business and the design: what the cart needs besides its quote. */
+    async store(req: Request, res: Response) {
+      try {
+        const catalog = await deps.catalog(req.params.publicId as string);
+        if (!catalog) return notFound(res, "Catálogo no encontrado");
+        if (req.query.view === "store") return res.json({ success: true, catalog: storeView(catalog, await signed(catalog.logoUrl ? [catalog.logoUrl] : [])) });
+        const references = await deps.references(catalog.userId);
+        return res.json({ success: true, catalog: storePage(catalog, references, deps.today(), await signed(storePaths(catalog, references))) });
+      } catch { return res.status(500).json({ success: false, message: "No se pudo cargar el catálogo" }); }
+    },
+    async product(req: Request, res: Response) {
+      try {
+        const catalog = await deps.catalog(req.params.publicId as string);
+        if (!catalog) return notFound(res, "Catálogo no encontrado");
+        const reference = await deps.reference(catalog.userId, req.params.productId as string);
+        if (!reference) return notFound(res, "Producto no encontrado");
+        const url = await signed(productPaths(catalog, reference)), product = productPage(reference, deps.today(), url);
+        if (!product) return notFound(res, "Producto no encontrado");
+        return res.json({ success: true, catalog: storeView(catalog, url), product });
+      } catch { return res.status(500).json({ success: false, message: "No se pudo cargar el producto" }); }
+    },
+    async quote(req: Request, res: Response) {
+      const parsed = storeQuoteSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ success: false, message: "Revisa los productos y cantidades" });
+      try {
+        // Products of the catalog: a page opened before the store read the inventory.
+        const items = parsed.data.items.flatMap(item => "inventoryItemId" in item ? [item] : []);
+        if (!items.length) throw storeUpdated();
+        const day = deps.today(), cart = await deps.quote(req.params.publicId as string, items, day);
+        // Without photos the buyer can still order.
+        const url = await signed(cartPaths(cart)).catch((): SignedUrl => () => null);
+        assertSeenPrices(cart, day, url);
+        return res.set("Cache-Control", "no-store").json({ success: true, quote: cartQuoteView(cart, day, url) });
+      } catch (error) {
+        if (error instanceof StoreCartError) return sendStoreCartError(res, error);
+        if (error instanceof Error && error.message === "CATALOG_NOT_FOUND") return notFound(res, "Catálogo no encontrado");
+        return res.status(500).json({ success: false, message: "No se pudo cotizar el carrito" });
+      }
+    },
+  };
+}
+export const publicStoreController = makePublicStoreController();

@@ -12,6 +12,9 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import { Prisma, PrismaClient } from "@prisma/client";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 const requireModule = createRequire(__filename);
 const runId = randomUUID().replaceAll("-", "");
 const schema = `theme_verify_${runId}`;

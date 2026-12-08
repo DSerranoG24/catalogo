@@ -19,7 +19,7 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 /** API variables a test may not inherit from the shell (or, before this guard, from a .env file). */
 export const API_VARIABLES = ["DATABASE_URL", "DIRECT_URL", "SHADOW_DATABASE_URL", "JWT_SECRET", "SUPABASE_URL", "SUPABASE_SECRET_KEY",
   "PUBLIC_API_URL", "APP_PUBLIC_URL", "CORS_ORIGINS", "MAIL_MODE", "MAIL_FROM", "BREVO_API_KEY", "BREVO_SENDER_NAME",
-  "BREVO_SENDER_EMAIL", "GOOGLE_CLIENT_ID", "PORT", "DOTENV_CONFIG_PATH"] as const;
+  "BREVO_SENDER_EMAIL", "GOOGLE_CLIENT_ID", "PORT", "STORE_SOURCE", "DOTENV_CONFIG_PATH"] as const;
 /** Harmless values for the variables the API requires at import: a fresh JWT secret and a storage URL where nothing listens. */
 export function harmlessTestSecrets() {
   return { JWT_SECRET: randomBytes(48).toString("hex"), SUPABASE_URL: "http://127.0.0.1:9", SUPABASE_SECRET_KEY: "tests-not-a-key" };

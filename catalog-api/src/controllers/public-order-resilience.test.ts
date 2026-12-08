@@ -11,6 +11,9 @@ import { quotationBaseUrl } from "../services/quotation-data";
 import { QuotationFailureEvent } from "../services/quotation-errors";
 import type { makePublicOrderController } from "./public-catalog.controller";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 const publicId = "11111111-1111-4111-8111-111111111111";
 const productId = "22222222-2222-4222-8222-222222222222";
 const orderId = "33333333-3333-4333-8333-333333333333";

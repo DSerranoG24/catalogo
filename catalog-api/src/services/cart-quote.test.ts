@@ -5,6 +5,9 @@ import { prisma } from "../config/prisma";
 import { getCartQuote, resolveCartQuote, QuoteChangedError } from "./cart-quote";
 import { createPublicOrder } from "../repositories/order.repository";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 function fixture(linked = false) {
   const catalog = { id: "catalog", userId: "owner" };
   let active = true;

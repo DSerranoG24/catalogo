@@ -10,6 +10,9 @@ import { createPublicOrderSchema } from "../schemas/order.schema";
 import { CUSTOMER_CONSENT_VERSIONS } from "../services/customer-consent";
 import { anonymizeOrderSchema } from "../schemas/order-privacy.schema";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 const input = { confirmation: "ANONIMIZAR" as const, clientDataReviewed: true as const, redactProductNames: false, redactSellerFields: [] };
 const seller = { name: "Negocio", nit: null, phone: "1111111", whatsappPhone: null, address: null,
   businessHours: null, email: null, instagramUrl: null, facebookUrl: null, tiktokUrl: null, quotationTerms: "Condiciones del vendedor" };

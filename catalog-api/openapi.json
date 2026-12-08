@@ -2494,6 +2494,12 @@
           },
           "400": {
             "description": "Datos inválidos"
+          },
+          "404": {
+            "description": "Tienda no encontrada o VARIANT_NOT_FOUND, con inventoryItemIds"
+          },
+          "409": {
+            "description": "PRICE_CHANGED y VARIANT_UNAVAILABLE, con quote; STORE_UPDATED; pedido eliminado"
           }
         },
         "parameters": [
@@ -2510,25 +2516,84 @@
               }
             }
           }
-        }
+        },
+        "description": "C-4: items son variantes {inventoryItemId, quantity, unitPrice}; unitPrice es el precio que vio el cliente, en texto. Idempotente por idempotencyKey. No reserva ni mueve existencias. Con STORE_SOURCE=legacy, items son {productId, quantity} y hace falta quoteToken."
       }
     },
-    "/api/public/catalogs/{publicId}": {
-      "get": {
-        "summary": "Get public catalog",
+    "/api/public/catalogs/{publicId}/quote": {
+      "post": {
+        "summary": "Cotizar el carrito",
         "responses": {
           "200": {
             "description": "Respuesta de la API"
           },
           "400": {
-            "description": "Solicitud inválida"
+            "description": "Datos inválidos"
+          },
+          "404": {
+            "description": "Tienda no encontrada o VARIANT_NOT_FOUND, con inventoryItemIds"
+          },
+          "409": {
+            "description": "PRICE_CHANGED, con quote; STORE_UPDATED"
           }
         },
         "parameters": [
           {
             "$ref": "#/components/parameters/publicId"
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreQuote"
+              }
+            }
+          }
+        },
+        "description": "C-4: variantes y cantidades; unitPrice es opcional. {success, quote: {available, priceChanged, total, lines: [{inventoryItemId, quantity, priceChanged, subtotal, variant}]}}. Una variante que ya no está en la tienda llega con variant null."
+      }
+    },
+    "/api/public/catalogs/{publicId}": {
+      "get": {
+        "summary": "Leer la tienda pública",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "404": {
+            "description": "Tienda no encontrada"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/publicId"
+          }
+        ],
+        "description": "C-4: {success, catalog: {source: INVENTORY, negocio y diseño, categories, products, featuredProductIds, banners}}. Solo referencias elegibles, con el precio vigente y el estado de existencias, nunca el número. Con ?view=store, solo el negocio y el diseño."
+      }
+    },
+    "/api/public/catalogs/{publicId}/products/{id}": {
+      "get": {
+        "summary": "Leer un producto de la tienda con sus variantes",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "404": {
+            "description": "Tienda o producto no encontrado"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/publicId"
+          },
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "description": "C-4: id es el de la referencia. {success, catalog: negocio y diseño, product: {…, variants: [{id, label, images, price, listPrice, offerEndsOn, availability}]}}."
       }
     },
     "/api/reviews/{id}": {
@@ -2610,7 +2675,7 @@
     },
     "/api/public/catalogs/{publicId}/products/{productSlug}/reviews": {
       "get": {
-        "summary": "Listar reseñas públicas",
+        "summary": "Listar reseñas públicas (solo con STORE_SOURCE=legacy)",
         "responses": {
           "200": {
             "description": "Respuesta de la API"
@@ -2629,7 +2694,7 @@
         ]
       },
       "post": {
-        "summary": "Crear reseña",
+        "summary": "Crear reseña (solo con STORE_SOURCE=legacy)",
         "responses": {
           "201": {
             "description": "Respuesta de la API"
@@ -5719,6 +5784,12 @@
       "CreatePublicOrder": {
         "type": "object",
         "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
           "customerName": {
             "type": "string",
             "minLength": 1,
@@ -5753,33 +5824,81 @@
             "type": "boolean",
             "const": true
           },
+          "customerConsentVersion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notes": {
             "type": "string",
             "maxLength": 500
           },
+          "quoteToken": {
+            "type": "string",
+            "maxLength": 200
+          },
           "items": {
-            "minItems": 1,
-            "maxItems": 50,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "productId": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "quantity": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 99
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "productId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99
+                    }
+                  },
+                  "required": [
+                    "productId",
+                    "quantity"
+                  ]
                 }
               },
-              "required": [
-                "productId",
-                "quantity"
-              ]
-            }
+              {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "inventoryItemId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99
+                    },
+                    "unitPrice": {
+                      "type": "string",
+                      "pattern": "^\\d{1,19}$"
+                    }
+                  },
+                  "required": [
+                    "inventoryItemId",
+                    "quantity",
+                    "unitPrice"
+                  ]
+                }
+              }
+            ]
           }
         },
         "required": [
@@ -5787,6 +5906,70 @@
           "customerPhone",
           "customerAddress",
           "consent",
+          "items"
+        ]
+      },
+      "StoreQuote": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "inventoryItemId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99
+                    },
+                    "unitPrice": {
+                      "type": "string",
+                      "pattern": "^\\d{1,19}$"
+                    }
+                  },
+                  "required": [
+                    "inventoryItemId",
+                    "quantity"
+                  ]
+                }
+              },
+              {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "productId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99
+                    }
+                  },
+                  "required": [
+                    "productId",
+                    "quantity"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "required": [
           "items"
         ]
       },

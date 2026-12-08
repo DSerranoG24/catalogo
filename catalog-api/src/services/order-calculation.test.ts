@@ -17,7 +17,7 @@ test("client prices are ignored and order totals use current server product pric
   if (!parsed.success) return;
 
   const result = calculatePublicOrder(
-    parsed.data.items,
+    parsed.data.items.flatMap(item => "productId" in item ? [item] : []),
     [{ id: productId, name: "Item", price: 700, salePrice: null, saleStartsAt: null, saleEndsAt: null }],
     new Date("2026-10-23T12:00:00.000Z")
   );

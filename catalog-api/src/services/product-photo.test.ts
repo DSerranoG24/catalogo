@@ -14,6 +14,9 @@ import { makePhotoRouter, makeCompletePhotoHandler } from "../routes/product-pho
 import { apiErrorHandler } from "../middlewares/error.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 const catalogId = randomUUID(), userId = randomUUID(), otherUser = randomUUID();
 const image = { buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), mimetype: "image/png", originalname: "IMG_8432.png" };
 function fixture() {

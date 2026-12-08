@@ -6,6 +6,9 @@ import type { Server } from "node:http";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { storageDouble } from "./local-storage-double";
 
+// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
+process.env.STORE_SOURCE = "legacy";
+
 /**
  * Catálogo C-1: the published store (docs/catalog-diagnosis.md, 4). Real HTTP API and PostgreSQL, and a Storage double on
  * loopback that keeps its objects in memory. Every check runs even if another fails, so it can be executed on the code
@@ -112,8 +115,8 @@ async function main() {
 
     const setStock = (stock: number, minimumStock = 0) => db.inventoryItem.update({ where: { id: plainItem.id }, data: { stock, minimumStock } });
     const plainLine = [{ productId: plain.id, quantity: 1 }];
-    // Same low-stock rule as Inventario and Inicio. A minimum of 0 never says LOW yet: C-4 applies the threshold of 2 (catalog-contract.md, 4.5).
-    for (const [stock, minimum, expected] of [[10, 3, "AVAILABLE"], [3, 3, "LOW"], [0, 3, "OUT"], [1, 0, "AVAILABLE"], [0, 0, "OUT"]] as const) {
+    // Without a minimum the threshold is 2 (catalog-contract.md, 4.5).
+    for (const [stock, minimum, expected] of [[10, 3, "AVAILABLE"], [3, 3, "LOW"], [0, 3, "OUT"], [3, 0, "AVAILABLE"], [2, 0, "LOW"], [0, 0, "OUT"]] as const) {
       await check(`DISPONIBILIDAD_${stock}_MINIMO_${minimum}`, async () => {
         await setStock(stock, minimum);
         const result = await store(shop);
@@ -123,8 +126,7 @@ async function main() {
         assert.equal(body.quote.lines[0].product.availability, expected);
         assert.equal(body.quote.available, true, "un agotado se puede pedir");
         assert.ok(!JSON.stringify(body).includes("minimumStock"));
-        // The cart published before C-1 requires it; C-4 removes it from both responses.
-        assert.equal(body.quote.lines[0].product.stock, stock);
+        for (const text of [result.text, JSON.stringify(body)]) assert.ok(!text.includes('"stock"'), "el número de existencias no es público");
       });
     }
     await setStock(10);

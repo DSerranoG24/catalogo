@@ -36,7 +36,7 @@ test("the store ignores an offer that is not below the current price, active or 
   assert.deepEqual(getPublicProductPricing(promotion, startsAt), getCurrentProductPricing(promotion, startsAt));
 });
 
-test("public availability: the low-stock rule of Inventario, never below a minimum of 1", () => {
+test("public availability: up to the minimum, or 2 without one, is LOW", () => {
   assert.deepEqual([publicAvailability(0), publicAvailability(1), publicAvailability(0, 3), publicAvailability(3, 3), publicAvailability(4, 3), publicAvailability(-1, 3)],
-    ["OUT", "AVAILABLE", "OUT", "LOW", "AVAILABLE", "OUT"]);
+    ["OUT", "LOW", "OUT", "LOW", "AVAILABLE", "OUT"]);
 });

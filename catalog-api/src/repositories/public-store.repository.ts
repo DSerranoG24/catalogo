@@ -1,0 +1,61 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "../config/prisma";
+import { bogotaToday } from "../services/expense-dates";
+import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVariantSelect, type StoreReferenceWithVariants, type VariantCartItem } from "../services/public-store";
+import { visibleReferenceWhere } from "../services/store-eligibility";
+
+// Reads of the public store from the inventory. They never write nor lock, and always filter by the owner of the catalog.
+const open = (publicId: string) => ({ publicId, active: true, archivedAt: null });
+const withVariants = { ...storeReferenceSelect, variants: { select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
+
+function groupBy<T>(rows: T[], key: (row: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) { const group = groups.get(key(row)); if (group) group.push(row); else groups.set(key(row), [row]); }
+  return groups;
+}
+
+export async function findStoreCatalog(publicId: string, database = prisma) {
+  return database.catalog.findFirst({ where: open(publicId), select: storeCatalogSelect });
+}
+
+/**
+ * The newest references first, as the store so far. Each table is read once by its owner and joined here: for a relation with two
+ * columns (variant and owner) Prisma writes one OR per row, and PostgreSQL runs out of stack with thousands of variants.
+ */
+export async function findStoreReferences(ownerId: string, database = prisma): Promise<StoreReferenceWithVariants[]> {
+  const { category: _category, ...columns } = storeReferenceSelect, { commercialTerms, images: photos, ...variantColumns } = storeVariantSelect;
+  const inVisible = { userId: ownerId, product: { is: visibleReferenceWhere } };
+  const [references, categories, variants, terms, images] = await Promise.all([
+    database.inventoryProduct.findMany({ where: { ownerId, ...visibleReferenceWhere }, select: { ...columns, categoryId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }),
+    database.inventoryCategory.findMany({ where: { ownerId }, select: storeReferenceSelect.category.select }),
+    database.inventoryItem.findMany({ where: inVisible, select: { ...variantColumns, productId: true }, orderBy: withVariants.variants.orderBy }),
+    database.itemCommercialTerms.findMany({ where: { userId: ownerId }, select: { ...commercialTerms.select, itemId: true } }),
+    database.inventoryItemImage.findMany({ where: { item: { is: inVisible } }, select: { ...photos.select, inventoryItemId: true }, orderBy: photos.orderBy }),
+  ]);
+  const categoryById = new Map(categories.map(category => [category.id, category])), termsByItem = new Map(terms.map(row => [row.itemId, row]));
+  const imagesByItem = groupBy(images, image => image.inventoryItemId), variantsByReference = groupBy(variants, variant => variant.productId);
+  return references.flatMap(({ categoryId, ...reference }) => {
+    const category = categoryId === null ? null : categoryById.get(categoryId);
+    // Moved to a category created between two reads: it is in the next one.
+    if (category === undefined) return [];
+    return [{ ...reference, category, variants: (variantsByReference.get(reference.id) ?? []).map(variant => ({ ...variant, commercialTerms: termsByItem.get(variant.id) ?? null, images: imagesByItem.get(variant.id) ?? [] })) }];
+  });
+}
+
+export async function findStoreReference(ownerId: string, id: string, database = prisma) {
+  return database.inventoryProduct.findFirst({ where: { id, ownerId, ...visibleReferenceWhere }, select: withVariants });
+}
+
+export async function readVariantCart(tx: Prisma.TransactionClient, ownerId: string, items: VariantCartItem[], day: string) {
+  const variants = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: items.map(item => item.inventoryItemId) } }, select: { ...storeVariantSelect, product: { select: storeReferenceSelect } } });
+  return resolveVariantCart(items, variants, day);
+}
+
+/** Anonymous read: one consistent snapshot and no row locks. The order checks it again. */
+export async function quoteVariantCart(publicId: string, items: VariantCartItem[], day = bogotaToday(), database = prisma) {
+  return database.$transaction(async tx => {
+    const catalog = await tx.catalog.findFirst({ where: open(publicId), select: { userId: true } });
+    if (!catalog) throw new Error("CATALOG_NOT_FOUND");
+    return readVariantCart(tx, catalog.userId, items, day);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+}
