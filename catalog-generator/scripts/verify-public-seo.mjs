@@ -90,7 +90,7 @@ async function run() {
   const landingCanonical = landing.split("</head>")[0].match(/<link rel="canonical" href="([^"]+)"/);
   assert.ok(landingCanonical);
   assert.equal(new URL(landingCanonical[1]).href, "https://catalogo-pink.vercel.app/");
-  for (const path of ["/login", "/dashboard", "/dashboard/catalogos/nuevo", "/c/demo/carrito"]) {
+  for (const path of ["/login", "/dashboard", "/dashboard/catalogo", "/c/demo/carrito"]) {
     assert.match(await (await fetch(base + path)).text(), /name="robots" content="noindex, nofollow"/, path);
   }
   for (const id of ["temporary", "invalid", "slow"]) {

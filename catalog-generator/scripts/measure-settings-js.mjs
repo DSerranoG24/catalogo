@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 export async function measureSettingsJavaScript(base) {
-  const response = await fetch(`${base}/dashboard/catalogos/local-catalog`);
+  const response = await fetch(`${base}/dashboard/catalogo?seccion=diseno`);
   assert.equal(response.status, 200);
   const html = await response.text();
   const scripts = [...new Set([...html.matchAll(/<script\b([^>]*)src="([^"]+)"([^>]*)>/g)]

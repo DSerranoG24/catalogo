@@ -677,9 +677,7 @@ try {
     // Pedidos → «Convertir a venta»: no «Confirmar y entregar»; a confirmed conversion opens its detail, charged and delivered there.
     for (const [width, target] of [[1440, orders[0]], [375, orders[1]]]) {
       await viewport(width);
-      await command("Page.navigate", { url: `http://localhost:4338/dashboard/catalogos/${catalog.id}` });
-      await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Órdenes')`, "espacio del catálogo");
-      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Órdenes').click()`);
+      await command("Page.navigate", { url: "http://localhost:4338/dashboard/ventas/pedidos" });
       const article = `[...document.querySelectorAll('article')].find(a=>a.textContent.includes(${JSON.stringify(target.customerName)}))`;
       await waitFor(article, "pedido");
       await evaluate(`[...${article}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Convertir a venta').click()`);
@@ -709,9 +707,7 @@ try {
     // F2a-4: retries keep the operationId; «ya se convirtió» opens the existing sale, or links to Historial with an older API.
     await viewport(1440);
     const openConversion = async target => {
-      await command("Page.navigate", { url: `http://localhost:4338/dashboard/catalogos/${catalog.id}` });
-      await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Órdenes')`, "espacio del catálogo");
-      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Órdenes').click()`);
+      await command("Page.navigate", { url: "http://localhost:4338/dashboard/ventas/pedidos" });
       const article = `[...document.querySelectorAll('article')].find(a=>a.textContent.includes(${JSON.stringify(target.customerName)}))`;
       await waitFor(`${article}&&[...${article}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Convertir a venta')`, "pedido sin convertir");
       await evaluate(`[...${article}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Convertir a venta').click()`);
@@ -753,7 +749,7 @@ try {
     await waitFor(`document.querySelector('[data-order-already-converted]')?.textContent.includes("Este pedido ya se convirtió en venta")`, "aviso sin saleId");
     assert.equal(await evaluate(`document.querySelector('[data-order-already-converted] a').getAttribute('href')`), "/dashboard/ventas/historial", "link to Historial");
     assert.equal(await evaluate(`document.body.innerText.includes("ORDER_ALREADY_CONVERTED")`), false, "never the raw code");
-    assert.equal(await evaluate(`location.pathname`), `/dashboard/catalogos/${catalog.id}`, "stays on Pedidos");
+    assert.equal(await evaluate(`location.pathname`), "/dashboard/ventas/pedidos", "stays on Pedidos");
     conversionWithoutSaleId = false;
     checks.push("Pedidos (F2a-4): an older API without saleId shows «Este pedido ya se convirtió en venta» with a link to Historial; the raw code never appears");
 

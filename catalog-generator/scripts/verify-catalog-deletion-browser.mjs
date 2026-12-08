@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
+import { storeRead } from "./store-fixture.mjs";
 
-// C-1b: «Eliminar catálogo definitivamente» (list and inside the catalog) and «Imágenes sin uso» of /admin. Simulated API on loopback.
+// C-1b and C-6: «Eliminar tienda» (danger zone of Diseño) and «Imágenes sin uso» of /admin. Simulated API on loopback.
 const id = n => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 const catalogOf = (n, name, archivedAt = null) => ({ id: id(n), publicId: id(n), name, slug: `tienda-${n}`, template: "TECH", active: true, archivedAt, logoUrl: null });
-let catalogs = [catalogOf(1, "1Hora"), catalogOf(2, "1Hora"), catalogOf(3, "Con ventas"), catalogOf(4, "Archivado", "2026-12-01T00:00:00Z")];
+let catalogs = [catalogOf(1, "1Hora")]; // one store per account: each part sets its own
 const counts = { products: 2, photos: 1, categories: 3, banners: 2, reviews: 4, orders: 13, files: 6, ordersWithSale: 0 };
 const writes = [], checks = [];
 let failures = [], orphanReply, routeMissing = false;
@@ -13,20 +14,15 @@ const review = { listId: "2026-12-07T12:00:00.000Z", listHash: "a".repeat(64), b
   unknown: { total: 1, files: [{ path: "manual/foto.png", bytes: null, uploadedAt: "2026-10-01T12:00:00.000Z" }] } };
 
 async function handler(req, res) {
-  const { pathname } = new URL(req.url, "https://127.0.0.1:4339");
+  const { pathname, searchParams } = new URL(req.url, "https://127.0.0.1:4339");
   const reply = (data, status = 200) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
   const chunks = []; for await (const chunk of req) chunks.push(chunk);
   const catalog = catalogs.find(row => pathname.startsWith(`/api/catalogs/${row.id}`));
   if (req.method === "GET") {
     if (pathname === "/api/me") return reply({ user: { email: "fixture@example.invalid", emailVerifiedAt: "2026-10-27T00:00:00Z", hasLocalPassword: true } });
-    if (pathname === "/api/catalogs") return reply({ catalogs });
+    const read = storeRead(pathname.replace("/api", ""), searchParams, catalogs[0] ?? null); if (read) return reply(read);
     if (pathname.endsWith("/deletion-preview")) return routeMissing ? reply({ success: false, error: "ROUTE_NOT_FOUND" }, 404)
       : reply({ preview: { name: catalog.name, slug: catalog.slug, ...counts, ordersWithSale: catalog.name === "Con ventas" ? 2 : 0 } });
-    if (pathname.endsWith("/featured")) return reply({ products: [], selectedCount: 0, validCount: 0, visible: false, warning: null });
-    if (pathname.endsWith("/banners")) return reply({ banners: [] });
-    if (pathname.endsWith("/list")) return reply({ products: [], page: 1, pageSize: 24, totalProducts: 0, totalFiltered: 0, totalPages: 1, needsCompletionCount: 0 });
-    if (pathname.startsWith("/api/categories/catalog/")) return reply({ categories: [] });
-    if (catalog) return reply({ catalog });
     if (pathname === "/api/admin/access") return reply({ success: true });
     if (pathname === "/api/admin/storage/orphans") return orphanReply ? reply(...orphanReply) : reply({ success: true, review });
     return reply({ message: "No disponible en la prueba" }, 404);
@@ -48,7 +44,10 @@ await privatePanelFixture(handler, async ({ command, evaluate, poll, click, fill
   const closed = () => poll(() => evaluate(`!document.querySelector('[role="alertdialog"]')`));
   const submit = label => evaluate(`(()=>{const b=[...document.querySelectorAll('[role="alertdialog"] button')].find(e=>e.textContent.trim()===${JSON.stringify(label)});return b?(b.disabled?"disabled":(b.click(),"clicked")):"missing"})()`);
   const enabled = label => evaluate(`(()=>{const b=[...document.querySelectorAll('[role="alertdialog"] button')].find(e=>e.textContent.trim()===${JSON.stringify(label)});return Boolean(b)&&!b.disabled})()`);
-  const open = (name, index = 0) => evaluate(`document.querySelectorAll('button[aria-label="Eliminar ${name} definitivamente"]')[${index}].click()`);
+  const open = async catalog => {
+    catalogs = [catalog]; await command("Page.navigate", { url: "about:blank" }); await command("Page.navigate", { url: `${origin}/dashboard/catalogo?seccion=diseno` });
+    await poll(() => evaluate("Boolean(document.querySelector('[data-danger-zone] [data-delete-store]'))")); await evaluate("document.querySelector('[data-delete-store]').click()");
+  };
   const size = width => command("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: width < 600 });
   const fits = async name => assert.ok(await evaluate(`(()=>{const r=document.querySelector('[role="alertdialog"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth})()`), name);
   const noGreen = async name => {
@@ -57,11 +56,9 @@ await privatePanelFixture(handler, async ({ command, evaluate, poll, click, fill
     assert.deepEqual(green, [], name);
   };
 
-  await size(1280); await command("Page.navigate", { url: `${origin}/dashboard/catalogos` });
-  await poll(async () => (await text()).includes("Con ventas"));
-  await open("1Hora"); await waitDialog("Pedidos");
+  await size(1280); await open(catalogOf(1, "1Hora")); await waitDialog("Pedidos");
   const shown = await dialog();
-  for (const value of ["«1Hora» (/tienda-1)", "Productos\n2", "Fotos de productos\n1", "Pedidos\n13", "Banners\n2", "Tus clientes, tus ventas y tu inventario se conservan"]) assert.ok(shown.includes(value), value);
+  for (const value of ["«1Hora»", "Productos del catálogo anterior\n2", "Fotos del catálogo anterior\n1", "Pedidos\n13", "Banners\n2", "Tus clientes, tus ventas y tu inventario se conservan"]) assert.ok(shown.includes(value), value);
   for (const width of [320, 390, 1280]) { await size(width); await fits(`dialog ${width}`); }
   await noGreen("dialog without the old green");
   assert.equal(await submit("Eliminar definitivamente"), "disabled");
@@ -72,27 +69,17 @@ await privatePanelFixture(handler, async ({ command, evaluate, poll, click, fill
   failures = [[{ message: "No se pudo completar la operación. Inténtalo de nuevo." }, 500]];
   await fill("#delete-catalog-name", "1Hora"); await poll(() => enabled("Eliminar definitivamente")); await submit("Eliminar definitivamente"); await waitDialog("Inténtalo de nuevo");
   await submit("Eliminar definitivamente"); await closed();
-  await poll(async () => (await text()).includes("Catálogo eliminado. Sus imágenes se borrarán"));
+  await poll(() => evaluate("Boolean(document.querySelector('[data-store-wizard]'))"));
   assert.equal(writes.length, 2); assert.deepEqual(writes[0], writes[1]);
   assert.deepEqual([writes[0].method, writes[0].pathname, writes[0].body.name], ["POST", `/api/catalogs/${id(1)}/delete-permanently`, "1Hora"]); assert.match(writes[0].body.operationId, /^[0-9a-f-]{36}$/);
-  assert.equal(await evaluate(`document.querySelectorAll('button[aria-label="Eliminar 1Hora definitivamente"]').length`), 1, "the other catalog with the same name stays");
-  checks.push("retry with the same key; only that catalog leaves the list");
+  checks.push("retry with the same key; afterwards, the wizard");
 
-  await open("Con ventas"); await waitDialog("2 pedidos de este catálogo se convirtieron en ventas");
+  await open(catalogOf(3, "Con ventas")); await waitDialog("2 pedidos de esta tienda se convirtieron en ventas");
   assert.equal(await submit("Eliminar definitivamente"), "missing"); assert.equal(await evaluate(`Boolean(document.querySelector("#delete-catalog-name"))`), false);
   await submit("Cerrar"); await closed();
-  routeMissing = true; await open("Archivado"); await waitDialog("se está publicando"); routeMissing = false;
+  routeMissing = true; await open(catalogOf(4, "Archivado", "2026-12-01T00:00:00Z")); await waitDialog("se está publicando"); routeMissing = false;
   await submit("Reintentar"); await waitDialog("Pedidos"); await submit("Cancelar"); await closed();
-  assert.equal(writes.length, 2); checks.push("blocked by sales; frontend before its API; archived catalogs too");
-
-  // Inside the catalog.
-  await command("Page.navigate", { url: `${origin}/dashboard/catalogos/${id(2)}` });
-  await poll(async () => (await text()).includes("Tienda y diseño")); await click("Tienda y diseño");
-  await poll(async () => (await text()).includes("Antes verás qué se borra")); await click("Eliminar definitivamente"); await waitDialog("Pedidos");
-  await fill("#delete-catalog-name", "1Hora"); await poll(() => enabled("Eliminar definitivamente")); await submit("Eliminar definitivamente");
-  await poll(() => evaluate(`location.pathname==="/dashboard/catalogos"`)); await poll(async () => (await text()).includes("Con ventas"));
-  assert.equal(writes[2].pathname, `/api/catalogs/${id(2)}/delete-permanently`); assert.notEqual(writes[2].body.operationId, writes[0].body.operationId);
-  checks.push("button inside the catalog returns to the list");
+  assert.equal(writes.length, 2); checks.push("blocked by sales; frontend before its API; an archived store too");
 
   // Platform administrator.
   await command("Page.navigate", { url: `${origin}/admin` });

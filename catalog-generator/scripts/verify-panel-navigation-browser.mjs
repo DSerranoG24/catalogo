@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
 
-// Panel shell: side menu, avatar menu, mobile bar and «Más» sheet, Inicio and the catalog list at /dashboard/catalogos.
+// Panel shell: side menu, avatar menu, mobile bar and «Más» sheet, Inicio and Catálogo at /dashboard/catalogo.
 // Real Chromium and Next proxy, simulated API.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const checks = [], unknown = [];
@@ -15,6 +15,7 @@ async function api(req, res) {
   const reply = (body, status = 200) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
   if (url.pathname === "/api/me") return reply({ user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } });
   if (url.pathname === "/api/catalogs") return reply({ catalogs: [] });
+  if (url.pathname === "/api/store") return reply({ result: { store: null } });
   if (req.method === "POST" && url.pathname === "/api/expenses/scheduled/sync") return reply({ success: true, result: { generated: 0, pendingCount: 0 } }); // F1b: Inicio syncs before reading
   if (url.pathname === "/api/sales") return reply({ result: [] });
   if (url.pathname === "/api/inventory/items") return reply({ success: true, result: { items: [], total: 0, page: 1 } });
@@ -32,7 +33,8 @@ async function api(req, res) {
 }
 
 // Static scan: no internal link still uses /dashboard as the catalog list.
-const allowed = new Map([["components/auth/AccountActionForm.tsx", "Ir al panel y reenviar (panel, not the list)"]]);
+const allowed = new Map([["components/auth/AccountActionForm.tsx", "Ir al panel y reenviar (panel, not the list)"],
+  ["app/admin/page.tsx", "Volver a mi panel (Inicio)"], ["lib/account-navigation.ts", "Volver al inicio"]]);
 const offenders = [];
 for (const dir of ["app", "components", "lib"]) {
   const walk = folder => { for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
@@ -101,7 +103,7 @@ try {
     checks.push("Contrast: " + Object.entries(contrast).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", "));
 
     // Every entry navigates and is the only aria-current="page".
-    for (const [label, href, marker] of [["Vender", "/dashboard/ventas", "Ventas"], ["Inventario", "/dashboard/inventario", "Inventario"], ["Catálogo", "/dashboard/catalogos", "Tus catálogos"], ["Gastos", "/dashboard/gastos", "Gastos"], ["Ajustes", "/dashboard/cuenta", "Configuración de cuenta"], ["Inicio", "/dashboard", "Hola"]]) {
+    for (const [label, href, marker] of [["Vender", "/dashboard/ventas", "Ventas"], ["Inventario", "/dashboard/inventario", "Inventario"], ["Catálogo", "/dashboard/catalogo", "Crea tu tienda"], ["Gastos", "/dashboard/gastos", "Gastos"], ["Ajustes", "/dashboard/cuenta", "Configuración de cuenta"], ["Inicio", "/dashboard", "Hola"]]) {
       await evaluate(`[...${visibleNav}.querySelectorAll('a')].find(a=>a.textContent.trim()===${JSON.stringify(label)}).click()`);
       await poll(async () => (await pathname()) === href);
       await waitText(marker);
@@ -109,17 +111,15 @@ try {
       const newSale = await evaluate(`[...document.querySelectorAll('header a')].some(a=>a.textContent.includes('Nueva venta')&&a.getClientRects().length)`);
       assert.equal(newSale, !["Vender", "Inicio"].includes(label), `header «Nueva venta» on ${label}`);
       if (label === "Catálogo") {
-        assert.ok((await text()).includes("Crea un espacio para tus productos"), "catalog list (empty state) at /dashboard/catalogos");
-        assert.equal(await evaluate(`[...document.querySelectorAll('main button')].some(b=>b.textContent.includes('Cerrar sesión'))`), false, "the list has no own logout button");
+        assert.equal(await evaluate("Boolean(document.querySelector('[data-store-wizard]'))"), true, "without a store, the wizard");
+        assert.equal(await evaluate(`[...document.querySelectorAll('main button')].some(b=>b.textContent.includes('Cerrar sesión'))`), false, "Catálogo has no own logout button");
       }
-      if (label === "Ajustes") assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').getAttribute('href')`), "/dashboard/catalogos");
+      if (label === "Ajustes") assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').getAttribute('href')`), "/dashboard");
     }
-    await evaluate(`[...${visibleNav}.querySelectorAll('a')].find(a=>a.textContent.trim()==='Catálogo').click()`); await poll(async () => (await pathname()) === "/dashboard/catalogos");
-    await evaluate(`location.assign('/dashboard/catalogos/nuevo')`); await poll(async () => (await pathname()) === "/dashboard/catalogos/nuevo");
-    await poll(() => evaluate(`[...document.querySelectorAll('main a')].some(a=>a.textContent.includes('Volver a catálogos'))`));
-    assert.equal(await evaluate(`[...document.querySelectorAll('main a')].find(a=>a.textContent.includes('Volver a catálogos')).getAttribute('href')`), "/dashboard/catalogos");
-    assert.equal(await evaluate(`${visibleNav}.querySelector('[aria-current="page"]').textContent.trim()`), "Catálogo", "sub-routes keep their entry active");
-    checks.push("Each entry navigates to its page with a single aria-current; header «Nueva venta» hidden on Inicio and Vender; catalog list at /dashboard/catalogos without its own logout; back links to the list");
+    await evaluate(`location.assign('/dashboard/catalogos/nuevo')`); await poll(async () => (await pathname()) === "/dashboard/catalogo"); await waitText("Crea tu tienda");
+    await evaluate(`location.assign('/dashboard/ventas/pedidos')`); await waitText("Todavía no tienes una tienda");
+    assert.equal(await evaluate(`${visibleNav}.querySelector('[aria-current="page"]').textContent.trim()`), "Vender", "sub-routes keep their entry active");
+    checks.push("Each entry navigates to its page with a single aria-current; header «Nueva venta» hidden on Inicio and Vender; Catálogo at /dashboard/catalogo without its own logout, and the old address leads to it; Pedidos keeps Vender active");
 
     // Skip link.
     await evaluate(`document.activeElement?.blur()`); await evaluate(`document.body.focus()`);
@@ -163,14 +163,14 @@ try {
     await evaluate(`[...${visibleNav}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Más').click()`);
     await poll(() => evaluate(`Boolean(document.querySelector('[role="dialog"]'))`));
     await evaluate(`[...document.querySelectorAll('[role="dialog"] a')].find(a=>a.textContent.trim()==='Catálogo').click()`);
-    await poll(async () => (await pathname()) === "/dashboard/catalogos");
+    await poll(async () => (await pathname()) === "/dashboard/catalogo");
     await poll(() => evaluate(`!document.querySelector('[role="dialog"]')`));
     checks.push("Mobile: no side menu, fixed bottom bar Inicio/Vender/Inventario/Cartera/Más with content padding; «Más» sheet with Catálogo, Gastos, Ajustes and Cerrar sesión, Escape returns focus, links navigate and close");
 
     // Layout: no overflow and touch targets ≥ 44 px on every page and width.
     for (const width of [375, 768, 1024, 1440]) {
       await viewport(width);
-      for (const page of ["/dashboard", "/dashboard/catalogos", "/dashboard/ventas", "/dashboard/inventario", "/dashboard/gastos", "/dashboard/cuenta"]) {
+      for (const page of ["/dashboard", "/dashboard/catalogo", "/dashboard/ventas/pedidos", "/dashboard/ventas", "/dashboard/inventario", "/dashboard/gastos", "/dashboard/cuenta"]) {
         await evaluate(`location.assign(${JSON.stringify(page)})`); await poll(async () => (await pathname()) === page);
         await poll(() => evaluate(`!document.body.innerText.includes('Verificando sesión')`));
         await new Promise(r => setTimeout(r, 250));
@@ -205,7 +205,7 @@ try {
     checks.push("Cerrar sesión from the avatar menu: a failed server logout shows role=alert and keeps the session; by keyboard it calls the same-origin logout (cookie expired), clears local metadata and goes to /login");
 
     // Without session (another origin, no stored metadata): redirect to /login.
-    await command("Page.navigate", { url: "http://127.0.0.1:4338/dashboard/catalogos" });
+    await command("Page.navigate", { url: "http://127.0.0.1:4338/dashboard/catalogo" });
     await poll(async () => (await pathname()) === "/login");
     checks.push("Without a session the panel redirects to /login");
 

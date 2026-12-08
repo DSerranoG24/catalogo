@@ -3,8 +3,9 @@ import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
 
 // Only local Next + an HTTPS persistence double. No real account, API or database.
 const uuid = index => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
-const catalogId = uuid(1), foreignCatalogId = uuid(2), existingId = uuid(90), saleId = uuid(80);
+const catalogId = uuid(1), existingId = uuid(90), saleId = uuid(80);
 const catalog = { id: catalogId, publicId: catalogId, name: "Tienda de prueba", slug: "prueba", template: "TECH", active: true, archivedAt: null, logoUrl: null };
+let stores = [catalog];
 const sale = { id: saleId, status: "CONFIRMED", version: 1, total: "4000", lines: [{ itemName: "Artículo", quantity: 1, unitPrice: "4000", unitDiscount: "0", lineTotal: "4000" }], customerNameSnapshot: "Comprador original", customerPhoneSnapshot: "3000000000", customerEmailSnapshot: null };
 const order = (index, patch = {}) => ({ id: uuid(index), customerName: `Comprador ${index}`, customerPhone: "3000000000", customerEmail: "buyer@example.invalid", customerAddress: "Dirección de prueba", notes: "Nota del pedido", customerConsentAt: null, customerConsentVersion: null, anonymizedAt: null, quotationSellerSnapshot: null, status: "PENDING", total: "4000", createdAt: "2026-11-23T12:00:00.000Z", quotationNumber: null, items: [{ productName: "Artículo", quantity: 1, unitPrice: "4000", subtotal: "4000" }], convertedSale: null, ...patch });
 const orders = [
@@ -25,10 +26,9 @@ async function api(req, res) {
   const reply = (body, status = 200) => { res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "private, no-store" }); res.end(JSON.stringify(body)); };
   if (req.method === "GET") {
     if (url.pathname === "/api/me") return reply({ user: { emailVerifiedAt: "2026-11-23T00:00:00Z", hasLocalPassword: true } });
-    if (url.pathname === "/api/catalogs") return reply({ catalogs: [catalog] });
+    if (url.pathname === "/api/catalogs") return reply({ catalogs: stores });
     if (url.pathname === `/api/catalogs/${catalogId}`) return reply({ catalog });
     if (url.pathname === `/api/categories/catalog/${catalogId}`) return reply({ categories: [] });
-    if (url.pathname.includes(foreignCatalogId)) return reply({ message: "Catálogo no encontrado." }, 404);
     if (url.pathname.endsWith("/featured")) return reply({ products: [], selectedCount: 0, validCount: 0, visible: false, warning: null });
     if (url.pathname.endsWith("/list")) return reply({ products: [], page: 1, pageSize: 24, totalProducts: 0, totalFiltered: 0, totalPages: 1, needsCompletionCount: 0 });
     if (url.pathname.endsWith("/suggestions")) return reply({ products: [] });
@@ -79,7 +79,7 @@ const card = name => `[...document.querySelectorAll('article')].find(card => car
 const review = (name, code) => `(()=>{const root=(${card(name)})?.querySelector('section[aria-label="Guardar comprador como cliente"]');if(!root)throw Error('REVIEW_MISSING');${code}})()`;
 
 try {
-  await privatePanelFixture(api, async ({ command, evaluate, poll, click }) => {
+  await privatePanelFixture(api, async ({ command, evaluate, poll }) => {
     const clickReview = async (name, label) => assert.equal(await evaluate(review(name, `const button=[...root.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(label)});if(!button||button.disabled)return false;button.click();return true;`)), true, "Unavailable review action: " + label);
     const fill = async (name, label, text) => {
       await evaluate(review(name, `const label=[...root.querySelectorAll('label')].find(label=>label.textContent.trim().startsWith(${JSON.stringify(label)}));const input=label.querySelector('input,textarea');input.focus();input.select();`));
@@ -87,16 +87,16 @@ try {
     };
     const named = "Comprador válido", optional = "Comprador sin correo";
     stage = "dashboard-navigation";
-    await command("Page.navigate", { url: "http://localhost:4338/dashboard/catalogos" });
-    await poll(() => evaluate(`Boolean(document.querySelector('a[href="/dashboard/catalogos/${catalogId}"]'))`));
-    assert.equal(await evaluate(`document.querySelector('a[href="/dashboard/catalogos/${catalogId}"]').textContent.includes('Abrir panel')`), true);
-    await evaluate(`document.querySelector('a[href="/dashboard/catalogos/${catalogId}"]').focus()`);
+    await command("Page.navigate", { url: "http://localhost:4338/dashboard/ventas" });
+    const tab = `document.querySelector('nav[aria-label="Vender"] a[href="/dashboard/ventas/pedidos"]')`;
+    await poll(() => evaluate(`Boolean(${tab})`)); assert.equal(orderReads, 0);
+    await evaluate(`${tab}.focus()`);
     for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-    await poll(() => evaluate(`location.pathname==='/dashboard/catalogos/${catalogId}'&&Boolean([...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Órdenes'))`));
-    assert.equal(orderReads, 0);
-    await click("Órdenes"); await poll(() => evaluate(`document.querySelectorAll('article').length===${orders.length}`));
-    assert.equal(await evaluate(`document.querySelector('nav[aria-label="Secciones del catálogo"] button[aria-current=page]').textContent.trim()`), "Órdenes");
+    await poll(() => evaluate(`location.pathname==='/dashboard/ventas/pedidos'`));
+    await poll(() => evaluate(`document.querySelectorAll('article').length===${orders.length}`));
+    assert.equal(await evaluate(`document.querySelector('nav[aria-label="Vender"] [aria-current=page]').textContent.trim()`), "Pedidos");
     assert.equal(orderReads, 1); assert.equal(created.length, 0); assert.equal(confirmations.length, 0);
+    unknown.length = 0; // The reads of Vender, where the visit starts, are not part of this double.
     // C-2: the amounts arrive as text and keep their thousands separator (total, line and converted sale).
     assert.equal(await evaluate(`document.querySelector('article').textContent.split('$4.000').length-1`), 3);
     checks.push("Dashboard → Abrir panel → actual catalog route → Órdenes mounts the real OrdersPanel; no automatic customer creation");
@@ -226,16 +226,17 @@ try {
     await clickReview(named, "Cancelar"); assert.equal(confirmations.length, failedMatchCount);
     checks.push("Malformed phone conflicts fail closed; unrelated edits retain matches and only changing the phone can prepare a fresh explicit create");
 
-    stage = "foreign-catalog";
+    stage = "without-store";
     const readCount = orderReads, writeCount = confirmations.length;
-    await command("Page.navigate", { url: `http://localhost:4338/dashboard/catalogos/${foreignCatalogId}` });
-    await poll(() => evaluate("document.body.textContent.includes('Catálogo no encontrado.')"));
+    stores = [];
+    await command("Page.navigate", { url: "http://localhost:4338/dashboard/ventas/pedidos" });
+    await poll(() => evaluate("Boolean(document.querySelector('[data-orders-without-store]'))"));
     assert.equal(await evaluate(`document.querySelectorAll('section[aria-label="Guardar comprador como cliente"]').length`), 0);
     assert.equal(orderReads, readCount); assert.equal(confirmations.length, writeCount);
     assert.deepEqual(unknown, []);
-    checks.push("A catalog denied by the private API never mounts orders or customer actions; ownership remains a server decision");
+    checks.push("Without a store no orders nor customer actions are mounted; the store is always the one the private API returns");
   }, { browser: "chrome", sandbox: false });
-  console.log(JSON.stringify({ success: true, route: "/dashboard/catalogos/[catalogId] → Órdenes", productionAccess: false, realDatabase: false, checks, previewRequests: previews.length, confirmationRequests: confirmations.length, customersCreatedInDouble: created.length }, null, 2));
+  console.log(JSON.stringify({ success: true, route: "/dashboard/ventas/pedidos", productionAccess: false, realDatabase: false, checks, previewRequests: previews.length, confirmationRequests: confirmations.length, customersCreatedInDouble: created.length }, null, 2));
 } catch (error) {
   console.error(JSON.stringify({ success: false, stage, error: error instanceof Error ? error.message : "CHECK_FAILED", productionAccess: false, realDatabase: false })); process.exitCode = 1;
 }

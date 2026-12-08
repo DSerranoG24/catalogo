@@ -54,9 +54,9 @@ const target = b => { const found = b.linkType === "PRODUCT" ? rows().find(r => 
 /** The answer of the public API: only what is shown, never a number of units. */
 function publicCatalog() {
   const shown = rows().filter(shownIn), others = { id: "otros", name: "Otros" }, ids = new Set(shown.map(r => r.id)), list = [...categories.filter(c => shown.some(r => r.category?.id === c.id)).map(({ id, name }) => ({ id, name })), ...(shown.some(r => !r.category) ? [others] : [])];
-  const { id: _id, published: _published, active: _active, nit: _nit, quotationTerms: _terms, archivedAt: _archived, ...business } = store;
+  const business = Object.fromEntries(Object.entries(store).filter(([key]) => !["id", "published", "active", "nit", "quotationTerms", "archivedAt"].includes(key)));
   return { source: "INVENTORY", ...business, categories: list, featuredProductIds: featured().filter(shownIn).map(r => r.id),
-    banners: banners.filter(b => b.active && (b.linkType === "EXTERNAL" || target(b)?.visible)).map(({ active: _, ...b }, position) => ({ ...b, position })),
+    banners: banners.filter(b => b.active && (b.linkType === "EXTERNAL" || target(b)?.visible)).map((b, position) => ({ id: b.id, title: b.title, subtitle: b.subtitle, imageUrl: b.imageUrl, linkType: b.linkType, linkValue: b.linkValue, position })),
     products: shown.map(r => { const p = products.find(x => x.id === r.id); return { id: r.id, name: r.name, brand: null, description: null, category: r.category ?? others, images: [{ id: r.id, url: r.imageUrl, alt: null }], featured: r.featured, price: r.price, hasOffer: r.offerVariants > 0, availability: r.availability, variantCount: r.variantCount, variantId: p.variants.length === 1 ? randomUUID() : null, variantLabels: p.variants.flatMap(v => v.label ?? []) }; }).filter(r => ids.has(r.id)) };
 }
 const once = (body, work) => {
@@ -203,7 +203,7 @@ try {
       await withPreview(() => inPreview("Forro iPhone 13 Pro"));
       await press("[data-complete-store]"); await waitFor("document.activeElement?.id==='store-whatsapp'", "WhatsApp enfocado");
       await fill("#store-whatsapp", "+57 300 123 4567"); await pressText("Guardar cambios"); await waitText("Cambios guardados."); assert.equal(store.whatsappPhone, "+573001234567");
-      await waitText("Solo tú la ves.", "[data-store-missing]"); await shot(`${width}-borrador`);
+      await waitText("Solo tú la ves.", "[data-store-missing]"); await shot(`${width}-borrador`, phone);
       await press("[data-publish]"); await waitText("Tu tienda ya es pública", "[data-store-notice]"); await gone("[data-store-draft]");
       assert.equal(await evaluate("document.querySelector('[data-view-store]').getAttribute('href')"), "http://localhost:4338/c/celulares-dserrano"); assert.equal(await exists("[data-copy-link]"), true);
       checks.push(`${width}: the draft says what is missing, is previewed by its owner and has no public link until it is published`);
@@ -215,7 +215,7 @@ try {
       for (const [name, state, on] of [["Audífonos inalámbricos Pro", "Oculto", false], ["Vidrio templado 9D", "Sin foto", true], ["Xiaomi Redmi Note 13", "Sin precio", true]]) { await waitText(state, `${row(name)} [data-row-state]`); assert.equal(await evaluate(`document.querySelector(${js(`${row(name)} [role=switch]`)}).getAttribute('aria-checked')`), String(on), name); }
       assert.equal(await evaluate(`document.querySelector(${js(`${row("Cable USB-C 1 m")} a`)}).getAttribute('href')`), `/dashboard/inventario?producto=${product("Cable USB-C 1 m").id}`);
       // No data of a product is edited here: the only fields are the search and the category.
-      assert.deepEqual(await evaluate("[...document.querySelectorAll('main input, main textarea, main select')].map(e=>e.id)"), ["store-search", "store-category"]);
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('main input, main textarea, main select')].filter(e=>e.getClientRects().length).map(e=>e.id)"), ["store-search", "store-category"]);
       await withPreview(() => inPreview("Forro iPhone 13 Pro")); await fits("products"); await touch("products"); await shot(`${width}-productos`, true);
       for (const [chip, list] of [["hidden", ["Audífonos inalámbricos Pro"]], ["noPhoto", ["Vidrio templado 9D"]], ["noPrice", ["Xiaomi Redmi Note 13"]], ["offer", ["Forro iPhone 13 Pro", "Samsung Galaxy A54 128 GB"]]]) { await press(`[data-chip="${chip}"]`); await names(list); }
       await press('[data-chip="all"]'); await choose("#store-category", category("Celulares").id); await names(["Samsung Galaxy A54 128 GB", "Xiaomi Redmi Note 13"]); await choose("#store-category", "");
@@ -230,6 +230,8 @@ try {
       await tab("diseno"); await waitText("Elige cómo se ve tu tienda"); await evaluate("[...document.querySelectorAll('[role=radiogroup][aria-label=\"Plantilla de la tienda\"] [role=radio]')].find(e=>e.innerText.includes('Glamour')).click()");
       await withPreview(async () => { await waitText("Es una prueba", "[data-store-preview]"); await waitFor(`${frame}?.querySelector('[data-store-frame=GLAMOUR]')`, "plantilla de prueba"); }); assert.equal(store.template, "TECH", "a trial is not saved");
       await fits("design"); await touch("design"); await shot(`${width}-diseno`, true); await pressText("Guardar cambios"); await waitText("Cambios guardados."); assert.equal(store.template, "GLAMOUR");
+      // What is typed and not saved survives a look at another tab.
+      await fill('input[placeholder="hola@mitienda.com"]', "hola@example.invalid"); await tab("productos"); await tab("diseno"); assert.equal(await evaluate(`document.querySelector('input[placeholder="hola@mitienda.com"]').value`), "hola@example.invalid"); assert.equal(store.email, null);
       // From the preview: a template opens Diseño with it chosen.
       await tab("productos");
       if (phone) await press("[data-open-preview]");
@@ -259,7 +261,7 @@ try {
       await tab("categorias"); await waitText("1 de 2 productos en tienda", `[data-store-category="${category("Celulares").id}"]`); await waitText("Otros", "[data-store-others]");
       await press('[aria-label="Subir Accesorios"]'); await waitText("Accesorios pasó al puesto 1.", "[data-store-notice]"); assert.deepEqual(categories.map(c => c.name), ["Accesorios", "Celulares", "Audio", "Repuestos"]);
       await press('[aria-label="Mostrar la categoría Celulares"]'); await waitText("Celulares quedó oculta, con sus productos.", "[data-store-notice]"); await figures([4, 3, 1, 0]); await withPreview(() => notInPreview("Samsung"));
-      await fits("categories"); await touch("categories"); await shot(`${width}-categorias`);
+      await fits("categories"); await touch("categories"); await shot(`${width}-categorias`, phone);
       // Another tab added a category: nothing is overwritten.
       categories.push({ id: randomUUID(), name: "Nueva", hidden: false }); await press('[aria-label="Mostrar la categoría Audio"]'); await waitText("Las categorías cambiaron"); await pressText("Recargar"); await waitText("Nueva", '[aria-label="Categorías en el orden de la tienda"]');
       await press('[aria-label="Mostrar la categoría Celulares"]'); await waitText("Celulares se muestra en la tienda.", "[data-store-notice]");

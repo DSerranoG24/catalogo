@@ -34,7 +34,7 @@ const zeroAccount = days => summary(days, base => ({ ...base,
   attention: { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0 }, salesSeries: series(days), recent: [],
   setup: { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false } }));
 
-let scenario = days => summary(days), catalogs = [{ id: randomUUID() }], failNext = 0, delays = {};
+let scenario = days => summary(days), failNext = 0, delays = {};
 const requests = [], unknown = [], checks = [], log = [];
 let syncFails = 0;
 async function api(req, res) {
@@ -42,7 +42,6 @@ async function api(req, res) {
   req.resume(); await new Promise(resolve => req.on("end", resolve));
   const reply = (body, status = 200) => { res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "private, no-store" }); res.end(JSON.stringify(body)); };
   if (url.pathname === "/api/me") return reply({ user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: new Date().toISOString(), hasLocalPassword: true } });
-  if (url.pathname === "/api/catalogs") return reply({ catalogs: catalogs.map(c => ({ ...c, publicId: c.id, name: "Catálogo", slug: c.id, active: true, archivedAt: null })) });
   log.push(`${req.method} ${url.pathname}`);
   // F1b correction A: Inicio asks for generation explicitly before reading the (read-only) summary.
   if (req.method === "POST" && url.pathname === "/api/expenses/scheduled/sync") {
@@ -87,10 +86,8 @@ try {
     for (const absent of ["Te deben", "Gastos del mes", "fiados", "Fiados", "equipos", "Recibir equipo", "Registrar abono", "Ver todos", "Primeros pasos"]) assert.ok(!main.includes(absent), `${absent} must not appear`);
     assert.equal(await evaluate(`[...document.querySelectorAll('a')].filter(a=>a.textContent.includes('Nueva venta')&&a.getClientRects().length).length`), 1, "a single «Nueva venta»");
     assert.equal(await evaluate(`document.querySelector('a[href="/dashboard/inventario"][class*="underline"]')?.textContent.includes('2 ventas sin costo')`), true, "sales without cost link to Inventario");
-    // «Revisar» points to the list until /catalogs answers, then to the only catalog.
-    await poll(() => evaluate(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] a')].at(-1)?.getAttribute('href')===${JSON.stringify(`/dashboard/catalogos/${catalogs[0].id}`)}`));
     const actions = await evaluate(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`);
-    assert.deepEqual(actions, [["Ver", "/dashboard/inventario"], ["Ver", "/dashboard/inventario"], ["Revisar", `/dashboard/catalogos/${catalogs[0].id}`]]);
+    assert.deepEqual(actions, [["Ver", "/dashboard/inventario"], ["Ver", "/dashboard/inventario"], ["Revisar", "/dashboard/ventas/pedidos"]]);
     assert.equal(await rows(), 7);
     const labels = await evaluate(`[...document.querySelectorAll('section[aria-labelledby="chart-title"] [aria-hidden="true"] span')].map(s=>s.textContent.trim()).filter(Boolean)`);
     for (const label of ["620K", "845K", "Lun", "Dom", "Mié"]) assert.ok(labels.includes(label), label);
@@ -99,13 +96,7 @@ try {
     assert.equal(recentLinks.length, 3, "one link per recent sale");
     assert.ok(recentLinks.every(href => /^\/dashboard\/ventas\/historial\?venta=[0-9a-f-]{36}$/.test(href)), `rows link to their sale: ${recentLinks}`);
     await shot("inicio-1440");
-    checks.push("Full account: Ventas hoy +12% vs ayer with sparkline, Utilidad $ 3,2 M +8% with note and «2 ventas sin costo» → Inventario, no Gastos/Te deben/fiados/equipos, three attention rows (Revisar → the only catalog), 7 labelled bars, recent with «Sin cliente» and amounts > 2^53, each row linking to its sale in Historial (?venta=), footer 14:32, one «Nueva venta»");
-
-    // Several catalogs: «Revisar» goes to the list.
-    catalogs = [{ id: randomUUID() }, { id: randomUUID() }];
-    await open(); await waitText("4 pedidos nuevos");
-    await poll(() => evaluate(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] a')].at(-1)?.getAttribute('href')==='/dashboard/catalogos'`));
-    checks.push("Several catalogs: «Revisar» links to /dashboard/catalogos");
+    checks.push("Full account: Ventas hoy +12% vs ayer with sparkline, Utilidad $ 3,2 M +8% with note and «2 ventas sin costo» → Inventario, no Gastos/Te deben/fiados/equipos, three attention rows (Revisar → Pedidos), 7 labelled bars, recent with «Sin cliente» and amounts > 2^53, each row linking to its sale in Historial (?venta=), footer 14:32, one «Nueva venta»");
 
     // Expenses module on (API and menu): the violet card appears and Inicio offers «Registrar gasto».
     scenario = days => summary(days, base => ({ ...base, modules: { expenses: true }, month: { ...base.month, expensesTotal: "980000", previousMonth: { ...base.month.previousMonth, expensesTotal: "980000" } } }));
@@ -208,7 +199,7 @@ try {
     const fresh = norm(await text());
     assert.ok(fresh.indexOf("Primeros pasos") < fresh.indexOf("Ventas hoy"), "first steps above the figures");
     assert.equal((fresh.match(/Pendiente/g) ?? []).length, 3);
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('section[aria-labelledby="first-steps-title"] a')].map(a=>a.getAttribute('href'))`), ["/dashboard/inventario", "/dashboard/catalogos", "/dashboard/ventas"]);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('section[aria-labelledby="first-steps-title"] a')].map(a=>a.getAttribute('href'))`), ["/dashboard/inventario", "/dashboard/catalogo", "/dashboard/ventas"]);
     assert.ok(fresh.includes("$ 0") && fresh.includes("Todavía no hay ventas confirmadas.") && fresh.includes("Todo en orden"));
     await shot("inicio-cuenta-nueva-1440");
     checks.push("New account: «Primeros pasos» with three pending tasks and links, figures in zero below");

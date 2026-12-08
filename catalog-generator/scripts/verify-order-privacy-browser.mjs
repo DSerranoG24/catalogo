@@ -41,7 +41,7 @@ try {
     const reply = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
     if (req.method === 'GET') {
       if (url.pathname === '/api/me') return reply({ user: { email: 'fixture@example.invalid', emailVerifiedAt: '2026-10-27T00:00:00Z', hasLocalPassword: true } });
-      if (url.pathname === `/api/catalogs/${id}`) return reply({ catalog });
+      if (url.pathname === '/api/catalogs') return reply({ catalogs: [catalog] });
       if (url.pathname === `/api/categories/catalog/${id}`) return reply({ categories: [] });
       if (url.pathname.endsWith('/featured')) return reply({ products: [], selectedCount: 0, validCount: 0, visible: false, warning: null });
       if (url.pathname.endsWith('/list')) return reply({ products: [], page: 1, pageSize: 24, totalProducts: 0, totalFiltered: 0, totalPages: 1, needsCompletionCount: 0 });
@@ -87,21 +87,20 @@ try {
   await command('Emulation.setScriptExecutionDisabled', { value: true });
   await navigate('/dashboard/cuenta');
   await poll(() => evaluate(`document.readyState==='complete'&&document.querySelectorAll('[data-account-back-link]').length===1`));
-  assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').getAttribute('href')`), '/dashboard/catalogos');
-  assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').textContent.replace('←','').trim()`), 'Volver a catálogos');
+  assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').getAttribute('href')`), '/dashboard');
+  assert.equal(await evaluate(`document.querySelector('[data-account-back-link]').textContent.replace('←','').trim()`), 'Volver al inicio');
   assert.equal(await evaluate(`document.querySelectorAll('form').length`), 0);
   assert.equal(await evaluate(`document.body.textContent.includes('fixture@example.invalid')`), false);
   await evaluate(`document.querySelector('[data-account-back-link]').focus()`);
   await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-  await poll(() => evaluate(`location.pathname==='/dashboard/catalogos'&&document.readyState==='complete'`));
+  await poll(() => evaluate(`location.pathname==='/dashboard'&&document.readyState==='complete'`));
   assert.equal(await evaluate(`document.querySelectorAll('[data-account-back-link]').length`), 0);
   assert.equal(writes.length, 0);
   checks.push('Single static back link works by keyboard without JavaScript; no form, private identity or mutations before hydration');
   await command('Emulation.setScriptExecutionDisabled', { value: false });
-  stage = 'order-actions'; await navigate(`/dashboard/catalogos/${id}`);
-  await poll(() => evaluate(`Boolean([...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Órdenes'))`));
-  await click('Órdenes'); await poll(() => evaluate(`document.querySelectorAll('article').length===4`));
+  stage = 'order-actions'; await navigate('/dashboard/ventas/pedidos');
+  await poll(() => evaluate(`document.querySelectorAll('article').length===4`));
   assert.equal(await evaluate(`document.querySelectorAll('button').length>0&&[...document.querySelectorAll('button')].filter(e=>e.textContent==='Anonimizar datos del cliente').length`), 2);
   assert.equal(await evaluate(`[...document.querySelectorAll('button')].filter(e=>e.textContent==='Eliminar pedido pendiente').length`), 1);
   checks.push('Actions visible only for allowed order states');

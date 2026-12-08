@@ -32,8 +32,7 @@
     "test:dashboard-browser": "node scripts/verify-dashboard-browser.mjs",
     "test:order-customers-browser": "node scripts/verify-order-customer-browser.mjs",
     "test:inventory-e2e": "node scripts/verify-inventory-e2e.mjs",
-    "test:import-flow": "node scripts/verify-product-import-flow.mjs",
-    "test:import-browser": "node scripts/verify-product-import-browser.mjs"
+    "test:import-flow": "node scripts/verify-product-import-flow.mjs"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "1.2.1",

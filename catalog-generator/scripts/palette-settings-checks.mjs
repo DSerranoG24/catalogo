@@ -42,14 +42,12 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
     assert.ok(await evaluate("window.__paletteForm===document.querySelector('form')&&window.__paletteName===document.querySelector('form input[required][maxlength=\"100\"]')"), "Saving never remounts form or name field");
   }
   async function template(index) {
-    await evaluate(`document.querySelectorAll('[role="radiogroup"][aria-label="Plantilla del catálogo"] button')[${index}].click()`);
+    await evaluate(`document.querySelectorAll('[role="radiogroup"][aria-label="Plantilla de la tienda"] button')[${index}].click()`);
   }
   await command("Accessibility.enable");
   for (const width of [320, 390, 1024, 1440]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await command("Page.navigate", { url: `${base}/dashboard/catalogos/local-catalog` });
-    await poll(() => evaluate(`Boolean(document.querySelector('input[placeholder="Ej. Lámpara de mesa"]'))`));
-    await clickText("Tienda y diseño");
+    await command("Page.navigate", { url: `${base}/dashboard/catalogo?seccion=diseno` });
     await poll(() => evaluate(`document.querySelectorAll('${group} input').length===9&&!document.querySelector('${group} input[value=""]').disabled`));
     await evaluate("window.__paletteForm=document.querySelector('form');window.__paletteName=document.querySelector('form input[required][maxlength=\"100\"]');true");
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"), width + " fits");
@@ -59,7 +57,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, fi
       for (const preset of compatible) { await choose(preset); await save(id, preset); }
       await choose(null); await save(id, null);
       const { nodes } = await command("Accessibility.getFullAXTree");
-      assert.ok(nodes.some(node => node.role?.value === "radiogroup" && node.name?.value === "Colores de tu catálogo"));
+      assert.ok(nodes.some(node => node.role?.value === "radiogroup" && node.name?.value === "Colores de tu tienda"));
       const radios = nodes.filter(node => node.role?.value === "radio" && names.includes(node.name?.value));
       assert.equal(radios.length, 9, "All palettes have accessible radio names");
       assert.equal(radios.filter(node => node.properties.some(p => p.name === "checked" && p.value.value === "true")).length, 1);

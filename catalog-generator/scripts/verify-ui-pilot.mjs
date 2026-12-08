@@ -3,6 +3,7 @@ import { cardFixture, verifyPublicCards } from "./public-product-card-checks.mjs
 import { themeFixture, verifyPublicThemes } from "./public-theme-checks.mjs";
 import { storeResponse, verifyPublicStore } from "./public-store-checks.mjs";
 import { verifyPaletteSettings } from "./palette-settings-checks.mjs";
+import { storeRead } from "./store-fixture.mjs";
 const publicCards = process.argv.includes("--public-cards");
 const publicThemes = process.argv.includes("--public-themes");
 const publicStore = process.argv.includes("--public-store");
@@ -34,8 +35,6 @@ const catalog = { id: "local-catalog", publicId: "demo", name: "Catálogo local"
   phone: null, address: null, businessHours: null, instagramUrl: null, facebookUrl: null, tiktokUrl: null, email: null, mapUrl: null,
   categories: [], products: [{ id: "p1", name: "Producto local", slug: "producto", description: "Prueba local", brand: null,
     model: null, categoryId: null, category: null, price: 1000, regularPrice: null, discountPercent: null, saleEndsAt: null, images: [] }] };
-const privateProduct = { ...catalog.products[0], catalogId: catalog.id, sku: "LOCAL-1", stock: 4, active: true, needsCompletion: false, salePrice: null, saleStartsAt: null };
-const categoryFixture = { id: "local-category", name: "Categoría local", slug: "categoria", imageUrl: null, position: 0 };
 let settingsCatalog = { ...catalog, template: "FASHION", themePreset: null };
 const paletteSaves = [];
 async function publicResponse(id) {
@@ -98,13 +97,6 @@ async function key(key, modifiers = 0) {
   await command("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, modifiers, text: key === "Enter" ? "\r" : undefined, windowsVirtualKeyCode: key === "Tab" ? 9 : key === "Escape" ? 27 : 13 });
   await command("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, modifiers });
 }
-async function openDialog(label, role, title) {
-  console.log("Opening " + role);
-  await evaluate(`document.querySelector('button[aria-label=${JSON.stringify(label)}]').focus()`);
-  await key("Enter");
-  await poll(() => evaluate(`Boolean(document.querySelector('[role="${role}"]'))`));
-  assert.equal(await evaluate(`document.getElementById(document.querySelector('[role="${role}"]').getAttribute('aria-labelledby')).textContent`), title);
-}
 async function checkTrap(role) {
   for (let i = 0; i < 8; i++) {
     await key("Tab");
@@ -114,12 +106,6 @@ async function checkTrap(role) {
     await key("Tab", 8);
     assert.ok(await evaluate(`document.querySelector('[role="${role}"]').contains(document.activeElement)`), "Shift+Tab stays inside dialog");
   }
-}
-async function closeDialog(label, role) {
-  await key("Escape");
-  await poll(() => evaluate(`!document.querySelector('[role="${role}"]')`));
-  await poll(() => evaluate(`document.activeElement.getAttribute('aria-label')===${JSON.stringify(label)}`));
-  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), label);
 }
 async function fill(selector, value) {
   await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -189,9 +175,7 @@ try {
         if (request.method !== "GET") mutations.push(request.method);
         let body;
         if (url.pathname.endsWith("/me")) body = { user: { email: "test@example.invalid", emailVerifiedAt: "2026-01-01", hasLocalPassword: true } };
-        else if (url.pathname.includes("/photos/pending")) body = { products: [{ ...privateProduct, needsCompletion: true, active: false }], count: 1, page: 1, pages: 1 };
-        else if (url.pathname.includes("/products/catalog/") && url.pathname.endsWith("/list")) body = { products: [privateProduct], page: 1, pageSize: 24, totalProducts: 1, totalFiltered: 1, totalPages: 1, needsCompletionCount: 1 };
-        else if (url.pathname.includes("/categories/catalog/")) body = { categories: [categoryFixture] };
+        else if ((body = storeRead(url.pathname.replace("/api/backend", ""), url.searchParams, paletteSettings ? settingsCatalog : { ...catalog, template: "TECH" }))) { /* Catálogo */ }
         else if (request.url.endsWith("/deletion-preview")) body = { preview: { name: catalog.name, slug: catalog.slug, products: 1, photos: 1, categories: 1, banners: 0, reviews: 0, orders: 0, files: 1, ordersWithSale: 0 } };
         else if (url.pathname.includes("/catalogs/")) {
           if (paletteSettings && request.method === "PUT") {
@@ -216,75 +200,20 @@ try {
   }
   if (!publicCards && !publicThemes && !publicStore && !paletteSettings) {
   await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });
-  await command("Page.navigate", { url: base + "/dashboard/catalogos" });
-  await poll(() => evaluate(`Boolean(document.querySelector('button[aria-label="Archivar Catálogo local"]'))`));
-  console.log("Local dashboard ready; checking keyboard and focus.");
   for (const width of [320, 390, 1024, 1440]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-    for (const [label, role, title] of [["Archivar Catálogo local", "dialog", "Archivar catálogo"], ["Eliminar Catálogo local definitivamente", "alertdialog", "Eliminar catálogo definitivamente"]]) {
-      await openDialog(label, role, title);
-      assert.ok(await evaluate(`(()=>{const r=document.querySelector('[role="${role}"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()`));
-      await checkTrap(role);
-      await closeDialog(label, role);
-      result.keyboard.push({ width, role, escape: true, focusTrap: true, focusReturned: true });
-    }
+    await command("Page.navigate", { url: base + "/dashboard/catalogo?seccion=diseno" });
+    await poll(() => evaluate("Boolean(document.querySelector('[data-delete-store]'))"));
+    await fits("design " + width);
+    await evaluate("document.querySelector('[data-delete-store]').focus()"); await key("Enter");
+    await poll(() => evaluate(`document.querySelector('[role="alertdialog"]')?.textContent.includes('Eliminar la tienda definitivamente')`));
+    await poll(() => evaluate("Boolean(document.querySelector('#delete-catalog-name'))"));
+    assert.ok(await evaluate(`(()=>{const r=document.querySelector('[role="alertdialog"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()`));
+    await checkTrap("alertdialog"); await key("Escape");
+    await poll(() => evaluate(`!document.querySelector('[role="alertdialog"]')&&document.activeElement===document.querySelector('[data-delete-store]')`));
+    result.keyboard.push({ width, role: "alertdialog", escape: true, focusTrap: true, focusReturned: true });
   }
   assert.deepEqual(mutations, [], "Opening/cancelling never mutates data");
-  if (process.argv.includes("--panel")) {
-    result.panel = [];
-    for (const width of [320, 390, 1024, 1440]) {
-      await command("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-      await command("Page.navigate", { url: base + "/dashboard/catalogos" });
-      await poll(() => evaluate(`Boolean(document.querySelector('button[aria-label="Archivar Catálogo local"]'))`));
-      await fits("dashboard " + width);
-      await command("Page.navigate", { url: base + "/dashboard/catalogos/" + catalog.id });
-      await poll(() => evaluate(`Boolean(document.querySelector('input[placeholder="Ej. Lámpara de mesa"]'))&&[...document.querySelectorAll('button')].some(b=>b.textContent==='Eliminar')`));
-      const name = 'input[placeholder="Ej. Lámpara de mesa"]';
-      const category = 'input[aria-label="Nombre de la nueva categoría"]';
-      await fill(name, "Borrador sin guardar");
-      await fill(category, "Categoría sin guardar");
-      await fill('textarea[maxlength="2000"]', "Descripción sin guardar");
-      await evaluate(`window.__panelDraftName=document.querySelector(${JSON.stringify(name)});window.__panelDraftDescription=document.querySelector('textarea[maxlength="2000"]');void 0`);
-      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Eliminar').focus()`);
-      await key("Enter");
-      await poll(() => evaluate(`Boolean(document.querySelector('[role="alertdialog"]'))`));
-      await checkTrap("alertdialog"); await key("Escape");
-      await poll(() => evaluate(`!document.querySelector('[role="alertdialog"]')`));
-      await openDialog("Eliminar categoría Categoría local", "alertdialog", "Eliminar categoría");
-      await checkTrap("alertdialog");
-      await closeDialog("Eliminar categoría Categoría local", "alertdialog");
-      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(name)}).value`), "Borrador sin guardar");
-      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(category)}).value`), "Categoría sin guardar");
-      assert.ok(await evaluate(`window.__panelDraftName===document.querySelector(${JSON.stringify(name)})&&window.__panelDraftDescription.value==='Descripción sin guardar'`));
-      await fits("workspace " + width);
-      await clickText("Importar Excel");
-      await poll(() => evaluate(`document.getElementById('product-import-title')?.getBoundingClientRect().height>0`));
-      await fits("import " + width);
-      await clickText("Cerrar importación");
-      await clickText("Cargar varias fotos");
-      await poll(() => evaluate(`document.querySelector('input[maxLength="150"]')!==null&&document.body.textContent.includes('Nombre revisado')`));
-      await fits("photos " + width);
-      const photoName = 'section[aria-labelledby="photo-title"] input[maxlength="150"]';
-      await fill(photoName, "Borrador de foto");
-      cancelNativeDialogs = true;
-      await clickText("Cerrar");
-      cancelNativeDialogs = false;
-      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(photoName)}).value`), "Borrador de foto");
-      await fill(photoName, privateProduct.name);
-      await clickText("Cerrar");
-      await poll(() => evaluate(`!document.body.textContent.includes('Nombre revisado')`));
-      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(name)}).value`), "Borrador sin guardar");
-      assert.ok(await evaluate(`window.__panelDraftName===document.querySelector(${JSON.stringify(name)})&&window.__panelDraftDescription.value==='Descripción sin guardar'`));
-      await clickText("Tienda y diseño");
-      await poll(() => evaluate(`Boolean(document.querySelector('input[pattern="[0-9][0-9. -]*"]'))`));
-      await fits("settings " + width);
-      await command("Page.navigate", { url: base + "/dashboard/catalogos/nuevo" });
-      await poll(() => evaluate(`Boolean(document.querySelector('input[placeholder="Colección de temporada"]'))`));
-      await fits("new catalog " + width);
-      result.panel.push({ width, overflow: false, productAndCategoryDraftsPreserved: true, photoDraftPreserved: true });
-    }
-    assert.deepEqual(mutations, [], "Panel checks never submit forms");
-  }
   }
   assert.ok(!process.argv.includes("--baseline-css"), "Use --public-cards --card-baseline FILE for visual invariants");
   if (publicCards) result.publicCards = await verifyPublicCards({ command, evaluate, poll, pause: ms => pause(ms), base, folder });

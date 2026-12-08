@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleDollarSign, Copy, ExternalLink, Eye, EyeOff, ImageIcon, MonitorSmartphone, Tag } from "lucide-react";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
@@ -46,7 +46,7 @@ function Figures({ counts }: { counts: StoreCounts | null }) {
  * of the products: a row opens its ficha in Inventario. Without a store, the wizard.
  */
 export default function StorePage() {
-  const params = useSearchParams(), router = useRouter(), pathname = usePathname();
+  const params = useSearchParams(), pathname = usePathname();
   const tab: TabId = TABS.find(item => item.id === params.get("seccion"))?.id ?? "productos";
   const wide = useMediaQuery("(min-width: 1280px)");
   const [store, setStore] = useState<OwnerStore | null | undefined>(undefined), [failure, setFailure] = useState<ReturnType<typeof storeFailure> | null>(null), [attempt, setAttempt] = useState(0);
@@ -54,6 +54,8 @@ export default function StorePage() {
   // Every saved change refreshes the figures, the list and the preview, once the owner stops for a moment.
   const [revision, setRevision] = useState(0), pending = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [design, setDesign] = useState<Design | null>(null), [chosen, setChosen] = useState<{ template: Catalog["template"] } | null>(null);
+  // Once opened, Diseño stays mounted: what was typed and not saved survives a look at another tab.
+  const [designOpened, setDesignOpened] = useState(false);
   const [notice, setNotice] = useState(""), [previewOpen, setPreviewOpen] = useState(false), [askWhatsapp, setAskWhatsapp] = useState(0);
   const publication = useSafeCommand(storeFailure);
 
@@ -78,9 +80,10 @@ export default function StorePage() {
     pending.current = setTimeout(() => setRevision(value => value + 1), 900);
   }, []);
   const open = (next: TabId) => {
-    if (next === tab) return;
-    setDesign(null); setChosen(null); setNotice("");
-    router.replace(next === "productos" ? pathname : `${pathname}?seccion=${next}`, { scroll: false });
+    if (tab === "diseno" || next === "diseno") setDesignOpened(true);
+    setNotice("");
+    // Only the address changes: there is nothing to ask the server, and two quick clicks end in the second tab.
+    window.history.replaceState(null, "", next === "productos" ? pathname : `${pathname}?seccion=${next}`);
   };
 
   const title = <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-2xl bg-[linear-gradient(135deg,#EEF4FF,#D6E2FF)] text-[var(--vy-blue-600)] shadow-[0_12px_24px_-16px_rgba(4,80,229,0.7)]"><Tag className="size-7" /></span>
@@ -123,7 +126,7 @@ export default function StorePage() {
       <nav aria-label="Secciones de Catálogo" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"><ul className="inline-flex gap-1 rounded-2xl bg-[#E6ECF8] p-1.5">{TABS.map(item => <li key={item.id}><button type="button" data-tab={item.id} aria-current={tab === item.id ? "page" : undefined} onClick={event => { open(item.id); event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }); }}
         className={`min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-semibold sm:text-base ${tab === item.id ? "bg-white text-[var(--vy-text)] shadow-sm" : "text-[#4A5A7D] hover:text-[var(--vy-text)]"} ${focus}`}>{item.text}</button></li>)}</ul></nav>
       {tab === "productos" && <ProductsTab query={query} onQuery={setQuery} list={list} current={list?.key === listKey} onChanged={changed} onReload={() => setRevision(value => value + 1)} />}
-      {tab === "diseno" && <DesignTab key={store.id} store={store} chosen={chosen} askWhatsapp={askWhatsapp} publishing={publication.busy} onDesign={setDesign} onUnpublish={() => publish(false)}
+      {(tab === "diseno" || designOpened) && <DesignTab key={store.id} shown={tab === "diseno"} store={store} chosen={chosen} askWhatsapp={askWhatsapp} publishing={publication.busy} onDesign={setDesign} onUnpublish={() => publish(false)}
         onUpdated={patch => {
           setStore(current => {
             if (!current) return current;
@@ -132,7 +135,7 @@ export default function StorePage() {
           });
           changed();
         }}
-        onDeleted={() => { open("productos"); setList(null); setStore(null); }} />}
+        onDeleted={() => { open("productos"); setDesignOpened(false); setDesign(null); setChosen(null); setList(null); setStore(null); }} />}
       {tab === "banners" && <HighlightsTab store={store} onChanged={changed} />}
       {tab === "categorias" && <CategoriesTab onChanged={changed} />}
     </div>

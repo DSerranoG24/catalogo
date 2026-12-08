@@ -169,7 +169,7 @@ try {
       "Quedan 2", "Agotado", "25 disponibles", "Sin precio"]) assert.ok(page.includes(part), part);
     for (const absent of ["Fiado", "Bodega", "Celulares", "Accesorios", "Repuestos", "Inventario ▾"]) assert.ok(!page.includes(absent), `${absent} must not appear in this phase`);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav[aria-label="Vender"] a')].map(a=>[a.textContent.trim(),a.getAttribute('href'),a.getAttribute('aria-current')])`),
-      [["Nueva venta", "/dashboard/ventas", "page"], ["Pedidos", "/dashboard/catalogos", null], ["Historial", "/dashboard/ventas/historial", null]]);
+      [["Nueva venta", "/dashboard/ventas", "page"], ["Pedidos", "/dashboard/ventas/pedidos", null], ["Historial", "/dashboard/ventas/historial", null]]);
     assert.equal(await evaluate(`document.querySelector('aside nav[aria-label="Principal"] a[href="/dashboard/ventas"]')?.getAttribute('aria-current')`), "page", "common side menu");
     assert.equal(await evaluate(`[...document.querySelectorAll('a')].find(a=>a.textContent.includes('Producto nuevo'))?.getAttribute('href')`), "/dashboard/inventario");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-product]')].map(c=>[c.dataset.product,c.querySelector('[data-availability]')?.dataset.availability])`),

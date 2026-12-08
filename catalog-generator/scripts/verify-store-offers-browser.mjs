@@ -281,7 +281,7 @@ try {
       checks.push(`${width}: Vender labels the offer and crosses out the list price (product, service, restored ticket); the cut is measured against the offer`);
 
       // ---- Pedidos: the sale keeps the price of the order.
-      await go(`/dashboard/catalogos/${catalog.id}`); await pressText("Órdenes"); await pressText("Convertir a venta"); await waitText("Se respeta el precio del pedido, el que vio el cliente."); await pressText("Confirmar conversión");
+      await go("/dashboard/ventas/pedidos"); await pressText("Convertir a venta"); await waitText("Se respeta el precio del pedido, el que vio el cliente."); await pressText("Confirmar conversión");
       await waitText("La venta respeta el precio del pedido.", "[data-price-confirmation]");
       assert.equal(await text("[data-price-differences]"), "Forro iPhone 13 Pro · Transparente Precio del pedido: $ 30.000 · Precio de hoy: $ 42.000", "only the product whose price changed, with both prices");
       assert.doesNotMatch(await text(), /ficha comercial vigente|precios actuales/); await fits("order"); await shot(`${width}-pedido-precio`, "[data-price-confirmation]");

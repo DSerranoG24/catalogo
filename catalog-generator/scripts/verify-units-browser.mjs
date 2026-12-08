@@ -422,9 +422,7 @@ try {
     checks.push("Vender: scanning an IMEI adds that phone to the ticket; a phone line without its phones opens the selector (IMEI and condition) before confirming; UNIT_NOT_AVAILABLE says so in plain words and asks for another one; the confirmation sends the chosen units");
 
     // 9. Pedidos: an order with a phone asks for it.
-    await go(`/dashboard/catalogos/${catalog.id}`);
-    await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Órdenes')`, "catálogo");
-    await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Órdenes').click()`);
+    await go("/dashboard/ventas/pedidos");
     const article = `[...document.querySelectorAll('article')].find(a=>a.textContent.includes("Comprador de celular"))`;
     await waitFor(article, "pedido");
     await evaluate(`[...${article}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Convertir a venta').click()`);
