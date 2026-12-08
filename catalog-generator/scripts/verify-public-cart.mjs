@@ -61,12 +61,12 @@ assert.equal(isConfirmedCartQuote({ ...quote, token: "q1." + "b".repeat(64) }, q
 assert.equal(isConfirmedCartQuote(null, quote.token, quoteItems), false);
 assert.equal(isConfirmedCartQuote(quote, quote.token, [{ ...quoteItems[0], quantity: 3 }]), false);
 for (const invalid of [null, {}, { ...quote, token: "bad" }, { ...quote, available: false }, { ...quote, lines: [] }, { ...quote, lines: [{ ...quote.lines[0], quantity: 3 }] }]) assert.throws(() => parsePublicCartQuote(invalid, quoteItems));
-// The API before C-1 (only stock), C-1 (both) and C-4 (only availability) are all accepted.
+// The API before C-4 also sends the stock: it is accepted and never read.
 const withoutStock = { ...quote.lines[0].product };
 delete withoutStock.stock;
 for (const product of [quote.lines[0].product, { ...withoutStock, stock: 5, availability: "LOW" }, { ...withoutStock, availability: "OUT" }]) {
   assert.doesNotThrow(() => parsePublicCartQuote({ ...quote, lines: [{ ...quote.lines[0], product }] }, quoteItems));
 }
 assert.deepEqual([{ stock: 5 }, { stock: 0 }, { stock: 5, availability: "LOW" }, { availability: "AVAILABLE" }, { availability: "OUT" }, { availability: "OTHER" }, {}, null].map(cartAvailabilityText),
-  ["Disponible", "Agotado", "Últimas unidades", "Disponible", "Agotado", "Por consultar", "Por consultar", "Por consultar"]);
+  ["Por consultar", "Por consultar", "Últimas unidades", "Disponible", "Agotado", "Por consultar", "Por consultar", "Por consultar"]);
 console.log("PASS quote validation, explicit confirmation, changed token, unavailable quote and quantity invalidation");

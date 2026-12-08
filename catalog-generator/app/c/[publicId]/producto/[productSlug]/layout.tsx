@@ -1,5 +1,5 @@
 import CatalogUnavailable from "@/components/public/CatalogUnavailable";
-import { CatalogUnavailableError, requirePublicCatalog, requirePublicProduct } from "@/lib/public-catalog.server";
+import { CatalogUnavailableError, requirePublicProduct } from "@/lib/public-catalog.server";
 
 // Validate before the child loading boundary can send a successful streamed response.
 export default async function ProductLayout({ children, params }: {
@@ -8,7 +8,7 @@ export default async function ProductLayout({ children, params }: {
 }) {
   const { publicId, productSlug } = await params;
   try {
-    requirePublicProduct(await requirePublicCatalog(publicId), productSlug);
+    await requirePublicProduct(publicId, productSlug);
     return children;
   } catch (error) {
     if (!(error instanceof CatalogUnavailableError)) throw error;

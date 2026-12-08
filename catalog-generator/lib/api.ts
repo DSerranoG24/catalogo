@@ -112,7 +112,21 @@ export type PublicProduct = {
   discountPercent: number | null;
   saleEndsAt: string | null;
   images: ProductImage[];
+  /** The state of the stock, never the number. Missing in an API older than C-1. */
+  availability?: PublicAvailability;
+  // Only in the store read from the inventory (C-4), where a product is a reference.
+  /** Its variants have different prices: `price` is the lowest one. */
+  priceFrom?: boolean;
+  hasOffer?: boolean;
+  /** Last day of the offer (Bogotá, included). */
+  offerEndsOn?: string | null;
+  /** What is added to the cart; null: the buyer chooses in the page of the product. */
+  variantId?: string | null;
+  variants?: PublicVariant[];
 };
+
+export type PublicAvailability = "AVAILABLE" | "LOW" | "OUT";
+export type PublicVariant = Pick<PublicProduct, "id" | "images" | "price" | "regularPrice" | "discountPercent" | "saleEndsAt" | "offerEndsOn"> & { label: string | null; availability: PublicAvailability };
 
 export type PublicCatalogBanner = {
   id: string;
@@ -145,6 +159,8 @@ export type PublicCatalog = Pick<
   | "themePreset"
   | "layoutPreset"
 > & {
+  /** C-4: the store read from the inventory. Without it, the products of the catalog. */
+  source?: "INVENTORY";
   categories: Category[];
   products: PublicProduct[];
   featuredProducts: PublicProduct[];
@@ -318,7 +334,7 @@ export async function publicApiRequest<T>(
 
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new ApiError(payload?.message ?? "La solicitud no pudo completarse.", response.status, typeof payload?.code === "string" ? payload.code : undefined);
+    throw new ApiError(payload?.message ?? "La solicitud no pudo completarse.", response.status, typeof payload?.code === "string" ? payload.code : undefined, payload);
   }
   return payload as T;
 }

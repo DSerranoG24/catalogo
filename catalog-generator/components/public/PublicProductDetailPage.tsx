@@ -9,7 +9,10 @@ import { publicApiRequest, PublicCatalog, PublicProduct, PublicProductReview, re
 import FloatingWhatsAppButton from "@/components/public/FloatingWhatsAppButton";
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
-import { parsePublicCart, serializePublicCart, setPublicCartQuantity } from "@/lib/public-cart.mjs";
+import { CATALOG_CART, VARIANT_CART, parsePublicCart, serializePublicCart, setPublicCartQuantity } from "@/lib/public-cart.mjs";
+import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
+import { initialVariant } from "@/lib/public-store";
+import PublicVariantPicker from "./PublicVariantPicker";
 
 type PublicReviewFeed = {
   averageRating: number | null;
@@ -31,6 +34,12 @@ export default function PublicProductDetailPage({
   themeStyle?: CatalogThemeStyle;
 }) {
   const router = useRouter();
+  // Store from the inventory: the price, the photos and the stock are the ones of the chosen variant, which is what the cart keeps.
+  const variants = product.variants;
+  const [variantId, setVariantId] = useState(() => variants ? initialVariant(variants).id : null);
+  const variant = variants?.find(item => item.id === variantId);
+  const shown = variant ?? product, cartVersion = variants ? VARIANT_CART : CATALOG_CART;
+  const productName = variants && variant?.label ? `${product.name} · ${variant.label}` : product.name;
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(0);
   const [added, setAdded] = useState(false);
@@ -51,15 +60,16 @@ export default function PublicProductDetailPage({
     try {
       const storedCart = sessionStorage.getItem(cartStorageKey);
       if (!storedCart) return;
-      const storedQuantity = parsePublicCart(storedCart).items[product.id]?.quantity;
-      if (storedQuantity) startTransition(() => setQuantity(storedQuantity));
+      const storedQuantity = parsePublicCart(storedCart, cartVersion).items[shown.id]?.quantity ?? 0;
+      startTransition(() => setQuantity(storedQuantity));
     } catch {
       sessionStorage.removeItem(cartStorageKey);
     }
-  }, [cartStorageKey, product?.id]);
+  }, [cartStorageKey, cartVersion, shown.id]);
 
   useEffect(() => {
-    if (!product) return;
+    // The store from the inventory has no reviews (catalog contract, D15).
+    if (variants) return;
     let active = true;
     publicApiRequest<PublicReviewFeed>(`/public/catalogs/${encodeURIComponent(publicId)}/products/${encodeURIComponent(product.slug)}/reviews`)
       .then((result) => {
@@ -71,18 +81,17 @@ export default function PublicProductDetailPage({
     return () => {
       active = false;
     };
-  }, [product, publicId]);
+  }, [product, publicId, variants]);
 
   function addToOrder() {
-    if (!product) return;
-    let storedCart = parsePublicCart(null);
+    let storedCart = parsePublicCart(null, cartVersion);
     try {
-      storedCart = parsePublicCart(sessionStorage.getItem(cartStorageKey));
+      storedCart = parsePublicCart(sessionStorage.getItem(cartStorageKey), cartVersion);
     } catch {
-      storedCart = parsePublicCart(null);
+      storedCart = parsePublicCart(null, cartVersion);
     }
-    const nextQuantity = Math.min(99, (storedCart.items[product.id]?.quantity ?? 0) + 1);
-    const nextCart = setPublicCartQuantity(storedCart, product, nextQuantity);
+    const nextQuantity = Math.min(99, (storedCart.items[shown.id]?.quantity ?? 0) + 1);
+    const nextCart = setPublicCartQuantity(storedCart, shown, nextQuantity);
     sessionStorage.setItem(cartStorageKey, serializePublicCart(nextCart));
     setQuantity(nextQuantity);
     setAdded(true);
@@ -115,8 +124,8 @@ export default function PublicProductDetailPage({
     }
   }
 
-  const image = product.images[selectedImage];
-  const isOnSale = product.regularPrice !== null && product.discountPercent !== null;
+  const image = shown.images[selectedImage];
+  const isOnSale = shown.regularPrice !== null && shown.discountPercent !== null;
   const isTech = catalog.template === "TECH" || catalog.template === "GRID";
   const isBeauty = catalog.template === "BEAUTY" || catalog.template === "BOUTIQUE" || catalog.template === "GLAMOUR";
   const isFashion = catalog.template === "FASHION" || catalog.template === "EDITORIAL";
@@ -144,7 +153,7 @@ export default function PublicProductDetailPage({
           <div className="min-w-0">
             <div className={`relative aspect-[4/3] overflow-hidden border border-[var(--catalog-border-subtle-alpha-5,color-mix(in_oklab,var(--color-black)_5%,transparent))] ${isTech ? "bg-[var(--catalog-soft,#182c3c)]" : isBeauty ? "bg-[var(--catalog-soft,#f5dfe6)]" : isFashion ? "bg-[var(--catalog-soft,#e9ddd2)]" : "bg-[var(--catalog-soft,#e8e9dc)]"}`}>
               {image ? (
-                <Image src={image.url} alt={image.alt || product.name} fill unoptimized sizes="(max-width: 1024px) 100vw, 60vw" className="object-cover" priority />
+                <Image src={image.url} alt={image.alt || productName} fill unoptimized sizes="(max-width: 1024px) 100vw, 60vw" className="object-cover" priority />
               ) : (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[image:var(--catalog-art-background,linear-gradient(135deg,transparent_49.5%,rgba(37,72,58,0.08)_50%,transparent_50.5%),linear-gradient(45deg,transparent_49.5%,rgba(37,72,58,0.06)_50%,transparent_50.5%))] bg-[length:44px_44px] px-8 text-center">
                   <span className="max-w-2xl text-balance font-serif text-4xl leading-tight text-[var(--catalog-text,#405549)] sm:text-6xl">{product.name}</span>
@@ -153,11 +162,11 @@ export default function PublicProductDetailPage({
               )}
               <span className="absolute bottom-3 left-3 bg-[var(--catalog-surface-alpha-90,color-mix(in_oklab,var(--color-white)_90%,transparent))] px-3 py-2 text-xs font-semibold text-[var(--catalog-text,#263b31)] backdrop-blur-sm">{product.category?.name || "Selección"}</span>
             </div>
-            {product.images.length > 1 && (
+            {shown.images.length > 1 && (
               <div className="mt-3 flex gap-2 overflow-x-auto">
-                {product.images.map((item, index) => (
+                {shown.images.map((item, index) => (
                   <button key={item.id} type="button" onClick={() => setSelectedImage(index)} aria-label={`Ver fotografía ${index + 1}`} aria-pressed={selectedImage === index} className={`relative size-16 shrink-0 overflow-hidden border-2 ${selectedImage === index ? "border-[var(--catalog-border,#bd4d36)]" : "border-transparent"}`}>
-                    <Image src={item.url} alt={item.alt || `${product.name}, foto ${index + 1}`} fill unoptimized sizes="64px" className="object-cover" />
+                    <Image src={item.url} alt={item.alt || `${productName}, foto ${index + 1}`} fill unoptimized sizes="64px" className="object-cover" />
                   </button>
                 ))}
               </div>
@@ -169,13 +178,15 @@ export default function PublicProductDetailPage({
             <h1 className={`mt-3 text-balance font-serif text-4xl leading-[1.08] sm:text-5xl ${isTech ? "font-sans font-semibold tracking-tight text-[var(--catalog-text,#ffffff)]" : "text-[var(--catalog-text,#322c29)]"}`}>{product.name}</h1>
             {product.model && <p className={`mt-3 text-sm ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : "text-[var(--catalog-text-muted,#68756e)]"}`}>Modelo {product.model}</p>}
             <div className="mt-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <p className={`text-2xl font-bold tabular-nums ${isOnSale ? "text-[var(--catalog-danger,#c62828)]" : isTech ? "text-[var(--catalog-text,#ffffff)]" : "text-[var(--catalog-text,#202b27)]"}`}>${product.price.toLocaleString("es-CO")}</p>
+              <p className={`text-2xl font-bold tabular-nums ${isOnSale ? "text-[var(--catalog-danger,#c62828)]" : isTech ? "text-[var(--catalog-text,#ffffff)]" : "text-[var(--catalog-text,#202b27)]"}`}>${shown.price.toLocaleString("es-CO")}</p>
               {isOnSale && <>
-                <p className="text-base tabular-nums text-[var(--catalog-text-muted,#737d77)] line-through">${product.regularPrice!.toLocaleString("es-CO")}</p>
-                <span className="bg-[var(--catalog-danger,#c62828)] px-2 py-1 text-xs font-bold tabular-nums text-[var(--catalog-danger-label,#ffffff)]">-{product.discountPercent}%</span>
+                <p className="text-base tabular-nums text-[var(--catalog-text-muted,#737d77)] line-through">${shown.regularPrice!.toLocaleString("es-CO")}</p>
+                <span className="bg-[var(--catalog-danger,#c62828)] px-2 py-1 text-xs font-bold tabular-nums text-[var(--catalog-danger-label,#ffffff)]">-{shown.discountPercent}%</span>
               </>}
             </div>
-            {isOnSale && product.saleEndsAt && <p className="mt-2 text-xs font-semibold text-[var(--catalog-danger,#b42318)]">Oferta válida hasta {new Date(product.saleEndsAt).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}</p>}
+            {isOnSale && (shown.saleEndsAt || shown.offerEndsOn) && <p className="mt-2 text-xs font-semibold text-[var(--catalog-danger,#b42318)]">Oferta válida hasta {shown.offerEndsOn ? `el ${new Date(`${shown.offerEndsOn}T12:00:00Z`).toLocaleDateString("es-CO", { dateStyle: "long", timeZone: "America/Bogota" })}` : new Date(shown.saleEndsAt!).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}</p>}
+            {shown.availability && <p data-product-availability={shown.availability} aria-live="polite" className={`mt-3 text-sm font-semibold ${reviewText}`}>{cartAvailabilityText(shown)}</p>}
+            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${reviewSurface} ${reviewText}`} muted={reviewMuted} />}
             <div className={`my-6 border-y py-5 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
               <h2 className={`text-xs font-semibold uppercase ${accent}`}>Detalles</h2>
               <p className={`mt-3 whitespace-pre-line text-sm leading-7 ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : "text-[var(--catalog-text-muted,#756b64)]"}`}>{product.description || "Consulta con la tienda para conocer más detalles de este producto."}</p>
@@ -191,7 +202,7 @@ export default function PublicProductDetailPage({
           </div>
         </section>
 
-        <section aria-labelledby="reviews-heading" className={`border-t py-8 sm:py-12 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : isBeauty ? "border-[var(--catalog-border-subtle,#efd5dd)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
+        {!variants && <section aria-labelledby="reviews-heading" className={`border-t py-8 sm:py-12 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : isBeauty ? "border-[var(--catalog-border-subtle,#efd5dd)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
           <div className="grid gap-8 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-14">
             <div>
               <p className={`text-xs font-semibold uppercase ${accent}`}>Experiencias de clientes</p>
@@ -242,9 +253,9 @@ export default function PublicProductDetailPage({
               ))}
             </div>
           </div>
-        </section>
+        </section>}
       </div>
-      <FloatingWhatsAppButton catalog={catalog} message={catalog.whatsappMessage?.trim() || `Hola, quisiera más información sobre ${product.name}.`} />
+      <FloatingWhatsAppButton catalog={catalog} message={catalog.whatsappMessage?.trim() || `Hola, quisiera más información sobre ${productName}.`} />
     </main>
   );
 }

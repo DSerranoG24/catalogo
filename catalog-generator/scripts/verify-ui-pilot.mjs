@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { cardFixture, verifyPublicCards } from "./public-product-card-checks.mjs";
 import { themeFixture, verifyPublicThemes } from "./public-theme-checks.mjs";
+import { storeResponse, verifyPublicStore } from "./public-store-checks.mjs";
 import { verifyPaletteSettings } from "./palette-settings-checks.mjs";
 const publicCards = process.argv.includes("--public-cards");
 const publicThemes = process.argv.includes("--public-themes");
+const publicStore = process.argv.includes("--public-store");
 const paletteSettings = process.argv.includes("--palette-settings");
 const localThemeApi = process.env.CATALOG_THEME_LOCAL_API;
 if (localThemeApi) {
@@ -46,6 +48,10 @@ async function publicResponse(id) {
   return { catalog: publicThemes ? themeFixture(catalog, id) : publicCards ? cardFixture(catalog, id) : { ...catalog, publicId: id, template: templates.includes(id) ? id : "TECH" } };
 }
 const handlePublic = async (req, res) => {
+  if (publicStore) {
+    const { status, body } = storeResponse(req.method, new URL(req.url, "https://127.0.0.1:4317"), "");
+    res.writeHead(status, { "Content-Type": "application/json" }); return res.end(JSON.stringify(body));
+  }
   const id = req.url.split("/").pop();
   res.setHeader("Content-Type", "application/json");
   try { res.end(JSON.stringify(await publicResponse(id))); }
@@ -170,6 +176,10 @@ try {
         }).catch(() => { errors.push("LOCAL_REVIEWS_API_FAILED"); interception("Fetch.failRequest", { requestId, errorReason: "Failed" }); });
       } else if (publicThemes && url.pathname.includes("/reviews")) {
         interception("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{name:"Content-Type",value:"application/json"},{name:"Access-Control-Allow-Origin",value:base}], body: Buffer.from(JSON.stringify({ reviews: [], reviewCount: 0, averageRating: null })).toString("base64") });
+      } else if (publicStore && url.pathname.startsWith("/api/public/catalogs/")) {
+        const headers = [{ name: "Content-Type", value: "application/json" }, { name: "Access-Control-Allow-Origin", value: base }, { name: "Access-Control-Allow-Headers", value: "Content-Type" }];
+        const { status, body } = request.method === "OPTIONS" ? { status: 204, body: "" } : storeResponse(request.method, url, request.postData);
+        interception("Fetch.fulfillRequest", { requestId, responseCode: status, responseHeaders: headers, body: Buffer.from(body && JSON.stringify(body)).toString("base64") });
       } else if (url.pathname.startsWith("/api/public/catalogs/")) {
         const id = url.pathname.split("/").pop();
         void publicResponse(id).then(body => interception("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }, { name: "Access-Control-Allow-Origin", value: base }], body: Buffer.from(JSON.stringify(body)).toString("base64") })).catch(() => {
@@ -204,7 +214,7 @@ try {
     await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });
     result.paletteSettings = await verifyPaletteSettings({ command, evaluate, poll, pause, fill, clickText, base, folder, saves: paletteSaves });
   }
-  if (!publicCards && !publicThemes && !paletteSettings) {
+  if (!publicCards && !publicThemes && !publicStore && !paletteSettings) {
   await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });
   await command("Page.navigate", { url: base + "/dashboard/catalogos" });
   await poll(() => evaluate(`Boolean(document.querySelector('button[aria-label="Archivar Catálogo local"]'))`));
@@ -279,6 +289,7 @@ try {
   assert.ok(!process.argv.includes("--baseline-css"), "Use --public-cards --card-baseline FILE for visual invariants");
   if (publicCards) result.publicCards = await verifyPublicCards({ command, evaluate, poll, pause: ms => pause(ms), base, folder });
   if (publicThemes) result.publicThemes = await verifyPublicThemes({ command, evaluate, poll, pause, base, folder });
+  if (publicStore) result.publicStore = await verifyPublicStore({ command, evaluate, poll, pause, base, folder, fill, clickText });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, ...result }, null, 2));
 } catch (error) {

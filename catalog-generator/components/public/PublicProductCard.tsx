@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { PublicProduct } from "@/lib/api";
+import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
 import styles from "./PublicProductCard.module.css";
 
 export default function PublicProductCard({
@@ -32,7 +33,7 @@ export default function PublicProductCard({
         <div data-product-image className={styles.media}>
           {image ? <Image src={image.url} alt={image.alt || product.name} fill unoptimized sizes={imageSizes} className={styles.image} /> :
             <div className={styles.placeholder}><span>{product.name}</span><span>Fotografía por añadir</span></div>}
-          {isOnSale && <span className={styles.promotion}>-{product.discountPercent}%</span>}
+          {isOnSale ? <span className={styles.promotion}>-{product.discountPercent}%</span> : product.hasOffer && <span className={styles.promotion}>Oferta</span>}
         </div>
         <div className={styles.body}>
           <p data-product-meta className={styles.meta}>{secondary || <span aria-hidden="true">&nbsp;</span>}</p>
@@ -41,12 +42,13 @@ export default function PublicProductCard({
       </Link>
       <div className={styles.footer}>
         <div className={styles.prices}>
-          <p data-product-price data-on-sale={isOnSale || undefined} className={styles.price}>{priceGroups.map((group, index) => <span key={index}><span className={styles.priceGroup}>{index === 0 ? "$" : ""}{group}{index < priceGroups.length - 1 ? "." : ""}</span>{index < priceGroups.length - 1 && <wbr />}</span>)}</p>
+          <p data-product-price data-on-sale={isOnSale || undefined} className={styles.price}>{product.priceFrom && <span data-price-from className={styles.from}>Desde </span>}{priceGroups.map((group, index) => <span key={index}><span className={styles.priceGroup}>{index === 0 ? "$" : ""}{group}{index < priceGroups.length - 1 ? "." : ""}</span>{index < priceGroups.length - 1 && <wbr />}</span>)}</p>
           {isOnSale && <p className={styles.previousPrice}>${product.regularPrice?.toLocaleString("es-CO")}</p>}
         </div>
-        <button type="button" onClick={() => onAdd(product)} aria-label={`Añadir ${product.name} a la orden`} className={styles.add}>
+        {product.availability && <p data-product-availability={product.availability} className={styles.availability}>{cartAvailabilityText(product)}</p>}
+        {product.variantId === null ? <Link href={detailHref} aria-label={`Ver opciones de ${product.name}`} className={`${styles.add} ${styles.choose}`}>Ver opciones</Link> : <button type="button" onClick={() => onAdd(product)} aria-label={`Añadir ${product.name} a la orden`} className={styles.add}>
           {quantity > 0 ? `Agregar · ${quantity}` : "Agregar"}
-        </button>
+        </button>}
       </div>
     </article>
   );

@@ -17,7 +17,7 @@ import { PublicCatalogTemplateProps } from "@/components/public/PublicCatalogTem
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
 import { validPublicCategory } from "@/lib/public-category";
-import { parsePublicCart, publicCartQuantities, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
+import { CATALOG_CART, VARIANT_CART, parsePublicCart, publicCartQuantities, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
 
 const templateComponents: Record<CatalogTemplateId, ComponentType<PublicCatalogTemplateProps>> = {
   TECH: TechnologyTemplate,
@@ -27,7 +27,9 @@ const templateComponents: Record<CatalogTemplateId, ComponentType<PublicCatalogT
 };
 
 export default function PublicCatalogPage({ publicId, initialCatalog: catalog, themeStyle, initialCategory = "" }: { publicId: string; initialCatalog: PublicCatalog; themeStyle?: CatalogThemeStyle; initialCategory?: string }) {
-  const [cart, setCart] = useState<PublicCart>({ version: 2, items: {} });
+  // In the store from the inventory the cart keeps variants: the only one of a product, or the one chosen in its page.
+  const fromInventory = catalog.source === "INVENTORY", cartVersion = fromInventory ? VARIANT_CART : CATALOG_CART;
+  const [cart, setCart] = useState<PublicCart>({ version: cartVersion, items: {} });
   const [cartReady, setCartReady] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(() => validPublicCategory(catalog.categories, initialCategory));
   const [searchQuery, setSearchQuery] = useState("");
@@ -61,7 +63,7 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
     try {
       const storedCart = sessionStorage.getItem(cartStorageKey);
       if (storedCart) {
-          const restored = parsePublicCart(storedCart);
+          const restored = parsePublicCart(storedCart, cartVersion);
           startTransition(() => { setCart(restored); setCartReady(true); });
       } else {
         startTransition(() => setCartReady(true));
@@ -74,7 +76,7 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
         startTransition(() => setCartReady(true));
       }
     }
-  }, [cartStorageKey, catalog]);
+  }, [cartStorageKey, cartVersion, catalog]);
 
   useEffect(() => {
     if (cartReady) sessionStorage.setItem(cartStorageKey, serializePublicCart(cart));
@@ -104,12 +106,16 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
   const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageProducts = filteredProducts.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const quantities = publicCartQuantities(cart);
-  const cartCount = Object.values(quantities).reduce((sum, quantity) => sum + quantity, 0);
-  const cartTotal = catalog?.products.reduce((sum, product) => sum + product.price * (quantities[product.id] ?? 0), 0) ?? 0;
+  const inCart = publicCartQuantities(cart);
+  const quantities = fromInventory ? Object.fromEntries(catalog.products.flatMap(product => product.variantId && inCart[product.variantId] ? [[product.id, inCart[product.variantId]]] : [])) : inCart;
+  const cartCount = Object.values(inCart).reduce((sum, quantity) => sum + quantity, 0);
+  // The list does not bring the price of each variant: the cart keeps the one the buyer saw and its page checks it.
+  const cartTotal = fromInventory ? Object.values(cart.items).reduce((sum, item) => sum + (item.unitPrice ?? 0) * item.quantity, 0)
+    : catalog.products.reduce((sum, product) => sum + product.price * (inCart[product.id] ?? 0), 0);
 
   function changeQuantity(product: PublicProduct, delta: number) {
-    setCart(current => setPublicCartQuantity(current, product, Math.max(0, Math.min(99, (current.items[product.id]?.quantity ?? 0) + delta))));
+    const id = product.variantId ?? product.id;
+    setCart(current => setPublicCartQuantity(current, { id, price: product.price }, Math.max(0, Math.min(99, (current.items[id]?.quantity ?? 0) + delta))));
   }
 
   const templateProps = {

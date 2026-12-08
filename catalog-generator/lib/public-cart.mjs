@@ -9,11 +9,15 @@ function validPrice(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
-export function parsePublicCart(raw) {
-  if (!raw) return { version: 2, items: {} };
+/** 2: products of the catalog. 3: variants of the inventory (C-4). Each store only reads its own: the identifiers are of different things. */
+export const CATALOG_CART = 2, VARIANT_CART = 3;
+
+export function parsePublicCart(raw, version = CATALOG_CART) {
+  if (!raw) return { version, items: {} };
   const parsed = JSON.parse(raw);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("INVALID_CART");
-  const source = parsed.version === 2 && typeof parsed.items === "object" && parsed.items !== null && !Array.isArray(parsed.items)
+  if ((parsed.version === VARIANT_CART) !== (version === VARIANT_CART)) return { version, items: {} };
+  const source = parsed.version === version && typeof parsed.items === "object" && parsed.items !== null && !Array.isArray(parsed.items)
     ? parsed.items
     : parsed;
   const items = {};
@@ -29,11 +33,11 @@ export function parsePublicCart(raw) {
       unitPrice: validPrice(value.unitPrice) ? value.unitPrice : null,
     };
   }
-  return { version: 2, items };
+  return { version, items };
 }
 
 export function serializePublicCart(cart) {
-  return JSON.stringify({ version: 2, items: cart.items });
+  return JSON.stringify({ version: cart.version, items: cart.items });
 }
 
 export function publicCartQuantities(cart) {
@@ -51,13 +55,13 @@ export function setPublicCartQuantity(cart, product, quantity) {
       unitPrice: previous?.unitPrice ?? product.price,
     };
   }
-  return { version: 2, items };
+  return { version: cart.version, items };
 }
 
 export function removePublicCartItem(cart, productId) {
   const items = { ...cart.items };
   delete items[productId];
-  return { version: 2, items };
+  return { version: cart.version, items };
 }
 
 export function hydratePublicCartPrices(cart, products) {
@@ -67,7 +71,7 @@ export function hydratePublicCartPrices(cart, products) {
     if (!product || item.unitPrice !== null) return [id, item];
     return [id, { ...item, unitPrice: product.price }];
   }));
-  return { version: 2, items };
+  return { version: cart.version, items };
 }
 
 export function acceptPublicCartPrices(cart, products) {
@@ -76,7 +80,7 @@ export function acceptPublicCartPrices(cart, products) {
     const product = byId.get(id);
     return [id, product ? { ...item, unitPrice: product.price } : item];
   }));
-  return { version: 2, items };
+  return { version: cart.version, items };
 }
 
 export function reconcilePublicCart(cart, products) {

@@ -10,7 +10,8 @@ import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
 import { cartAvailabilityText, parsePublicCartQuote, isConfirmedCartQuote, type CartQuote } from "@/lib/public-cart-quote.mjs";
 import { CUSTOMER_CONSENT } from "@/lib/customer-consent";
-import { acceptPublicCartPrices, canSubmitPublicCart, hydratePublicCartPrices, parsePublicCart, reconcilePublicCart, removePublicCartItem, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
+import { asksNewQuote, normalizeStoreBusiness, requestStoreQuote } from "@/lib/public-store";
+import { CATALOG_CART, VARIANT_CART, acceptPublicCartPrices, canSubmitPublicCart, hydratePublicCartPrices, parsePublicCart, reconcilePublicCart, removePublicCartItem, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
 
 type OrderReceipt = {
   id: string;
@@ -32,7 +33,7 @@ const cartThemes = {
 export default function PublicShoppingCartPage({ publicId }: { publicId: string }) {
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null);
   const [catalogTheme, setCatalogTheme] = useState<CatalogThemeStyle>();
-  const [cart, setCart] = useState<PublicCart>({ version: 2, items: {} });
+  const [cart, setCart] = useState<PublicCart>({ version: CATALOG_CART, items: {} });
   const [cartReady, setCartReady] = useState(false);
   const [priceChangeNotice, setPriceChangeNotice] = useState(false);
   const [customerName, setCustomerName] = useState("");
@@ -50,14 +51,19 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
   const [confirmedQuoteToken, setConfirmedQuoteToken] = useState<string | null>(null);
   const [quoteRevision, setQuoteRevision] = useState(0);
   const quoteItems = JSON.stringify(Object.entries(cart.items).map(([productId, item]) => ({ productId, quantity: item.quantity })).sort((a, b) => a.productId.localeCompare(b.productId)));
+  // Store from the inventory: the lines are variants, and what is known of them comes from the quote.
+  const fromInventory = catalog?.source === "INVENTORY";
   const submitLockRef = useRef(false);
   const pendingOrderRef = useRef<{ key: string; payload: string } | null>(null);
   const cartStorageKey = `catalogo-cart-${publicId}`;
 
   useEffect(() => {
     let active = true;
-    publicApiRequest<{ catalog: PublicCatalog }>(`/public/catalogs/${encodeURIComponent(publicId)}`)
-      .then(async ({ catalog: loadedCatalog }) => {
+    // An API without this view answers the whole catalog.
+    publicApiRequest<{ catalog: PublicCatalog }>(`/public/catalogs/${encodeURIComponent(publicId)}?view=store`)
+      .then(async ({ catalog: answer }) => {
+        const loadedCatalog = answer.source === "INVENTORY" ? normalizeStoreBusiness(answer) : answer;
+        if (!loadedCatalog) throw new Error("No se pudo cargar el carrito.");
         // A cosmetic chunk failure must not prevent the buyer from opening checkout.
         const resolvedTheme = loadedCatalog.themePreset
           ? await import("@/lib/catalog-theme")
@@ -70,11 +76,11 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
         rememberPublicCatalogTemplate(loadedCatalog.publicId, loadedCatalog.template);
         try {
           const storedCart = sessionStorage.getItem(cartStorageKey);
-          const restored = hydratePublicCartPrices(parsePublicCart(storedCart), loadedCatalog.products);
+          const restored = hydratePublicCartPrices(parsePublicCart(storedCart, loadedCatalog.source ? VARIANT_CART : CATALOG_CART), loadedCatalog.products);
           const reconciliation = reconcilePublicCart(restored, loadedCatalog.products);
           startTransition(() => {
             setCart(restored);
-            setPriceChangeNotice(reconciliation.hasPriceChanges);
+            setPriceChangeNotice(!loadedCatalog.source && reconciliation.hasPriceChanges);
             setCartReady(true);
           });
         } catch {
@@ -100,10 +106,21 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
   useEffect(() => {
     if (!cartReady || quoteItems === "[]") return;
     let active = true;
+    const items = JSON.parse(quoteItems) as { productId: string; quantity: number }[];
+    const failed = (error: unknown) => { if (active) setError(error instanceof Error ? error.message : "No se pudo cotizar el carrito."); };
+    if (fromInventory) {
+      requestStoreQuote(body => publicApiRequest(`/public/catalogs/${encodeURIComponent(publicId)}/quote`, { method: "POST", body: JSON.stringify(body) }), items).then(({ quote: current, products }) => {
+        if (!active) return;
+        setQuote(current);
+        setConfirmedQuoteToken(null);
+        setCatalog(previous => previous ? { ...previous, products } : previous);
+      }).catch(failed);
+      return () => { active = false; };
+    }
     publicApiRequest<{ quote: unknown }>(`/public/catalogs/${encodeURIComponent(publicId)}/quote`, {
-      method: "POST", body: JSON.stringify({ items: JSON.parse(quoteItems) }),
+      method: "POST", body: JSON.stringify({ items }),
     }).then(({ quote: responseQuote }) => {
-      const current = parsePublicCartQuote(responseQuote, JSON.parse(quoteItems));
+      const current = parsePublicCartQuote(responseQuote, items);
       if (!active) return;
       setQuote(current);
       setConfirmedQuoteToken(null);
@@ -111,14 +128,14 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
         const line = current.lines.find(line => line.productId === product.id);
         return line ? (line.product ? [{ ...product, ...line.product }] : []) : [product];
       }) } : previous);
-    }).catch(error => {
-      if (active) setError(error instanceof Error ? error.message : "No se pudo cotizar el carrito.");
-    });
+    }).catch(failed);
     return () => { active = false; };
-  }, [cartReady, publicId, quoteItems, quoteRevision]);
+  }, [cartReady, fromInventory, publicId, quoteItems, quoteRevision]);
 
   const reconciliation = reconcilePublicCart(cart, catalog?.products ?? []);
   const cartRows = reconciliation.rows;
+  // The first quote is on its way, or failed: nothing is known of the lines yet.
+  const quoting = fromInventory && !quote && !catalog.products.length;
   const cartCount = Object.values(cart.items).reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = reconciliation.total;
 
@@ -153,9 +170,10 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
     setReceipt(null);
     setWhatsAppUrl("");
     try {
-      const { catalog: latestCatalog } = await publicApiRequest<{ catalog: PublicCatalog }>(`/public/catalogs/${encodeURIComponent(publicId)}`);
+      // The API checks each variant and the price the buyer confirmed; the catalog products are read again before.
+      const latestCatalog = fromInventory ? catalog : (await publicApiRequest<{ catalog: PublicCatalog }>(`/public/catalogs/${encodeURIComponent(publicId)}`)).catalog;
       const latest = reconcilePublicCart(cart, latestCatalog.products);
-      setCatalog(latestCatalog);
+      if (!fromInventory) setCatalog(latestCatalog);
       if (latest.hasUnavailable) {
         setError("Uno o más productos ya no están disponibles. Retíralos del carrito para continuar.");
         return;
@@ -173,7 +191,7 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
         return;
       }
       const orderPayload = {
-        quoteToken: confirmedQuoteToken,
+        ...(fromInventory ? {} : { quoteToken: confirmedQuoteToken }),
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         customerEmail: customerEmail.trim() || undefined,
@@ -181,7 +199,9 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
         consent: true,
         customerConsentVersion: CUSTOMER_CONSENT.version,
         notes: notes.trim() || undefined,
-        items: latest.rows.map(row => ({ productId: row.productId, quantity: row.item.quantity })),
+        items: latest.rows.map(row => fromInventory
+          ? { inventoryItemId: row.productId, quantity: row.item.quantity, unitPrice: String(row.item.unitPrice) }
+          : { productId: row.productId, quantity: row.item.quantity }),
       };
       const payloadSignature = JSON.stringify(orderPayload);
       if (!pendingOrderRef.current || pendingOrderRef.current.payload !== payloadSignature) {
@@ -209,11 +229,11 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
       setReceipt(order);
       pendingOrderRef.current = null;
       setWhatsAppUrl(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`);
-      setCart({ version: 2, items: {} });
+      setCart(current => ({ version: current.version, items: {} }));
       sessionStorage.removeItem(cartStorageKey);
       setConsent(false);
     } catch (requestError) {
-      if (requestError instanceof ApiError && requestError.code?.startsWith("QUOTE_")) {
+      if (requestError instanceof ApiError && asksNewQuote(requestError.code)) {
         setConfirmedQuoteToken(null);
         setQuote(null);
         setQuoteRevision(current => current + 1);
@@ -287,7 +307,7 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
                       </Link>
                       <div className="flex min-w-0 flex-col justify-center">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--cart-accent)]">{product.category?.name || "Producto"}</p>
-                        <Link href={`/c/${encodeURIComponent(publicId)}/producto/${encodeURIComponent(product.slug)}`} className="mt-1 truncate text-sm font-semibold hover:underline">{product.name}</Link>
+                        <Link href={`/c/${encodeURIComponent(publicId)}/producto/${encodeURIComponent(product.slug)}`} className={`mt-1 text-sm font-semibold hover:underline ${fromInventory ? "wrap-anywhere" : "truncate"}`}>{product.name}</Link>
                         <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
                           <p className={`text-xs font-semibold tabular-nums ${product.regularPrice !== null ? "text-[var(--cart-danger)]" : "text-[var(--cart-muted)]"}`}>${product.price.toLocaleString("es-CO")} c/u</p>
                           {product.regularPrice !== null && <p className="text-[10px] tabular-nums text-[var(--cart-muted)] line-through">${product.regularPrice.toLocaleString("es-CO")}</p>}
@@ -302,7 +322,9 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
                       </div>
                       <p className="col-start-2 row-start-2 self-end text-sm font-semibold tabular-nums sm:col-start-3 sm:row-start-1 sm:self-center">${row.subtotal.toLocaleString("es-CO")}</p>
                     </li>
-                  ); })() : (
+                  ); })() : quoting ? (
+                    <li key={row.productId} className="py-5 text-sm text-[var(--cart-muted)]">{error ? "No pudimos consultar este producto." : "Consultando precio y disponibilidad…"} Cantidad: {row.item.quantity}</li>
+                  ) : (
                     <li key={row.productId} className="flex flex-wrap items-center justify-between gap-4 py-5">
                       <div><p className="text-sm font-semibold">Producto no disponible</p><p className="mt-1 text-xs text-[var(--cart-danger)]">Este producto fue retirado, desactivado o ya no tiene un precio válido.</p><p className="mt-1 text-xs text-[var(--cart-muted)]">Cantidad: {row.item.quantity}</p></div>
                       <button type="button" onClick={() => { setQuote(null); setConfirmedQuoteToken(null); setCart(current => removePublicCartItem(current, row.productId)); }} className="min-h-10 rounded-xl border border-[var(--cart-danger)] px-4 text-sm font-semibold text-[var(--cart-danger)]">Retirar del carrito</button>
@@ -325,7 +347,7 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
                   <h2 className="mt-1 text-xl font-semibold">Datos de entrega</h2>
                   {reconciliation.hasPriceChanges && <div role="alert" className="mt-4 rounded-xl border border-[var(--cart-danger)] bg-[var(--catalog-danger-surface,#fff1ec)] p-3 text-sm"><p className="font-semibold">El precio de uno o más productos cambió.</p><p className="mt-1 text-xs text-[var(--cart-muted)]">Revisa los valores actualizados y confírmalos antes de enviar.</p><button type="button" onClick={confirmCurrentPrices} className="mt-3 min-h-10 rounded-lg bg-[var(--cart-accent)] px-4 text-xs font-semibold text-[var(--cart-accent-fg)]">Confirmar precios actualizados</button></div>}
                   {priceChangeNotice && !reconciliation.hasPriceChanges && <p role="status" className="mt-4 rounded-xl bg-[var(--cart-soft)] p-3 text-sm">Precios actualizados y confirmados.</p>}
-                  {reconciliation.hasUnavailable && <p role="alert" className="mt-4 rounded-xl bg-[var(--catalog-danger-surface,#fff1ec)] p-3 text-sm text-[var(--cart-danger)]">Retira los productos no disponibles antes de enviar el pedido.</p>}
+                  {reconciliation.hasUnavailable && !quoting && <p role="alert" className="mt-4 rounded-xl bg-[var(--catalog-danger-surface,#fff1ec)] p-3 text-sm text-[var(--cart-danger)]">Retira los productos no disponibles antes de enviar el pedido.</p>}
                   {quote && confirmedQuoteToken !== quote.token && <div role="status" className="mt-4 text-sm"><p>Revisa precios, promociones y disponibilidad antes de confirmar.</p><button type="button" disabled={!quote.available || submitting} onClick={confirmCurrentPrices} className="mt-3 min-h-10 rounded-lg border px-4">Confirmar cotización actual</button></div>}
                   {!quote && <button type="button" onClick={() => setQuoteRevision(current => current + 1)} className="mt-3 min-h-10 rounded-lg border px-4">Actualizar cotización</button>}
                   <form onSubmit={submitOrder} className="mt-5 space-y-4">

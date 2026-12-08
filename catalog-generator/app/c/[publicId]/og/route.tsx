@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { readPublicCatalog } from "@/lib/public-catalog.server";
+import { readPublicCatalog, readPublicProduct } from "@/lib/public-catalog.server";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store, max-age=0", "X-Content-Type-Options": "nosniff" };
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -50,11 +50,10 @@ async function downloadImage(source: string) {
 export async function GET(request: Request, { params }: { params: Promise<{ publicId: string }> }) {
   try {
     const { publicId } = await params;
-    const catalog = await readPublicCatalog(publicId);
-    if (!catalog) return new Response(null, { status: 404, headers });
     const slug = new URL(request.url).searchParams.get("product");
-    const product = slug === null ? null : catalog.products.find(p => p.slug === slug);
-    if (slug !== null && !product) return new Response(null, { status: 404, headers });
+    const page = slug === null ? null : await readPublicProduct(publicId, slug);
+    const catalog = slug === null ? await readPublicCatalog(publicId) : page?.catalog, product = page?.product;
+    if (!catalog) return new Response(null, { status: 404, headers });
     const source = product ? product.images[0]?.url ?? catalog.logoUrl : catalog.logoUrl;
     if (source) {
       try { return await downloadImage(source); }

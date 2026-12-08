@@ -66,6 +66,10 @@
 .price[data-on-sale] { color: var(--product-card-sale, #c62828); }
 .priceGroup { white-space: nowrap; }
 .previousPrice { max-width: 100%; overflow-wrap: anywhere; font-size: 0.625rem; line-height: 1rem; text-decoration: line-through; color: var(--product-card-previous-price, #737d77); }
+.from { font-size: 0.6875rem; font-weight: 600; color: var(--product-card-title, var(--card-default-title)); }
+.availability { font-size: 0.6875rem; line-height: 1rem; color: var(--product-card-title, var(--card-default-title)); }
+.availability:not([data-product-availability="AVAILABLE"]) { font-weight: 700; }
+.choose { display: flex; align-items: center; justify-content: center; text-align: center; }
 .add { width: 100%; min-width: 0; min-height: 44px; padding: 0.625rem; border-radius: var(--product-card-button-radius, var(--card-default-button-radius)); background: var(--product-card-button, var(--card-default-button)); color: var(--product-card-button-text, var(--card-default-button-text)); font-size: 0.75rem; line-height: 1.25rem; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; transition: background-color var(--duration-short); }
 .add:hover { background: var(--product-card-button-hover, var(--card-default-button-hover)); }
 .add:focus-visible { outline: 2px solid var(--product-card-focus, var(--card-default-accent)); outline-offset: 3px; }

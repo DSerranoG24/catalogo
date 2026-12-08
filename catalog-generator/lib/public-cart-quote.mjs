@@ -14,13 +14,9 @@ export function parsePublicCartQuote(value, items) {
   return value;
 }
 
-/**
- * Text for the buyer, never the number. The API sends `availability` since C-1 and stops sending `stock` in C-4; `stock` is only read
- * from an API older than C-1 during a deployment.
- */
+/** Text for the buyer, never the number. */
 export function cartAvailabilityText(product) {
-  const value = product?.availability ?? (Number.isSafeInteger(product?.stock) ? (product.stock > 0 ? "AVAILABLE" : "OUT") : undefined);
-  return { AVAILABLE: "Disponible", LOW: "Últimas unidades", OUT: "Agotado" }[value] ?? "Por consultar";
+  return { AVAILABLE: "Disponible", LOW: "Últimas unidades", OUT: "Agotado" }[product?.availability] ?? "Por consultar";
 }
 
 export function isConfirmedCartQuote(quote, token, items) {
