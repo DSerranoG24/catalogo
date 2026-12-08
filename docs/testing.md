@@ -31,7 +31,7 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
-**Desde C-4 (07/12/2026, rama `c-4`):** son 29 suites `test:*-postgres`, con la nueva `test:store-inventory-postgres` (8 etapas: elegibilidad, lista blanca, ofertas, un pedido de principio a fin hasta la venta y la lista con 10 000 variantes). Las suites del código anterior de la tienda fijan `STORE_SOURCE=legacy`.
+**Desde C-4 (07/12/2026):** son 29 suites `test:*-postgres`, con la nueva `test:store-inventory-postgres` (8 etapas: elegibilidad, lista blanca, ofertas, un pedido de principio a fin hasta la venta y la lista con 10 000 variantes). Las suites del código anterior de la tienda fijan `STORE_SOURCE=legacy`.
 
 **Desde C-3 (07/12/2026):** son 28 suites `test:*-postgres`, con la nueva `test:offers-postgres`. `makeSaleService(db, today)` recibe el día de Bogotá de los precios: los ensayos lo adelantan para vencer una oferta sin tocar sus fechas, que subirían la versión.
 
