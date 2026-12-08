@@ -27,6 +27,23 @@ En el servicio de API, Settings → Build & Deploy:
 
 Variables de API: consultar únicamente la [plantilla de producción](../catalog-api/.env.production.example). Incluye conexión PostgreSQL, secreto JWT, Storage, OAuth, CORS y `PUBLIC_API_URL` con `/api` para enlaces PDF. `PORT` lo asigna Render. Configurar valores reales mediante el gestor del servicio; no copiarlos a documentación ni logs. La falta de `PUBLIC_API_URL` impide cotizar, pero no debe impedir registrar el pedido.
 
+### Interruptor de la tienda
+
+Desde C-4, la tienda pública lee del inventario. La variable `STORE_SOURCE` de la API permite volver al código anterior. No es secreta y se retira en C-8.
+
+| Valor | Efecto |
+|---|---|
+| Sin definir, o cualquier otro | La tienda lee del inventario |
+| `legacy` | La tienda lee de los productos del catálogo, como antes de C-4 |
+
+1. En Render, abrir el servicio de la API → **Environment**.
+2. Añadir `STORE_SOURCE` con el valor `legacy`. Para volver al inventario, borrarla.
+3. Guardar y desplegar. El cambio vale desde que arranca la versión nueva.
+
+El frontend entiende los dos formatos y no necesita otro despliegue. Cada formato tiene su propio carrito: al cambiar, los compradores empiezan con el carrito vacío. Una página ya abierta puede pedir que se recargue. Los pedidos guardados no cambian.
+
+Con `legacy`, la tienda sale vacía si el catálogo no tiene productos antiguos. Sirve para descartar un fallo del código nuevo, no para recuperar una tienda hecha desde el inventario.
+
 ## Vercel y variables
 
 Configurar Root Directory `catalog-generator`, Node.js `24.x`, instalación `npm ci` y build `npm run build`. Ver [plantilla del frontend](../catalog-generator/.env.production.example) y [README del módulo](../catalog-generator/README.md#variables-para-vercel).
@@ -42,6 +59,7 @@ Las URLs de API deben ser HTTPS en producción e incluir `/api`. Configurar en l
 ## Comprobar resultado y recuperar
 
 - En Render, Events debe indicar éxito para el commit esperado. Un estado **Failed**, especialmente con duración anormalmente corta como la incidencia de 13 segundos, obliga a revisar el comando ejecutado y el primer error de los logs. La duración sola no demuestra la causa.
+- Compresión (la comprueba el responsable): en las herramientas del navegador, pestaña Red, la página de la tienda y la respuesta de la API deben llevar `Content-Encoding: br` o `gzip`. La aplicación no comprime la API; lo hace Render.
 - En Vercel, comprobar commit, rama, estado Ready y que el dominio/alias de producción apunte a ese deployment. Un preview correcto no acredita la publicación en producción.
 - Comparar el SHA del código autorizado con el de ambos deployments. El repositorio no publica un endpoint de versión; una respuesta de la web o de health no identifica por sí sola el commit atendido.
 - `/api/health` comprueba conexión con PostgreSQL mediante `SELECT 1`; no acredita esquema actualizado, autenticación, importación o PDF. Verificar esos flujos por separado según el cambio.

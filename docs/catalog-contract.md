@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada) y C-3 (`9879561`, sin migración) están publicadas.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada) y C-3 (`9879561`, sin migración) están publicadas. C-4 está implementada en la rama `c-4`, sin migración.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -72,8 +72,14 @@ La usan **la tienda, la creación de pedidos y Vender**. Nadie más calcula prec
 - Una referencia aparece en la tienda si tiene al menos una variante elegible. Solo se muestran sus variantes elegibles.
 - La interfaz dice por qué algo no sale («Sin foto», «Sin precio», «Oculto», «Servicio»).
 
+**Implementación (C-4):** `catalog-api/src/services/store-eligibility.ts` es el único módulo que decide y devuelve los motivos (`ARCHIVED`, `HIDDEN`, `SERVICE`, `CATEGORY_HIDDEN`, `NO_PRICE`, `NO_PHOTO`).
+- No existe un estado «activa» por variante: una variante está activa si su referencia lo está.
+- La foto de otra variante no cuenta: sin foto principal en la referencia, la variante necesita la suya.
+
 ### 4.5 Existencias públicas
 Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas unidades»; si no → «Disponible». Umbral = `minimumStock` si es > 0, si no 2. Por referencia (tarjeta): el mejor estado de sus variantes. La API pública devuelve solo el estado, nunca el número.
+
+**Implementación (C-4):** `catalog-api/src/services/public-availability.ts`. El número tampoco sale con el interruptor en `legacy`.
 
 ### 4.6 Ajustes de la tienda (nuevo)
 - `store_category_settings(ownerId, categoryId, hidden, position)`: ocultar y ordenar categorías del inventario. Una referencia de una categoría oculta no sale. Sin categoría → grupo «Otros».
@@ -81,6 +87,26 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 - Destacados: `featuredAt` en la referencia; máximo 5 (regla actual).
 - Banners: se mantienen; su destino «producto» pasa a apuntar a una referencia. Si el destino deja de ser visible, el banner se omite (comportamiento actual).
 - Diseño: plantilla, tema y distribución se quedan en el catálogo principal.
+
+**API pública (C-4)**, bajo `/api/public/catalogs/:publicId`, con lista blanca de campos en `catalog-api/src/services/public-store.ts`. El dinero va como texto y las fechas, como día de Bogotá.
+
+| Ruta | Respuesta |
+|---|---|
+| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount` y `variantId` (solo si tiene una variante) |
+| `GET /?view=store` | Solo el negocio y el diseño |
+| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn` y `availability` |
+| `POST /quote` | Recibe `items` (`inventoryItemId`, `quantity`, `unitPrice?`). Devuelve `quote`: `available`, `priceChanged`, `total` y `lines` |
+| `POST /orders` | Recibe los datos del cliente e `items` (`inventoryItemId`, `quantity`, `unitPrice` obligatorio) |
+
+- La referencia se busca por `id`: no hay slug.
+- Solo salen las categorías con productos visibles. «Otros» va al final.
+- Destacados: los cinco más recientes. La página los muestra si hay al menos tres (regla anterior).
+- Las rutas de reseñas responden 404 (D15).
+- **Deuda técnica, paginación:** la lista va en una sola respuesta. Con 10 000 variantes en 2 500 referencias y direcciones de foto de longitud real son 2,8 MB; comprimida, 439 KB con gzip o 412 KB con brotli. La página que recibe el navegador lleva la lista dentro: 3,3 MB, 459 KB con gzip. Las descripciones del ensayo son iguales entre sí, así que una tienda real de ese tamaño comprimirá menos. Paginar obliga a pasar al servidor la búsqueda, los filtros y el orden, que hoy hace el navegador.
+- **Compresión:** la API no comprime por sí misma; según su documentación, lo hace Render delante de ella, y Vercel con la página ([cómo comprobarlo](despliegue.md#comprobar-resultado-y-recuperar)).
+- **Búsqueda por variante, pendiente para C-6:** el buscador de la tienda mira nombre, marca, descripción y categoría, no las etiquetas de las variantes. `searchKey` no sirve para una búsqueda pública: incluye el SKU y el código de barras, y probando búsquedas se podrían averiguar (sección 7). C-6 debe buscar solo en las etiquetas de las variantes elegibles; no necesita migración.
+
+**Interruptor (D18):** la variable `STORE_SOURCE` de la API. Con `legacy` vuelve el código anterior; sin ella o con otro valor, la tienda lee del inventario ([cómo se cambia](despliegue.md#interruptor-de-la-tienda)).
 
 ### 4.7 «Mi negocio» (nuevo: `business_profiles`, uno por dueño)
 Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, correo, dirección, horario, mapa, redes, NIT, condiciones de cotización y país (para WhatsApp). Empieza vacío (no se copia nada de los catálogos borrados); la tienda no se puede activar sin nombre comercial y WhatsApp. Tienda, cotizaciones, recibos y recordatorios leen de aquí.
@@ -113,10 +139,16 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 - `OrderItem` agrega `inventoryItemId` (variante), `productRefId` (referencia), copia del nombre de la variante (p. ej. «Forro iPhone 13 · Mármol») y si había oferta.
 - Importes del pedido pasan a `BigInt` (`unitPrice`, `subtotal`, `Order.total`) ampliando las columnas, sin convertir datos viejos con pérdida.
 - **Esquema (C-2):** `variantLabel` admite 500 caracteres. La línea no tiene dueño propio, así que la clave foránea no puede ser compuesta: el trigger `order_items_inventory_guard` comprueba que la variante y la referencia son del dueño del catálogo y que la variante pertenece a esa referencia al guardar el pedido. Las dos claves son `RESTRICT`.
-- El tope de 2.147.483.647 por pedido sigue en `order-calculation.ts`; se retira cuando los pedidos usen `precioVigente`.
+- El tope de 2.147.483.647 por pedido solo queda en el código anterior (interruptor en `legacy`).
 - El servidor recalcula con `precioVigente`; si difiere de lo que vio el cliente, responde `PRICE_CHANGED` con el precio nuevo (mensaje claro, sin código en crudo).
 - Pedir un agotado está permitido (D4); el pedido no reserva ni descuenta stock. El stock solo se mueve al convertir el pedido en venta (flujo actual).
 - Convertir pedido → venta usa directamente la variante guardada.
+
+**Implementación (C-4):**
+- La línea guarda `inventoryItemId`, `productRefId`, `variantLabel`, `offerApplied` y los importes. `productName` es el nombre completo («Forro iPhone 13 · Mármol negro»), el que usan WhatsApp y el PDF.
+- El alta comprueba primero la clave de idempotencia. Un reintento devuelve el pedido guardado aunque el precio haya cambiado.
+- Errores, con mensaje en español: 404 `VARIANT_NOT_FOUND` (ajena o inexistente), 409 `VARIANT_UNAVAILABLE` (no elegible), 409 `PRICE_CHANGED` (con la cotización nueva) y 409 `STORE_UPDATED` (líneas del formato anterior).
+- El pedido no bloquea filas del inventario.
 
 ### 4.9 Tabla `products` (antigua)
 Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean productos nuevos en ella; se retira en una fase aparte cuando ya no tenga filas ni código que la lea.
@@ -165,9 +197,9 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-1b (publicada) | «Eliminar catálogo definitivamente» (4.7c) y limpieza de imágenes huérfanas en modo lista + confirmación. El dueño borra sus 6 catálogos desde la app. | No |
 | C-2 (publicada, `bd6261b`; migración aplicada, [runbook](despliegue-c-2.md)) | Esquema: `storeHidden` (existentes en `true`), oferta en la variante, `offerApplied` en la línea de venta, ajustes de categoría, destacados en la referencia, `business_profiles` (vacío), una tienda por dueño, variante y `BigInt` en pedidos. Sin cambios de comportamiento. Va después de C-1b. | Sí |
 | C-3 (publicada, `9879561`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
-| C-4 | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
+| C-4 (implementada, rama `c-4`) | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta. | No |
-| C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». | No |
+| C-6 | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). | No |
 | C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 
@@ -191,6 +223,8 @@ Varias tiendas por cuenta; carrito con pago en línea; reserva de stock por pedi
 ## 12. Decisiones abiertas
 
 Ninguna.
+
+**Tienda pública** (decisiones del dueño, 2026-12-07): la foto de otra variante no hace elegible a una variante sin foto (4.4); los destacados se muestran si hay al menos 3; las categorías sin productos visibles no salen (4.6).
 
 **Precio al convertir un pedido e interruptor global** (decisiones del dueño, 2026-12-07): D17 y D18, en la sección 3.
 

@@ -244,6 +244,16 @@ Inventario v2 I-1, esquema base (01/12/2026, rama `i-1` sobre `main` en `4ac6ff2
   - La consulta previa [`verify-inventory-v2-preflight.sql`](sql/verify-inventory-v2-preflight.sql) se comprobó antes (0, 0, F2-1) y después (30 objetos, 11 columnas, referencias = artículos).
 - **Comprobaciones:** API `tsc`, `npm.cmd run build` y `npm.cmd test` 418/418 (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`, correctos.
 
+Catálogo C-4, la tienda pública sale del inventario (07/12/2026, rama `c-4` sobre `main` en `9879561`, sin merge ni push; **sin migración**; [contrato, 4.4 a 4.8](catalog-contract.md)):
+- **Tienda:** muestra las referencias elegibles con sus variantes, el precio vigente y el estado de existencias. Ninguna respuesta pública lleva el número de stock. Las reseñas no salen.
+- **Pedidos:** la cotización y el pedido van por variante y con el precio que vio el cliente. La línea guarda la variante, y la conversión a venta la usa con el precio del pedido.
+- **Interruptor:** `STORE_SOURCE=legacy` en la API vuelve al código anterior ([cómo se cambia](despliegue.md#interruptor-de-la-tienda)).
+- **Frontend público:** «Desde», oferta y existencias en la tarjeta, selector de variante en el detalle y carrito por variante. Entiende también el formato anterior. El panel no cambia.
+- **Rendimiento en local**, con 10 000 variantes en 2 500 referencias: 8 consultas fijas, unos 260 ms la lista por HTTP, 30 ms el detalle y 32 ms una cotización de 4 líneas. Con direcciones de foto de longitud real, la lista pesa 2,8 MB y comprimida 439 KB (gzip) o 412 KB (brotli).
+- **Deudas:** la lista no tiene páginas, y la búsqueda por etiqueta de variante pasa a C-6, porque `searchKey` incluye el SKU y el código de barras ([contrato, 4.6](catalog-contract.md)).
+- **Pruebas:** `test:store-inventory-postgres` (8 etapas), las 29 suites `test:*-postgres` y las de navegador de la tienda pública, con `--public-store` y las referencias visuales anteriores a C-1.
+- **Comprobaciones:** API `tsc`, `npm.cmd test` 494/494 y `npm.cmd run build` (no existe script `lint`); frontend lint (las 4 advertencias de siempre), `tsc --noEmit`, `npm.cmd test` y `npm.cmd run build`.
+
 Catálogo C-3, precio vigente único y ofertas en la API (07/12/2026, en `main`, `9879561`; **sin migración**; [contrato, 4.2 y 4.3](catalog-contract.md)):
 - **`precioVigente`** (`catalog-api/src/services/current-price.ts`) es la única función que decide entre el precio de lista y la oferta. La usan Vender, el cobro, la conversión de pedidos, la tienda actual y las lecturas de Inventario.
 - **Ofertas en la API:** `PUT /inventory/variants/:id/offer` y `POST /inventory/variants/:id/offer/remove` ([contrato de inventario, 9.9](inventory-v2-contract.md)). Sin pantalla hasta C-5.
@@ -361,7 +371,7 @@ Inventario v2 I-2, API (02/12/2026, rama `i-2` sobre `main` en `c56b5d9`, sin me
 - **Inventario v2 I-2:** en `main` (`82c0efa`), sin migración. Falta, si se quiere, el conjunto de compatibilidades por referencia, con su migración.
 - **Inventario v2 I-3:** en `main` (`6d288a8`).
 - **Inventario v2 I-5a:** en `main` (`35316ef`), con su migración aplicada en producción según el responsable (03/12/2026).
-- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en `main` (`79d0283`), sin migración. C-2 está en `main` (`bd6261b`), con su migración aplicada y verificada por el dueño el 07/12/2026 ([runbook](despliegue-c-2.md)). El dueño confirmó ese día que sus 6 catálogos están borrados. C-3 está en `main` (`9879561`), sin migración. El retiro de `stock` de las respuestas y el umbral final de «Últimas unidades» van en C-4.
+- **Bloque de Catálogo:** manda el [contrato](catalog-contract.md) y la numeración de su sección 9. C-1 está en `main` (`74dfc4d`). C-1b está en `main` (`79d0283`), sin migración. C-2 está en `main` (`bd6261b`), con su migración aplicada y verificada por el dueño el 07/12/2026 ([runbook](despliegue-c-2.md)). El dueño confirmó ese día que sus 6 catálogos están borrados. C-3 está en `main` (`9879561`), sin migración. C-4 está implementada en la rama `c-4`, sin migración: la tienda lee del inventario, las respuestas ya no llevan `stock` y «Últimas unidades» usa el umbral final. Siguen C-5 (Inventario), C-6 (Catálogo) y C-7 («Mi negocio»).
 - **Deuda de C-1b:** los recibos idempotentes del borrado de catálogos están en `compatibility_operations` (`resourceKind = CATALOG_DELETE`), una tabla con nombre de otro módulo. C-2 no los mueve; pasarlos a una tabla propia o renombrarla exige una migración aparte.
 - **Deuda para C-7:** incluir `business_profiles` en el cierre de cuenta y su `logoUrl` en los archivos en uso antes de guardar el primer dato ([contrato, 4.7](catalog-contract.md)).
 - **Ventas V-1:** rama `v-1` (sobre I-7), sin publicar. Orden: el dueño aplica la migración con el [runbook](despliegue-v-1.md) y después autoriza el push. Fuera de V-1: rebaja al total, cambiar la rebaja de una venta confirmada, ofertas (Catálogo), reportes de rebajas y límites configurables.

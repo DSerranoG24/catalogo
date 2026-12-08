@@ -1,9 +1,10 @@
 import "./local-db-test-guard";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { performance } from "node:perf_hooks";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { storageDouble } from "./local-storage-double";
 
@@ -263,6 +264,16 @@ async function main() {
       const detail = await timed(`${big.catalog.publicId}/products/${reference.id}`);
       const variants = detail.answer.body.product.variants as { id: string; price: string }[];
       const quote = await timed(`${big.catalog.publicId}/quote`, { items: variants.map(row => ({ inventoryItemId: row.id, quantity: 1, unitPrice: row.price })) });
+      // The size that travels, with photo links as long as the ones Storage signs (a token per photo hardly compresses). The server in front of the API compresses.
+      const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      const signedLink = (path: string) => {
+        const token = `${part({ kid: "storage-url-signing-key_00000000-0000-4000-8000-000000000000", alg: "HS256" })}.${part({ url: `product-images/${path}`, iat: 1796688000, exp: 1796691600 })}`;
+        return `https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/sign/product-images/${path}?token=${token}.${createHmac("sha256", "prueba").update(token).digest("base64url")}`;
+      };
+      const body = structuredClone(whole.answer.body);
+      for (const product of body.catalog.products) for (const image of product.images) image.url = signedLink(`${owner}/inventory/${product.id}/${image.id}.webp`);
+      const real = Buffer.from(JSON.stringify(body)), kb = (data: Buffer) => Math.round(data.length / 1024);
+      Object.assign(performanceReport, { listaFirmadaKB: kb(real), listaFirmadaGzipKB: kb(gzipSync(real)), listaFirmadaBrotliKB: kb(brotliCompressSync(real, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })) });
       Object.assign(performanceReport, { listaHttpMs: whole.ms, listaKB: Math.round(whole.answer.text.length / 1024), detalleHttpMs: detail.ms, cotizacionHttpMs: quote.ms });
       assert.ok(whole.ms < 5_000, `la lista tardó ${whole.ms} ms`);
     });

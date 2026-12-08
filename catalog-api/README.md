@@ -36,7 +36,7 @@ Las órdenes quedan `PENDING`; no se procesa pago ni se descuenta inventario aut
 
 ## Decisiones de pedidos e inventario
 
-El pedido público es una solicitud que el vendedor confirma posteriormente por WhatsApp. `Product.stock` es informativo para este flujo: no se reserva ni se descuenta al registrar un pedido. La disponibilidad y la entrega deben confirmarse con el vendedor. Abrir el enlace de WhatsApp no demuestra que el mensaje se haya enviado.
+El pedido público es una solicitud que el vendedor confirma posteriormente por WhatsApp. Las existencias son informativas para este flujo: no se reservan ni se descuentan al registrar un pedido. Se mueven al convertirlo en venta. La disponibilidad y la entrega deben confirmarse con el vendedor. Abrir el enlace de WhatsApp no demuestra que el mensaje se haya enviado.
 
 Como política provisional, los datos personales de un pedido se conservarán durante 12 meses desde su última actualización y después se anonimizarán, preservando la información transaccional no identificable. Esta retención y anonimización están pendientes de revisión jurídica; no hay un proceso automatizado implementado.
 
