@@ -2,6 +2,7 @@ import { Response } from "express";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { CatalogThemeError } from "../schemas/catalog-theme";
+import { incompleteMessage, StoreIncompleteError } from "../services/owner-store";
 import { signCatalogLogo, uploadCatalogLogoService, deleteCatalogLogoService } from "../services/catalog.service";
 import { AuthenticatedRequest } from "../types/auth.types";
 import {
@@ -37,6 +38,9 @@ export async function createCatalogController(
     });
   } catch (error) {
     if (error instanceof CatalogThemeError) return res.status(400).json({ success: false, message: error.message });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return res.status(409).json({ success: false, message: "Ya tienes una tienda. Cada cuenta tiene una sola." });
+    }
     console.error(error);
 
     return res.status(400).json({
@@ -155,6 +159,7 @@ return async function updateCatalogController(
       });
     }
     if (error instanceof CatalogThemeError) return res.status(400).json({ success: false, message: error.message });
+    if (error instanceof StoreIncompleteError) return res.status(409).json({ success: false, error: "STORE_INCOMPLETE", message: incompleteMessage(error.missing), missing: error.missing });
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return res.status(409).json({ success: false, message: "Ya existe un catálogo con ese nombre o dirección." });
     }

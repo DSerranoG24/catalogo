@@ -133,7 +133,7 @@ const PRIVATE = { sku: "SKU-PRIVADO", barcode: "7701234567890", imei: "356938035
 const STOCK = 987_654, MINIMUM = 13_579;
 const ANSWER_KEYS = {
   store: ["source", "publicId", "name", "slug", "description", "logoUrl", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl", "template", "themePreset", "layoutPreset"],
-  product: ["id", "name", "brand", "description", "category", "images", "featured", "price", "hasOffer", "availability", "variantCount", "variantId"],
+  product: ["id", "name", "brand", "description", "category", "images", "featured", "price", "hasOffer", "availability", "variantCount", "variantLabels", "variantId"],
   variant: ["id", "label", "images", "price", "listPrice", "offerEndsOn", "availability"],
   line: ["inventoryItemId", "quantity", "priceChanged", "subtotal", "variant"],
 };
@@ -210,6 +210,12 @@ test("HTTP: a product or store that is not there is a 404, and the quote tells t
     assert.deepEqual([old.status, old.body.code], [409, "STORE_UPDATED"]);
     assert.equal((await call("/public/quote", { items: [] })).status, 400);
   });
+});
+
+test("C-6: the list brings the labels of the variants it shows, each once, for the search of the store", () => {
+  const colour = (id: string, value: string, change: Partial<StoreVariant> = {}) => variant(id, { attribute1Name: "Diseño", attribute1Value: value, ...change });
+  const page = storePage(catalog(), [reference("r", { variants: [colour("a", "Mármol negro"), colour("b", "Mármol negro"), colour("c", "Rosa", { condition: "USED" }), colour("d", "Sin foto", { images: [] }), variant("e")] })], DAY, url);
+  assert.deepEqual(page.products[0]!.variantLabels, ["Mármol negro", "Rosa · Usado"]);
 });
 
 // ---- Orders ----

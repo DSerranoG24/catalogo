@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma";
 import { quotationCatalogFieldsSchema } from "../schemas/catalog.schema";
 import { assertCatalogThemeCompatibility } from "../schemas/catalog-theme";
+import { assertStoreUpdate } from "../services/owner-store";
 import { resolvePublicHighlights } from "../services/public-catalog-highlights";
 import { publicAvailability } from "../services/public-availability";
 import { resolvePublicProductPrice } from "../services/public-product-price";
@@ -26,6 +27,7 @@ export async function createCatalog(data: {
   template?: string;
   themePreset?: string | null;
   layoutPreset?: string | null;
+  active?: boolean;
 }, database = prisma) {
   assertCatalogThemeCompatibility(data.template ?? "EDITORIAL", data.themePreset);
   return database.catalog.create({
@@ -83,19 +85,20 @@ export async function updateCatalog(
   },
   database = prisma
 ) {
-  if (data.template !== undefined || data.themePreset !== undefined) {
+  if ([data.template, data.themePreset, data.active, data.whatsappPhone].some(value => value !== undefined)) {
     return database.$transaction(async (tx) => {
       // Validate the merged pair under the same row lock as its write.
-      const rows = await tx.$queryRaw<{ template: string; themePreset: string | null }[]>`
-        SELECT template, "themePreset" FROM catalogs
+      const rows = await tx.$queryRaw<{ template: string; themePreset: string | null; name: string; whatsappPhone: string | null; active: boolean }[]>`
+        SELECT template, "themePreset", name, "whatsappPhone", active FROM catalogs
         WHERE id = ${id} AND "userId" = ${userId} FOR UPDATE
       `;
       const current = rows[0];
       if (!current) return { count: 0 };
-      assertCatalogThemeCompatibility(
+      if (data.template !== undefined || data.themePreset !== undefined) assertCatalogThemeCompatibility(
         data.template ?? current.template,
         data.themePreset === undefined ? current.themePreset : data.themePreset
       );
+      if (data.active !== undefined || data.whatsappPhone !== undefined) assertStoreUpdate(current, data);
       return tx.catalog.updateMany({
         where: { id, userId },
         data: { ...data, ...quotationCatalogFieldsSchema.parse(data) },

@@ -13,7 +13,7 @@ import { createProductImageSignedUrl, deleteProductImageFile, uploadProductImage
 
 type CatalogTemplate = string;
 
-function toPersistedTemplate(template?: CatalogTemplate): string | undefined {
+export function toPersistedTemplate(template?: CatalogTemplate): string | undefined {
   if (!template) return undefined;
   if (template === "TECH") return "GRID";
   if (template === "FASHION") return "EDITORIAL";
@@ -42,7 +42,8 @@ export async function createCatalogService(data: {
   themePreset?: string | null;
   layoutPreset?: string | null;
 }) {
-  return createCatalog({ ...data, template: toPersistedTemplate(data.template) });
+  // C-6: a store is created as a draft; publishing it checks what it needs.
+  return createCatalog({ ...data, template: toPersistedTemplate(data.template), active: false });
 }
 
 export async function getCatalogsService(userId: string) {

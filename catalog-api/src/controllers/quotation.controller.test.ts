@@ -25,7 +25,7 @@ test("PDF endpoint enforces capability, safe headers and cancellation recheck", 
   app.get("/catalogs/:publicId/orders/:orderId/quotation.pdf", createQuotationController({
     find: async (catalog, id, suppliedToken) => {
       reads++;
-      return !cancelled && catalog === publicId && id === orderId && suppliedToken === token ? order : null;
+      return !cancelled && (catalog === publicId || catalog === "mi-tienda") && id === orderId && suppliedToken === token ? order : null;
     },
     stillAccessible: async () => !cancelled,
     logo: async () => undefined,
@@ -47,6 +47,8 @@ test("PDF endpoint enforces capability, safe headers and cancellation recheck", 
     assert.equal(reads, 0, "Malformed capability is rejected before data access");
     assert.equal((await fetch(`${url}?token=${"b".repeat(64)}`)).status, 404);
     assert.equal((await fetch(`${base}/${orderId}/orders/${orderId}/quotation.pdf?token=${token}`)).status, 404);
+    // C-6: the public id of a new store is the link its owner chose.
+    assert.equal((await fetch(`${base}/mi-tienda/orders/${orderId}/quotation.pdf?token=${token}`)).status, 200);
     const response = await fetch(`${url}?token=${token}`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "application/pdf");

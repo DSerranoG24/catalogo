@@ -7,6 +7,7 @@ const phoneSchema = z.string().trim().max(30).regex(/^\+?[0-9\s().-]+$/).refine(
   (value) => value.replace(/\D/g, "").length >= 7,
   "El teléfono debe incluir al menos 7 dígitos"
 );
+export const whatsappPhoneSchema = z.string().regex(/^\+[1-9]\d{7,14}$/);
 const httpUrlSchema = z.string().trim().url().max(2048).refine((value) => {
   try {
     const protocol = new URL(value).protocol;
@@ -18,7 +19,7 @@ const httpUrlSchema = z.string().trim().url().max(2048).refine((value) => {
 
 // Keep accepted design IDs explicit. PostgreSQL stores these as strings so
 // adding a template does not require a database enum migration each time.
-const catalogTemplateSchema = z.enum(["EDITORIAL", "GRID", "BOUTIQUE", "TECH", "FASHION", "BEAUTY", "GLAMOUR"]);
+export const catalogTemplateSchema = z.enum(["EDITORIAL", "GRID", "BOUTIQUE", "TECH", "FASHION", "BEAUTY", "GLAMOUR"]);
 
 export const quotationCatalogFieldsSchema = z.object({
   nit: z.string().trim().min(1).max(30).regex(/^[0-9][0-9. -]*$/).nullable().optional(),
@@ -27,7 +28,7 @@ export const quotationCatalogFieldsSchema = z.object({
 
 export const createCatalogSchema = z.object({
   ...quotationCatalogFieldsSchema.shape,
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
   slug: z
     .string()
     .min(1)
@@ -38,7 +39,7 @@ export const createCatalogSchema = z.object({
     ),
   description: z.string().max(500).nullable().optional(),
   whatsappMessage: z.string().trim().max(500).nullable().optional(),
-  whatsappPhone: z.string().regex(/^\+[1-9]\d{7,14}$/).optional(),
+  whatsappPhone: whatsappPhoneSchema.optional(),
   phone: phoneSchema.optional(),
   address: z.string().trim().max(250).optional(),
   businessHours: z.string().trim().max(500).optional(),
@@ -54,7 +55,7 @@ export const createCatalogSchema = z.object({
 
 export const updateCatalogSchema = z.object({
   ...quotationCatalogFieldsSchema.shape,
-  name: z.string().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
   slug: z
     .string()
     .min(1)
@@ -67,7 +68,7 @@ export const updateCatalogSchema = z.object({
   description: z.string().max(500).nullable().optional(),
   whatsappMessage: z.string().trim().max(500).nullable().optional(),
   active: z.boolean().optional(),
-  whatsappPhone: z.string().regex(/^\+[1-9]\d{7,14}$/).nullable().optional(),
+  whatsappPhone: whatsappPhoneSchema.nullable().optional(),
   phone: phoneSchema.nullable().optional(),
   address: z.string().trim().max(250).nullable().optional(),
   businessHours: z.string().trim().max(500).nullable().optional(),

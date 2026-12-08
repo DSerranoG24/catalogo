@@ -48,6 +48,8 @@ function fixture(featured = 0, count = 0) {
       create: async (args: { data: { featured?: boolean } }) => { assert.ok(locked); const id = randomUUID(); if (args.data.featured) products.add(id); return { id }; },
       updateMany: async (args: { where: { id: string }; data: { featured?: boolean } }) => { assert.ok(locked); if (args.data.featured === true) products.add(args.where.id); if (args.data.featured === false) products.delete(args.where.id); return { count: 1 }; },
     };
+    if (key === "inventoryProduct") return { findFirst: async (args: { where: { id: string; ownerId: string } }) => targetAvailable && args.where.ownerId === "owner" && args.where.id === productId ? { id: productId } : null };
+    if (key === "inventoryCategory") return { findFirst: async (args: { where: { id: string; ownerId: string } }) => args.where.ownerId === "owner" && args.where.id === categoryId ? { id: categoryId } : null };
     if (key === "category") return { findFirst: async (args: { where: { id: string; catalogId: string } }) => args.where.catalogId === catalogId && args.where.id === categoryId ? { id: categoryId } : null };
     if (key === "catalogBanner") return {
       findFirst: async (args: { where: { id: string; catalogId: string } }) => banners.get(args.where.id) ?? null,
@@ -151,7 +153,7 @@ test("banner writes serialize: only one concurrent third insert; ownership, occu
   assert.equal(f.banners.size, 2);
 });
 
-test("banner targets validate catalog membership and external protocols without fetching", async () => {
+test("banner targets validate that they are of the owner's inventory and external protocols without fetching", async () => {
   const f = fixture();
   for (const linkValue of ["javascript:alert(1)", "data:text/html,bad", "ftp://example.invalid", "/relative", "https://user:password@example.invalid"]) {
     assert.equal(allowedBannerUrl(linkValue), false);
@@ -398,7 +400,7 @@ function serviceFixture() {
   const f = fixture(); const events: string[] = []; let fail = false;
   const service = makeBannerService({
     owner: async (_id, user) => user === "owner" ? { id: catalogId } : null,
-    list: async () => [...f.banners.values()], featured: async () => ({ products: [], selectedCount: 0, validCount: 0, visible: false, warning: null }),
+    list: async () => [...f.banners.values()].map(banner => ({ ...banner, target: null })), featured: async () => ({ products: [], selectedCount: 0, validCount: 0, visible: false, warning: null }),
     save: async (catalog, user, id, data, path) => { events.push("save"); if (fail) throw new Error("DB_FAILED"); return saveBanner(catalog, user, id, data, path, f.database); },
     remove: async (catalog, user, id) => removeBanner(catalog, user, id, f.database),
     reorder: async (catalog, user, ids) => reorderBanners(catalog, user, ids, f.database),

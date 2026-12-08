@@ -59,13 +59,13 @@ const coverOf = (reference: StoreReference, variants: StoreVariant[]) => referen
 const imageView = (images: StoreImage[], url: SignedUrl) => images.flatMap(image => { const signed = url(image.storagePath); return signed ? [{ id: image.id, url: signed, alt: image.alt }] : []; });
 
 /** The price of an eligible variant. The list price and the last day are only known while the offer is charged. */
-function priceOf(variant: StoreVariant, day: string) {
+export function priceOf(variant: StoreVariant, day: string) {
   const { currentPrice, listPrice, offerApplied, offer } = precioVigente(variant.commercialTerms!, day);
   return { price: currentPrice, listPrice: offerApplied ? listPrice : null, offerEndsOn: offerApplied ? offer!.endsOn : null, offerApplied };
 }
 const money = (value: bigint | null) => value === null ? null : value.toString();
 
-function referenceView(reference: StoreReference, variants: StoreVariant[], day: string, url: SignedUrl) {
+export function referenceView(reference: StoreReference, variants: StoreVariant[], day: string, url: SignedUrl) {
   const prices = variants.map(variant => priceOf(variant, day));
   const cheapest = prices.reduce((best, price) => price.price < best.price ? price : best);
   const highest = prices.reduce((best, price) => price.price > best.price ? price : best);
@@ -80,6 +80,8 @@ function referenceView(reference: StoreReference, variants: StoreVariant[], day:
     hasOffer: prices.some(price => price.offerApplied),
     availability: bestAvailability(variants.map(variant => publicAvailability(variant.stock, variant.minimumStock))),
     variantCount: variants.length,
+    // C-6: what the search of the store looks in, besides the name. Never the SKU, the barcode nor the search key of Inventario.
+    variantLabels: [...new Set(variants.flatMap(variant => variantLabel(variant) ?? []))],
     // Only when there is nothing to choose: the card adds it to the cart directly.
     variantId: variants.length === 1 ? variants[0]!.id : null,
   };
@@ -104,11 +106,15 @@ const inStore = (references: StoreReferenceWithVariants[]) => references.flatMap
   return variants.length ? [{ reference, variants }] : [];
 });
 
-/** Only categories with something to show, in the order of the store («Otros» last). Without settings: position 0, then the order of Inventario. */
+type OrderedCategory = { id: string; name: string; position: number; storeSettings: { position: number }[] };
+/** The order of the store. Without settings: position 0, then the order of Inventario. */
+export const compareStoreCategories = (left: OrderedCategory, right: OrderedCategory) => (left.storeSettings[0]?.position ?? 0) - (right.storeSettings[0]?.position ?? 0)
+  || left.position - right.position || left.name.localeCompare(right.name, "es") || (left.id < right.id ? -1 : 1);
+
+/** Only categories with something to show, in the order of the store («Otros» last). */
 function categoriesOf(references: StoreReference[]) {
   const categories = [...new Map(references.flatMap(({ category }) => category ? [[category.id, category] as const] : [])).values()];
-  categories.sort((left, right) => (left.storeSettings[0]?.position ?? 0) - (right.storeSettings[0]?.position ?? 0)
-    || left.position - right.position || left.name.localeCompare(right.name, "es") || (left.id < right.id ? -1 : 1));
+  categories.sort(compareStoreCategories);
   return [...categories.map(({ id, name }) => ({ id, name })), ...(references.some(reference => !reference.category) ? [{ ...OTHER_CATEGORY }] : [])];
 }
 

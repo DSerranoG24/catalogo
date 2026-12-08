@@ -4,6 +4,7 @@ import { bogotaToday } from "../services/expense-dates";
 import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVariantSelect, type StoreReferenceWithVariants, type VariantCartItem } from "../services/public-store";
 import { visibleReferenceWhere } from "../services/store-eligibility";
 
+type Reader = Pick<Prisma.TransactionClient, "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage">;
 // Reads of the public store from the inventory. They never write nor lock, and always filter by the owner of the catalog.
 const open = (publicId: string) => ({ publicId, active: true, archivedAt: null });
 const withVariants = { ...storeReferenceSelect, variants: { select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
@@ -22,11 +23,11 @@ export async function findStoreCatalog(publicId: string, database = prisma) {
  * The newest references first, as the store so far. Each table is read once by its owner and joined here: for a relation with two
  * columns (variant and owner) Prisma writes one OR per row, and PostgreSQL runs out of stack with thousands of variants.
  */
-export async function findStoreReferences(ownerId: string, database = prisma): Promise<StoreReferenceWithVariants[]> {
+export async function findStoreReferences(ownerId: string, database: Reader = prisma, where: Prisma.InventoryProductWhereInput = visibleReferenceWhere): Promise<StoreReferenceWithVariants[]> {
   const { category: _category, ...columns } = storeReferenceSelect, { commercialTerms, images: photos, ...variantColumns } = storeVariantSelect;
-  const inVisible = { userId: ownerId, product: { is: visibleReferenceWhere } };
+  const inVisible = { userId: ownerId, product: { is: where } };
   const [references, categories, variants, terms, images] = await Promise.all([
-    database.inventoryProduct.findMany({ where: { ownerId, ...visibleReferenceWhere }, select: { ...columns, categoryId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }),
+    database.inventoryProduct.findMany({ where: { ownerId, ...where }, select: { ...columns, categoryId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }),
     database.inventoryCategory.findMany({ where: { ownerId }, select: storeReferenceSelect.category.select }),
     database.inventoryItem.findMany({ where: inVisible, select: { ...variantColumns, productId: true }, orderBy: withVariants.variants.orderBy }),
     database.itemCommercialTerms.findMany({ where: { userId: ownerId }, select: { ...commercialTerms.select, itemId: true } }),

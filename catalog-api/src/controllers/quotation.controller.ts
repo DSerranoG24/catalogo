@@ -3,6 +3,7 @@ import { z } from "zod";
 import { findQuotation, quotationStillAccessible } from "../repositories/quotation.repository";
 import { quotationLabel, quotationSellerSchema } from "../services/quotation-data";
 import { loadCurrentQuotationLogo } from "../services/quotation-logo";
+import { storeLinkSchema } from "../schemas/owner-store.schema";
 import { generateQuotationPdf } from "../services/quotation-pdf";
 
 export const quotationPrivacyHeaders = {
@@ -11,7 +12,7 @@ export const quotationPrivacyHeaders = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
 };
-const accessSchema = z.object({ publicId: z.string().uuid(), orderId: z.string().uuid(), token: z.string().regex(/^[a-f0-9]{64}$/) });
+const accessSchema = z.object({ publicId: z.union([z.string().uuid(), storeLinkSchema]), orderId: z.string().uuid(), token: z.string().regex(/^[a-f0-9]{64}$/) });
 
 export function createQuotationController(deps = {
   find: findQuotation, stillAccessible: quotationStillAccessible,

@@ -96,7 +96,8 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       'setup', jsonb_build_object(
         'hasInventoryItems', (SELECT total > 0 FROM stock),
         'hasPublishedCatalog', EXISTS (SELECT 1 FROM catalogs c WHERE c."userId" = ${ownerId} AND c.active AND c."archivedAt" IS NULL
-          AND EXISTS (SELECT 1 FROM products pr WHERE pr."catalogId" = c.id AND pr.active)),
+          -- C-6: the store shows the inventory. One reference not hidden is enough for this step; what each one lacks is in Catálogo.
+          AND EXISTS (SELECT 1 FROM inventory_products pr WHERE pr."ownerId" = c."userId" AND pr.status = 'ACTIVE' AND pr.kind <> 'SERVICE' AND NOT pr."storeHidden")),
         -- IN (not <> 'DRAFT') so the ("userId", status, "createdAt") index applies even for accounts without sales.
         'hasSales', EXISTS (SELECT 1 FROM "Sale" s WHERE s."userId" = ${ownerId} AND s.status IN ('CONFIRMED', 'DELIVERED', 'CANCELLED', 'RETURNED')))
     ) AS data

@@ -38,6 +38,7 @@
     "test:public-store-postgres": "node dist/scripts/verify-public-store-postgres.js",
     "test:store-inventory-postgres": "node dist/scripts/verify-store-inventory-postgres.js",
     "test:store-visibility-postgres": "node dist/scripts/verify-store-visibility-postgres.js",
+    "test:owner-store-postgres": "node dist/scripts/verify-owner-store-postgres.js",
     "test:offers-postgres": "node dist/scripts/verify-offers-postgres.js",
     "test:catalog-deletion-postgres": "node dist/scripts/verify-catalog-deletion-postgres.js",
     "test:c-2-migration-postgres": "node dist/scripts/verify-c-2-migration-postgres.js",

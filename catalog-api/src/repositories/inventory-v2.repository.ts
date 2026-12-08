@@ -118,16 +118,17 @@ export function searchSql(ownerId: string, q: string, limit: number) {
      LIMIT ${limit}`;
 }
 
-export function makeInventoryV2Repository(database = prisma) {
-  /** "money": the account money lock first (prices that sales read, and stock moves: Agents.md lock order). */
-  type Locks = "standard" | "money" | "group";
+/** "money": the account money lock first (prices that sales read, and stock moves: Agents.md lock order). */
+type Locks = "standard" | "money" | "group";
+/** The idempotent write of Inventario v2; C-6 uses it for the store of the owner too. */
+export function makeInventoryWrite(database = prisma) {
   async function lock(tx: Tx, ownerId: string, kind: Locks) {
     if (kind === "money") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
     await lockInventoryIdentity(tx, ownerId);
     if (kind === "group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
   }
   /** One idempotent write: locks, receipt (replayed when the same operationId comes back with the same body), work, events. */
-  async function write<T extends object>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, locks: Locks,
+  return async function write<T extends object>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, locks: Locks,
     work: (tx: Tx) => Promise<{ result: T; events?: EventDraft[] }>): Promise<{ result: T; idempotent: boolean }> {
     const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind, resourceId, input })).digest("hex");
     return database.$transaction(async tx => {
@@ -145,7 +146,11 @@ export function makeInventoryV2Repository(database = prisma) {
       } });
       return { result: JSON.parse(JSON.stringify(result)) as T, idempotent: false };
     }, { timeout: 30000 });
-  }
+  };
+}
+
+export function makeInventoryV2Repository(database = prisma) {
+  const write = makeInventoryWrite(database);
   const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
 
   async function loadProduct(tx: Tx, ownerId: string, id: string) {
