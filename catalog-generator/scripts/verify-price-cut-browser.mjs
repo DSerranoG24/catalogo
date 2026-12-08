@@ -87,6 +87,8 @@ function mutate(method, url, body) {
     const prior = receipts.get(body.operationId);
     if (prior) { if (prior.hash !== hashOf(body)) throw new Fail(409, "IDEMPOTENCY_CONFLICT"); return { status: 200, body: { result: prior.reply } }; }
     if (s.status !== "DRAFT" || s.version !== body.expectedVersion) throw new Fail(409, "VERSION_CONFLICT");
+    // C-3: the price saved in the line must still be the price of today.
+    if (s.lines.some(l => (l.listPrice ?? l.unitPrice) !== byId(l.inventoryItemId).price)) throw new Fail(409, "PRICE_CHANGED");
     const incoming = (body.payments ?? []).reduce((t, x) => t + BigInt(x.amount), 0n);
     if (body.deliverImmediately && incoming !== s.total) throw new Fail(409, "SALE_BALANCE_DUE");
     for (const l of s.lines) { const i = byId(l.inventoryItemId); if (productOf(i).kind !== "SERVICE") i.stock -= l.quantity; }
@@ -267,6 +269,33 @@ try {
       ["ESTUCHE", "$ 65.000 → $ 45.000 · rebaja $ 20.000", "Motivo: Negociación con el cliente"]]);
     await shot("1440-historial-rebaja");
     checks.push("Charged and delivered; Historial marks the sale «Con rebaja» and its detail shows per line «$ 65.000 → $ 45.000 · rebaja $ 20.000 · Motivo: Negociación con el cliente» and «$ 18.000 → $ 15.000 · rebaja $ 3.000 · Motivo: Le faltaba la caja»");
+
+    // C-3: an offer starts with the ticket open. The charge stops, «Actualizar precios» saves the same lines again and the sale goes on.
+    await command("Page.navigate", { url: "http://localhost:4338/dashboard/ventas" });
+    await waitText("Estuche de cuero");
+    await tap("Agregar Estuche de cuero al ticket");
+    await waitTotal("$ 65.000"); await saved();
+    await tap("Agregar pago: Efectivo");
+    await waitFor(`${inTicket("[data-payment-status]")}?.textContent.includes("Completo")`, "pago completo");
+    bySku("ESTUCHE").price = "55000";
+    await click(inTicket("[data-charge]"), "Cobrar y entregar");
+    await waitText("El precio de un artículo cambió");
+    const beforeRefresh = patches().length;
+    await click(`[...${root}.querySelectorAll('button')].find(b=>b.textContent==='Actualizar precios')`, "Actualizar precios");
+    await waitTotal("$ 55.000"); await saved();
+    assert.equal(patches().length, beforeRefresh + 1, "the same lines are saved once more");
+    assert.equal(norm(await evaluate(`${inLine("ESTUCHE", "[data-price-button]")}?.textContent`)), "$ 55.000 c/u", "the line shows the price of today");
+    assert.equal((await text()).includes("El precio de un artículo cambió"), false);
+    await openPrice("ESTUCHE");
+    assert.ok(norm(await evaluate(`${inLine("ESTUCHE", "[data-price-editor]")}.innerText`)).includes("Precio de lista $ 55.000"), "a cut is measured against it");
+    await click(inLine("ESTUCHE", "[data-price-button]"), "cerrar el editor");
+    await evaluate(`[...${root}.querySelectorAll('button')].find(b=>/^Quitar pago/.test(b.getAttribute('aria-label')??''))?.click()`);
+    await tap("Agregar pago: Efectivo");
+    await waitFor(`${inTicket("[data-payment-status]")}?.textContent.includes("Completo")`, "pago completo del precio nuevo");
+    await click(inTicket("[data-charge]"), "Cobrar y entregar");
+    await waitText("Venta entregada · $ 55.000");
+    bySku("ESTUCHE").price = "65000";
+    checks.push("PRICE_CHANGED: «Actualizar precios» saves the same ticket again, shows $ 55.000 in the line and the total, and the sale is charged");
 
     // 375 px: the ticket sheet, the editor with its chips and the cut fit without horizontal overflow.
     await viewport(375);

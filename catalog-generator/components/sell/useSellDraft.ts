@@ -53,6 +53,8 @@ export function useSellDraft() {
   const [restoring, setRestoring] = useState(() => typeof window !== "undefined" && Boolean(draftFromUrl() ?? localStorage.getItem(STORAGE_KEY)));
   const saleRef = useRef<Sale | null>(null), wantedRef = useRef<Wanted>(wantedOf([], null));
   const loop = useRef<Promise<Sale | null> | null>(null), timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // C-3: the next save goes to the server even with the same lines: their prices changed there.
+  const stalePrices = useRef(false);
   const createKey = useRef(crypto.randomUUID()), patchKeys = useRef(new Map<string, string>());
   const wanted = useMemo(() => wantedOf(lines, customer), [lines, customer]);
   useEffect(() => { wantedRef.current = wanted; }, [wanted]);
@@ -61,6 +63,11 @@ export function useSellDraft() {
     saleRef.current = next; setSale(next);
     if (next) localStorage.setItem(STORAGE_KEY, next.id); else localStorage.removeItem(STORAGE_KEY);
   }, []);
+  /** The reference price of each line is the one the server saved (the price of today): the price and its cut read from it. */
+  const adoptPrices = useCallback((saved: Sale) => setLines(current => current.map(line => {
+    const row = saved.lines.find(item => item.inventoryItemId === line.itemId), price = row ? row.listPrice ?? row.unitPrice : line.price;
+    return price === line.price ? line : { ...line, price };
+  })), []);
 
   // Restores the draft of an interrupted ticket (another tab, a reload) if it is still a DRAFT.
   useEffect(() => {
@@ -94,19 +101,19 @@ export function useSellDraft() {
       current = reply(await apiRequest<unknown>("/sales", { method: "POST", body: JSON.stringify({ operationId: createKey.current, requestId: crypto.randomUUID(), ...(want.customerId ? { customerId: want.customerId } : {}) }) }));
       adopt(current);
     }
-    if (sameLines(current, want) && (current.customerId ?? null) === want.customerId) return current;
+    if (!stalePrices.current && sameLines(current, want) && (current.customerId ?? null) === want.customerId) return current;
     const body = { expectedVersion: current.version, lines: want.lines, ...((current.customerId ?? null) !== want.customerId ? { customerId: want.customerId } : {}) };
     const fingerprint = JSON.stringify([current.id, body]);
     const operationId = patchKeys.current.get(fingerprint) ?? crypto.randomUUID(); patchKeys.current.set(fingerprint, operationId);
     try {
       const saved = reply(await apiRequest<unknown>(`/sales/${current.id}`, { method: "PATCH", body: JSON.stringify({ operationId, ...body }) }));
-      patchKeys.current.delete(fingerprint); adopt(saved); return saved;
+      patchKeys.current.delete(fingerprint); stalePrices.current = false; adopt(saved); adoptPrices(saved); return saved;
     } catch (error) {
       // Another tab changed the draft: read it and try again from its version (the ticket on screen wins).
       if (error instanceof ApiError && error.code === "VERSION_CONFLICT") { adopt(reply(await apiRequest<unknown>(`/sales/${current.id}`))); return null; }
       throw error;
     }
-  }, [adopt]);
+  }, [adopt, adoptPrices]);
 
   const flush = useCallback((): Promise<Sale | null> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
@@ -116,7 +123,7 @@ export function useSellDraft() {
     loop.current = (async () => {
       for (let attempt = 0; attempt < 6; attempt++) {
         const want = wantedRef.current, current = saleRef.current;
-        if (current && sameLines(current, want) && (current.customerId ?? null) === want.customerId) return current;
+        if (current && !stalePrices.current && sameLines(current, want) && (current.customerId ?? null) === want.customerId) return current;
         if (!want.lines.length) return current;
         await saveOnce();
       }
@@ -137,12 +144,15 @@ export function useSellDraft() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, restoring]);
 
+  /** After PRICE_CHANGED: saves the same ticket again, so the server writes the prices of today. */
+  const refreshPrices = useCallback(() => { stalePrices.current = true; return flush(); }, [flush]);
+
   /** Starts a new ticket. The previous draft stays on the server (Historial) unless it was confirmed. */
   const reset = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    createKey.current = crypto.randomUUID(); patchKeys.current.clear();
+    createKey.current = crypto.randomUUID(); patchKeys.current.clear(); stalePrices.current = false;
     adopt(null); setLines([]); setCustomer(null); setState("empty"); setFailure(null);
   }, [adopt]);
 
-  return { lines, setLines, customer, setCustomer, sale, state, failure, restoring, synced: isSynced(sale, lines, customer), flush, reset, adopt };
+  return { lines, setLines, customer, setCustomer, sale, state, failure, restoring, synced: isSynced(sale, lines, customer), flush, refreshPrices, reset, adopt };
 }

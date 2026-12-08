@@ -160,7 +160,7 @@ export function intentFingerprint(action, saleId, body) { return JSON.stringify(
 
 const ERRORS = {
   STOCK_INSUFFICIENT: { title: "No hay existencias suficientes", detail: "Algún artículo no tiene unidades para esta venta.", action: "reload" },
-  PRICE_CHANGED: { title: "El precio de un artículo cambió", detail: "La ficha comercial cambió después de guardar el borrador. Recárgalo con los precios actuales, revisa el total y confirma de nuevo.", action: "refreshPrices" },
+  PRICE_CHANGED: { title: "El precio de un artículo cambió", detail: "Cambió su precio, o su oferta empezó o terminó, después de guardar el ticket. Actualiza los precios, revisa el total y cobra de nuevo.", action: "refreshPrices" },
   VERSION_CONFLICT: { title: "La venta cambió", detail: "Otra pestaña o persona la modificó. Recarga la venta y revisa antes de seguir.", action: "reload" },
   INVALID_TRANSITION: { title: "Esa acción ya no está disponible", detail: "La venta cambió de estado. Recarga para ver su estado actual.", action: "reload" },
   RETURN_EXCEEDS_SOLD: { title: "Devolverías más de lo pendiente", detail: "Ya se registró otra devolución. Recarga la venta para ver lo pendiente por línea.", action: "reload" },

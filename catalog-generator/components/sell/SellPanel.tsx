@@ -288,6 +288,7 @@ export default function SellPanel() {
   function recover() {
     const code = command.failure?.code;
     command.clearFailure(); reloadItems();
+    if (code === "PRICE_CHANGED") void draft.refreshPrices().catch(() => undefined);
     if (code === "VERSION_CONFLICT" || code === "PAYMENT_EXCEEDS_BALANCE" || code === "CREDIT_AMOUNT_MISMATCH") void draft.flush().catch(() => undefined);
   }
 
@@ -370,7 +371,7 @@ export default function SellPanel() {
         <div className="flex flex-wrap gap-2">
           {command.failure?.action === "retry" && <button type="button" onClick={() => void command.retry()} className={`min-h-11 rounded-xl bg-[var(--vy-blue-600)] px-4 font-semibold text-white ${focus}`}>Reintentar</button>}
           {draft.state === "error" && !command.failure && <button type="button" onClick={() => void draft.flush().catch(() => undefined)} className={`min-h-11 rounded-xl bg-[var(--vy-blue-600)] px-4 font-semibold text-white ${focus}`}>Reintentar guardar</button>}
-          {command.failure && command.failure.action !== "retry" && <button type="button" onClick={recover} className={`min-h-11 rounded-xl border border-[#A9B5CC] bg-white px-4 font-semibold text-[var(--vy-text)] ${focus}`}>Entendido</button>}
+          {command.failure && command.failure.action !== "retry" && <button type="button" onClick={recover} className={`min-h-11 rounded-xl border border-[#A9B5CC] bg-white px-4 font-semibold text-[var(--vy-text)] ${focus}`}>{command.failure.code === "PRICE_CHANGED" ? "Actualizar precios" : "Entendido"}</button>}
         </div>
       </div>}
       <div className="space-y-2">
