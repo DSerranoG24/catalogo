@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración) y C-5 (`02a1b8d`, sin migración) están publicadas. C-6 está en la rama `c-6`, sin publicar y sin migración.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración) C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas.
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -228,7 +228,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-3 (publicada, `9879561`) | API de precio único: `precioVigente` en Vender y pedidos; ofertas editables en la API de inventario; `PRICE_CHANGED` con ofertas. | No |
 | C-4 (publicada, `1fa4c7f`) | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 (publicada, `02a1b8d`) | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta; Pedidos dice qué precio usa al convertir. | No |
-| C-6 (rama `c-6`, sin publicar) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
+| C-6 (publicada, `da57b98`) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
 | C-7 | Ajustes → «Mi negocio»; tienda, cotizaciones y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 
