@@ -113,7 +113,7 @@ async function main() {
   const phone = await item(a, 300000n), cover = await item(a, 150000n), other = await item(b, 50000n);
 
   stage = "SETTINGS";
-  assert.deepEqual(json(await rec.settings(a)), { defaultTermDays: 30, version: 0, updatedAt: null }, "no row: 30 days, version 0, the read writes nothing");
+  assert.deepEqual(json(await rec.settings(a)), { defaultTermDays: 30, version: 0, updatedAt: null, business: { name: "", country: "CO" } }, "no row: 30 days, version 0, the read writes nothing");
   assert.equal(await db.receivableSettings.count({ where: { ownerId: a } }), 0);
   let settings = json<{ defaultTermDays: number; version: number }>(await rec.updateSettings(a, { expectedVersion: 0, defaultTermDays: 15 }));
   assert.deepEqual([settings.defaultTermDays, settings.version], [15, 1]);

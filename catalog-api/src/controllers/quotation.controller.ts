@@ -32,7 +32,7 @@ export function createQuotationController(deps = {
         return res.status(404).json({ success: false, message: "Cotización no disponible" });
       }
       const seller = quotationSellerSchema.parse(order.quotationSellerSnapshot);
-      const logo = await deps.logo(order.catalogId, order.catalog.logoUrl);
+      const logo = await deps.logo(order.logoUrl);
       const bytes = await deps.pdf({ number: order.quotationNumber, issuedAt: order.quotationIssuedAt,
         seller, customerName: order.customerName, customerPhone: order.customerPhone,
         customerAddress: order.customerAddress, total: order.total, items: order.items }, logo);

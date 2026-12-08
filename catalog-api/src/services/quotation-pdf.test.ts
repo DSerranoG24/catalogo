@@ -63,12 +63,14 @@ test("quotation labels and links are server-built and reject unsafe public base 
   }
 });
 
+const LOGO = "33333333-3333-4333-8333-333333333333/branding/33333333-3333-4333-8333-333333333333";
+
 test("WebP and non-branding paths are omitted without any storage request", async () => {
   let calls = 0;
   const noFetch: typeof fetch = async () => { calls++; throw new Error("Unexpected network"); };
-  assert.equal(await loadCurrentQuotationLogo("catalog", "catalog/branding/logo.webp", noFetch), undefined);
-  assert.equal(await loadCurrentQuotationLogo("catalog", "other/branding/logo.png", noFetch), undefined);
-  assert.equal(await loadCurrentQuotationLogo("catalog", "catalog/branding/../logo.png", noFetch), undefined);
+  assert.equal(await loadCurrentQuotationLogo(`${LOGO}.webp`, noFetch), undefined);
+  assert.equal(await loadCurrentQuotationLogo(LOGO.replace("branding", "products") + ".png", noFetch), undefined);
+  assert.equal(await loadCurrentQuotationLogo("catalog/branding/../logo.png", noFetch), undefined);
   assert.equal(calls, 0);
 });
 
@@ -80,22 +82,23 @@ test("current PNG is downloaded as bytes and embedded; oversized or non-image lo
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ9kAAAAASUVORK5CYII=", "base64");
   try {
     const fetcher: typeof fetch = async (url, options) => {
-      assert.ok(String(url).endsWith("/object/authenticated/product-images/catalog/branding/logo.png"));
+      assert.match(String(url), /\/object\/authenticated\/product-images\/[0-9a-f-]+\/(branding|business)\/[0-9a-f-]+\.png$/);
       assert.equal(options?.redirect, "error");
       return new Response(png);
     };
-    const logo = await loadCurrentQuotationLogo("catalog", "catalog/branding/logo.png", fetcher);
+    const logo = await loadCurrentQuotationLogo(`${LOGO}.png`, fetcher);
     assert.deepEqual(logo, png);
+    assert.deepEqual(await loadCurrentQuotationLogo(`${LOGO.replace("branding", "business")}.png`, fetcher), png, "The logo of «Mi negocio»");
     const pdf = await generateQuotationPdf(quotationFixture, logo);
     assert.ok(pdf.toString("latin1").includes("/Subtype /Image"));
     const large: typeof fetch = async () => new Response("unused", { headers: { "content-length": String(6 * 1024 * 1024) } });
-    assert.equal(await loadCurrentQuotationLogo("catalog", "catalog/branding/logo.png", large), undefined);
+    assert.equal(await loadCurrentQuotationLogo(`${LOGO}.png`, large), undefined);
     const html: typeof fetch = async () => new Response("<html>not an image</html>");
-    assert.equal(await loadCurrentQuotationLogo("catalog", "catalog/branding/logo.png", html), undefined);
+    assert.equal(await loadCurrentQuotationLogo(`${LOGO}.png`, html), undefined);
     const corruptPng = Buffer.from(png);
     corruptPng.fill(0, 41, 45);
     const corrupt: typeof fetch = async () => new Response(corruptPng);
-    assert.equal(await loadCurrentQuotationLogo("catalog", "catalog/branding/logo.png", corrupt), undefined);
+    assert.equal(await loadCurrentQuotationLogo(`${LOGO}.png`, corrupt), undefined);
   } finally {
     if (previousUrl === undefined) delete process.env.SUPABASE_URL; else process.env.SUPABASE_URL = previousUrl;
     if (previousKey === undefined) delete process.env.SUPABASE_SECRET_KEY; else process.env.SUPABASE_SECRET_KEY = previousKey;

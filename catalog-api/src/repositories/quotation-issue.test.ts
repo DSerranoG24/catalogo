@@ -57,8 +57,9 @@ function transactionStore() {
               current.counter++;
               increments++;
               if (failAfterIncrement) throw new Error("Simulated database failure after counter write");
-              return { ...current.seller, quotationCounter: current.counter };
-            } };
+              return { userId: "owner", quotationCounter: current.counter };
+            }, findFirst: async (args: Prisma.CatalogFindFirstArgs) => { assert.deepEqual(args.where, { userId: "owner" }); return working().seller; } };
+            if (operation === "businessProfile") return { findUnique: async () => null };
             if (operation === "order") return {
               findFirstOrThrow: async () => structuredClone(working().order),
               updateMany: async (args: Prisma.OrderUpdateManyArgs) => {

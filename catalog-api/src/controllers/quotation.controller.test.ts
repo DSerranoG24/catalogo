@@ -15,7 +15,7 @@ const seller = { name: "Nombre congelado", nit: null, phone: null, whatsappPhone
   address: null, businessHours: null, email: null, instagramUrl: null, facebookUrl: null, tiktokUrl: null, quotationTerms: "Condiciones congeladas" };
 const order = { id: orderId, catalogId: "catalog", quotationNumber: 1, quotationIssuedAt: new Date("2026-10-24T15:00:00Z"),
   quotationSellerSnapshot: seller, customerName: "Cliente de prueba", customerPhone: "3000000000", customerAddress: "Dirección de prueba",
-  total: 100n, items: [{ productName: "Producto", quantity: 1, unitPrice: 100n, subtotal: 100n }], catalog: { logoUrl: null } };
+  total: 100n, items: [{ productName: "Producto", quantity: 1, unitPrice: 100n, subtotal: 100n }], catalog: { userId: "owner" }, logoUrl: null };
 
 test("PDF endpoint enforces capability, safe headers and cancellation recheck", async () => {
   let cancelled = false;
@@ -67,10 +67,12 @@ test("PDF endpoint enforces capability, safe headers and cancellation recheck", 
 test("anonymization during PDF rendering is rejected by the final repository access check", async () => {
   let anonymized = false;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "order") return { findFirst: async (args: Prisma.OrderFindFirstArgs) => {
       assert.equal(args.where?.anonymizedAt, null);
       return anonymized ? null : order;
     } };
+    if (key === "catalog") return { findFirst: async () => null };
     throw new Error("Unexpected persistence call");
   } });
   const app = express();

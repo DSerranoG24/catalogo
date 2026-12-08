@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
+import { datosDelNegocio } from "../repositories/business-profile.repository";
 import type { applyCreditSchema, dueDateChangeSchema, openingDebtSchema, openingDebtVoidSchema, paymentTermsSchema, receiptSchema, receiptVoidSchema,
   receivablesListSchema, receivableSettingsSchema } from "../schemas/receivables.schema";
 import { attachPayments, creditBalanceOf, customerCreditBalance, ledgerWriter, netPaid, PaymentError, reversedIds, reverseEntry, settleSale, withMoneyReceipt,
@@ -441,11 +442,12 @@ export function makeReceivablesService(database = prisma) {
         return saleView(tx, ownerId, saleId);
       }); });
     },
-    /** Business payment term. Without a row: 30 days and version 0; the read never creates the row. */
+    /** Business payment term. Without a row: 30 days and version 0; the read never creates the row. C-7: `business`, who signs the reminders and from which country. */
     settings(ownerId: string) {
       return read(ownerId, async tx => {
         const row = await tx.receivableSettings.findUnique({ where: { ownerId } });
-        return { defaultTermDays: row?.defaultTermDays ?? DEFAULT_TERM_DAYS, version: row?.version ?? 0, updatedAt: row?.updatedAt ?? null };
+        const { name, country } = await datosDelNegocio(ownerId, tx);
+        return { defaultTermDays: row?.defaultTermDays ?? DEFAULT_TERM_DAYS, version: row?.version ?? 0, updatedAt: row?.updatedAt ?? null, business: { name, country } };
       });
     },
     /** Change the business payment term. expectedVersion (0 = no row yet), when sent, must match. */

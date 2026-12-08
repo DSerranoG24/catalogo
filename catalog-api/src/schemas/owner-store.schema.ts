@@ -6,7 +6,8 @@ const operation = { operationId: z.uuid(), requestId: z.uuid().optional() };
 /** The link of the store: /c/<link>. It is kept as its public id, which the database already makes unique. */
 export const storeLinkSchema = z.string().min(3).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const createStoreSchema = z.object({
-  ...operation, name: z.string().trim().min(1).max(100), link: storeLinkSchema, template: catalogTemplateSchema, whatsappPhone: whatsappPhoneSchema.nullable().optional(),
+  // C-7: the name and the WhatsApp are asked only when «Mi negocio» does not have them, and are kept there.
+  ...operation, name: z.string().trim().min(1).max(100).optional(), link: storeLinkSchema, template: catalogTemplateSchema, whatsappPhone: whatsappPhoneSchema.nullable().optional(),
 }).strict();
 export const storePublicationSchema = z.object({ ...operation, published: z.boolean() }).strict();
 export const storeLinkQuerySchema = z.object({ link: storeLinkSchema }).strict();

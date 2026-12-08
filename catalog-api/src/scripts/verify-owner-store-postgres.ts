@@ -119,10 +119,10 @@ async function main() {
     refused(incomplete, 409, "STORE_INCOMPLETE"); assert.deepEqual([incomplete.body.missing, incomplete.body.message], [["WHATSAPP"], "Para publicar la tienda falta el WhatsApp."]);
     await assert.rejects(updateCatalog(store.id, owner, { active: true }, db), /STORE_INCOMPLETE/);
     assert.equal(await isPublic(), 404);
-    await updateCatalog(store.id, owner, { whatsappPhone: "+573001234567" }, db);
+    await db.businessProfile.update({ where: { ownerId: owner }, data: { whatsappPhone: "+573001234567" } });
     const key = op(), published = await publish(true, key);
     assert.deepEqual([published.status, published.body.result.result.store.published, published.body.result.result.store.missing, await isPublic()], [200, true, [], 200]);
-    await assert.rejects(updateCatalog(store.id, owner, { whatsappPhone: null }, db), /STORE_INCOMPLETE/, "a public store keeps its WhatsApp");
+    await assert.rejects(updateCatalog(store.id, owner, { whatsappPhone: null }, db), /BUSINESS_ELSEWHERE/, "C-7: the WhatsApp is changed in «Mi negocio»");
     assert.deepEqual([(await publish(false)).body.result.result.store.published, await isPublic()], [false, 404]);
     assert.deepEqual([(await publish(true, key)).body.result.idempotent, await isPublic()], [true, 404], "a late retry does not publish it again");
     await db.catalog.update({ where: { id: store.id }, data: { archivedAt: new Date() } });

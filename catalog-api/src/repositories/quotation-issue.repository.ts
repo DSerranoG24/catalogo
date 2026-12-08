@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "../config/prisma";
+import { datosDelNegocio } from "./business-profile.repository";
 import { quotationSellerSchema } from "../services/quotation-data";
 
 export type IssuedQuotation = {
@@ -34,14 +35,12 @@ export async function issueQuotation(publicId: string, orderId: string, database
     if (order.quotationNumber !== null || order.quotationToken !== null || order.quotationIssuedAt !== null || order.quotationSellerSnapshot !== null) {
       throw new Error("INCOMPLETE_QUOTATION");
     }
-    const seller = await transaction.catalog.update({
-      where: { id: order.catalogId }, data: { quotationCounter: { increment: 1 } },
-      select: { quotationCounter: true, name: true, nit: true, phone: true, whatsappPhone: true,
-        address: true, businessHours: true, email: true, instagramUrl: true,
-        facebookUrl: true, tiktokUrl: true, quotationTerms: true },
+    const { quotationCounter, userId } = await transaction.catalog.update({
+      where: { id: order.catalogId }, data: { quotationCounter: { increment: 1 } }, select: { quotationCounter: true, userId: true },
     });
-    const quotationSellerSnapshot = quotationSellerSchema.parse(seller);
-    const issued = { quotationNumber: seller.quotationCounter, quotationToken: randomBytes(32).toString("hex"), quotationIssuedAt: new Date() };
+    // The copy of the seller: later changes of «Mi negocio» do not reach this quotation.
+    const quotationSellerSnapshot = quotationSellerSchema.parse(await datosDelNegocio(userId, transaction));
+    const issued = { quotationNumber: quotationCounter, quotationToken: randomBytes(32).toString("hex"), quotationIssuedAt: new Date() };
     const updated = await transaction.order.updateMany({
       where: { id: order.id, catalogId: order.catalogId, anonymizedAt: null, status: { not: "CANCELLED" },
         quotationNumber: null, quotationToken: null, quotationIssuedAt: null },

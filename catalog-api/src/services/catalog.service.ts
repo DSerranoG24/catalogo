@@ -7,6 +7,7 @@ import {
   reactivateCatalog,
   countCatalogOrders,
 } from "../repositories/catalog.repository";
+import { datosDelNegocio, withBusiness } from "../repositories/business-profile.repository";
 import { deleteCatalogWithoutOrders } from "../repositories/catalog-deletion.repository";
 import { randomUUID } from "node:crypto";
 import { createProductImageSignedUrl, deleteProductImageFile, uploadProductImage } from "./storage.service";
@@ -47,14 +48,18 @@ export async function createCatalogService(data: {
 }
 
 export async function getCatalogsService(userId: string) {
-  return findCatalogsByUser(userId);
+  const catalogs = await findCatalogsByUser(userId);
+  if (!catalogs.length) return catalogs;
+  const business = await datosDelNegocio(userId);
+  return catalogs.map(catalog => withBusiness(catalog, business));
 }
 
 export async function getCatalogService(
   id: string,
   userId: string
 ) {
-  return findCatalogById(id, userId);
+  const catalog = await findCatalogById(id, userId);
+  return catalog && withBusiness(catalog, await datosDelNegocio(userId));
 }
 
 export async function updateCatalogService(

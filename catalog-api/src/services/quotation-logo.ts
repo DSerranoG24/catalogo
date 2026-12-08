@@ -1,5 +1,6 @@
 import { detectImageMimeType } from "../utils/image-validation";
 import { inflateSync } from "node:zlib";
+import { isStoredFilePath } from "./storage-path";
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 
@@ -75,9 +76,10 @@ function reasonableDimensions(bytes: Buffer): boolean {
   return false;
 }
 
-export async function loadCurrentQuotationLogo(catalogId: string, path: string | null, fetcher = fetch): Promise<Buffer | undefined> {
+/** `path` comes from the database: only the server writes it. It must still be a logo, of «Mi negocio» or of a store. */
+export async function loadCurrentQuotationLogo(path: string | null, fetcher = fetch): Promise<Buffer | undefined> {
   if (!path || /\.webp$/i.test(path)) return undefined;
-  if (!path.startsWith(`${catalogId}/branding/`) || path.split("/").some(p => !p || p === "." || p === "..")) return undefined;
+  if (!isStoredFilePath(path) || !["branding", "business"].includes(path.split("/")[1]!)) return undefined;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {

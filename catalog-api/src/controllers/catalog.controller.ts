@@ -1,3 +1,4 @@
+import { BusinessElsewhereError } from "../repositories/catalog.repository";
 import { Response } from "express";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
@@ -102,6 +103,8 @@ export async function getCatalogController(
   }
 }
 
+const businessElsewhere = { success: false, error: "BUSINESS_ELSEWHERE", message: "Los datos del negocio ahora se cambian en Ajustes, en «Mi negocio». Recarga la página." };
+
 export async function uploadCatalogLogoController(req: AuthenticatedRequest, res: Response) {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: "Selecciona una imagen para el logo." });
@@ -109,6 +112,7 @@ export async function uploadCatalogLogoController(req: AuthenticatedRequest, res
     return res.status(201).json({ success: true, logoUrl });
   } catch (error) {
     if (error instanceof Error && error.message === "CATALOG_NOT_FOUND") return res.status(404).json({ success: false, message: "Catálogo no encontrado" });
+    if (error instanceof BusinessElsewhereError) return res.status(409).json(businessElsewhere);
     console.error(error);
     return res.status(500).json({ success: false, message: "No se pudo subir el logo." });
   }
@@ -120,6 +124,7 @@ export async function deleteCatalogLogoController(req: AuthenticatedRequest, res
     return res.json({ success: true });
   } catch (error) {
     if (error instanceof Error && error.message === "CATALOG_NOT_FOUND") return res.status(404).json({ success: false, message: "Catálogo no encontrado" });
+    if (error instanceof BusinessElsewhereError) return res.status(409).json(businessElsewhere);
     console.error(error);
     return res.status(500).json({ success: false, message: "No se pudo eliminar el logo." });
   }
@@ -159,6 +164,7 @@ return async function updateCatalogController(
       });
     }
     if (error instanceof CatalogThemeError) return res.status(400).json({ success: false, message: error.message });
+    if (error instanceof BusinessElsewhereError) return res.status(409).json(businessElsewhere);
     if (error instanceof StoreIncompleteError) return res.status(409).json({ success: false, error: "STORE_INCOMPLETE", message: incompleteMessage(error.missing), missing: error.missing });
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return res.status(409).json({ success: false, message: "Ya existe un catálogo con ese nombre o dirección." });

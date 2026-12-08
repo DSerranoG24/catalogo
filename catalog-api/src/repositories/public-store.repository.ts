@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { bogotaToday } from "../services/expense-dates";
 import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVariantSelect, type StoreReferenceWithVariants, type VariantCartItem } from "../services/public-store";
+import { datosDelNegocio, withBusiness } from "./business-profile.repository";
 import { visibleReferenceWhere } from "../services/store-eligibility";
 
 type Reader = Pick<Prisma.TransactionClient, "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage">;
@@ -16,7 +17,8 @@ function groupBy<T>(rows: T[], key: (row: T) => string) {
 }
 
 export async function findStoreCatalog(publicId: string, database = prisma) {
-  return database.catalog.findFirst({ where: open(publicId), select: storeCatalogSelect });
+  const catalog = await database.catalog.findFirst({ where: open(publicId), select: storeCatalogSelect });
+  return catalog && withBusiness(catalog, await datosDelNegocio(catalog.userId, database));
 }
 
 /**

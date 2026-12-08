@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "./account-lock";
+import { datosDelNegocio } from "./business-profile.repository";
 import { lockCatalogWrites } from "./catalog-write-lock";
 import { enqueueStoredFiles } from "./product-image-cleanup.repository";
 import { isStoredFilePath } from "../services/storage-path";
@@ -19,7 +20,9 @@ async function catalogFiles(tx: Prisma.TransactionClient, catalogId: string) {
     await tx.category.findMany({ where: { catalogId, imageUrl: { not: null } }, select: { imageUrl: true } }),
     await tx.catalogBanner.findMany({ where: { catalogId }, select: { imagePath: true } }),
   ];
-  const values = [catalog.logoUrl, ...photos.map(row => row.url), ...categories.map(row => row.imageUrl), ...banners.map(row => row.imagePath)];
+  // The first save of «Mi negocio» kept the logo of the store: then it is of the ficha, which outlives the store.
+  const logo = catalog.logoUrl && !await tx.businessProfile.findFirst({ where: { logoUrl: catalog.logoUrl }, select: { ownerId: true } }) ? catalog.logoUrl : null;
+  const values = [logo, ...photos.map(row => row.url), ...categories.map(row => row.imageUrl), ...banners.map(row => row.imagePath)];
   // Only files of this catalog. A photo shared with the inventory, or an external URL, is not its own to delete.
   return [...new Set(values.filter((path): path is string => path !== null && path.startsWith(`${catalogId}/`) && isStoredFilePath(path)))];
 }
@@ -41,9 +44,10 @@ const countSales = (tx: Prisma.TransactionClient, catalogId: string) => tx.sale.
 export async function readCatalogDeletionPreview(ownerId: string, catalogId: string, database = prisma) {
   return database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    const catalog = await tx.catalog.findFirst({ where: { id: catalogId, userId: ownerId }, select: { name: true, slug: true } });
+    const catalog = await tx.catalog.findFirst({ where: { id: catalogId, userId: ownerId }, select: { slug: true } });
     if (!catalog) throw new Error("CATALOG_NOT_FOUND");
-    return { ...catalog, ...await countCatalog(tx, catalogId), ordersWithSale: await countSales(tx, catalogId) };
+    // The name the owner sees, which is the confirmation.
+    return { name: (await datosDelNegocio(ownerId, tx)).name, ...catalog, ...await countCatalog(tx, catalogId), ordersWithSale: await countSales(tx, catalogId) };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
@@ -86,8 +90,7 @@ export async function deleteCatalogPermanently(ownerId: string, catalogId: strin
       return { deleted: prior.responseSnapshot as CatalogDeletionCounts, idempotent: true };
     }
     await lockCatalogWithOrders(tx, ownerId, catalogId);
-    const catalog = await tx.catalog.findFirstOrThrow({ where: { id: catalogId, userId: ownerId }, select: { name: true } });
-    if (visibleName(catalog.name) !== name) throw new Error("CATALOG_NAME_MISMATCH");
+    if (visibleName((await datosDelNegocio(ownerId, tx)).name) !== name) throw new Error("CATALOG_NAME_MISMATCH");
     if (await countSales(tx, catalogId)) throw new Error("CATALOG_HAS_SALES");
     const deleted = await purgeCatalog(tx, catalogId);
     await tx.compatibilityOperation.create({ data: { ownerId, operationId: input.operationId, resourceKind: KIND, resourceId: catalogId, requestHash, responseSnapshot: deleted } });

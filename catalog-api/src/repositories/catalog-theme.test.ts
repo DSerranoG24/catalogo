@@ -11,6 +11,7 @@ import { CatalogThemeError } from "../schemas/catalog-theme";
 test("theme writes preserve omission, clear with null, and always scope updates to their owner", async () => {
   const calls: unknown[] = [];
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(database);
     if (key === "$queryRaw") return async (sql: TemplateStringsArray) => {
       assert.match(sql.join(""), /"userId" = .*FOR UPDATE/s);
@@ -18,6 +19,7 @@ test("theme writes preserve omission, clear with null, and always scope updates 
     };
     if (key === "catalog") return {
       create: async (args: unknown) => { calls.push(args); return { id: "catalog" }; },
+      findFirst: async () => ({ name: "Local" }),
       updateMany: async (args: unknown) => { calls.push(args); return { count: 1 }; },
     };
     throw new Error("Unexpected database call");
@@ -39,6 +41,7 @@ function themeDatabase(template = "FASHION", themePreset: string | null = null) 
   let queue = Promise.resolve();
   let writes = 0;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "$transaction") return (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const run = queue.then(() => work(database));
       queue = run.then(() => undefined, () => undefined);
@@ -151,6 +154,7 @@ test("HTTP controller rejects forged presets and incompatible partial updates wi
 test("public catalog explicitly selects its preset and keeps publication filters", async () => {
   const calls: { where: unknown; select: { themePreset?: boolean } }[] = [];
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "catalog") return {
       findFirst: async (args: typeof calls[number]) => { calls.push(args); return null; },
     };
@@ -165,7 +169,10 @@ test("public catalog explicitly selects its preset and keeps publication filters
 test("layout updates preserve omission, clear with null and keep owner filtering", async () => {
   const row: { layoutPreset: string | null; name: string } = { layoutPreset: null, name: "Local" };
   const database = new Proxy(prisma, { get(_target, key) {
-    if (key === "catalog") return { updateMany: async (args: { where: { id: string; userId: string }; data: { layoutPreset?: string | null; name?: string } }) => {
+    if (key === "businessProfile") return { findUnique: async () => null };
+    if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(database);
+    if (key === "$queryRaw") return async () => [{ template: "FASHION", themePreset: null, active: false }];
+    if (key === "catalog") return { findFirst: async () => row, updateMany: async (args: { where: { id: string; userId: string }; data: { layoutPreset?: string | null; name?: string } }) => {
       assert.equal(args.where.id, "catalog");
       if (args.where.userId !== "owner") return { count: 0 };
       if (args.data.layoutPreset !== undefined) row.layoutPreset = args.data.layoutPreset;
@@ -186,7 +193,9 @@ test("layout updates preserve omission, clear with null and keep owner filtering
 
 test("public catalog selects layoutPreset without interpreting unknown persisted identifiers", async () => {
   const database = new Proxy(prisma, { get(_target, key) {
-    if (key === "catalog") return { findFirst: async (args: { select: { layoutPreset?: boolean } }) => {
+    if (key === "businessProfile") return { findUnique: async () => null };
+    if (key === "catalog") return { findFirst: async (args: { where: { userId?: string }; select: { layoutPreset?: boolean } }) => {
+      if (!("publicId" in args.where)) return null; // «Mi negocio» without a ficha
       assert.equal(args.select.layoutPreset, true);
       return { layoutPreset: "future-layout", products: [], categories: [], banners: [] };
     } };

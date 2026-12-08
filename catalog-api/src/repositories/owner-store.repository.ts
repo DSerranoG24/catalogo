@@ -6,6 +6,7 @@ import { toPersistedTemplate } from "../services/catalog.service";
 import { bogotaToday } from "../services/expense-dates";
 import { matchesFilter, ownerStoreCategories, ownerStoreRow, storeCounts, storeMissing } from "../services/owner-store";
 import { storeCatalogSelect } from "../services/public-store";
+import { datosDelNegocio, withBusiness, type BusinessData } from "./business-profile.repository";
 import { InventoryV2Error, makeInventoryWrite, searchCondition } from "./inventory-v2.repository";
 import { findStoreReferences } from "./public-store.repository";
 
@@ -28,13 +29,25 @@ const storeSelect = {
   businessHours: true, instagramUrl: true, facebookUrl: true, tiktokUrl: true, email: true, mapUrl: true, template: true, themePreset: true, layoutPreset: true, active: true, archivedAt: true,
 } satisfies Prisma.CatalogSelect;
 type StoreRow = Prisma.CatalogGetPayload<{ select: typeof storeSelect }>;
-/** `logoUrl` is the private path: the route signs it. */
-const storeView = (store: StoreRow) => ({ ...store, archivedAt: store.archivedAt?.toISOString() ?? null, published: store.active && !store.archivedAt, missing: storeMissing(store) });
+/** `logoUrl` is the private path: the route signs it. The data of the business are the ones of «Mi negocio» (C-7). */
+const storeView = (row: StoreRow, business: BusinessData) => {
+  const store = withBusiness(row, business);
+  return { ...store, archivedAt: store.archivedAt?.toISOString() ?? null, published: store.active && !store.archivedAt, missing: storeMissing(store), businessSaved: business.saved };
+};
 
 export function makeOwnerStoreRepository(database = prisma, today: () => string = () => bogotaToday()) {
   const write = makeInventoryWrite(database);
   const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
   const rows = async (tx: Tx, ownerId: string, where: Prisma.InventoryProductWhereInput = candidates) => { const day = today(); return (await findStoreReferences(ownerId, tx, where)).map(reference => ({ reference, row: ownerStoreRow(reference, day) })); };
+  const current = (ownerId: string) => read(async tx => {
+    const store = await tx.catalog.findFirst({ where: { userId: ownerId }, select: storeSelect });
+    return { store: store ? storeView(store, await datosDelNegocio(ownerId, tx)) : null };
+  });
+  /** The receipt keeps no data of the business (receipts are permanent): the answer is the store as it is now. */
+  async function saved(ownerId: string, idempotent: boolean) {
+    const { store } = await current(ownerId);
+    return store ? { result: { store }, idempotent } : fail("STORE_NOT_FOUND");
+  }
   async function categories(tx: Tx, ownerId: string) {
     const list = await tx.inventoryCategory.findMany({ where: { ownerId }, select: { id: true, name: true, icon: true, position: true, storeSettings: { select: { hidden: true, position: true } } } });
     const products = (await rows(tx, ownerId)).map(({ row }) => row);
@@ -42,32 +55,37 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
   }
 
   return {
-    async store(ownerId: string) {
-      const store = await database.catalog.findFirst({ where: { userId: ownerId }, select: storeSelect });
-      return { store: store ? storeView(store) : null };
-    },
+    store: current,
     async linkAvailable(link: string) {
       return { link, available: !await database.catalog.findUnique({ where: { publicId: link }, select: { id: true } }) };
     },
     /** A draft: it is not public until `publish`. Its link is its public id, so nobody else can have it. */
-    create(ownerId: string, input: z.infer<typeof createStoreSchema>) {
-      return write(ownerId, input.operationId, "STORE_CREATE", ownerId, input, "money", async tx => {
+    async create(ownerId: string, input: z.infer<typeof createStoreSchema>) {
+      const { idempotent } = await write(ownerId, input.operationId, "STORE_CREATE", ownerId, input, "money", async tx => {
         if (await tx.catalog.findFirst({ where: { userId: ownerId }, select: { id: true } })) fail("STORE_EXISTS");
         if (await tx.catalog.findUnique({ where: { publicId: input.link }, select: { id: true } })) fail("STORE_LINK_TAKEN");
-        const store = await tx.catalog.create({ data: { userId: ownerId, name: input.name, slug: input.link, publicId: input.link, template: toPersistedTemplate(input.template)!, whatsappPhone: input.whatsappPhone ?? null, active: false }, select: storeSelect });
-        return { result: { store: storeView(store) } };
+        // What «Mi negocio» lacks is saved there; what it already has wins.
+        const business = await datosDelNegocio(ownerId, tx), name = business.name || input.name, whatsappPhone = business.whatsappPhone ?? input.whatsappPhone ?? null;
+        if (!name) return fail("INVALID_STORE_INPUT");
+        if (!business.saved) await tx.businessProfile.create({ data: { ownerId, businessName: name, whatsappPhone } });
+        else if (name !== business.name || whatsappPhone !== business.whatsappPhone) await tx.businessProfile.update({ where: { ownerId }, data: { businessName: name, whatsappPhone, version: { increment: 1 } } });
+        // The table asks for a name; nobody reads it while there is a ficha.
+        const store = await tx.catalog.create({ data: { userId: ownerId, name, slug: input.link, publicId: input.link, template: toPersistedTemplate(input.template)!, active: false }, select: { id: true } });
+        return { result: { storeId: store.id } };
       });
+      return saved(ownerId, idempotent);
     },
-    publish(ownerId: string, input: z.infer<typeof storePublicationSchema>) {
-      return write(ownerId, input.operationId, "STORE_PUBLICATION", ownerId, input, "money", async tx => {
+    async publish(ownerId: string, input: z.infer<typeof storePublicationSchema>) {
+      const { idempotent } = await write(ownerId, input.operationId, "STORE_PUBLICATION", ownerId, input, "money", async tx => {
         const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM catalogs WHERE "userId" = ${ownerId} FOR UPDATE`;
         if (!locked) return fail("STORE_NOT_FOUND");
-        const current = await tx.catalog.findUniqueOrThrow({ where: { id: locked.id }, select: storeSelect }), missing = storeMissing(current);
+        const missing = storeMissing(await datosDelNegocio(ownerId, tx));
         if (input.published && missing.length) fail("STORE_INCOMPLETE", { missing });
         // An archived catalog of before is published like any other: there is only one store.
-        const store = await tx.catalog.update({ where: { id: locked.id }, data: input.published ? { active: true, archivedAt: null } : { active: false }, select: storeSelect });
-        return { result: { store: storeView(store) } };
+        await tx.catalog.update({ where: { id: locked.id }, data: input.published ? { active: true, archivedAt: null } : { active: false } });
+        return { result: { published: input.published } };
       });
+      return saved(ownerId, idempotent);
     },
 
     /** The figures are the ones of all the store; the list, what the search and the filters leave. */
@@ -121,7 +139,7 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
       return read(async tx => {
         const catalog = await tx.catalog.findFirst({ where: { userId: ownerId }, select: storeCatalogSelect });
         if (!catalog) return fail("STORE_NOT_FOUND");
-        return { catalog, references: await findStoreReferences(ownerId, tx), day: today() };
+        return { catalog: withBusiness(catalog, await datosDelNegocio(ownerId, tx)), references: await findStoreReferences(ownerId, tx), day: today() };
       });
     },
   };

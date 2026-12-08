@@ -95,7 +95,7 @@ function variantView(reference: StoreReference, variant: StoreVariant, day: stri
   };
 }
 
-/** The business and the design of the store. Until C-7 the business data are the ones of the catalog. */
+/** The business and the design of the store. The query already put the data of «Mi negocio» (C-7). */
 export function storeView(catalog: StoreCatalog, url: SignedUrl) {
   const { publicId, name, slug, description, logoUrl, whatsappPhone, whatsappMessage, phone, address, businessHours, instagramUrl, facebookUrl, tiktokUrl, email, mapUrl, template, themePreset, layoutPreset } = catalog;
   return { source: "INVENTORY" as const, publicId, name, slug, description, logoUrl: logoUrl ? url(logoUrl) : null, whatsappPhone, whatsappMessage, phone, address, businessHours, instagramUrl, facebookUrl, tiktokUrl, email, mapUrl, template, themePreset, layoutPreset };

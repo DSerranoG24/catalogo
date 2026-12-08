@@ -4,6 +4,7 @@ import { AuthenticatedRequest } from "../types/auth.types";
 import { updateOrderSchema } from "../schemas/order.schema";
 import { getOrdersForCatalog, updateOrderStatus } from "../services/order.service";
 import { z } from "zod";
+import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { convertOrderToSaleSchema } from "../schemas/sales.schema";
 import { makeSaleService, OrderAlreadyConvertedError, OrderPriceDifferenceError } from "../services/sale.service";
 import { UnitOperationError } from "../repositories/inventory-units";
@@ -46,7 +47,9 @@ export async function getCatalogOrdersController(req: AuthenticatedRequest, res:
   try {
     const orders = await getOrdersForCatalog(req.params.catalogId as string, req.user!.id, cursor.data);
     const safeOrders = JSON.parse(JSON.stringify(orders, (_key, value) => typeof value === "bigint" ? value.toString() : value));
-    return res.json({ success: true, orders: safeOrders, nextCursor: orders.length === 100 ? orders.at(-1)?.id : null });
+    // C-7: who signs the receipt that the owner sends by WhatsApp.
+    const { name, country } = await datosDelNegocio(req.user!.id);
+    return res.json({ success: true, orders: safeOrders, business: { name, country }, nextCursor: orders.length === 100 ? orders.at(-1)?.id : null });
   } catch {
     return res.status(500).json({ success: false, message: "No se pudieron obtener las órdenes" });
   }

@@ -22,11 +22,12 @@ function store({ name = "1Hora", orders = 2, sales = 0 } = {}) {
   const removes = (table: string, count = 1) => async ({ where }: any) => { assert.ok(active); inCatalog(where); if (failAt === table) throw new Error("database-failure"); state.deleted.push(table); if (table === "orders") state.orders = 0; return { count }; };
   const delegates: Record<string, object> = {
     catalog: {
-      findFirst: async ({ where }: any) => { assert.ok(where.id && where.userId); return state.exists && where.id === catalogId && where.userId === owner ? { name, slug: "1hora" } : null; },
-      findFirstOrThrow: async ({ where }: any) => { assert.deepEqual(where, { id: catalogId, userId: owner }); return { name }; },
+      // Without a ficha, the data of the business are the ones of the owner's only store.
+      findFirst: async ({ where }: any) => { assert.ok(where.userId); return state.exists && [undefined, catalogId].includes(where.id) && where.userId === owner ? { name, slug: "1hora" } : null; },
       findUniqueOrThrow: async () => ({ logoUrl: logo }),
       delete: async ({ where }: any) => { inCatalog(where); state.exists = false; state.deleted.push("catalogs"); },
     },
+    businessProfile: { findUnique: async () => null, findFirst: async () => null },
     product: { count: async () => 1, deleteMany: removes("products") },
     productImage: { count: async () => 3, findMany: async () => [{ url: photo }, { url: photo2 }, { url: shared }], deleteMany: removes("product_images") },
     category: { count: async () => 1, findMany: async () => [{ imageUrl: category }, { imageUrl: "https://example.invalid/external.png" }], deleteMany: removes("categories") },

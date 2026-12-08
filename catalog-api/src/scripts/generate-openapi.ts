@@ -4,6 +4,7 @@ import { z } from "zod";
 import { registerSchema, loginSchema } from "../schemas/auth.schema";
 import { createCatalogSchema, updateCatalogSchema } from "../schemas/catalog.schema";
 import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
+import { saveBusinessProfileSchema } from "../schemas/business-profile.schema";
 import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storePublicationSchema } from "../schemas/owner-store.schema";
 import { createCategorySchema, updateCategorySchema } from "../schemas/category.schema";
 import { createProductSchema, updateProductSchema } from "../schemas/product.schema";
@@ -30,6 +31,7 @@ const schemas = {
   UpdateCatalog: updateCatalogSchema,
   DeleteCatalogPermanently: deleteCatalogPermanentlySchema,
   DeleteStorageOrphans: deleteOrphansSchema,
+  SaveBusinessProfile: saveBusinessProfileSchema,
   CreateStore: createStoreSchema,
   StorePublication: storePublicationSchema,
   StoreFeatured: storeFeaturedSchema,
@@ -362,6 +364,17 @@ const paths = {
     get: operation("Obtener catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
     put: operation("Actualizar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UpdateCatalog") }),
     delete: operation("Eliminar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
+  },
+  "/api/business-profile": {
+    get: operation("Leer «Mi negocio», la ficha de la cuenta. No escribe", { security: secured, description: "C-7: {result: {saved, version, profile}}. Sin ficha, saved es false, version es 0 y profile propone los datos de la tienda; logoUrl es una dirección firmada." }),
+    put: operation("Guardar la ficha completa. El primer guardado la crea; idempotente por operationId", { security: secured, requestBody: jsonBody("SaveBusinessProfile"), description: "expectedVersion es la versión leída; 0 cuando no hay ficha. whatsappPhone admite un celular colombiano si country es CO, o el número con + de cualquier país.",
+      responses: { "200": response, "400": { description: "INVALID_BUSINESS_INPUT, con fields" }, "409": { description: "VERSION_CONFLICT, IDEMPOTENCY_CONFLICT o BUSINESS_NEEDED_BY_STORE" } } }),
+  },
+  "/api/business-profile/logo": {
+    post: operation("Subir el logo de la ficha", { security: secured, description: "multipart/form-data con image (JPG, PNG o WebP), operationId y expectedVersion.",
+      responses: { "200": response, "400": { description: "LOGO_REQUIRED, INVALID_BUSINESS_INPUT o imagen no válida" }, "409": { description: "VERSION_CONFLICT, BUSINESS_NOT_SAVED o IDEMPOTENCY_CONFLICT" } } }),
+    delete: operation("Quitar el logo de la ficha", { security: secured, description: "Cuerpo JSON con operationId y expectedVersion.",
+      responses: { "200": response, "409": { description: "VERSION_CONFLICT, BUSINESS_NOT_SAVED o IDEMPOTENCY_CONFLICT" } } }),
   },
   "/api/store": {
     get: operation("Leer la tienda de la cuenta, o null. No escribe", { security: secured, description: "C-6: {result: {store}}; store incluye published y missing (NAME, WHATSAPP)." }),

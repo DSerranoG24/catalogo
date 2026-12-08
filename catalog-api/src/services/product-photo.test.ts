@@ -100,6 +100,7 @@ function repositoryFixture() {
   let row: { id: string; catalogId: string; name: string; active: boolean; needsCompletion: boolean } | undefined;
   let payload: Prisma.ProductCreateArgs | undefined; let locked = false;
   const db = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(db);
     if (key === "$queryRaw") return async (_sql: TemplateStringsArray, ...values: unknown[]) => { assert.deepEqual(values, [catalogId, userId]); locked = true; return [{ id: catalogId, archivedAt: null }]; };
     if (key === "product") return {

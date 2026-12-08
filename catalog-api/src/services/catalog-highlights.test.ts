@@ -28,6 +28,7 @@ function fixture(featured = 0, count = 0) {
   for (let i = 0; i < count; i++) { const id = randomUUID(); banners.set(id, { ...input, id, catalogId, imagePath: `old/${id}`, subtitle: null, position: i, active: true, createdAt: new Date(0) }); }
   let queue = Promise.resolve(), locked = false;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "$transaction") return (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const run = queue.then(async () => { locked = false; return work(database); });
       queue = run.then(() => undefined, () => undefined); return run;
@@ -117,6 +118,7 @@ test("featured writes serialize: concurrent fifth selections allow only one, six
 test("private featured status warns after deactivation or deletion leaves fewer than three active selections", async () => {
   const rows = [0, 1, 2].map(index => ({ id: String(index), name: `Producto ${index}`, active: true }));
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "catalog") return { findFirst: async (args: { where: { id: string; userId: string } }) => args.where.id === catalogId && args.where.userId === "owner" ? { id: catalogId } : null };
     if (key === "product") return { findMany: async (args: { where: { catalogId: string; catalog: { userId: string }; featured: boolean } }) => {
       assert.deepEqual(args.where, { catalogId, catalog: { userId: "owner" }, featured: true }); return rows;
@@ -194,7 +196,9 @@ test("public repository scopes publication and active relations; HTTP signs in o
   const banners = ["broken-sign", "good", "foreign"].map((imagePath, position) => ({ id: imagePath, imagePath, title: imagePath, subtitle: null,
     linkType: "PRODUCT", linkValue: imagePath === "foreign" ? "not-in-this-catalog" : "22", position }));
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "catalog") return { findFirst: async (args: Prisma.CatalogFindFirstArgs) => {
+      if (!args.select?.products) return null; // «Mi negocio» without a ficha
       assert.equal(args.where?.active, true); assert.equal(args.where?.archivedAt, null);
       assert.equal(args.select?.userId, true);
       const p = args.select?.products, c = args.select?.categories, b = args.select?.banners;
@@ -239,7 +243,9 @@ test("public repository scopes publication and active relations; HTTP signs in o
 test("public stock uses current inventory for linked products and legacy stock otherwise", async () => {
   let inventoryStock = 7;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "catalog") return { findFirst: async (args: Prisma.CatalogFindFirstArgs) => {
+      if (!args.select?.products) return null; // «Mi negocio» without a ficha
       assert.equal(args.where?.active, true);
       assert.equal(args.where?.archivedAt, null);
       assert.deepEqual(args.select?.products && typeof args.select.products === "object" ? args.select.products.where : null, { active: true });
@@ -275,7 +281,9 @@ test("public images inherit the owned inventory primary and preserve catalog fal
   let primaryPath = "owner-a/inventory/item/primary-a.webp";
   const catalogImage = { id: "catalog-image", url: "catalog/product.webp", alt: "Catálogo", position: 0 };
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "catalog") return { findFirst: async (args: Prisma.CatalogFindFirstArgs) => {
+      if (!args.select?.products) return null; // «Mi negocio» without a ficha
       if (args.where?.publicId !== "owner-a-public") return null;
       return {
         userId: "owner-a",
@@ -339,6 +347,7 @@ test("public prices resolve from owned publication and inventory terms without m
     { id: "legacy-active-sale", featured: false, stock: 1, price: 900, salePrice: 600, saleStartsAt: activeFrom, saleEndsAt: activeUntil, images: [], inventoryItem: null, publication: null },
   ];
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessProfile") return { findUnique: async () => null };
     if (key === "catalog") return { findFirst: async (args: Prisma.CatalogFindFirstArgs) => args.where?.publicId === "owner-a-public" ? {
       userId: "owner-a", publicId: "owner-a-public", logoUrl: null, products: products(), categories: [], banners: [],
     } : null };
