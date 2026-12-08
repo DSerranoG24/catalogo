@@ -1818,6 +1818,253 @@
         ]
       }
     },
+    "/api/store": {
+      "get": {
+        "summary": "Leer la tienda de la cuenta, o null. No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Solicitud inválida"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "C-6: {result: {store}}; store incluye published y missing (NAME, WHATSAPP)."
+      },
+      "post": {
+        "summary": "Crear la tienda en borrador. Una por cuenta; idempotente por operationId",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "INVALID_STORE_INPUT"
+          },
+          "409": {
+            "description": "STORE_EXISTS, STORE_LINK_TAKEN o IDEMPOTENCY_CONFLICT"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStore"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/link": {
+      "get": {
+        "summary": "Saber si un enlace de tienda está libre",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Solicitud inválida"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "link",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 60
+            }
+          }
+        ]
+      }
+    },
+    "/api/store/publication": {
+      "put": {
+        "summary": "Publicar la tienda o pasarla a borrador",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "INVALID_STORE_INPUT"
+          },
+          "404": {
+            "description": "STORE_NOT_FOUND"
+          },
+          "409": {
+            "description": "STORE_INCOMPLETE, con missing; IDEMPOTENCY_CONFLICT"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorePublication"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/products": {
+      "get": {
+        "summary": "Listar las referencias con su estado en la tienda. No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Solicitud inválida"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "filter: all, visible, hidden, noPhoto, noPrice u offer; q; categoryId (UUID o none); page."
+      }
+    },
+    "/api/store/featured": {
+      "get": {
+        "summary": "Listar los destacados. No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Solicitud inválida"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Destacar una referencia o quitarla",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "INVALID_STORE_INPUT"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "FEATURED_LIMIT, FEATURED_NOT_ALLOWED o IDEMPOTENCY_CONFLICT"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreFeatured"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/categories": {
+      "get": {
+        "summary": "Listar las categorías en el orden de la tienda. No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "Solicitud inválida"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Guardar el orden y la visibilidad de todas las categorías",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "INVALID_STORE_INPUT"
+          },
+          "409": {
+            "description": "CATEGORY_LIST_CHANGED o IDEMPOTENCY_CONFLICT"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreCategories"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/preview": {
+      "get": {
+        "summary": "Vista previa de la tienda, también en borrador. No escribe",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "404": {
+            "description": "STORE_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Misma forma que la lectura pública."
+      }
+    },
     "/api/catalogs/{id}/deletion-preview": {
       "get": {
         "summary": "Resumen de lo que borra «Eliminar catálogo definitivamente». No escribe",
@@ -5543,6 +5790,157 @@
             ]
           }
         }
+      },
+      "CreateStore": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "link": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "EDITORIAL",
+              "GRID",
+              "BOUTIQUE",
+              "TECH",
+              "FASHION",
+              "BEAUTY",
+              "GLAMOUR"
+            ]
+          },
+          "whatsappPhone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\+[1-9]\\d{7,14}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "name",
+          "link",
+          "template"
+        ],
+        "additionalProperties": false
+      },
+      "StorePublication": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "published": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operationId",
+          "published"
+        ],
+        "additionalProperties": false
+      },
+      "StoreFeatured": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "featured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operationId",
+          "productId",
+          "featured"
+        ],
+        "additionalProperties": false
+      },
+      "StoreCategories": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "categories": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "hidden": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "hidden"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "operationId",
+          "categories"
+        ],
+        "additionalProperties": false
       },
       "CreateCategory": {
         "type": "object",

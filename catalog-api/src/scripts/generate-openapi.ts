@@ -4,6 +4,7 @@ import { z } from "zod";
 import { registerSchema, loginSchema } from "../schemas/auth.schema";
 import { createCatalogSchema, updateCatalogSchema } from "../schemas/catalog.schema";
 import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
+import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storePublicationSchema } from "../schemas/owner-store.schema";
 import { createCategorySchema, updateCategorySchema } from "../schemas/category.schema";
 import { createProductSchema, updateProductSchema } from "../schemas/product.schema";
 import { createPublicOrderSchema, storeQuoteSchema, updateOrderSchema } from "../schemas/order.schema";
@@ -29,6 +30,10 @@ const schemas = {
   UpdateCatalog: updateCatalogSchema,
   DeleteCatalogPermanently: deleteCatalogPermanentlySchema,
   DeleteStorageOrphans: deleteOrphansSchema,
+  CreateStore: createStoreSchema,
+  StorePublication: storePublicationSchema,
+  StoreFeatured: storeFeaturedSchema,
+  StoreCategories: storeCategoriesSchema,
   CreateCategory: createCategorySchema,
   UpdateCategory: updateCategorySchema,
   CreateProduct: createProductSchema,
@@ -357,6 +362,32 @@ const paths = {
     get: operation("Obtener catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
     put: operation("Actualizar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UpdateCatalog") }),
     delete: operation("Eliminar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
+  },
+  "/api/store": {
+    get: operation("Leer la tienda de la cuenta, o null. No escribe", { security: secured, description: "C-6: {result: {store}}; store incluye published y missing (NAME, WHATSAPP)." }),
+    post: operation("Crear la tienda en borrador. Una por cuenta; idempotente por operationId", { security: secured, requestBody: jsonBody("CreateStore"),
+      responses: { "200": response, "400": { description: "INVALID_STORE_INPUT" }, "409": { description: "STORE_EXISTS, STORE_LINK_TAKEN o IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/store/link": { get: operation("Saber si un enlace de tienda está libre", { security: secured, parameters: [{ name: "link", in: "query", required: true, schema: { type: "string", minLength: 3, maxLength: 60 } }] }) },
+  "/api/store/publication": {
+    put: operation("Publicar la tienda o pasarla a borrador", { security: secured, requestBody: jsonBody("StorePublication"),
+      responses: { "200": response, "400": { description: "INVALID_STORE_INPUT" }, "404": { description: "STORE_NOT_FOUND" }, "409": { description: "STORE_INCOMPLETE, con missing; IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/store/products": {
+    get: operation("Listar las referencias con su estado en la tienda. No escribe", { security: secured, description: "filter: all, visible, hidden, noPhoto, noPrice u offer; q; categoryId (UUID o none); page." }),
+  },
+  "/api/store/featured": {
+    get: operation("Listar los destacados. No escribe", { security: secured }),
+    put: operation("Destacar una referencia o quitarla", { security: secured, requestBody: jsonBody("StoreFeatured"),
+      responses: { "200": response, "400": { description: "INVALID_STORE_INPUT" }, "404": { description: "PRODUCT_NOT_FOUND" }, "409": { description: "FEATURED_LIMIT, FEATURED_NOT_ALLOWED o IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/store/categories": {
+    get: operation("Listar las categorías en el orden de la tienda. No escribe", { security: secured }),
+    put: operation("Guardar el orden y la visibilidad de todas las categorías", { security: secured, requestBody: jsonBody("StoreCategories"),
+      responses: { "200": response, "400": { description: "INVALID_STORE_INPUT" }, "409": { description: "CATEGORY_LIST_CHANGED o IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/store/preview": {
+    get: operation("Vista previa de la tienda, también en borrador. No escribe", { security: secured, description: "Misma forma que la lectura pública.", responses: { "200": response, "404": { description: "STORE_NOT_FOUND" } } }),
   },
   "/api/catalogs/{id}/deletion-preview": {
     get: operation("Resumen de lo que borra «Eliminar catálogo definitivamente». No escribe", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": response, "404": { description: "Catálogo no encontrado" } } }),
