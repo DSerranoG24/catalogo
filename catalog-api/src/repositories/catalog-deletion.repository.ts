@@ -5,6 +5,7 @@ import { lockAccountForMoney } from "./account-lock";
 import { datosDelNegocio } from "./business-profile.repository";
 import { lockCatalogWrites } from "./catalog-write-lock";
 import { enqueueStoredFiles } from "./product-image-cleanup.repository";
+import { findStoreReceipt, saveStoreReceipt } from "./store-operations";
 import { isStoredFilePath } from "../services/storage-path";
 
 /** «Eliminar catálogo definitivamente» (docs/catalog-contract.md, 4.7c). Only counts: the receipt keeps no names nor personal data. */
@@ -83,17 +84,17 @@ export async function deleteCatalogPermanently(ownerId: string, catalogId: strin
   const requestHash = createHash("sha256").update(JSON.stringify([KIND, catalogId, name])).digest("hex");
   return database.$transaction(async tx => {
     await lockAccountForMoney(tx, ownerId);
-    // The receipt table shared by Inventario v2 and Garantías: no foreign key to the catalog, so it outlives it.
-    const prior = await tx.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
+    // The receipts of the store (C-7b): no foreign key to the catalog, so it outlives it. The hash names the catalog.
+    const prior = await findStoreReceipt(tx, ownerId, input.operationId);
     if (prior) {
-      if (prior.resourceKind !== KIND || prior.resourceId !== catalogId || prior.requestHash !== requestHash) throw new Error("IDEMPOTENCY_CONFLICT");
-      return { deleted: prior.responseSnapshot as CatalogDeletionCounts, idempotent: true };
+      if (prior.kind !== KIND || prior.requestHash !== requestHash) throw new Error("IDEMPOTENCY_CONFLICT");
+      return { deleted: prior.result as CatalogDeletionCounts, idempotent: true };
     }
     await lockCatalogWithOrders(tx, ownerId, catalogId);
     if (visibleName((await datosDelNegocio(ownerId, tx)).name) !== name) throw new Error("CATALOG_NAME_MISMATCH");
     if (await countSales(tx, catalogId)) throw new Error("CATALOG_HAS_SALES");
     const deleted = await purgeCatalog(tx, catalogId);
-    await tx.compatibilityOperation.create({ data: { ownerId, operationId: input.operationId, resourceKind: KIND, resourceId: catalogId, requestHash, responseSnapshot: deleted } });
+    await saveStoreReceipt(tx, ownerId, input.operationId, KIND, requestHash, deleted);
     return { deleted, idempotent: false };
   }, { maxWait: 10_000, timeout: 60_000 });
 }

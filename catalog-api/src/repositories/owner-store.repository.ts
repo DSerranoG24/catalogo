@@ -7,13 +7,14 @@ import { bogotaToday } from "../services/expense-dates";
 import { matchesFilter, ownerStoreCategories, ownerStoreRow, storeCounts, storeMissing } from "../services/owner-store";
 import { storeCatalogSelect } from "../services/public-store";
 import { datosDelNegocio, withBusiness, type BusinessData } from "./business-profile.repository";
-import { InventoryV2Error, makeInventoryWrite, searchCondition } from "./inventory-v2.repository";
+import { InventoryV2Error, searchCondition } from "./inventory-v2.repository";
 import { findStoreReferences } from "./public-store.repository";
+import { makeStoreWrite } from "./store-operations";
 
 /**
  * Catálogo, C-6 (docs/catalog-contract.md, 4.6 and 4.7b): the only store of the owner, its featured products and its categories. It never
  * writes a product's data: only `featuredAt` and `store_category_settings`; «Mostrar en tienda» is the route of C-5. Every query
- * filters by the owner; the writes keep their receipt in compatibility_operations, and the ones of the store take the account money
+ * filters by the owner; the writes keep their receipt in store_operations (C-7b: ids, states and counts only), and the ones of the store take the account money
  * lock first, like its deletion and the closure of the account.
  */
 const fail = (code: string, details?: Record<string, unknown>): never => { throw new InventoryV2Error(code, details); };
@@ -36,14 +37,14 @@ const storeView = (row: StoreRow, business: BusinessData) => {
 };
 
 export function makeOwnerStoreRepository(database = prisma, today: () => string = () => bogotaToday()) {
-  const write = makeInventoryWrite(database);
+  const write = makeStoreWrite(database);
   const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
   const rows = async (tx: Tx, ownerId: string, where: Prisma.InventoryProductWhereInput = candidates) => { const day = today(); return (await findStoreReferences(ownerId, tx, where)).map(reference => ({ reference, row: ownerStoreRow(reference, day) })); };
   const current = (ownerId: string) => read(async tx => {
     const store = await tx.catalog.findFirst({ where: { userId: ownerId }, select: storeSelect });
     return { store: store ? storeView(store, await datosDelNegocio(ownerId, tx)) : null };
   });
-  /** The receipt keeps no data of the business (receipts are permanent): the answer is the store as it is now. */
+  /** The receipt keeps no data of the business (C-7b): the answer is the store as it is now. */
   async function saved(ownerId: string, idempotent: boolean) {
     const { store } = await current(ownerId);
     return store ? { result: { store }, idempotent } : fail("STORE_NOT_FOUND");
@@ -120,9 +121,12 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
     },
 
     categories: (ownerId: string) => read(tx => categories(tx, ownerId)),
-    /** All of them at once, in their order. Positions start at 1: a category created later (position 0) goes first until it is ordered. */
-    setCategories(ownerId: string, input: z.infer<typeof storeCategoriesSchema>) {
-      return write(ownerId, input.operationId, "STORE_CATEGORIES", ownerId, input, "standard", async tx => {
+    /**
+     * All of them at once, in their order. Positions start at 1: a category created later (position 0) goes first until it is ordered.
+     * The receipt keeps how many were saved, not their names: the answer is the list as it is now.
+     */
+    async setCategories(ownerId: string, input: z.infer<typeof storeCategoriesSchema>) {
+      const { idempotent } = await write(ownerId, input.operationId, "STORE_CATEGORIES", ownerId, input, "standard", async tx => {
         const own = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM inventory_categories WHERE "ownerId" = ${ownerId} ORDER BY id FOR UPDATE`;
         const sent = new Set(input.categories.map(category => category.id));
         if (own.length !== sent.size || own.some(category => !sent.has(category.id))) fail("CATEGORY_LIST_CHANGED");
@@ -130,8 +134,9 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
           const data = { hidden, position: index + 1 };
           await tx.storeCategorySettings.upsert({ where: { ownerId_categoryId: { ownerId, categoryId: id } }, create: { ownerId, categoryId: id, ...data }, update: data });
         }
-        return { result: await categories(tx, ownerId) };
+        return { result: { count: input.categories.length } };
       });
+      return { result: await read(tx => categories(tx, ownerId)), idempotent };
     },
 
     /** The store as the public one, also while it is a draft. It is a read of its owner: it neither publishes nor changes anything. */

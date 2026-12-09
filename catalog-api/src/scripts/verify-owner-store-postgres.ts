@@ -182,7 +182,7 @@ async function main() {
     assert.ok(!/SKUPRIVADO|searchKey|"sku"|"barcode"|"stock"/i.test(answer.text));
     for (const { barcode } of await db.inventoryItem.findMany({ where: { userId: owner } })) assert.ok(!answer.text.includes(barcode!));
     assert.deepEqual((await call("GET", "/store/preview")).body.result.catalog, answer.body.catalog, "the preview is the public answer");
-    const snapshot = async () => JSON.stringify([await db.inventoryProduct.findMany({ orderBy: { id: "asc" } }), await db.catalog.findMany({ orderBy: { id: "asc" } }), await db.storeCategorySettings.findMany({ orderBy: { categoryId: "asc" } }), await db.compatibilityOperation.count()]);
+    const snapshot = async () => JSON.stringify([await db.inventoryProduct.findMany({ orderBy: { id: "asc" } }), await db.catalog.findMany({ orderBy: { id: "asc" } }), await db.storeCategorySettings.findMany({ orderBy: { categoryId: "asc" } }), await db.storeOperation.count()]);
     const reads = await snapshot();
     for (const path of ["/store", "/store/products", "/store/featured", "/store/categories", "/store/preview", "/store/link?link=otro", "/public/celulares-dserrano"]) assert.equal((await call("GET", path)).status, 200);
     assert.equal(await snapshot(), reads, "the reads do not write");

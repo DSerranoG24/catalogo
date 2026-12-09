@@ -120,13 +120,15 @@ export function searchSql(ownerId: string, q: string, limit: number) {
 
 /** "money": the account money lock first (prices that sales read, and stock moves: Agents.md lock order). */
 type Locks = "standard" | "money" | "group";
-/** The idempotent write of Inventario v2; C-6 uses it for the store of the owner too. */
+/** The locks of a write of Inventario v2. The store and «Mi negocio» take them too, with their own receipts (C-7b, store-operations.ts). */
+export async function lockInventoryWrite(tx: Tx, ownerId: string, kind: Locks) {
+  if (kind === "money") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
+  await lockInventoryIdentity(tx, ownerId);
+  if (kind === "group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
+}
+/** The idempotent write of Inventario v2. */
 export function makeInventoryWrite(database = prisma) {
-  async function lock(tx: Tx, ownerId: string, kind: Locks) {
-    if (kind === "money") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
-    await lockInventoryIdentity(tx, ownerId);
-    if (kind === "group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
-  }
+  const lock = lockInventoryWrite;
   /** One idempotent write: locks, receipt (replayed when the same operationId comes back with the same body), work, events. */
   return async function write<T extends object>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, locks: Locks,
     work: (tx: Tx) => Promise<{ result: T; events?: EventDraft[] }>): Promise<{ result: T; idempotent: boolean }> {

@@ -85,6 +85,7 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
       updateMany: async (args: Prisma.AccountClosureJobUpdateArgs) => { update(args); return { count: 1 }; } };
     if (key === "businessProfile") return { findUnique: async (args: Prisma.BusinessProfileFindUniqueArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); return { logoUrl: businessLogo }; },
       deleteMany: async (args: Prisma.BusinessProfileDeleteManyArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); actions.push("business"); return { count: 1 }; } };
+    if (key === "storeOperation") return { deleteMany: async (args: Prisma.StoreOperationDeleteManyArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); actions.push("storeReceipts"); return { count: 2 }; } };
     if (key === "productImageCleanupTask") return { createMany: async (args: { data: { path: string }[] }) => { actions.push(...args.data.map(task => `queue:${task.path}`)); return { count: args.data.length }; } };
     if (key === "inventoryItemImage") return { deleteMany: async (args: Prisma.InventoryItemImageDeleteManyArgs) => { assert.deepEqual(args.where, { item: { userId: "owner" } }); actions.push("inventoryPhotos"); return { count: 1 }; } };
     if (key === "inventoryPublication") return { deleteMany: async (args: Prisma.InventoryPublicationDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner" }); actions.push("publications"); return { count: 1 }; } };
@@ -130,6 +131,8 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   // The logo of «Mi negocio» can be in the folder of a store deleted before: it is queued by its path.
   assert.deepEqual(restarted.actions.filter(action => action === "business" || action.startsWith("queue:")), [`queue:${businessLogo}`, "business"]);
   assert.ok(restarted.actions.indexOf("publications") >= 0 && restarted.actions.indexOf("publications") < restarted.actions.indexOf("product"), "publications restrict products");
+  // C-7b: no receipt of the store nor of «Mi negocio» outlives the account.
+  assert.deepEqual(restarted.actions.filter(action => action === "storeReceipts"), ["storeReceipts"]);
 });
 
 test("cleanup refuses arbitrary bucket paths and keeps the job pending", async () => {

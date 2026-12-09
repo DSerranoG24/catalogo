@@ -40,7 +40,7 @@ function store({ name = "1Hora", orders = 2, sales = 0 } = {}) {
     inventoryPublication: { deleteMany: removes("publications") },
     sale: { count: async ({ where }: any) => { assert.deepEqual(where, { sourceOrder: { catalogId } }); return sales; } },
     productImageCleanupTask: { createMany: async ({ data }: any) => { assert.ok(active); state.tasks.push(...data); return { count: data.length }; } },
-    compatibilityOperation: {
+    storeOperation: {
       findUnique: async ({ where }: any) => state.receipts.find(row => row.ownerId === where.ownerId_operationId.ownerId && row.operationId === where.ownerId_operationId.operationId) ?? null,
       create: async ({ data }: any) => { assert.ok(active); state.receipts.push(structuredClone(data)); },
     },

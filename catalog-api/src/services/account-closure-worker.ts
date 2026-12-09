@@ -75,6 +75,8 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
       const business = await tx.businessProfile.findUnique({ where: { ownerId: job.userId }, select: { logoUrl: true } });
       if (business?.logoUrl && isStoredFilePath(business.logoUrl)) await enqueueStoredFiles(tx, [business.logoUrl]);
       await tx.businessProfile.deleteMany({ where: { ownerId: job.userId } });
+      // The receipts of the store and «Mi negocio» (C-7b). Only ids and counts, but they are of the account: the trigger lets them go once it is closed.
+      await tx.storeOperation.deleteMany({ where: { ownerId: job.userId } });
       // Before products and catalogs: their foreign keys are RESTRICT and one publication would block the closure forever (4.15).
       await tx.inventoryPublication.deleteMany({ where: { userId: job.userId } });
       await tx.product.deleteMany({ where: { catalog: { userId: job.userId } } });

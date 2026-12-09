@@ -75,7 +75,7 @@ async function main() {
       };
     };
     const state = async () => JSON.stringify([
-      await db.businessProfile.findMany({ orderBy: { ownerId: "asc" } }), await db.compatibilityOperation.count(),
+      await db.businessProfile.findMany({ orderBy: { ownerId: "asc" } }), await db.storeOperation.count(),
       (await db.catalog.findMany({ orderBy: { id: "asc" } })).map(row => ({ ...row, quotationCounter: null, updatedAt: null })),
     ]);
     const before = await state(), proposal = (await call("GET", "/business")).body.result, { name: oldName, ...oldData } = old;
@@ -104,7 +104,7 @@ async function main() {
     assert.equal((await save(0, {}, first)).body.result.result.version, 3, "a late retry answers the ficha of now and changes nothing");
     const stored = await db.catalog.findUniqueOrThrow({ where: { id: storeId } });
     assert.deepEqual([stored.name, stored.whatsappPhone, stored.logoUrl], ["Tienda vieja", "+573001112233", storeLogo], "the store is not touched");
-    const receipts = async () => JSON.stringify(await db.compatibilityOperation.findMany());
+    const receipts = async () => JSON.stringify(await db.storeOperation.findMany());
     assert.ok(!/9998877|nuevo@example|Calle nueva|DSerrano/.test(await receipts()), "the permanent receipts keep no data of the business");
     passed.push("Save: the first one creates the ficha; two at once are one; old version and reused key are a 409; the receipts keep no personal data");
 

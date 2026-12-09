@@ -26,6 +26,7 @@ async function main() {
     const { closureStorage } = await import("../services/storage.service.js");
     const { runProductImageCleanupBatch } = await import("../services/product-image-cleanup-worker.js");
     const { deleteCatalogPermanently, deleteCatalogWithoutOrders, readCatalogDeletionPreview } = await import("../repositories/catalog-deletion.repository.js");
+    const { STORE_OPERATION_KINDS } = await import("../repositories/store-operations.js");
     const { makeStorageOrphansService } = await import("../services/storage-orphans.service.js");
     disconnect = () => prisma.$disconnect();
 
@@ -57,8 +58,15 @@ async function main() {
       const { item } = await published(closing), foreign = await published(neighbour);
       file(`${closing.catalog.id}/branding`);
       if (withOrder) await db.order.create({ data: { catalogId: closing.catalog.id, customerName: "Cliente anonimizado", customerPhone: "", status: "COMPLETED", anonymizedAt: new Date(), total: 1 } });
+      // C-7b: receipts of the store of both accounts. Until it is closed, not even its owner's can be deleted.
+      const receipt = (ownerId: string) => db.storeOperation.create({ data: { ownerId, operationId: randomUUID(), kind: "STORE_PUBLICATION", requestHash: "a".repeat(64), result: { published: true } } });
+      await receipt(closing.user.id); await receipt(closing.user.id); await receipt(neighbour.user.id);
+      await assert.rejects(db.storeOperation.deleteMany({ where: { ownerId: closing.user.id } }), /STORE_OPERATION_IMMUTABLE/);
       await requestAccountClosure(closing.user.id, {}, undefined, async () => {});
       await runClosure(closing.user.id);
+      assert.equal(await db.storeOperation.count({ where: { ownerId: closing.user.id } }), 0, "no receipt of the store outlives the account");
+      assert.equal(await db.storeOperation.count({ where: { ownerId: neighbour.user.id } }), 1, "the ones of another account stay");
+      assert.equal(await db.compatibilityOperation.count({ where: { ownerId: closing.user.id, resourceKind: { in: [...STORE_OPERATION_KINDS] } } }), 0, "and none is left in the receipts of Inventario");
       assert.equal(await db.inventoryPublication.count({ where: { userId: closing.user.id } }), 0);
       assert.equal(await db.product.count({ where: { catalogId: closing.catalog.id } }), 0);
       assert.equal(await db.catalog.count({ where: { id: closing.catalog.id } }), withOrder ? 1 : 0, "el catálogo solo queda si tiene pedidos");
@@ -156,7 +164,7 @@ async function main() {
       try { await assert.rejects(deleteCatalogPermanently(owner.user.id, owner.catalog.id, request("Falla"))); }
       finally { await db.$executeRawUnsafe(`DROP TRIGGER test_block ON catalog_banners`); }
       assert.deepEqual(await rows(owner.catalog.id), complete);
-      assert.deepEqual([await db.productImageCleanupTask.count(), await db.compatibilityOperation.count({ where: { ownerId: owner.user.id } })], [0, 0]);
+      assert.deepEqual([await db.productImageCleanupTask.count(), await db.storeOperation.count({ where: { ownerId: owner.user.id } })], [0, 0]);
     });
 
     await check("RUTA_ANTERIOR_SIN_PEDIDOS_ENCOLA_SUS_ARCHIVOS", async () => {

@@ -3,8 +3,9 @@ import { prisma } from "../config/prisma";
 import type { SaveBusinessProfile } from "../schemas/business-profile.schema";
 import { storeMissing } from "../services/owner-store";
 import { isStoredFilePath } from "../services/storage-path";
-import { InventoryV2Error, makeInventoryWrite } from "./inventory-v2.repository";
+import { InventoryV2Error } from "./inventory-v2.repository";
 import { enqueueStoredFiles } from "./product-image-cleanup.repository";
+import { makeStoreWrite } from "./store-operations";
 
 /** «Mi negocio», C-7 (docs/catalog-contract.md, 4.7): one ficha per account with the data of the business. */
 const shared = {
@@ -39,7 +40,7 @@ const fail = (code: string, details?: Record<string, unknown>): never => { throw
 type Tx = Prisma.TransactionClient;
 
 export function makeBusinessProfileRepository(database = prisma) {
-  const write = makeInventoryWrite(database);
+  const write = makeStoreWrite(database);
   const get = (ownerId: string) => database.$transaction(tx => datosDelNegocio(ownerId, tx), { isolationLevel: "RepeatableRead" });
   /** The store first: PUT /catalogs/:id and the publication decide with the same row locked. */
   async function lock(tx: Tx, ownerId: string, expectedVersion: number) {
@@ -51,7 +52,7 @@ export function makeBusinessProfileRepository(database = prisma) {
   }
   return {
     get,
-    /** The receipt keeps only the version: receipts are permanent and these are personal data. The answer is the ficha as it is now. */
+    /** The receipt keeps only the version (C-7b): these are personal data. The answer is the ficha as it is now. */
     async save(ownerId: string, { operationId, requestId: _requestId, expectedVersion, ...data }: SaveBusinessProfile) {
       const { idempotent } = await write(ownerId, operationId, "BUSINESS_PROFILE", ownerId, { expectedVersion, ...data }, "money", async tx => {
         const { current, published } = await lock(tx, ownerId, expectedVersion);

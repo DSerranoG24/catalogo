@@ -109,6 +109,7 @@ model User {
   saleMoneyOperations SaleMoneyOperation[]
   receivableSettings ReceivableSettings?
   businessProfile BusinessProfile?
+  storeOperations StoreOperation[]
   openingDebts CustomerOpeningDebt[]
   customerReceipts CustomerReceipt[]
   dueDateChanges ReceivableDueDateChange[]
@@ -341,6 +342,22 @@ model BusinessProfile {
   owner           User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
 
   @@map("business_profiles")
+}
+
+/// C-7b (contract 7): idempotency receipts of the store, «Mi negocio» and the deletion of a catalog. `result` keeps only ids, states and
+/// counts (CHECK store_operations_valid): never a name, a phone, an e-mail, an address nor a free text. UPDATE is refused; DELETE only once
+/// the account is closed, by the closure worker (trigger store_operation_guard).
+model StoreOperation {
+  ownerId     String
+  operationId String
+  kind        String   @db.VarChar(40)
+  requestHash String   @db.VarChar(64)
+  result      Json
+  createdAt   DateTime @default(now())
+  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@id([ownerId, operationId])
+  @@map("store_operations")
 }
 
 model InventoryItemImage {
