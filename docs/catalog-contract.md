@@ -255,8 +255,8 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-7 (publicada, `6980c9a`) | Ajustes → «Mi negocio»; tienda, cotizaciones, pedidos, Cartera y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-7b (publicada, `96841aa`; migración aplicada, [runbook](despliegue-c-7b.md)) | Seguridad: los recibos de la tienda pasan a `store_operations`, sin datos personales, y se borran con el cierre de cuenta (7). Sin cambios visibles. | Sí |
 | C-8 (publicada, `b2a2b27`; [runbook](despliegue-c-8.md)) | Retirar el interruptor global (D18), los productos, categorías y reseñas del catálogo, «Publicar en catálogo» y la oferta antigua; `/admin` cuenta las tiendas con referencias visibles. | No |
-| C-8b, despliegue 1 (rama `c-8b-1`, sin publicar; [runbook](despliegue-c-8b.md)) | El código deja de usar las tablas antiguas y funciona con ellas o sin ellas; se retiran las rutas de catálogos sin uso; «Publica tu tienda» usa la regla de Catálogo. | No |
-| C-8b, despliegue 2 (rama `c-8b-2`, por preparar) | Migración que borra las tablas del catálogo antiguo y `order_items.productId` (4.9). | Sí |
+| C-8b, despliegue 1 (publicada, `3dbab4b`; [runbook](despliegue-c-8b.md)) | El código deja de usar las tablas antiguas y funciona con ellas o sin ellas; se retiran las rutas de catálogos sin uso; «Publica tu tienda» usa la regla de Catálogo. | No |
+| C-8b, despliegue 2 (en pausa hasta después de I-8) | Migración que borra las tablas del catálogo antiguo y `order_items.productId` (4.9). | Sí |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
 

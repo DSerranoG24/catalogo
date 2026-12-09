@@ -4,8 +4,8 @@ C-8b borra las tablas del catálogo antiguo. Se publica en **dos despliegues** (
 
 | Despliegue | Rama | Migración | Estado |
 |---|---|---|---|
-| 1. El código deja de usar las tablas antiguas | `c-8b-1` | No | Preparado, sin publicar |
-| 2. Migración que borra las tablas | `c-8b-2` | Sí | Se prepara cuando el despliegue 1 esté publicado |
+| 1. El código deja de usar las tablas antiguas | `c-8b-1` | No | Publicado: `main` en `3dbab4b`, Render y Vercel en verde (confirmado por el dueño el 09/12/2026) |
+| 2. Migración que borra las tablas | `c-8b-2` | Sí | En pausa: antes va la fase de Inventario I-8 (decisión del dueño del 09/12/2026) |
 
 Consulta previa del dueño (09/12/2026, solo lectura): `products`, `product_images`, `product_reviews`, `categories` e `"InventoryPublication"` tienen 0 filas. `order_items` con `productId`: 0. `orders`: 0. `catalogs`: 1. `STORE_SOURCE` no existía en Render.
 
@@ -66,8 +66,12 @@ No hay migración, así que no hay orden entre base y código.
 3. Abrir la tienda pública y el detalle de una referencia.
 4. Anotar el hash publicado. El despliegue 2 no empieza hasta que esto esté hecho.
 
-## 4. Despliegue 2 (por preparar)
+## 4. Despliegue 2 (en pausa)
 
-Se prepara en `c-8b-2` cuando el despliegue 1 esté publicado. Tendrá su propia sección en este documento: migración en una transacción con `lock_timeout` y comprobación de tablas vacías, consulta previa, `pg_dump`, `migrate status` y `migrate deploy`, comprobaciones posteriores, push justo después de migrar, y qué pasa con cada versión de la API.
+Se prepara en `c-8b-2`, sobre `main`, después de la fase I-8. Tendrá su propia sección en este documento: migración en una transacción con `lock_timeout` y comprobación de tablas vacías, consulta previa, `pg_dump`, `migrate status` y `migrate deploy`, comprobaciones posteriores, push justo después de migrar, y qué pasa con cada versión de la API.
+
+**Pendientes añadidos para `c-8b-2` (09/12/2026):**
+- La prueba del panel «ningún código llega en crudo» (`verify-order-conversion-ui.mjs`) debe incluir `ORDER_ITEM_NOT_INVENTORY` y `PRICE_REQUIRED`. Hoy el panel ya los traduce (`conversionFailure`), pero la prueba no los comprueba.
+- La API manda en `message` una frase en español para `ORDER_ITEM_NOT_INVENTORY` y `PRICE_REQUIRED`, en lugar del código; `error` sigue llevando el código. El panel no cambia porque lee `error`.
 
 Hecho comprobado en el despliegue 1: la API de `c-8b-1` funciona con la migración aplicada (`test:c-8b-code-postgres`). En cambio, una API anterior a C-8b **no** funciona sin las tablas: entre otras cosas lee `order_items` con todas sus columnas. Por eso el despliegue 1 debe estar *Live* antes de migrar, y después de migrar no se puede volver a una API anterior a C-8b.
