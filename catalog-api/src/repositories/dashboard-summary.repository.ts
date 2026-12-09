@@ -3,6 +3,7 @@ import { prisma } from "../config/prisma";
 import { DASHBOARD_MODULES, presentSummary, RECEIVABLES_MODULE, type DashboardDays } from "../services/dashboard-summary";
 import { readReceivablesSummary } from "../services/receivables.service";
 import { bogotaToday } from "../services/receivables";
+import { storeFilterWhere } from "../services/store-eligibility";
 
 // Definitions: src/services/dashboard-summary.ts. DateTime columns are timestamp(3) holding UTC wall time, so the
 // Bogotá day of an instant is (column AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date, and day bounds are
@@ -95,9 +96,7 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
         ORDER BY r.at DESC, r.id DESC), '[]'::jsonb) FROM recent r),
       'setup', jsonb_build_object(
         'hasInventoryItems', (SELECT total > 0 FROM stock),
-        'hasPublishedCatalog', EXISTS (SELECT 1 FROM catalogs c WHERE c."userId" = ${ownerId} AND c.active AND c."archivedAt" IS NULL
-          -- C-6: the store shows the inventory. One reference not hidden is enough for this step; what each one lacks is in Catálogo.
-          AND EXISTS (SELECT 1 FROM inventory_products pr WHERE pr."ownerId" = c."userId" AND pr.status = 'ACTIVE' AND pr.kind <> 'SERVICE' AND NOT pr."storeHidden")),
+        -- hasPublishedCatalog: readStoreSetup, with the rule of the store (C-8b).
         -- IN (not <> 'DRAFT') so the ("userId", status, "createdAt") index applies even for accounts without sales.
         'hasSales', EXISTS (SELECT 1 FROM "Sale" s WHERE s."userId" = ${ownerId} AND s.status IN ('CONFIRMED', 'DELIVERED', 'CANCELLED', 'RETURNED')))
     ) AS data
@@ -119,10 +118,26 @@ export function dashboardExpensesSql(ownerId: string, asOf: Date) {
       AND e."expenseDate" >= b.previous_start AND e."expenseDate" <= b.today`;
 }
 
+type StoreReader = { inventoryProduct: Pick<Prisma.TransactionClient["inventoryProduct"], "count">; catalog: Pick<Prisma.TransactionClient["catalog"], "count"> };
+/**
+ * C-8b: the step «Publica tu tienda» counts what Catálogo counts (store-eligibility.ts, storeFilterWhere.visible): an active store
+ * that shows at least one reference with price and photo. Not a rule of its own: test:dashboard-postgres compares both.
+ */
+export async function readStoreSetup(tx: StoreReader, ownerId: string) {
+  const visibleReferences = await tx.inventoryProduct.count({ where: { ownerId, ...storeFilterWhere.visible } });
+  const stores = await tx.catalog.count({ where: { userId: ownerId, active: true, archivedAt: null } });
+  return { visibleReferences, hasPublishedCatalog: stores > 0 && visibleReferences > 0 };
+}
+/** The row of dashboardSummarySql with the step of the store, as presentSummary reads it. */
+export function withStoreSetup(data: unknown, store: { hasPublishedCatalog: boolean }) {
+  const row = (data ?? {}) as { setup?: Record<string, unknown> };
+  return { ...row, setup: { ...row.setup, hasPublishedCatalog: store.hasPublishedCatalog } };
+}
+
 type Database = Pick<PrismaClient, "$transaction">;
 /**
- * Fixed number of statements per request: SET TRANSACTION, statement_timeout, clock, summary and, only with the
- * expenses module, one more. Read-only snapshot so every figure comes from the same instant.
+ * Fixed number of statements per request: SET TRANSACTION, statement_timeout, clock, summary, the two counts of the store and, only
+ * with the expenses module, one more. Read-only snapshot so every figure comes from the same instant.
  */
 export async function readDashboardSummary(ownerId: string, days: DashboardDays, { database = prisma as Database, expenses = DASHBOARD_MODULES.expenses, receivables = RECEIVABLES_MODULE } = {}) {
   return database.$transaction(async tx => {
@@ -132,6 +147,7 @@ export async function readDashboardSummary(ownerId: string, days: DashboardDays,
     if (!clock) throw new Error("DASHBOARD_UNAVAILABLE");
     const [summary] = await tx.$queryRaw<{ data: unknown }[]>(dashboardSummarySql(ownerId, clock.asOf, days));
     if (!summary) throw new Error("DASHBOARD_UNAVAILABLE");
+    const store = await readStoreSetup(tx, ownerId);
     let expenseData: unknown | null = null;
     if (expenses) {
       const [row] = await tx.$queryRaw<{ data: unknown }[]>(dashboardExpensesSql(ownerId, clock.asOf));
@@ -140,6 +156,6 @@ export async function readDashboardSummary(ownerId: string, days: DashboardDays,
     }
     // F2-3: the Cartera summary of F2-2, same query, same snapshot, on the Bogotá day of the database clock.
     const receivablesData = receivables ? await readReceivablesSummary(tx, ownerId, bogotaToday(clock.asOf)) : null;
-    return presentSummary(summary.data, expenseData, clock.asOf, days, receivablesData);
+    return presentSummary(withStoreSetup(summary.data, store), expenseData, clock.asOf, days, receivablesData);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 2000, timeout: 5000 });
 }

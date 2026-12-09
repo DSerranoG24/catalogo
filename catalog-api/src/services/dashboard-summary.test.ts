@@ -5,6 +5,7 @@ import express from "express";
 import type { User } from "@prisma/client";
 import { DASHBOARD_MODULES, DashboardQueryError, fillSeries, parseDashboardQuery, presentSummary, type RawSummary } from "./dashboard-summary";
 import { dashboardExpensesSql, dashboardSummarySql, readDashboardSummary } from "../repositories/dashboard-summary.repository";
+import { storeFilterWhere } from "./store-eligibility";
 
 const zero: RawSummary = {
   today: "2026-11-25", todaySales: "0", todayCount: 0, yesterdaySales: "0",
@@ -75,7 +76,9 @@ test("raw rows are validated: money must be a decimal string, no extra keys, rec
 test("SQL: owner bound as a parameter in every owned table; fixed statements; expenses only with the module", async () => {
   const sql = dashboardSummarySql("owner-a", at, 30);
   assert.ok(!sql.sql.includes("owner-a"), "owner is never interpolated");
-  assert.equal(sql.values.filter(v => v === "owner-a").length, 10, "sales, returns ×2 (return and its sale), stock, recent, orders, published catalog, hasSales, scheduled ×2");
+  assert.equal(sql.values.filter(v => v === "owner-a").length, 9, "sales, returns ×2 (return and its sale), stock, recent, orders, hasSales, scheduled ×2");
+  // C-8b: the step of the store is not in this SQL any more; readStoreSetup counts it with the rule of the store.
+  assert.ok(!sql.sql.includes("'hasPublishedCatalog',") && !sql.sql.includes("inventory_products"));
   for (const table of ['"Sale" s', '"SaleReturn" r', "inventory_items i", "catalogs c"]) assert.ok(sql.sql.includes(table), table);
   const lists = sql.sql.match(/s\.status IN \([^)]*\)/g) ?? [];
   assert.equal(lists[0], "s.status IN ('CONFIRMED', 'DELIVERED', 'RETURNED')", "sales: cancelled and drafts never count");
@@ -92,13 +95,17 @@ test("SQL: owner bound as a parameter in every owned table; fixed statements; ex
       if (text.includes("expenseDate")) return [{ data: { month: "7", previousMonth: "0" } }];
       return [{ data: { ...zero, month: { sales: "10", cost: "1", withoutCost: 0 } } }];
     },
+    // C-8b: what Catálogo counts, through store-eligibility (storeFilterWhere.visible).
+    inventoryProduct: { count: async (args: { where: object }) => { statements.push("inventoryProduct.count"); assert.deepEqual(args.where, { ownerId: "owner-a", ...storeFilterWhere.visible }); return 2; } },
+    catalog: { count: async (args: { where: object }) => { statements.push("catalog.count"); assert.deepEqual(args.where, { userId: "owner-a", active: true, archivedAt: null }); return 1; } },
   };
   const database = { $transaction: async (work: (t: typeof tx) => Promise<unknown>, options: { isolationLevel: string }) => { assert.equal(options.isolationLevel, "RepeatableRead"); return work(tx); } };
   const off = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: false, receivables: false });
-  assert.equal(statements.length, 4); assert.equal(off.month.expensesTotal, null); assert.equal(off.month.estimatedProfit, "9");
+  assert.equal(statements.length, 6); assert.equal(off.month.expensesTotal, null); assert.equal(off.month.estimatedProfit, "9");
+  assert.equal(off.setup.hasPublishedCatalog, true, "an active store that shows references");
   statements.length = 0;
   const on = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: false });
-  assert.equal(statements.length, 5); assert.equal(on.month.expensesTotal, "7"); assert.equal(on.month.estimatedProfit, "2"); assert.equal(on.modules.expenses, true);
+  assert.equal(statements.length, 7); assert.equal(on.month.expensesTotal, "7"); assert.equal(on.month.estimatedProfit, "2"); assert.equal(on.modules.expenses, true);
   assert.match(statements[0] ?? "", /READ ONLY/);
   assert.equal("receivables" in on, false, "without the module the block is absent"); assert.equal(on.modules.receivables, false);
 });
@@ -121,13 +128,16 @@ test("receivables block (F2-3): the F2-2 Cartera summary on the Bogotá day of t
       }
       return [{ data: { ...zero } }];
     };
+    if (key === "inventoryProduct") return { count: async () => { statements.push("inventoryProduct.count"); return 0; } };
+    if (key === "catalog") return { count: async () => { statements.push("catalog.count"); return 1; } };
     throw new Error(`Unexpected transaction property ${String(key)}`);
   } });
   const database = { $transaction: async (work: (t: unknown) => Promise<unknown>) => work(tx) };
   const summary = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: true });
   assert.deepEqual(summary.receivables, { debtTotal: "12345678901234567", debtCustomers: 6, overdueTotal: "680000", overdueCount: 3, pendingOrderBalance: "5", creditTotal: "100000" });
   assert.equal(summary.modules.receivables, true);
-  assert.equal(statements.length, 6, "one more statement, no N+1");
+  assert.equal(statements.length, 8, "one more statement, no N+1");
+  assert.equal(summary.setup.hasPublishedCatalog, false, "a store without references to show is not published");
   assert.doesNotThrow(() => JSON.stringify(summary), "money as strings");
   assert.throws(() => presentSummary({ ...zero }, null, clock, 7, { debtTotal: "-1", debtCustomers: 0, overdueTotal: "0", overdueCustomers: 0, pendingOrderBalance: "0", creditTotal: "0" }));
 });

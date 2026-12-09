@@ -54,12 +54,13 @@ async function main() {
   observations.migrations = Number(applied?.n);
   passed(`${observations.migrations} migrations applied`);
 
-  const { dashboardSummarySql, dashboardExpensesSql, readDashboardSummary } = await import("../repositories/dashboard-summary.repository.js");
+  const { dashboardSummarySql, dashboardExpensesSql, readDashboardSummary, readStoreSetup, withStoreSetup } = await import("../repositories/dashboard-summary.repository.js");
   const { presentSummary } = await import("../services/dashboard-summary.js");
   async function summaryAt(ownerId: string, asOf: Date, days: 7 | 30 | 90, expenses = false) {
     const [row] = await db.$queryRaw<{ data: unknown }[]>(dashboardSummarySql(ownerId, asOf, days));
     const expenseRow = expenses ? (await db.$queryRaw<{ data: unknown }[]>(dashboardExpensesSql(ownerId, asOf)))[0]?.data : null;
-    return presentSummary(row?.data, expenseRow ?? null, asOf, days);
+    // The step of the store, as readDashboardSummary reads it (C-8b: the rule of the store).
+    return presentSummary(withStoreSetup(row?.data, await readStoreSetup(db, ownerId)), expenseRow ?? null, asOf, days);
   }
 
   stage = "FIXTURES";
@@ -94,6 +95,9 @@ async function main() {
   await sale(b.id, "DELIVERED", "2026-03-01T14:30:00.000Z", [{ item: items.bItem.id, quantity: 1, unitPrice: 123n, unitCost: 100n }]);
   const catalogA = await db.catalog.create({ data: { userId: a.id, name: "A", slug: `a-${runId}` }, select: { id: true } });
   const catalogB = await db.catalog.create({ data: { userId: b.id, name: "B", slug: `b-${runId}`, active: false }, select: { id: true } });
+  // The store of A shows one reference: X, with price and photo. The other references of A have neither.
+  await db.itemCommercialTerms.create({ data: { itemId: items.x.id, userId: a.id, unitSalePrice: 50000n } });
+  await db.inventoryItemImage.create({ data: { inventoryItemId: items.x.id, storagePath: `${a.id}/inventory/${items.x.id}/1.png` } });
   const order = (catalogId: string, status: "PENDING" | "CONFIRMED", anonymizedAt: Date | null = null) =>
     db.order.create({ data: { catalogId, customerName: "PRIVATE_CANARY", customerPhone: "3000000000", total: 1000, status, anonymizedAt } });
   await order(catalogA.id, "PENDING"); await order(catalogA.id, "PENDING", new Date()); await order(catalogA.id, "CONFIRMED"); await order(catalogB.id, "PENDING");
@@ -152,6 +156,37 @@ async function main() {
       attention: { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0, scheduledDueSoonCount: 0, scheduledOverdueCount: 0 }, recent: [], setup: { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false } });
   assert.ok(sumC.salesSeries.every(p => p.total === "0"));
   passed("Two accounts isolated (B never sees A and vice versa); new account all zeros with setup false");
+
+  stage = "STORE_STEP_IS_THE_RULE_OF_CATALOGO";
+  // C-8b: «Publica tu tienda» counts what Catálogo shows as visible, state by state (store-eligibility.ts).
+  const { makeOwnerStoreRepository } = await import("../repositories/owner-store.repository.js");
+  const { storeProductsQuerySchema } = await import("../schemas/owner-store.schema.js");
+  const catalogo = makeOwnerStoreRepository(db);
+  const d = await db.user.create({ data: { email: `${runId}-d@example.invalid` }, select: { id: true } });
+  await db.catalog.create({ data: { userId: d.id, name: "D", slug: `d-${runId}`, active: true } });
+  const same = async (label: string, visible: number) => {
+    const store = await readStoreSetup(db, d.id), shown = (await catalogo.products(d.id, storeProductsQuerySchema.parse({}))).counts.visible;
+    assert.deepEqual([store.visibleReferences, shown, store.hasPublishedCatalog, (await summaryAt(d.id, asOf, 7)).setup.hasPublishedCatalog], [visible, visible, visible > 0, visible > 0], label);
+  };
+  await same("without references", 0);
+  const variant = await db.inventoryItem.create({ data: { userId: d.id, name: "Forro", sku: `D-${runId}`, stock: 1 }, select: { id: true, productId: true } });
+  await same("without price nor photo", 0);
+  await db.itemCommercialTerms.create({ data: { itemId: variant.id, userId: d.id, unitSalePrice: 0n } });
+  await db.inventoryItemImage.create({ data: { inventoryItemId: variant.id, storagePath: `${d.id}/inventory/${variant.id}/1.png` } });
+  await same("price 0", 0);
+  await db.itemCommercialTerms.update({ where: { itemId: variant.id }, data: { unitSalePrice: 30000n } });
+  await same("price and photo", 1);
+  await db.inventoryProduct.update({ where: { id: variant.productId }, data: { storeHidden: true } });
+  await same("hidden by the owner", 0);
+  const hiddenCategory = await db.inventoryCategory.create({ data: { ownerId: d.id, name: "Oculta" } });
+  await db.storeCategorySettings.create({ data: { ownerId: d.id, categoryId: hiddenCategory.id, hidden: true } });
+  await db.inventoryProduct.update({ where: { id: variant.productId }, data: { storeHidden: false, categoryId: hiddenCategory.id } });
+  await same("in a hidden category", 0);
+  await db.storeCategorySettings.update({ where: { ownerId_categoryId: { ownerId: d.id, categoryId: hiddenCategory.id } }, data: { hidden: false } });
+  await same("in a shown category", 1);
+  await db.inventoryProduct.update({ where: { id: variant.productId }, data: { status: "ARCHIVED", archivedAt: new Date() } });
+  await same("archived", 0);
+  passed("«Publica tu tienda» counts the references of Catálogo (store-eligibility): price above 0, photo, not hidden, category shown, active");
 
   stage = "EXPENSES_PROVIDER";
   // Real F1a rows (migration 20261125000000_operating_expenses, with its CHECKs and triggers).
