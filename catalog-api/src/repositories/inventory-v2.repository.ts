@@ -3,7 +3,8 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
-import { lockInventoryIdentity } from "./inventory.repository";
+import { applyInventoryMovement, lockInventoryIdentity } from "./inventory.repository";
+import { skuBases, suggestSkus } from "../services/inventory-sku";
 import {
   adjustPrice, attributeColumns, attributesOf, BUCKET_ACTIONS, BUCKET_COLUMN, canonicalRequest, defaultWarrantyDays, planBucketAction, planCompatibilityCopies, PRICE_MAX, searchTerms, variantName, VARIANT_NAME_MAX,
   type BucketAction, type CompatibilityRow, type InventoryKind, type PriceChange, type VariantAttribute,
@@ -16,7 +17,7 @@ import { toDbDate } from "../services/expense-dates";
 import { unitWarranty } from "../services/warranty.service";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  ProductListQuery, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
+  ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
 } from "../schemas/inventory-v2.schema";
 
 /**
@@ -36,6 +37,8 @@ type Tx = Prisma.TransactionClient;
 type EventDraft = { setId?: string; entityKind: string; entityId: string; eventType: string; before?: unknown; after: unknown };
 const json = (value: unknown): Prisma.InputJsonObject => z.record(z.string(), z.json()).parse(JSON.parse(JSON.stringify(value)));
 const PAGE_SIZE = 24;
+/** I-8b: the reason of the initial stock of a quick creation (contract 9.11). */
+export const INITIAL_ENTRY_REASON = "Alta inicial";
 const ACTIVE_COMPATIBILITY = ["PENDING", "VERIFIED"] as const;
 
 // ---- Views (money as strings, dates as ISO; imagePath is turned into a signed imageUrl by the route) ----
@@ -301,7 +304,87 @@ export function makeInventoryV2Repository(database = prisma) {
     return item.id;
   }
 
+  /**
+   * I-8b: the rows of a quick creation (contract 9.11), all or none. Checks the whole list before writing: stock by kind, names, SKUs
+   * and barcodes repeated in the list or taken in the account (with every offender, so the form marks each row). Then each variant
+   * with its terms and, for QUANTITY with initial stock, an entry «Alta inicial» (option A of 09/12/2026: the cost is the variant's
+   * reference cost; the receipt keeps quantity and cost of each entry). The caller holds the money lock and the reference.
+   */
+  async function insertQuickVariants(tx: Tx, ownerId: string, product: { id: string; name: string; kind: string }, rows: QuickVariantInput[], existingNames: string[] = []) {
+    const offenders = (key: (row: QuickVariantInput) => string | null) => {
+      const seen = new Map<string, number>();
+      for (const row of rows) { const value = key(row); if (value) seen.set(value, (seen.get(value) ?? 0) + 1); }
+      return [...seen].filter(([, count]) => count > 1).map(([value]) => value).sort();
+    };
+    if (product.kind !== "QUANTITY" && rows.some(row => row.initialStock > 0)) fail("STOCK_NOT_ALLOWED", { kind: product.kind });
+    if (product.kind === "SERVICE" && rows.some(row => row.minimumStock > 0)) fail("STOCK_NOT_ALLOWED", { kind: product.kind });
+    const names = rows.map(row => checkedName(product.name, row.attributes));
+    const existing = new Set(existingNames.map(name => name.toLocaleLowerCase("es")));
+    const repeatedNames = [...new Set(names.filter((name, index) => existing.has(name.toLocaleLowerCase("es")) || names.findIndex(other => other.toLocaleLowerCase("es") === name.toLocaleLowerCase("es")) !== index))];
+    if (repeatedNames.length) fail("VARIANT_REPEATED", { names: repeatedNames });
+    const repeatedSkus = offenders(row => row.sku.toUpperCase());
+    if (repeatedSkus.length) fail("SKU_REPEATED", { skus: repeatedSkus });
+    const repeatedBarcodes = offenders(row => row.barcode ?? null);
+    if (repeatedBarcodes.length) fail("BARCODE_REPEATED", { barcodes: repeatedBarcodes });
+    const skus = rows.map(row => row.sku.toUpperCase()), barcodes = rows.flatMap(row => row.barcode ? [row.barcode] : []);
+    const takenSkus = await tx.$queryRaw<{ sku: string }[]>`SELECT upper(sku) AS sku FROM inventory_items WHERE "userId" = ${ownerId} AND upper(sku) = ANY(${skus}::text[]) ORDER BY 1`;
+    if (takenSkus.length) fail("SKU_TAKEN", { skus: takenSkus.map(row => row.sku) });
+    const takenBarcodes = barcodes.length ? await tx.$queryRaw<{ barcode: string }[]>`SELECT barcode FROM inventory_items WHERE "userId" = ${ownerId} AND barcode = ANY(${barcodes}::text[]) ORDER BY 1` : [];
+    if (takenBarcodes.length) fail("BARCODE_TAKEN", { barcodes: takenBarcodes.map(row => row.barcode) });
+    const variantIds: string[] = [], entries: { variantId: string; sku: string; quantity: number; unitCost: string | null }[] = [];
+    for (const [index, row] of rows.entries()) {
+      const item = await tx.inventoryItem.create({ data: {
+        userId: ownerId, productId: product.id, name: names[index]!, sku: row.sku, barcode: row.barcode ?? null, minimumStock: row.minimumStock, condition: row.condition,
+        warrantyDays: row.warrantyDays ?? defaultWarrantyDays(product.kind as InventoryKind, row.condition), ...attributeColumns(row.attributes),
+      } });
+      if (row.price != null) await tx.itemCommercialTerms.create({ data: { itemId: item.id, userId: ownerId, unitSalePrice: BigInt(row.price), referenceUnitCost: row.cost == null ? null : BigInt(row.cost) } });
+      variantIds.push(item.id);
+      if (row.initialStock > 0) {
+        await applyInventoryMovement(tx, ownerId, item.id, { key: randomUUID(), type: "IN", quantity: row.initialStock, reason: INITIAL_ENTRY_REASON });
+        entries.push({ variantId: item.id, sku: item.sku, quantity: row.initialStock, unitCost: row.cost ?? null });
+      }
+    }
+    const valueAtCost = entries.reduce((total, entry) => total + (entry.unitCost === null ? 0n : BigInt(entry.unitCost) * BigInt(entry.quantity)), 0n);
+    return { variantIds, entries, totals: { variants: variantIds.length, stock: entries.reduce((total, entry) => total + entry.quantity, 0), valueAtCost: valueAtCost.toString(),
+      entriesWithoutCost: entries.filter(entry => entry.unitCost === null).length } };
+  }
+
   return {
+    // ---- I-8b: quick creation (contract 9.11) ----
+    /** A reference with up to 50 variants, their prices and initial stock in one transaction; a repeated operation answers the same. */
+    quickCreateProduct(ownerId: string, input: z.infer<typeof quickCreateSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_QUICK_CREATE", ownerId, input, "money", async tx => {
+        await category(tx, ownerId, input.product.categoryId);
+        const product = await tx.inventoryProduct.create({ data: { ownerId, name: input.product.name, kind: input.product.kind, categoryId: input.product.categoryId ?? null,
+          brand: input.product.brand ?? null, description: input.product.description ?? null } });
+        const created = await insertQuickVariants(tx, ownerId, { id: product.id, name: product.name, kind: product.kind }, input.variants);
+        return { result: { product: await productResult(tx, ownerId, product.id), ...created } };
+      });
+    },
+    /** More variants for an existing reference, with the same rules; another owner's reference answers as missing. */
+    addVariants(ownerId: string, productId: string, input: z.infer<typeof addVariantsSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_VARIANTS_QUICK_CREATE", productId, input, "money", async tx => {
+        const [product] = await lockProducts(tx, ownerId, [productId]);
+        if (!product) fail("PRODUCT_NOT_FOUND");
+        if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
+        const existing = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId }, select: { name: true } });
+        const created = await insertQuickVariants(tx, ownerId, product!, input.variants, existing.map(row => row.name));
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId), ...created } };
+      });
+    },
+    /** SKU suggestions (a read, no receipt): one query of the account's SKUs that could collide with the list. */
+    suggestSkus(ownerId: string, input: z.infer<typeof skuSuggestSchema>) {
+      return read(async tx => {
+        const written = input.rows.flatMap(row => row.sku ? [row.sku.toUpperCase()] : []);
+        const bases = skuBases(input.name, input.rows).map(base => base.toUpperCase());
+        const patterns = bases.map(base => `${base.replace(/[\\%_]/g, "\\$&")}-%`);
+        const rows = await tx.$queryRaw<{ sku: string }[]>`SELECT upper(sku) AS sku FROM inventory_items WHERE "userId" = ${ownerId}
+          AND (upper(sku) = ANY(${[...written, ...bases]}::text[]) OR upper(sku) LIKE ANY(${patterns}::text[]))`;
+        return { rows: suggestSkus(input.name, input.rows, new Set(rows.map(row => row.sku))) };
+      });
+    },
+
     // ---- Categories ----
     listCategories(ownerId: string) {
       return read(async tx => {
@@ -844,7 +927,7 @@ export function makeInventoryV2Repository(database = prisma) {
       });
     },
 
-    // ---- Bulk price ----
+    // ---- Bulk price; since I-8b also cost and minimum stock (contract 9.11) ----
     bulkPrice(ownerId: string, input: z.infer<typeof bulkPriceSchema>) {
       const ids = input.items.map(item => item.itemId).sort();
       return write(ownerId, input.operationId, "INVENTORY_PRICE_BULK", ownerId, input, "money", async tx => {
@@ -853,20 +936,42 @@ export function makeInventoryV2Repository(database = prisma) {
         const terms = new Map((await tx.itemCommercialTerms.findMany({ where: { userId: ownerId, itemId: { in: ids } } })).map(row => [row.itemId, row]));
         const stale = input.items.filter(item => (terms.get(item.itemId)?.version ?? null) !== item.expectedTermsVersion).map(item => item.itemId).sort();
         if (stale.length) fail("PRICE_VERSION_CONFLICT", { itemIds: stale });
-        const change: PriceChange = input.change.mode === "ADD" ? { mode: "ADD", amount: input.change.amount.replace(/^\+/, "") } : input.change;
-        const plan = ids.map(itemId => ({ itemId, current: terms.get(itemId) ?? null, next: adjustPrice(terms.get(itemId)?.unitSalePrice ?? null, change) }));
-        const missing = plan.filter(row => row.next === "PRICE_REQUIRED").map(row => row.itemId);
-        if (missing.length) fail("PRICE_REQUIRED", { itemIds: missing });
-        const outOfRange = plan.filter(row => row.next === null).map(row => row.itemId);
-        if (outOfRange.length) fail("PRICE_OUT_OF_RANGE", { itemIds: outOfRange });
+        const byId = new Map(locked.map(item => [item.id, item]));
+        if (input.minimumStock !== undefined) {
+          const staleData = input.items.filter(item => byId.get(item.itemId)!.dataVersion !== item.expectedDataVersion).map(item => item.itemId).sort();
+          if (staleData.length) fail("VERSION_CONFLICT", { itemIds: staleData });
+          // A service has no stock, so no minimum either (contract 3.5).
+          const services = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: ids }, product: { kind: "SERVICE" } }, select: { id: true }, orderBy: { id: "asc" } });
+          if (services.length && input.minimumStock > 0) fail("STOCK_NOT_ALLOWED", { kind: "SERVICE", itemIds: services.map(row => row.id) });
+        }
+        const change: PriceChange | null = !input.change ? null : input.change.mode === "ADD" ? { mode: "ADD", amount: input.change.amount.replace(/^\+/, "") } : input.change;
+        const plan = ids.map(itemId => { const current = terms.get(itemId) ?? null; return { itemId, current, next: change ? adjustPrice(current?.unitSalePrice ?? null, change) : current?.unitSalePrice ?? null }; });
+        if (change) {
+          const missing = plan.filter(row => row.next === "PRICE_REQUIRED").map(row => row.itemId);
+          if (missing.length) fail("PRICE_REQUIRED", { itemIds: missing });
+          const outOfRange = plan.filter(row => row.next === null).map(row => row.itemId);
+          if (outOfRange.length) fail("PRICE_OUT_OF_RANGE", { itemIds: outOfRange });
+        } else if (input.cost !== undefined && input.cost !== null) {
+          // The cost lives in the terms, which need a price (the same rule as one variant).
+          const missing = plan.filter(row => row.next === null).map(row => row.itemId);
+          if (missing.length) fail("COST_NEEDS_PRICE", { itemIds: missing });
+        }
         const results = [];
         for (const row of plan) {
-          const price = row.next as bigint;
-          const saved = row.current
-            ? await tx.itemCommercialTerms.update({ where: { itemId: row.itemId }, data: { unitSalePrice: price } })
-            : await tx.itemCommercialTerms.create({ data: { itemId: row.itemId, userId: ownerId, unitSalePrice: price, referenceUnitCost: null } });
-          results.push({ itemId: row.itemId, previousPrice: row.current?.unitSalePrice.toString() ?? null, price: saved.unitSalePrice.toString(), termsVersion: saved.version,
-            ...currentPriceView(saved), changed: row.current?.unitSalePrice !== price });
+          const price = row.next as bigint | null;
+          const cost = input.cost === undefined ? row.current?.referenceUnitCost ?? null : input.cost === null ? null : BigInt(input.cost);
+          const saved = price === null ? null : row.current
+            ? await tx.itemCommercialTerms.update({ where: { itemId: row.itemId }, data: { unitSalePrice: price, ...(input.cost !== undefined ? { referenceUnitCost: cost } : {}) } })
+            : await tx.itemCommercialTerms.create({ data: { itemId: row.itemId, userId: ownerId, unitSalePrice: price, referenceUnitCost: input.cost === undefined ? null : cost } });
+          const before = byId.get(row.itemId)!;
+          const item = input.minimumStock === undefined ? null : await tx.inventoryItem.update({ where: { id: row.itemId }, data: { minimumStock: input.minimumStock }, select: { minimumStock: true, dataVersion: true } });
+          const current = await tx.inventoryItem.findUniqueOrThrow({ where: { id: row.itemId }, select: { minimumStock: true, dataVersion: true } });
+          const priceChanged = change !== null && row.current?.unitSalePrice !== price;
+          const costChanged = input.cost !== undefined && (row.current?.referenceUnitCost ?? null) !== (saved?.referenceUnitCost ?? null);
+          const minimumChanged = item !== null && item.dataVersion !== before.dataVersion;
+          results.push({ itemId: row.itemId, previousPrice: row.current?.unitSalePrice.toString() ?? null, price: saved?.unitSalePrice.toString() ?? null, termsVersion: saved?.version ?? null,
+            ...currentPriceView(saved), previousCost: row.current?.referenceUnitCost?.toString() ?? null, cost: saved?.referenceUnitCost?.toString() ?? null,
+            minimumStock: current.minimumStock, dataVersion: current.dataVersion, changed: priceChanged || costChanged || minimumChanged });
         }
         return { result: { items: results, changed: results.filter(row => row.changed).length } };
       });

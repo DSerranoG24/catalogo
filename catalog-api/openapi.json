@@ -3954,6 +3954,137 @@
         }
       }
     },
+    "/api/inventory/products/quick": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Alta rápida de un producto con variantes",
+        "description": "I-8b. Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Todo o nada en una transacción (bloqueo de dinero de la cuenta primero). Cada fila trae sus valores ya copiados de los comunes. initialStock solo en QUANTITY: una entrada «Alta inicial» por variante; su costo es el costo de referencia de la variante y el recibo guarda cantidad y costo. UNIT y SERVICE sin stock inicial; SERVICE sin stock mínimo. La oferta no se toca.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, product:{name, kind?, categoryId?, brand?, description?}, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 50)}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, variantIds, entries:[{variantId, sku, quantity, unitCost}], totals:{variants, stock, valueAtCost, entriesWithoutCost}}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, VARIANT_NAME_TOO_LONG"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "CATEGORY_NOT_FOUND"
+          },
+          "409": {
+            "description": "SKU_TAKEN (skus), BARCODE_TAKEN (barcodes), IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/variants/bulk": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Agregar variantes a un producto",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8b. Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Todo o nada en una transacción (bloqueo de dinero de la cuenta primero). Cada fila trae sus valores ya copiados de los comunes. initialStock solo en QUANTITY: una entrada «Alta inicial» por variante; su costo es el costo de referencia de la variante y el recibo guarda cantidad y costo. UNIT y SERVICE sin stock inicial; SERVICE sin stock mínimo. La oferta no se toca. La referencia sube de versión. Una referencia ajena o inexistente responde 404.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 50)}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, variantIds, entries:[{variantId, sku, quantity, unitCost}], totals:{variants, stock, valueAtCost, entriesWithoutCost}}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, VARIANT_NAME_TOO_LONG"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, SKU_TAKEN (skus), BARCODE_TAKEN (barcodes), IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/skus/suggest": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Sugerir y comprobar SKU",
+        "description": "I-8b. Lectura (no escribe ni guarda recibo). Una fila con sku se comprueba (TAKEN en la cuenta, REPEATED en la lista); una sin sku recibe uno libre: abreviaturas del nombre y de los valores de sus atributos, con -2, -3… si choca.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{name, rows:[{attributes, sku?}] (1 a 50)}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{rows:[{sku, generated, available, reason: null | TAKEN | REPEATED}]}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
     "/api/inventory/products/{id}/group": {
       "post": {
         "security": [
@@ -4198,25 +4329,25 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Cambio de precio masivo",
-        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Hasta 500 variantes con su expectedTermsVersion (null sin términos). change: SET {price}, ADD {amount con signo} o PERCENT {percent, hasta 2 decimales, -100 a 1000}; redondeo a pesos enteros. Todo o nada.",
+        "summary": "Cambio masivo de precio, costo y stock mínimo",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Hasta 500 variantes con su expectedTermsVersion (null sin términos). change (opcional desde I-8b): SET {price}, ADD {amount con signo} o PERCENT {percent, hasta 2 decimales, -100 a 1000}; redondeo a pesos enteros. I-8b: cost (pesos o null para quitarlo) y minimumStock, opcionales; al menos uno de los tres. minimumStock exige expectedDataVersion en cada variante. Cada variante con cambio de precio o costo recibe una versión nueva de términos. Todo o nada.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "{operationId, requestId?, items:[{itemId, expectedTermsVersion}], change}"
+                "description": "{operationId, requestId?, items:[{itemId, expectedTermsVersion, expectedDataVersion?}], change?, cost?, minimumStock?}"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "{result:{result:{items:[{itemId, previousPrice, price, termsVersion, currentPrice, offerApplied, offer, changed}], changed}, idempotent}}"
+            "description": "{result:{result:{items:[{itemId, previousPrice, price, termsVersion, currentPrice, offerApplied, offer, previousCost, cost, minimumStock, dataVersion, changed}], changed}, idempotent}}"
           },
           "400": {
-            "description": "INVALID_INVENTORY_INPUT"
+            "description": "INVALID_INVENTORY_INPUT, STOCK_NOT_ALLOWED (mínimo en un servicio)"
           },
           "401": {
             "description": "AUTH_REQUIRED"
@@ -4225,7 +4356,7 @@
             "description": "VARIANT_NOT_FOUND"
           },
           "409": {
-            "description": "PRICE_VERSION_CONFLICT (itemIds), PRICE_REQUIRED (itemIds), PRICE_OUT_OF_RANGE (itemIds), IDEMPOTENCY_CONFLICT"
+            "description": "PRICE_VERSION_CONFLICT (itemIds), VERSION_CONFLICT (itemIds), PRICE_REQUIRED (itemIds), PRICE_OUT_OF_RANGE (itemIds), COST_NEEDS_PRICE (itemIds), IDEMPOTENCY_CONFLICT"
           },
           "500": {
             "description": "INVENTORY_UNAVAILABLE"

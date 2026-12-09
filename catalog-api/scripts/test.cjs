@@ -26,6 +26,7 @@ const testFiles = [
   "src/scripts/verify-inventory-postgres.test.ts",
   "src/services/inventory.test.ts",
   "src/services/inventory-v2.test.ts",
+  "src/services/inventory-sku.test.ts",
   "src/services/inventory-units.test.ts",
   "src/services/warranties.test.ts",
   "src/routes/inventory-v2.routes.test.ts",

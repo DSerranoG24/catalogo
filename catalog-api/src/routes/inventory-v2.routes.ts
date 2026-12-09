@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
@@ -58,6 +58,13 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   UNITS_COUNT_MISMATCH: [409, "Registra un IMEI por cada unidad disponible de cada variante."],
   CONVERSION_HAS_DAMAGED: [409, "Deja en cero los averiados y los que están en el proveedor antes de pasar a unidades."],
   VARIANT_HAS_OPEN_SALES: [409, "Hay ventas confirmadas sin entregar con este producto. Entrégalas o cancélalas antes de pasar a unidades."],
+  // I-8b: quick creation and bulk edit (contract 9.11).
+  VARIANT_LIMIT: [400, `Puedes crear hasta ${QUICK_VARIANTS_MAX} variantes a la vez.`],
+  VARIANT_REPEATED: [400, "Dos variantes quedan con el mismo nombre. Cambia sus atributos o quita una."],
+  SKU_REPEATED: [400, "Repetiste un SKU en la lista. Cada variante necesita uno distinto."],
+  BARCODE_REPEATED: [400, "Repetiste un código de barras en la lista."],
+  STOCK_NOT_ALLOWED: [400, "Este tipo de producto no lleva stock aquí: los celulares se registran por IMEI y los servicios no tienen existencias."],
+  COST_NEEDS_PRICE: [409, "Algunas variantes no tienen precio: el costo necesita un precio de venta. No se aplicó ningún cambio."],
 };
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
@@ -119,11 +126,16 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/categories/:id/delete", authentication, body, route((owner, req) => repository.deleteCategory(owner, id(req), deleteCategorySchema.parse(req.body))));
   router.get("/products", authentication, route((owner, req) => repository.listProducts(owner, productListSchema.parse(req.query)), true));
   router.post("/products", authentication, body, route((owner, req) => repository.createProduct(owner, createProductSchema.parse(req.body))));
+  // I-8b: more than 50 rows get their own message, before the body is read in detail.
+  const limit = (req: AuthenticatedRequest) => { if (Array.isArray(req.body?.variants) && req.body.variants.length > QUICK_VARIANTS_MAX) throw new InventoryV2Error("VARIANT_LIMIT", { max: QUICK_VARIANTS_MAX }); };
+  router.post("/products/quick", authentication, express.json({ limit: "256kb" }), route((owner, req) => { limit(req); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
+  router.post("/skus/suggest", authentication, body, route((owner, req) => repository.suggestSkus(owner, skuSuggestSchema.parse(req.body))));
   router.post("/products/store-visibility", authentication, body, route((owner, req) => repository.setStoreVisibility(owner, storeVisibilitySchema.parse(req.body))));
   router.get("/products/:id", authentication, route((owner, req) => repository.getProduct(owner, id(req))));
   router.patch("/products/:id", authentication, body, route((owner, req) => repository.updateProduct(owner, id(req), updateProductSchema.parse(req.body))));
   router.post("/products/:id/archive", authentication, body, route((owner, req) => repository.archiveProduct(owner, id(req), archiveProductSchema.parse(req.body))));
   router.post("/products/:id/variants", authentication, body, route((owner, req) => repository.createVariant(owner, id(req), createVariantSchema.parse(req.body))));
+  router.post("/products/:id/variants/bulk", authentication, express.json({ limit: "256kb" }), route((owner, req) => { limit(req); return repository.addVariants(owner, id(req), addVariantsSchema.parse(req.body)); }));
   router.post("/products/:id/group", authentication, body, route((owner, req) => repository.groupVariants(owner, id(req), groupVariantsSchema.parse(req.body))));
   router.post("/variants/:id/buckets", authentication, body, route((owner, req) => repository.bucketAction(owner, id(req), bucketActionSchema.parse(req.body))));
   router.patch("/variants/:id", authentication, body, route((owner, req) => repository.updateVariant(owner, id(req), updateVariantSchema.parse(req.body))));

@@ -45,6 +45,7 @@
     "test:c-2-migration-postgres": "node dist/scripts/verify-c-2-migration-postgres.js",
     "test:c-7b-migration-postgres": "node dist/scripts/verify-c-7b-migration-postgres.js",
     "test:c-8b-code-postgres": "node dist/scripts/verify-c-8b-code-postgres.js",
+    "test:quick-create-postgres": "node dist/scripts/verify-quick-create-postgres.js",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

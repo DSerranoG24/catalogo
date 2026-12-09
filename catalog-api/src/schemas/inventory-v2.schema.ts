@@ -25,7 +25,7 @@ export const reorderCategoriesSchema = z.object({ ...operation, ids: z.array(z.u
 export const deleteCategorySchema = z.object({ ...operation, expectedVersion: version }).strict();
 
 // ---- Variants ----
-export const variantInputSchema = z.object({
+const variantFields = {
   sku: skuSchema,
   barcode: barcodeSchema.optional(),
   attributes: attributesSchema.default([]),
@@ -34,7 +34,9 @@ export const variantInputSchema = z.object({
   warrantyDays: z.number().int().min(0).max(3650).optional(),
   price: z.union([z.null(), money]).optional(),
   cost: z.union([z.null(), money]).optional(),
-}).strict().refine(value => value.cost == null || value.price != null, { message: "El costo necesita un precio", path: ["cost"] });
+};
+const costNeedsPrice = (value: { cost?: string | null; price?: string | null }) => value.cost == null || value.price != null;
+export const variantInputSchema = z.object(variantFields).strict().refine(costNeedsPrice, { message: "El costo necesita un precio", path: ["cost"] });
 export const createVariantSchema = z.object({ ...operation, variant: variantInputSchema }).strict();
 export const updateVariantSchema = z.object({
   ...operation,
@@ -59,6 +61,32 @@ export const createProductSchema = z.object({
   description: optionalText(2000).optional(),
   variant: variantInputSchema,
 }).strict();
+/**
+ * I-8b: quick creation. Every row is a variant with its values already copied from the common ones (owner's decision of 09/12/2026:
+ * copied, not inherited) and its initial stock: an entry «Alta inicial» for QUANTITY; UNIT and SERVICE take none. Up to 50 rows.
+ */
+export const QUICK_VARIANTS_MAX = 50;
+export const quickVariantSchema = z.object({ ...variantFields, initialStock: quantity.default(0) }).strict().refine(costNeedsPrice, { message: "El costo necesita un precio", path: ["cost"] });
+const quickVariants = z.array(quickVariantSchema).min(1).max(QUICK_VARIANTS_MAX);
+export const quickCreateSchema = z.object({
+  ...operation,
+  product: z.object({
+    name: text(160),
+    kind: z.enum(["QUANTITY", "UNIT", "SERVICE"]).default("QUANTITY"),
+    categoryId: z.uuid().nullable().optional(),
+    brand: optionalText(80).optional(),
+    description: optionalText(2000).optional(),
+  }).strict(),
+  variants: quickVariants,
+}).strict();
+export const addVariantsSchema = z.object({ ...operation, variants: quickVariants }).strict();
+/** I-8b: SKU suggestions (a read): rows with a SKU are checked; rows without one get a free one, unique in the account and in the list. */
+export const skuSuggestSchema = z.object({
+  name: text(160),
+  rows: z.array(z.object({ attributes: attributesSchema.default([]), sku: z.union([z.null(), skuSchema]).optional() }).strict()).min(1).max(QUICK_VARIANTS_MAX),
+}).strict();
+export type QuickVariantInput = z.infer<typeof quickVariantSchema>;
+
 export const updateProductSchema = z.object({
   ...operation,
   expectedVersion: version,
@@ -105,15 +133,21 @@ export const setOfferSchema = z.object({ ...operation, expectedTermsVersion: ver
 export const removeOfferSchema = z.object({ ...operation, expectedTermsVersion: version }).strict();
 
 // ---- Bulk price ----
+// I-8b: the same operation also sets the cost and the minimum stock of the chosen variants. Each part is optional, at least one
+// comes; the minimum needs the dataVersion of every variant. A body of before I-8b (only `change`) keeps its meaning and its hash.
 export const bulkPriceSchema = z.object({
   ...operation,
-  items: z.array(z.object({ itemId: z.uuid(), expectedTermsVersion: version.nullable() }).strict()).min(1).max(500),
+  items: z.array(z.object({ itemId: z.uuid(), expectedTermsVersion: version.nullable(), expectedDataVersion: version.optional() }).strict()).min(1).max(500),
+  cost: z.union([z.null(), money]).optional(),
+  minimumStock: quantity.optional(),
   change: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("SET"), price: money }).strict(),
     z.object({ mode: z.literal("ADD"), amount: z.string().regex(/^[-+]?\d{1,13}$/).refine(value => /^[-+]?\d{1,13}$/.test(value) && BigInt(value.replace(/^\+/, "")) !== 0n) }).strict(),
     z.object({ mode: z.literal("PERCENT"), percent: z.string().regex(/^[-+]?\d{1,3}(\.\d{1,2})?$/).refine(value => Number(value) !== 0 && Number(value) >= -100 && Number(value) <= 1000) }).strict(),
-  ]),
-}).strict().refine(value => new Set(value.items.map(item => item.itemId)).size === value.items.length, "Variantes repetidas");
+  ]).optional(),
+}).strict().refine(value => new Set(value.items.map(item => item.itemId)).size === value.items.length, "Variantes repetidas")
+  .refine(value => value.change !== undefined || value.cost !== undefined || value.minimumStock !== undefined, "Nada que cambiar")
+  .refine(value => value.minimumStock === undefined || value.items.every(item => item.expectedDataVersion !== undefined), "Falta la versión de alguna variante");
 
 // ---- I-5a: units with IMEI (contract 3.4) ----
 /** IMEI: 14 to 16 digits; spaces and hyphens typed or scanned are removed. A 15-digit IMEI with a failing Luhn digit only warns. */

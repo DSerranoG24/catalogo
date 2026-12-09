@@ -298,3 +298,46 @@ test("C-5, store visibility: strict body, 1 to 100 references, the owner from th
     assert.equal((calls[1]?.args[1] as { store: string }).store, "hidden");
   } finally { await api.close(); }
 });
+
+test("I-8b quick creation: 1 to 50 rows (51 with its own message), strict rows, the owner from the session and Spanish errors with the offenders", async () => {
+  const { repository, calls } = strictRepository({
+    quickCreateProduct: () => { throw new InventoryV2Error("SKU_TAKEN", { skus: ["FOR-NEGR"] }); },
+    addVariants: () => { throw new InventoryV2Error("PRODUCT_NOT_FOUND"); },
+    suggestSkus: () => ({ rows: [{ sku: "FOR-NEGR-2", generated: true, available: true, reason: null }] }),
+    bulkPrice: () => { throw new InventoryV2Error("COST_NEEDS_PRICE", { itemIds: [itemA] }); },
+  });
+  const api = await serve(repository);
+  const row = (index: number) => ({ sku: `FOR-${index}`, attributes: [{ name: "Diseño", value: `D${index}` }], price: "35000", cost: "17000", minimumStock: 2, initialStock: 3 });
+  const rows = (count: number) => Array.from({ length: count }, (_, index) => row(index));
+  try {
+    let reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, variants: rows(51) });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "VARIANT_LIMIT", 50]);
+    assert.match(String(reply.body?.message), /hasta 50 variantes/);
+    reply = await api.call(`/products/${productId}/variants/bulk`, "POST", { ...op(), variants: rows(51) });
+    assert.deepEqual([reply.status, reply.body?.error], [400, "VARIANT_LIMIT"]);
+    for (const change of [{ variants: [] }, { variants: [{ ...row(1), initialStock: -1 }] }, { variants: [{ ...row(1), price: "12.5" }] }, { variants: [{ ...row(1), price: undefined }] },
+      { variants: [{ ...row(1), stock: 4 }] }, { product: { name: "Forro", kind: "BUNDLE" } }, { product: { name: "" } }, { ownerId: owner }]) {
+      reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, variants: rows(1), ...change });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(change).slice(0, 80));
+    }
+    for (const body of [{ items: [{ itemId: itemA, expectedTermsVersion: 1 }] }, { items: [{ itemId: itemA, expectedTermsVersion: 1 }], minimumStock: 3 }, { items: [{ itemId: itemA, expectedTermsVersion: 1 }], cost: "1.5" }]) {
+      reply = await api.call("/prices", "POST", { ...op(), ...body });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(body));
+    }
+    assert.equal(calls.length, 0);
+    const sent = { ...op(), product: { name: "Forro" }, variants: rows(50) };
+    reply = await api.call("/products/quick", "POST", sent);
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.skus], [409, "SKU_TAKEN", ["FOR-NEGR"]]);
+    assert.equal(calls.at(-1)?.args[0], owner);
+    const parsed = calls.at(-1)?.args[1] as { product: { kind: string }; variants: { condition: string; initialStock: number }[] };
+    assert.deepEqual([parsed.product.kind, parsed.variants.length, parsed.variants[0]?.condition, parsed.variants[0]?.initialStock], ["QUANTITY", 50, "NEW", 3]);
+    reply = await api.call(`/products/${productId}/variants/bulk`, "POST", { ...op(), variants: rows(2) });
+    assert.deepEqual([reply.status, reply.body?.message], [404, "No encontramos ese producto."]);
+    reply = await api.call("/skus/suggest", "POST", { name: "Forro", rows: [{ attributes: [{ name: "Diseño", value: "Negro" }] }] });
+    assert.deepEqual([reply.status, (reply.body?.result as { rows: { sku: string }[] }).rows[0]?.sku], [200, "FOR-NEGR-2"]);
+    reply = await api.call("/prices", "POST", { ...op(), items: [{ itemId: itemA, expectedTermsVersion: null, expectedDataVersion: 1 }], cost: "17000", minimumStock: 4 });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.itemIds], [409, "COST_NEEDS_PRICE", [itemA]]);
+    assert.match(String(reply.body?.message), /necesita un precio/);
+    assert.deepEqual(calls.map(call => call.method), ["quickCreateProduct", "addVariants", "suggestSkus", "bulkPrice"]);
+  } finally { await api.close(); }
+});
