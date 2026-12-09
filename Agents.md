@@ -47,6 +47,7 @@ Este proyecto está en producción.
 - Las transiciones de estado deben respetar las reglas del dominio.
 - El JWT nunca debe almacenarse en localStorage.
 - Los datos personales no deben aparecer en logs.
+- Los recibos de idempotencia guardan identificadores, estados y cantidades, nunca datos personales.
 - Las pruebas nunca deben usar producción.
 
 ## Orden de bloqueo (dinero y existencias)

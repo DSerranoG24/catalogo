@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 está terminada en la rama `c-7`, sin migración y sin publicar.
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 está terminada en la rama `c-7`, sin migración y sin publicar. C-7b está terminada en la rama `c-7b`, con una migración que aplica el dueño ([runbook](despliegue-c-7b.md)).
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -131,7 +131,7 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 - **Nada se copia solo.** Solo crean o cambian la ficha el dueño al guardar y el asistente de «Crear tienda», con los datos que pidió.
 - **Cotizaciones emitidas:** conservan su copia del vendedor. Solo el logo es siempre el actual ([cotizaciones](quotations.md)).
 - **Página abierta antes de C-7:** con ficha, `PUT /catalogs/:id` guarda el diseño si los datos del negocio llegan iguales; si son otros, o si cambia el logo, responde 409 `BUSINESS_ELSEWHERE` y no escribe nada.
-- **Recibos:** `compatibility_operations` no se puede modificar ni borrar. Los recibos de la ficha, de crear la tienda y de publicarla guardan solo versiones e identificadores, nunca datos del negocio.
+- **Recibos:** los de la ficha, de crear la tienda y de publicarla guardan solo versiones e identificadores, nunca datos del negocio. Desde C-7b están en `store_operations` (7).
 - **WhatsApp y país:** con `+` se acepta un número de cualquier país (`+57` exige 10 dígitos). Sin `+`, solo un celular colombiano, y solo si el país de la ficha es Colombia. La regla está en `whatsapp-phone` de la API y del panel. **Deuda:** los números locales de otros países.
 - **Cierre de cuenta:** borra la ficha y encola su logo. La limpieza de huérfanos lo cuenta como archivo en uso.
 - **Pantalla:** Ajustes → Mi negocio, en `/dashboard/cuenta/negocio`. Cuenta sigue en `/dashboard/cuenta`. En Catálogo → Diseño queda un resumen con «Editar en Mi negocio».
@@ -173,7 +173,7 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 **Implementación (C-1b, sin migración):**
 
 - `GET /catalogs/:id/deletion-preview` da el resumen y no escribe. `POST /catalogs/:id/delete-permanently` recibe `operationId` y `name`. El nombre se compara exacto, salvo los espacios repetidos o de los extremos, que no se ven en pantalla.
-- El recibo idempotente va en `compatibility_operations`, la tabla que ya comparten Inventario v2 y Garantías, con `resourceKind = CATALOG_DELETE`. No tiene clave foránea al catálogo, así que lo sobrevive. Guarda cantidades, no nombres.
+- El recibo idempotente (`CATALOG_DELETE`) va en `store_operations` desde C-7b; antes, en `compatibility_operations`. No tiene clave foránea al catálogo, así que lo sobrevive. Guarda cantidades, no nombres.
 - Bloqueos: cuenta (`lockAccountForMoney`) → recibo → pedidos por `id` → catálogo. Después comprueba el nombre y las ventas.
 - Orden del borrado: cola de archivos → operaciones de cliente → líneas de pedido → pedidos → marcadores de borrado → publicaciones → reseñas → fotos → productos → categorías → banners → catálogo → recibo.
 - Solo se encolan archivos de la carpeta del catálogo. El trabajador comprueba que ninguna fila use el archivo antes de quitarlo.
@@ -225,7 +225,9 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 - Toda lectura y escritura de ajustes filtra por `ownerId`; FK compuestas con `ownerId`.
 - La API pública usa una lista blanca de campos (4.1). Pruebas que fallan si aparece costo, SKU, IMEI o un número de stock.
 - El cierre de cuenta borra las fotos del inventario (C-1) y la ficha de «Mi negocio» con su logo (C-7).
-- Los recibos de `POST /store` y `PUT /store/publication` creados entre C-6 y C-7 guardan el nombre y el WhatsApp de la tienda. La tabla no admite cambios: limpiarlos exige una migración (pendiente de decisión).
+- **Recibos de la tienda (C-7b):** el borrado de catálogo, crear y publicar la tienda, destacados, categorías y «Mi negocio» guardan su recibo en `store_operations` (`ownerId`, `operationId`, `kind`, `requestHash`, `result`, `createdAt`; clave `(ownerId, operationId)`). `result` guarda solo identificadores, estados y cantidades: un CHECK rechaza cualquier texto que no sea un identificador bajo una clave terminada en `Id`. Repetir una operación devuelve el mismo `result`; lo que muestra la pantalla (la tienda, la ficha, las categorías) se vuelve a leer.
+- **Inmutables hasta el cierre:** un trigger rechaza todo `UPDATE` y solo permite `DELETE` cuando la cuenta está cerrada. El worker del cierre los borra al terminar; si el cierre terminó con una API anterior, la revisión de cada 5 minutos los borra después.
+- **Migración de C-7b:** copió los recibos de la tienda de `compatibility_operations` quitando nombres, WhatsApp y demás datos (los de C-6 guardaban la tienda entera y los de categorías sus nombres) y los borró de allí; los de cuentas ya cerradas solo se borraron. Desde entonces un trigger rechaza recibos de la tienda en `compatibility_operations`. Los recibos de Inventario y Garantías siguen en esa tabla, intactos.
 - Lecturas públicas no escriben; ningún código de error en crudo.
 
 ## 8. Integración
@@ -248,6 +250,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-5 (publicada, `02a1b8d`) | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta; Pedidos dice qué precio usa al convertir. | No |
 | C-6 (publicada, `da57b98`) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
 | C-7 (terminada en `c-7`, sin publicar) | Ajustes → «Mi negocio»; tienda, cotizaciones, pedidos, Cartera y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
+| C-7b (terminada en `c-7b`, sin publicar; [runbook](despliegue-c-7b.md)) | Seguridad: los recibos de la tienda pasan a `store_operations`, sin datos personales, y se borran con el cierre de cuenta (7). Sin cambios visibles. | Sí |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
