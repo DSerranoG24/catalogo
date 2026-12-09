@@ -29,20 +29,7 @@ Variables de API: consultar únicamente la [plantilla de producción](../catalog
 
 ### Interruptor de la tienda
 
-Desde C-4, la tienda pública lee del inventario. La variable `STORE_SOURCE` de la API permite volver al código anterior. No es secreta y se retira en C-8.
-
-| Valor | Efecto |
-|---|---|
-| Sin definir, o cualquier otro | La tienda lee del inventario |
-| `legacy` | La tienda lee de los productos del catálogo, como antes de C-4 |
-
-1. En Render, abrir el servicio de la API → **Environment**.
-2. Añadir `STORE_SOURCE` con el valor `legacy`. Para volver al inventario, borrarla.
-3. Guardar y desplegar. El cambio vale desde que arranca la versión nueva.
-
-El frontend entiende los dos formatos y no necesita otro despliegue. Cada formato tiene su propio carrito: al cambiar, los compradores empiezan con el carrito vacío. Una página ya abierta puede pedir que se recargue. Los pedidos guardados no cambian.
-
-Con `legacy`, la tienda sale vacía si el catálogo no tiene productos antiguos. Sirve para descartar un fallo del código nuevo, no para recuperar una tienda hecha desde el inventario.
+**Retirado en C-8.** Desde C-4 la tienda pública lee del inventario y, desde C-8, la API ya no lee `STORE_SOURCE`. Si la variable sigue en Render (**Environment**), se puede borrar: no hace nada. Antes de publicar C-8, comprobar que no vale `legacy`, porque la API anterior sí la leería mientras dura el despliegue ([runbook de C-8](despliegue-c-8.md)).
 
 ## Vercel y variables
 

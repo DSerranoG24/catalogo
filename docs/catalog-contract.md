@@ -35,7 +35,7 @@ El Catálogo pasa a ser **solo la tienda**: cómo se ve, qué se muestra y en qu
 | D13 | Los pedidos guardan la variante pedida. |
 | D14 | Categorías: las del inventario; el catálogo solo las oculta y las ordena. |
 | D17 | Precio al convertir un pedido en venta: se respeta el del pedido, el que vio el cliente ([contrato de ventas, 9](sales-contract.md#9-conversión-de-pedidos)). Si el precio vigente es distinto, la pantalla lo avisa. Desde C-5, la pantalla dice que se respeta el precio del pedido y muestra los dos precios (2026-12-07). |
-| D18 | Interruptor global: como ya no quedan catálogos antiguos, desde C-4 la tienda lee del inventario por defecto. El interruptor solo sirve para volver al código anterior y se retira en C-8 (2026-12-07). |
+| D18 | Interruptor global: como ya no quedan catálogos antiguos, desde C-4 la tienda lee del inventario por defecto. El interruptor solo sirve para volver al código anterior y se retira en C-8 (2026-12-07). **Retirado en C-8.** |
 
 ## 4. Modelo
 
@@ -111,7 +111,7 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 - **Compresión:** la API no comprime por sí misma; según su documentación, lo hace Render delante de ella, y Vercel con la página ([cómo comprobarlo](despliegue.md#comprobar-resultado-y-recuperar)).
 - **Búsqueda por variante (C-6):** el navegador busca todas las palabras, sin acentos ni mayúsculas, en el nombre, la marca, la descripción, la categoría y `variantLabels`, las etiquetas de las variantes elegibles. `searchKey`, el SKU, el código de barras y el IMEI no viajan en la respuesta pública, así que no se pueden buscar ni averiguar (sección 7).
 
-**Interruptor (D18):** la variable `STORE_SOURCE` de la API. Con `legacy` vuelve el código anterior; sin ella o con otro valor, la tienda lee del inventario ([cómo se cambia](despliegue.md#interruptor-de-la-tienda)).
+**Interruptor (D18): retirado en C-8.** La tienda lee solo del inventario; si `STORE_SOURCE` sigue definida en la API, se ignora ([despliegue de C-8](despliegue-c-8.md)).
 
 ### 4.7 «Mi negocio» (nuevo: `business_profiles`, uno por dueño)
 Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, correo, dirección, horario, mapa, redes, NIT, condiciones de cotización y país (para WhatsApp). Empieza vacío (no se copia nada de los catálogos borrados); la tienda no se puede activar sin nombre comercial y WhatsApp. Tienda, cotizaciones, recibos y recordatorios leen de aquí.
@@ -185,7 +185,6 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 - `OrderItem` agrega `inventoryItemId` (variante), `productRefId` (referencia), copia del nombre de la variante (p. ej. «Forro iPhone 13 · Mármol») y si había oferta.
 - Importes del pedido pasan a `BigInt` (`unitPrice`, `subtotal`, `Order.total`) ampliando las columnas, sin convertir datos viejos con pérdida.
 - **Esquema (C-2):** `variantLabel` admite 500 caracteres. La línea no tiene dueño propio, así que la clave foránea no puede ser compuesta: el trigger `order_items_inventory_guard` comprueba que la variante y la referencia son del dueño del catálogo y que la variante pertenece a esa referencia al guardar el pedido. Las dos claves son `RESTRICT`.
-- El tope de 2.147.483.647 por pedido solo queda en el código anterior (interruptor en `legacy`).
 - El servidor recalcula con `precioVigente`; si difiere de lo que vio el cliente, responde `PRICE_CHANGED` con el precio nuevo (mensaje claro, sin código en crudo).
 - Pedir un agotado está permitido (D4); el pedido no reserva ni descuenta stock. El stock solo se mueve al convertir el pedido en venta (flujo actual).
 - Convertir pedido → venta usa directamente la variante guardada.
@@ -197,7 +196,11 @@ Nombre comercial, logo, descripción, WhatsApp y mensaje sugerido, teléfono, co
 - El pedido no bloquea filas del inventario.
 
 ### 4.9 Tabla `products` (antigua)
-Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean productos nuevos en ella; se retira en una fase aparte cuando ya no tenga filas ni código que la lea.
+Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean productos nuevos en ella.
+
+**C-8 (sin migración):** se retira el código que la escribía o la leía para la tienda: el interruptor, `/products`, `/product-images`, `/categories`, `/reviews`, `/inventory/publications`, `GET /catalogs/:id/featured` y la oferta antigua (`salePrice`, `saleStartsAt`, `saleEndsAt`). Responden el 404 genérico. Hasta C-8b la siguen leyendo solo el cierre de cuenta, el borrado de catálogo, la limpieza de archivos y la conversión de pedidos anteriores a C-4 ([detalle](despliegue-c-8.md#1-qué-se-retira-en-c-8)).
+
+**C-8b (con migración):** borra `products`, `product_images`, `product_reviews`, `categories`, `"InventoryPublication"` y `order_items.productId`, si la consulta previa las da vacías ([plan](despliegue-c-8.md#5-plan-de-c-8b-no-ejecutado)).
 
 ## 5. Pantallas
 
@@ -251,11 +254,15 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-6 (publicada, `da57b98`) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
 | C-7 (publicada, `6980c9a`) | Ajustes → «Mi negocio»; tienda, cotizaciones, pedidos, Cartera y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
 | C-7b (publicada, `96841aa`; migración aplicada, [runbook](despliegue-c-7b.md)) | Seguridad: los recibos de la tienda pasan a `store_operations`, sin datos personales, y se borran con el cierre de cuenta (7). Sin cambios visibles. | Sí |
-| C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
+| C-8 (rama `c-8`, sin publicar; [runbook](despliegue-c-8.md)) | Retirar el interruptor global (D18), los productos, categorías y reseñas del catálogo, «Publicar en catálogo» y la oferta antigua; `/admin` cuenta las tiendas con referencias visibles. | No |
+| C-8b (plan, sin empezar) | Migración que borra las tablas del catálogo antiguo y el código que aún las lee (4.9). | Sí |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
 
 ## 10. Criterios de salida del bloque
+
+**El bloque Catálogo queda cerrado cuando C-8b esté aplicada y publicada.** Hasta entonces las tablas antiguas siguen en la base, sin código que las escriba.
+
 
 - La tienda pública muestra solo referencias elegibles del inventario, con precio vigente y estado de existencias, sin números de stock.
 - Un cambio de precio, oferta, foto o stock en Inventario se ve en la tienda sin otro paso.
@@ -265,6 +272,7 @@ Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con
 - Los 6 catálogos antiguos están borrados y el almacenamiento no tiene imágenes huérfanas.
 - «Mi negocio» existe y la tienda lo usa.
 - Lint, test y build pasan; ensayos `*-postgres` de la migración pasan en local.
+- No queda código del catálogo antiguo ni sus tablas (C-8 y C-8b).
 
 ## 11. Fuera de este bloque
 

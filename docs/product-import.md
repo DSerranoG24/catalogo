@@ -1,5 +1,7 @@
 # Importación de productos: contrato del backend
 
+> **Retirado en C-8 (09/12/2026).** La importación de productos del catálogo ya no existe: sus rutas responden 404 y la pantalla salió en C-6. Este documento se conserva como historial. Hoy se importa en Inventario (hoja y lotes). Ver [despliegue de C-8](despliegue-c-8.md).
+
 La API recibe únicamente JSON para validar, previsualizar y confirmar. El frontend ya dispone de lector, plantilla e interfaz; solo admite `.xlsx` sin macros ni contraseña y rechaza `.xls`, `.xlsm` y formatos no soportados. El archivo no se sube al servidor. El backend de importación no requiere migraciones ni variables nuevas.
 
 ## Rutas y límites
