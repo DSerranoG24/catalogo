@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 está terminada en la rama `c-7`, sin migración y sin publicar. C-7b está publicada, con su migración aplicada por el dueño el 09/12/2026 ([runbook](despliegue-c-7b.md)).
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 (`6980c9a`, sin migración) y C-7b (`96841aa`) están publicadas; C-7b, con su migración aplicada por el dueño el 09/12/2026 ([runbook](despliegue-c-7b.md)).
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -249,8 +249,8 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-4 (publicada, `1fa4c7f`) | API pública de la tienda desde el inventario (detrás del interruptor global); pedidos guardan la variante; estado de existencias. | No |
 | C-5 (publicada, `02a1b8d`) | Interfaz Inventario: «Mostrar en tienda», motivo de no elegible, oferta en la variante; Vender con etiqueta de oferta; Pedidos dice qué precio usa al convertir. | No |
 | C-6 (publicada, `da57b98`) | Interfaz Catálogo R6 (solo diseño) + asistente «Crear tienda». Búsqueda de la tienda por etiqueta de variante, sin `searchKey` (4.6). El rediseño de Pedidos no entra: es R3b. | No |
-| C-7 (terminada en `c-7`, sin publicar) | Ajustes → «Mi negocio»; tienda, cotizaciones, pedidos, Cartera y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
-| C-7b (publicada; migración aplicada, [runbook](despliegue-c-7b.md)) | Seguridad: los recibos de la tienda pasan a `store_operations`, sin datos personales, y se borran con el cierre de cuenta (7). Sin cambios visibles. | Sí |
+| C-7 (publicada, `6980c9a`) | Ajustes → «Mi negocio»; tienda, cotizaciones, pedidos, Cartera y WhatsApp leen de aquí; la tienda no se publica sin nombre y WhatsApp. | No |
+| C-7b (publicada, `96841aa`; migración aplicada, [runbook](despliegue-c-7b.md)) | Seguridad: los recibos de la tienda pasan a `store_operations`, sin datos personales, y se borran con el cierre de cuenta (7). Sin cambios visibles. | Sí |
 | C-8 | Retirar el interruptor global (D18), la edición de productos en el catálogo y la ruta de publicaciones; limpieza. | Posible (solo si se retiran columnas; en fase aparte) |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
