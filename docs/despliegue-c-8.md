@@ -29,7 +29,7 @@ C-8 retira el código del catálogo antiguo. **No tiene migración**: las tablas
 ## 2. Antes de publicar
 
 1. El dueño ejecuta la consulta de solo lectura [verify-c-8-preflight.sql](sql/verify-c-8-preflight.sql) en Supabase y anota los resultados. C-8 se puede publicar con cualquier resultado; los números deciden C-8b.
-2. Si `STORE_SOURCE` está definida en Render, se puede borrar después de publicar. Mientras exista no hace nada.
+2. Si `STORE_SOURCE` está definida en Render, se puede borrar después de publicar. Mientras exista no hace nada. El dueño revisó Render el 09/12/2026, antes de autorizar el push.
 3. Merge `--ff-only` de `c-8` en `main` y push, con autorización del dueño. Render y Vercel despliegan a la vez.
 
 ## 3. Riesgos del despliegue simultáneo
@@ -75,5 +75,11 @@ Una migración que borra las tablas del catálogo antiguo. Requiere que la consu
 **Pruebas de C-8b:** un ensayo `test:c-8b-migration-postgres` con tablas vacías (aplica) y con una fila en cada tabla (falla completo sin tocar nada), y todas las suites existentes.
 
 **Despliegue:** C-8b cambia el esquema. Como C-2 y C-7b: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push. Con la migración aplicada, la API de C-8 deja de funcionar en lo que aún lee esas tablas (cierre de cuenta, borrado de catálogo, huérfanos y la conversión de pedidos antiguos), así que **la migración y el código de C-8b se publican juntos y sin pausa**, o el código de C-8b se publica primero con lecturas tolerantes a tablas ausentes. Recomendado: lo segundo, en dos pasos.
+
+**Decisiones del dueño (09/12/2026):**
+- C-8b se publica en **dos despliegues**. Primero, sin migración, el código tolerante a que falten las tablas. Después, la migración y el código que ya no las nombra.
+- En el **primer despliegue** se retiran también las rutas de catálogos que el panel no usa: `POST /catalogs`, `GET /catalogs/:id`, subir y borrar el logo (`POST`/`DELETE`), archivar, reactivar, el contador de pedidos y `DELETE /catalogs/:id`. Antes de borrarlas se comprueba de nuevo que ningún consumidor las llama, y la prueba de rutas retiradas de `app.test.ts` las añade.
+- `dashboard-summary` usa una regla de visibilidad simplificada (sin precio ni foto). Se alinea con el módulo de elegibilidad de la tienda (`store-eligibility`) en un **commit propio** dentro de C-8b.
+- El generador de OpenAPI desfasado y la dependencia sin uso `@supabase/server` quedan para la fase de mantenimiento **T-3**, fuera de C-8b.
 
 Con C-8b aplicada y publicada, el bloque Catálogo queda cerrado.
