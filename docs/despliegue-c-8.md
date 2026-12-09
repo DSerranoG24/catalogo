@@ -29,7 +29,7 @@ C-8 retira el código del catálogo antiguo. **No tiene migración**: las tablas
 ## 2. Antes de publicar
 
 1. El dueño ejecuta la consulta de solo lectura [verify-c-8-preflight.sql](sql/verify-c-8-preflight.sql) en Supabase y anota los resultados. C-8 se puede publicar con cualquier resultado; los números deciden C-8b.
-2. Si `STORE_SOURCE` está definida en Render, se puede borrar después de publicar. Mientras exista no hace nada. El dueño revisó Render el 09/12/2026, antes de autorizar el push.
+2. Si `STORE_SOURCE` está definida en Render, se puede borrar después de publicar. Mientras exista no hace nada. El dueño revisó Render el 09/12/2026, antes de autorizar el push: no existía.
 3. Merge `--ff-only` de `c-8` en `main` y push, con autorización del dueño. Render y Vercel despliegan a la vez.
 
 ## 3. Riesgos del despliegue simultáneo
@@ -52,6 +52,8 @@ No hay datos que migrar ni pasos que deshacer. Para volver atrás basta con desp
 - Abrir `/dashboard/catalogos` en el navegador: debe llevar a `/dashboard/catalogo`.
 
 ## 5. Plan de C-8b (no ejecutado)
+
+> **Desde el 09/12/2026 manda [despliegue-c-8b.md](despliegue-c-8b.md).** Esta sección queda como el plan original.
 
 Una migración que borra las tablas del catálogo antiguo. Requiere que la consulta previa dé **0 filas** en `products`, `product_images`, `product_reviews`, `categories` e `"InventoryPublication"`, y 0 en la consulta 3 (pedidos sin convertir que dependen del producto antiguo).
 

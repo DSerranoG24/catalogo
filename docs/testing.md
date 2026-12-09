@@ -31,6 +31,24 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
+**Desde C-8b, despliegue 1 (09/12/2026, rama `c-8b-1`):** 34 suites `test:*-postgres`, todas pasan ([runbook](despliegue-c-8b.md)).
+- **Nueva `test:c-8b-code-postgres`:** recorre los flujos con las tablas antiguas presentes, comprueba que están vacías, las borra como lo hará el despliegue 2 y repite los flujos. Los flujos son: tienda pública, pedido, cotización, cliente del pedido, conversión a venta, anonimizar y borrar pedidos, catálogo y banners, borrado definitivo, cola de archivos, huérfanos, `/admin`, Inicio y cierre de cuenta. Control negativo: si la conversión vuelve a leer la línea con todas sus columnas, falla sin las tablas.
+- **`test:dashboard-postgres`:** añade la etapa `STORE_STEP_IS_THE_RULE_OF_CATALOGO`. Compara «Publica tu tienda» con los conteos de Catálogo en cada estado: sin referencias, sin precio o foto, precio 0, oculta, categoría oculta y visible, y tienda archivada.
+- **`test:catalog-deletion-postgres`:** sin tablas antiguas. `CIERRE_CON_PUBLICACION` pasa a `CIERRE_CON_INVENTARIO` y sale `RUTA_ANTERIOR_SIN_PEDIDOS_ENCOLA_SUS_ARCHIVOS` (la ruta `DELETE /catalogs/:id` se retira).
+- **Otras suites sin rutas ni filas antiguas:**
+  - `test:catalog-theme-postgres` ya no llama a `POST /catalogs` (sale `incompatibleCreateStatus`), y `test:c-2-migration-postgres` ya no usa su controlador (la tienda única la prueba `test:owner-store-postgres`).
+  - `test:owner-store-postgres` crea la segunda tienda con Prisma.
+  - `test:store-inventory-postgres` ya no lee `order_items.productId`.
+  - `test:catalog-highlights-postgres` y `test:inventory-postgres` comprueban con SQL la fila antigua de su época y la borran antes de las migraciones siguientes.
+  - Las suites de ventas, pagos y bloqueo usan líneas con variante.
+- **`test:c-2-migration-postgres` y el idioma:** compara el texto en inglés del error de PostgreSQL. En un clúster en español, poner `ALTER DATABASE … SET lc_messages = 'C'`.
+
+En `npm.cmd test` de la API (417 pruebas):
+- **Nuevas:** `legacy-catalog-models.test.ts` (2 pruebas). Falla si un archivo vuelve a usar los modelos antiguos (delegados, dobles, tipos, importaciones, SQL o líneas con `productId`), y prueba cada regla con ejemplos prohibidos y permitidos.
+- **`app.test.ts`:** suma las 8 rutas de catálogos retiradas a la lista de 404 y comprueba que siguen las vigentes.
+- **Borrada:** «the previous route still refuses a catalog with orders and now queues its files».
+- **Adaptadas:** el borrado de catálogo (doble estricto sin delegados antiguos), el cierre de cuenta, la cola de archivos («logos, banners and inventory photos»), la conversión (comprueba las columnas del `select`), el informe de huérfanos (4 fuentes) y el tema («on create/update» pasa a solo actualizar).
+
 **Desde C-8 (09/12/2026, rama `c-8`):** siguen las 33 suites `test:*-postgres` y pasan todas. Cambian:
 - `test:store-visibility-postgres` ya no falla de vez en cuando. **Causa:** los SKU de la prueba eran aleatorios (`randomUUID`), y la búsqueda acepta cada palabra en cualquier parte de la clave, SKU incluido; un SKU con «000» traía otra referencia a «ref 000» (cerca de un 0,7 % por variante). No era un fallo de la búsqueda. Ahora los SKU son solo letras, la búsqueda se repite 25 veces y un caso pone «000» en un SKU a propósito y comprueba que la otra referencia aparece. Pasó 6 de 6 seguidas.
 - `test:platform-metrics-postgres` añade la etapa `PUBLISHED_STORES_READ_THE_INVENTORY`: tiendas publicadas y referencias visibles de `/admin` frente a la regla de la tienda, con cada motivo de exclusión, un catálogo archivado, uno inactivo y uno con solo productos antiguos. La carga del `EXPLAIN` siembra referencias de Inventario en lugar de productos.
