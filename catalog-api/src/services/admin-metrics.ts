@@ -4,7 +4,7 @@ const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const cohort = z.object({ initiated: count, pending: count, confirmedCurrent: count, confirmedKnown: count, confirmedDated: count, legacyCancelledUnknown: count }).strict();
 export const metricsCountsSchema = z.object({
   accounts: z.object({ total: count, last7Days: count, last30Days: count, active: count, unverified: count }).strict(),
-  catalogs: z.object({ published: count, last7Days: count, last30Days: count }).strict(),
+  catalogs: z.object({ published: count, last7Days: count, last30Days: count, visibleReferences: count }).strict(),
   orders: z.object({ total: count, last7Days: count, last30Days: count }).strict(),
   repeat: z.object({ withOrders: count, repeating: count }).strict(),
   funnel: z.object({ allTime: cohort, last7Days: cohort, last30Days: cohort }).strict(),

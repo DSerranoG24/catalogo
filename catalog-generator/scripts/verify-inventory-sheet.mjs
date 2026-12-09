@@ -26,4 +26,37 @@ try {
   assert.equal(backendBodyLimit("PATCH", ["inventory", "batches", id, "rows"], "application/json"), 256 * 1024);
   assert.equal(backendBodyLimit("PATCH", ["inventory", "batches", "invalid", "rows"], "application/json"), 64 * 1024);
   console.log("PASS larger chunk body exception restricted to exact method/path/type/UUID");
+  for (const action of ["preview", "confirm"]) assert.equal(backendBodyLimit("POST", ["products", "catalog", id, "import", action], "application/json"), 64 * 1024);
+  assert.equal(backendBodyLimit("POST", ["products", "catalog", id, "photos", "item"], "multipart/form-data; boundary=x"), 5 * 1024 * 1024 + 64 * 1024);
+  console.log("PASS C-8: the retired product import and photos keep no larger limit");
+  {
+    // The real proxy: the Origin is checked before reading the body, and the declared and streamed limits apply (before C-8, in verify-product-import).
+    process.env.CATALOG_API_URL = "http://127.0.0.1:1/api";
+    const { NextRequest } = require("next/server");
+    const route = require("../app/api/backend/[...path]/route.ts");
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return new Response('{"success":true}', { headers: { "content-type": "application/json" } }); };
+    const parts = ["inventory", "workbook"], limit = 4 * 1024 * 1024;
+    async function request({ size = 70_000, origin = "http://localhost:3001", contentLength, pathParts = parts } = {}) {
+      const headers = { "content-type": "application/json" };
+      if (origin) headers.origin = origin;
+      if (contentLength) headers["content-length"] = String(contentLength);
+      const req = new NextRequest("http://localhost:3001/api/backend/" + pathParts.join("/"), { method: "PUT", headers, body: "x".repeat(size) });
+      let reads = 0;
+      const getReader = req.body.getReader.bind(req.body);
+      req.body.getReader = (...args) => { reads++; return getReader(...args); };
+      const response = await route.PUT(req, { params: Promise.resolve({ path: pathParts }) });
+      return { response, reads };
+    }
+    try {
+      for (const origin of [null, "http://other.invalid"]) { const result = await request({ origin }); assert.equal(result.response.status, 403); assert.equal(result.reads, 0); }
+      assert.equal(calls, 0);
+      const declared = await request({ contentLength: limit + 1 }); assert.equal(declared.response.status, 413); assert.equal(declared.reads, 0);
+      assert.equal((await request({ size: limit + 1 })).response.status, 413);
+      assert.equal((await request({ pathParts: ["inventory"] })).response.status, 413);
+      assert.equal((await request()).response.status, 200); assert.equal(calls, 1);
+    } finally { globalThis.fetch = originalFetch; }
+    console.log("PASS actual proxy: Origin before stream read; declared and streaming limits; ordinary JSON unchanged");
+  }
 } finally { if (previous) Module._extensions[".ts"] = previous; else delete Module._extensions[".ts"]; }

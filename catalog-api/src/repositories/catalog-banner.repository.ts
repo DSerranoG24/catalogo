@@ -2,19 +2,13 @@ import { prisma } from "../config/prisma";
 import { lockHighlightWrites } from "./catalog-write-lock";
 import { bannerFieldsSchema, createBannerSchema, type BannerInput } from "../schemas/catalog-banner.schema";
 import type { Prisma } from "@prisma/client";
-import { storeReadsInventory } from "../config/store-source";
 import { storeFilterWhere } from "../services/store-eligibility";
 
 /** C-6: the target is a reference or a category of the owner's inventory. A hidden one can be chosen: the store leaves the banner out until it is shown. */
-async function validateTarget(tx: Prisma.TransactionClient, catalogId: string, userId: string, data: BannerInput) {
-  if (storeReadsInventory()) {
-    const found = data.linkType === "PRODUCT" ? await tx.inventoryProduct.findFirst({ where: { id: data.linkValue, ownerId: userId, status: "ACTIVE", kind: { not: "SERVICE" } }, select: { id: true } })
-      : data.linkType === "CATEGORY" ? await tx.inventoryCategory.findFirst({ where: { id: data.linkValue, ownerId: userId }, select: { id: true } }) : true;
-    if (!found) throw new Error("BANNER_TARGET_INVALID");
-    return;
-  }
-  if (data.linkType === "PRODUCT" && !await tx.product.findFirst({ where: { id: data.linkValue, catalogId, active: true }, select: { id: true } })) throw new Error("BANNER_TARGET_INVALID");
-  if (data.linkType === "CATEGORY" && !await tx.category.findFirst({ where: { id: data.linkValue, catalogId, active: true }, select: { id: true } })) throw new Error("BANNER_TARGET_INVALID");
+async function validateTarget(tx: Prisma.TransactionClient, userId: string, data: BannerInput) {
+  const found = data.linkType === "PRODUCT" ? await tx.inventoryProduct.findFirst({ where: { id: data.linkValue, ownerId: userId, status: "ACTIVE", kind: { not: "SERVICE" } }, select: { id: true } })
+    : data.linkType === "CATEGORY" ? await tx.inventoryCategory.findFirst({ where: { id: data.linkValue, ownerId: userId }, select: { id: true } }) : true;
+  if (!found) throw new Error("BANNER_TARGET_INVALID");
 }
 
 export async function listBanners(catalogId: string, userId: string, database = prisma) {
@@ -39,7 +33,7 @@ export async function saveBanner(catalogId: string, userId: string, id: string |
     const data = bannerFieldsSchema.parse({ ...current, ...input });
     if (!current || data.linkType !== current.linkType || data.linkValue !== current.linkValue) {
       createBannerSchema.parse(data);
-      await validateTarget(tx, catalogId, userId, data);
+      await validateTarget(tx, userId, data);
     }
     const banners = await tx.catalogBanner.findMany({ where: { catalogId }, select: { id: true, position: true } });
     if (!current && banners.length >= 3) throw new Error("BANNER_LIMIT");
@@ -73,12 +67,4 @@ export async function reorderBanners(catalogId: string, userId: string, ids: str
     for (const [position, id] of ids.entries()) await tx.catalogBanner.update({ where: { id }, data: { position } });
     return { count: ids.length };
   });
-}
-
-export async function featuredStatus(catalogId: string, userId: string, database = prisma) {
-  if (!await database.catalog.findFirst({ where: { id: catalogId, userId }, select: { id: true } })) throw new Error("CATALOG_NOT_FOUND");
-  const products = await database.product.findMany({ where: { catalogId, catalog: { userId }, featured: true }, select: { id: true, name: true, active: true }, orderBy: [{ createdAt: "desc" }, { id: "asc" }] });
-  const validCount = products.filter(product => product.active).length;
-  return { products, selectedCount: products.length, validCount, visible: validCount >= 3 && validCount <= 5,
-    warning: products.length > 0 && validCount < 3 ? "Selecciona al menos tres productos activos para mostrar los destacados." : null };
 }

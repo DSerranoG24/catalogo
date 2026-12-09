@@ -9,7 +9,7 @@ export function sendStoreCartError(res: Response, error: StoreCartError) {
   return res.status(error.status).set("Cache-Control", "no-store").json({ success: false, code: error.code, message: error.message, ...error.detail });
 }
 
-/** Public store read from the inventory (docs/catalog-contract.md, 4.1). The routes choose between this and the previous code. */
+/** Public store read from the inventory (docs/catalog-contract.md, 4.1). Since C-8 it is the only one. */
 export function makePublicStoreController(deps = {
   catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart,
   signAll: (paths: string[]) => createProductImageSignedUrls(paths), today: () => bogotaToday(),

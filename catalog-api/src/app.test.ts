@@ -44,10 +44,10 @@ test("administrative routes reject missing and invalid JWTs", async () => {
     assert.equal(response.status, 401);
   }
   assert.equal((await fetch(`${baseUrl}/api/orders/00000000-0000-4000-8000-000000000001/customer-matches?phone=3000000000`)).status, 401);
-  const missingToken = await fetch(`${baseUrl}/api/products`);
+  const missingToken = await fetch(`${baseUrl}/api/catalogs`);
   assert.equal(missingToken.status, 401);
 
-  const invalidToken = await fetch(`${baseUrl}/api/products`, {
+  const invalidToken = await fetch(`${baseUrl}/api/catalogs`, {
     headers: { Authorization: "Bearer invalid-token" },
   });
   assert.equal(invalidToken.status, 401);
@@ -63,6 +63,42 @@ test("administrative routes reject missing and invalid JWTs", async () => {
     });
     assert.equal(response.status, 401);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
+  }
+});
+
+// C-8: the catalog of before (products, its categories, reviews, «Publicar en catálogo», featured products of the catalog) was retired.
+const retired = [
+  ["GET", "/api/products"], ["POST", "/api/products"], ["PUT", "/api/products/00000000-0000-4000-8000-000000000001"], ["GET", "/api/products/export"],
+  ["POST", "/api/products/import/preview"], ["GET", "/api/categories"], ["POST", "/api/categories"], ["DELETE", "/api/product-images/00000000-0000-4000-8000-000000000001"],
+  ["GET", "/api/reviews/pending"], ["PATCH", "/api/reviews/00000000-0000-4000-8000-000000000001"],
+  ["GET", "/api/public/catalogs/00000000-0000-4000-8000-000000000001/products/forro/reviews"], ["POST", "/api/public/catalogs/00000000-0000-4000-8000-000000000001/products/forro/reviews"],
+  ["GET", "/api/inventory/publications"], ["POST", "/api/inventory/publications"], ["PATCH", "/api/inventory/publications/00000000-0000-4000-8000-000000000001"],
+  ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001/featured"], ["PUT", "/api/catalogs/00000000-0000-4000-8000-000000000001/featured"],
+] as const;
+
+type Layer = { match(path: string): boolean; path: string; route?: { methods: Record<string, boolean> }; handle: { stack?: Layer[] } };
+/** Whether a route of the application answers this method and path, without authenticating: it walks the routers as Express does. */
+function routed(stack: Layer[], method: string, path: string): boolean {
+  return stack.some(layer => {
+    if (!layer.match(path)) return false;
+    if (layer.route) return Boolean(layer.route.methods[method.toLowerCase()] || layer.route.methods._all);
+    return Boolean(layer.handle.stack) && routed(layer.handle.stack!, method, path.slice(layer.path.length) || "/");
+  });
+}
+
+test("retired routes of the old catalog have no handler; anonymous requests get the generic 404", async () => {
+  const { default: app } = await import("./app.js") as unknown as { default: Express & { router: { stack: Layer[] } } };
+  for (const [method, path] of [["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001"], ["GET", "/api/public/catalogs/00000000-0000-4000-8000-000000000001"],
+    ["POST", "/api/inventory/items/00000000-0000-4000-8000-000000000001/images"], ["PUT", "/api/store/featured"]] as const) {
+    assert.equal(routed(app.router.stack, method, path), true, `${method} ${path} is still served`);
+  }
+  for (const [method, path] of retired) {
+    assert.equal(routed(app.router.stack, method, path), false, `${method} ${path} was retired`);
+    // Routers that authenticate at their mount answer 401 before their 404; the rest, the same 404 as any unknown route.
+    if (path.startsWith("/api/inventory/") || path.startsWith("/api/catalogs/")) continue;
+    const response = await fetch(`${baseUrl}${path}`, { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
+    assert.equal(response.status, 404, `${method} ${path}`);
+    assert.deepEqual(await response.json(), { success: false, error: "ROUTE_NOT_FOUND" });
   }
 });
 

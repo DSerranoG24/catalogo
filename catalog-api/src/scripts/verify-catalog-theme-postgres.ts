@@ -2,18 +2,14 @@ import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { spawnSync, spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { Prisma, PrismaClient } from "@prisma/client";
-
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
 
 const requireModule = createRequire(__filename);
 const runId = randomUUID().replaceAll("-", "");
@@ -122,11 +118,14 @@ async function main() {
   const { authenticate } = await import("../middlewares/auth.middleware.js");
   const { generateToken } = await import("../utils/jwt.js");
   const { updateCatalogController, createCatalogController } = await import("../controllers/catalog.controller.js");
-  const { getPublicCatalogController } = await import("../controllers/public-catalog.controller.js");
-  const { getPublicProductReviewsController } = await import("../controllers/product-review.controller.js");
+  const { makePublicStoreController } = await import("../controllers/public-store.controller.js");
+  const { findStoreCatalog, findStoreReferences, findStoreReference, quoteVariantCart } = await import("../repositories/public-store.repository.js");
+  const { bogotaToday } = await import("../services/expense-dates.js");
+  // C-8: the public store reads the inventory. Nothing to sign: these catalogs have no logo or references.
+  const store = makePublicStoreController({ catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart,
+    signAll: async () => new Map<string, string>(), today: bogotaToday });
   const app = express(); app.use(express.json());
-  app.get("/api/public/catalogs/:publicId", getPublicCatalogController);
-  app.get("/api/public/catalogs/:publicId/products/:productSlug/reviews", getPublicProductReviewsController);
+  app.get("/api/public/catalogs/:publicId", store.store);
   app.put("/api/catalogs/:id", authenticate, updateCatalogController);
   app.post("/api/catalogs", authenticate, createCatalogController);
   server = app.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -153,13 +152,6 @@ async function main() {
 
   stage = "NULL_CATALOG_REAL_DATABASE_FIXTURES";
   for (const catalog of catalogs) {
-    const category = await database.category.create({ data: { catalogId: catalog.id, name: "Selección", slug: "seleccion" }, select: { id: true } });
-    for (let index = 0; index < 21; index++) await database.product.create({ data: {
-      catalogId: catalog.id, categoryId: category.id, name: `Producto local ${index + 1}`, slug: `producto-${index}`, description: "Prueba local",
-      price: index === 1 ? 2000 : 1000, salePrice: index === 1 ? 1000 : null,
-      saleStartsAt: index === 1 ? new Date("2000-01-01T00:00:00Z") : null, saleEndsAt: index === 1 ? new Date("2099-01-01T00:00:00Z") : null,
-      createdAt: new Date(Date.UTC(2026, 9, 1, 12) - index * 1000),
-    }, select: { id: true } });
     const response = await fetch(`${base}/public/catalogs/${catalog.publicId}`);
     assert.equal(response.status, 200);
     const payload: unknown = await response.json();
@@ -167,43 +159,8 @@ async function main() {
     assert.ok(payload.catalog && typeof payload.catalog === "object" && "themePreset" in payload.catalog && payload.catalog.themePreset === null);
   }
   passed(stage);
-  // Only comparable with the reference recorded before block 2A. Never record a new one here to hide differences.
-  const baseline = path.join(tmpdir(), "catalog-theme-baseline.json");
-  if (!existsSync(baseline)) { visualEvidence = { skipped: "HISTORICAL_BASELINE_MISSING" }; return; }
-  stage = "NULL_VISUAL_HISTORICAL_COMPARISON";
-  const frontend = path.resolve("../catalog-generator");
-  const childEnv: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production", CATALOG_THEME_LOCAL_API: base };
-  delete childEnv.DATABASE_URL;
-  delete childEnv.JWT_SECRET;
-  delete childEnv.SUPABASE_SECRET_KEY;
-  const child = spawn(process.execPath, ["scripts/verify-ui-pilot.mjs", "--https-api", "--public-themes", "--null-themes-only", "--theme-baseline", baseline], {
-    cwd: frontend, env: childEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = ""; child.stdout.on("data", chunk => { output += String(chunk); }); child.stderr.on("data", chunk => { output += String(chunk); });
-  const [exitCode] = await once(child, "exit");
-  if (exitCode !== 0) {
-    observations.visualExitCode = typeof exitCode === "number" ? exitCode : -1;
-    const start = output.indexOf('{"success":false');
-    if (start >= 0) {
-      try {
-        const failure: unknown = JSON.parse(output.slice(start).trim());
-        if (failure && typeof failure === "object" && "reason" in failure && typeof failure.reason === "string") {
-          observations.visualFailure = failure.reason.replace(/(?:postgres(?:ql)?|https?):\/\/\S+/g, "[redacted-url]").slice(0, 400);
-        }
-      } catch { /* Only structured browser diagnostics are eligible for the report. */ }
-    }
-  }
-  assert.equal(exitCode, 0, "LOCAL_BROWSER_COMPARISON_FAILED");
-  const start = output.indexOf('{\n  "success"'); assert.ok(start >= 0);
-  const parsed: unknown = JSON.parse(output.slice(start));
-  assert.ok(parsed && typeof parsed === "object" && "success" in parsed && parsed.success === true && "publicThemes" in parsed);
-  assert.ok(parsed.publicThemes && typeof parsed.publicThemes === "object" && "comparisons" in parsed.publicThemes && parsed.publicThemes.comparisons === 112);
-  visualEvidence = {
-    realDatabase: true, comparisons: parsed.publicThemes.comparisons,
-    reviewStates: "reviewRegressions" in parsed.publicThemes && Array.isArray(parsed.publicThemes.reviewRegressions) ? parsed.publicThemes.reviewRegressions.length : 0,
-    artifacts: "artifacts" in parsed.publicThemes && typeof parsed.publicThemes.artifacts === "string" ? parsed.publicThemes.artifacts : null,
-  };
-  observations.visualComparisons = 112; passed(stage);
+  // C-8: the historical visual reference was taken with the products of the old store, which no longer exists.
+  visualEvidence = { skipped: "OLD_STORE_RETIRED" };
 }
 
 async function run() {

@@ -1,18 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { listBanners, saveBanner, removeBanner, reorderBanners, featuredStatus } from "../repositories/catalog-banner.repository";
+import { listBanners, saveBanner, removeBanner, reorderBanners } from "../repositories/catalog-banner.repository";
 import { findCatalogById } from "../repositories/catalog.repository";
 import { uploadProductImage, deleteProductImageFile, createProductImageSignedUrl } from "./storage.service";
 import type { BannerInput } from "../schemas/catalog-banner.schema";
 
 type BannerDependencies = {
-  list: typeof listBanners; save: typeof saveBanner; remove: typeof removeBanner; reorder: typeof reorderBanners; featured: typeof featuredStatus;
+  list: typeof listBanners; save: typeof saveBanner; remove: typeof removeBanner; reorder: typeof reorderBanners;
   owner: (catalogId: string, userId: string) => Promise<{ id: string; archivedAt?: Date | null } | null>;
   upload: (buffer: Buffer, path: string, mime: string) => Promise<unknown>;
   deleteImage: (path: string) => Promise<unknown>;
   sign: (path: string) => Promise<string>;
 };
 export function makeBannerService(deps: BannerDependencies = {
-  list: listBanners, save: saveBanner, remove: removeBanner, reorder: reorderBanners, featured: featuredStatus,
+  list: listBanners, save: saveBanner, remove: removeBanner, reorder: reorderBanners,
   owner: findCatalogById, upload: uploadProductImage, deleteImage: deleteProductImageFile, sign: createProductImageSignedUrl,
 }) {
   // Storage cleanup failures cannot turn a committed write into an apparent failure.
@@ -45,7 +45,6 @@ export function makeBannerService(deps: BannerDependencies = {
       await cleanup(await deps.remove(catalogId, userId, id));
     },
     reorder: deps.reorder,
-    featured: deps.featured,
   };
 }
 export type BannerService = ReturnType<typeof makeBannerService>;

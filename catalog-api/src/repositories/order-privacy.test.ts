@@ -4,14 +4,10 @@ import { readFileSync } from "node:fs";
 import { Prisma, type OrderStatus } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { anonymizeOrder, deletePendingOrder, deletedOrderKeyHash } from "./order-privacy.repository";
-import { getCartQuote } from "../services/cart-quote";
 import { createPublicOrder, findOrdersByCatalog } from "./order.repository";
 import { createPublicOrderSchema } from "../schemas/order.schema";
 import { CUSTOMER_CONSENT_VERSIONS } from "../services/customer-consent";
 import { anonymizeOrderSchema } from "../schemas/order-privacy.schema";
-
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
 
 const input = { confirmation: "ANONIMIZAR" as const, clientDataReviewed: true as const, redactProductNames: false, redactSellerFields: [] };
 const seller = { name: "Negocio", nit: null, phone: "1111111", whatsappPhone: null, address: null,
@@ -57,7 +53,6 @@ function fixture(status: OrderStatus = "COMPLETED") {
       findUnique: async () => state.deleted ? null : { id: state.order.id, total: state.order.total },
       create: async (args: Prisma.OrderCreateArgs) => { state.creates++; assert.equal(args.data.customerConsentVersion, "2026-10-27.v1"); return { id: "new" }; },
     };
-    if (key === "product") return { findMany: async () => [{ id: "product", name: "Producto", price: 2000, salePrice: null, saleStartsAt: null, saleEndsAt: null }] };
     throw new Error("Unexpected persistence call");
   } });
   return { database, locks, get state() { return state; } };
@@ -110,13 +105,13 @@ test("only PENDING deletion succeeds and exact name confirmation is checked unde
 test("deleted idempotency key cannot recreate the order after a retry", async () => {
   const store = fixture("PENDING");
   await deletePendingOrder("order", "owner", "Cliente prueba", store.database);
-  await assert.rejects(createPublicOrder("public", { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Dirección", consent: true, idempotencyKey: "old-key", items: [{ productId: "product", quantity: 2 }] }, store.database), /ORDER_DELETED/);
+  await assert.rejects(createPublicOrder("public", { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Dirección", consent: true, idempotencyKey: "old-key", items: [{ inventoryItemId: "00000000-0000-4000-8000-000000000001", quantity: 2, unitPrice: "2000" }] }, store.database), /ORDER_DELETED/);
   assert.equal(store.state.creates, 0);
   assert.match(store.state.markers[0] ?? "", /^[a-f0-9]{64}$/);
 });
 
 test("consent accepts displayed versions or transition null/omission, rejecting invented versions", () => {
-  const data = { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Dirección", consent: true, items: [{ productId: "11111111-1111-4111-8111-111111111111", quantity: 1 }] };
+  const data = { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Dirección", consent: true, items: [{ inventoryItemId: "11111111-1111-4111-8111-111111111111", quantity: 1, unitPrice: "2000" }] };
   for (const version of [undefined, null, "2026-10-27.v1"]) assert.equal(createPublicOrderSchema.safeParse({ ...data, customerConsentVersion: version }).success, true);
   assert.equal(createPublicOrderSchema.safeParse({ ...data, customerConsentVersion: "inventada" }).success, false);
   const frontend = readFileSync("../catalog-generator/lib/customer-consent.ts", "utf8");
@@ -124,14 +119,14 @@ test("consent accepts displayed versions or transition null/omission, rejecting 
   assert.ok(frontend.includes('version: "2026-10-27.v1"'));
 });
 
-test("new orders persist the displayed consent version; idempotent receipt leaves historical null intact", async () => {
+test("an idempotent receipt leaves a historical null consent version intact", async () => {
+  // The new order keeps the version shown: public-store.test.ts.
   const store = fixture("PENDING");
-  const data = { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Dirección", consent: true as const, customerConsentVersion: "2026-10-27.v1", items: [{ productId: "product", quantity: 2 }] };
-  await createPublicOrder("public", { ...data, quoteToken: (await getCartQuote("public", data.items, store.database)).token }, store.database);
+  const data = { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Dirección", consent: true as const, customerConsentVersion: "2026-10-27.v1",
+    items: [{ inventoryItemId: "00000000-0000-4000-8000-000000000001", quantity: 2, unitPrice: "2000" }] };
   await createPublicOrder("public", { ...data, idempotencyKey: "old-key" }, store.database);
-  assert.equal(store.state.creates, 1); assert.equal(store.state.order.customerConsentVersion, null);
+  assert.equal(store.state.creates, 0); assert.equal(store.state.order.customerConsentVersion, null);
 });
-
 test("order pagination keeps the owner filter, bounds reads, and rejects a foreign cursor", async () => {
   let ownsCursor = true, reads = 0;
   const database = new Proxy(prisma, { get(_target, key) {

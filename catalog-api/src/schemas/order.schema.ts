@@ -33,7 +33,7 @@ export const createPublicOrderSchema = z.object({
   consent: z.literal(true),
   customerConsentVersion: z.string().max(80).refine(isAcceptedConsentVersion, "Versión de consentimiento no admitida").nullable().optional(),
   notes: z.string().trim().max(500).optional(),
-  /** Only with products of the catalog (STORE_SOURCE=legacy); each variant brings the price seen. */
+  /** Sent by pages opened before C-4 (the products of the catalog, retired in C-8); ignored: each variant brings the price seen. */
   quoteToken: z.string().max(200).optional(),
   items: z.union([publicQuoteItemsSchema, variantLinesSchema]),
 });

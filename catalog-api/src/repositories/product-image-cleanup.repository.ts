@@ -1,23 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { assertOwnedStoragePath } from "../services/account-closure-worker";
 import { isStoredFilePath } from "../services/storage-path";
-
-const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const productPath = new RegExp(`^${uuid}/${uuid}/${uuid}\\.(?:jpeg|jpg|png|webp)$`, "i");
-
-export function assertProductImagePath(path: string, catalogId: string) {
-  assertOwnedStoragePath(path, [catalogId]);
-  if (!productPath.test(path)) throw new Error("INVALID_PRODUCT_CLEANUP_PATH");
-}
-
-export async function enqueueProductImages(tx: Prisma.TransactionClient, catalogId: string, images: { url: string }[]) {
-  for (const image of images) assertProductImagePath(image.url, catalogId);
-  if (!images.length) return;
-  await tx.productImageCleanupTask.createMany({
-    data: images.map(image => ({ catalogId, path: image.url, bucket: "product-images" })),
-    skipDuplicates: true,
-  });
-}
 
 /**
  * Queues any file of the API: catalog photos, logo, categories and banners (C-1b), or an orphan. `catalogId` is the folder that owns
@@ -32,7 +14,7 @@ export async function enqueueStoredFiles(tx: Prisma.TransactionClient, paths: st
   return count;
 }
 
-/** Whether a row still shows this file. The worker asks right before removing it. */
+/** Whether a row still shows this file. The worker asks right before removing it. The rows of `product_images` and `categories` count until C-8b drops them. */
 export async function isStoredFileInUse(tx: Prisma.TransactionClient, path: string) {
   return Boolean(await tx.productImage.findFirst({ where: { url: path }, select: { id: true } })
     ?? await tx.inventoryItemImage.findFirst({ where: { storagePath: path }, select: { id: true } })
@@ -40,11 +22,4 @@ export async function isStoredFileInUse(tx: Prisma.TransactionClient, path: stri
     ?? await tx.category.findFirst({ where: { imageUrl: path }, select: { id: true } })
     ?? await tx.catalog.findFirst({ where: { logoUrl: path }, select: { id: true } })
     ?? await tx.businessProfile.findFirst({ where: { logoUrl: path }, select: { ownerId: true } }));
-}
-
-export async function enqueueDeletedProductImages(tx: Prisma.TransactionClient, catalogId: string, productIds: string[]) {
-  const images = await tx.productImage.findMany({
-    where: { productId: { in: productIds }, product: { catalogId } }, select: { url: true },
-  });
-  await enqueueProductImages(tx, catalogId, images);
 }

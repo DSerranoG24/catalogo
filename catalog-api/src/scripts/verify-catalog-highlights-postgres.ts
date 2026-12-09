@@ -9,9 +9,6 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { Prisma, PrismaClient } from "@prisma/client";
 
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
-
 const requireModule = createRequire(__filename);
 const schema = `highlights_verify_${randomUUID().replaceAll("-", "")}`;
 const reportPath = process.argv[2] ?? path.join(tmpdir(), "catalog-highlights-postgres-results.json");
@@ -107,17 +104,8 @@ async function main() {
   assert.equal(await database.catalogBanner.count(), 0); passed();
   // Application modules are imported only after destination validation and migration.
   const { prisma } = await import("../config/prisma.js"); applicationDb = prisma;
-  const { updateProduct } = await import("../repositories/product.repository.js");
   const { saveBanner, reorderBanners } = await import("../repositories/catalog-banner.repository.js");
-  const { findPublicCatalog } = await import("../repositories/catalog.repository.js");
-  stage = "CONCURRENT_SIXTH_FEATURED";
-  const products = await Promise.all(Array.from({ length: 6 }, (_, i) => database.product.create({ data: { catalogId: catalog, name: `Producto ${i}`, slug: `p-${i}`, price: 1000 } })));
-  await database.product.updateMany({ where: { id: { in: products.slice(0, 4).map(row => row.id) } }, data: { featured: true } });
-  const selections = await Promise.allSettled(products.slice(4).map(product => updateProduct(product.id, owner, { featured: true }, database)));
-  assert.equal(selections.filter(result => result.status === "fulfilled").length, 1);
-  assert.ok(selections.some(result => result.status === "rejected" && result.reason instanceof Error && result.reason.message === "FEATURED_LIMIT"));
-  observations.featuredPersisted = await database.product.count({ where: { catalogId: catalog, featured: true } });
-  assert.equal(observations.featuredPersisted, 5); passed();
+  // C-8: the featured products and the banners pointing at catalog products left with the old store; the store marks references of the inventory.
   const bannerInput = { title: "Banner local", linkType: "EXTERNAL" as const, linkValue: "https://example.invalid" };
   stage = "CONCURRENT_FOURTH_BANNER";
   for (let i = 0; i < 2; i++) await saveBanner(catalog, owner, undefined, bannerInput, `${catalog}/banners/${randomUUID()}.png`, database);
@@ -130,14 +118,6 @@ async function main() {
   await reorderBanners(catalog, owner, [banners[1].id, banners[0].id, banners[2].id], database);
   assert.equal((await database.catalogBanner.findUniqueOrThrow({ where: { id: banners[1].id } })).position, 0);
   assert.equal((await database.catalogBanner.findUniqueOrThrow({ where: { id: banners[0].id } })).position, 1); passed();
-  stage = "BROKEN_DESTINATION_OMITTED_INDEPENDENTLY";
-  const doomed = await database.product.create({ data: { catalogId: catalog, name: "Destino", slug: "destino", price: 1000 } });
-  await saveBanner(catalog, owner, banners[0].id, { linkType: "PRODUCT", linkValue: doomed.id }, undefined, database);
-  await database.product.delete({ where: { id: doomed.id } });
-  const publicId = (await database.catalog.findUniqueOrThrow({ where: { id: catalog } })).publicId;
-  const visible = await findPublicCatalog(publicId, database); assert.ok(visible);
-  assert.equal(visible.banners.length, 2); assert.ok(visible.banners.every(row => row.id !== banners[0].id));
-  assert.equal(visible.featuredProducts.length, 5); observations.publicBannersAfterBrokenTarget = visible.banners.length; passed();
 }
 
 async function run() {

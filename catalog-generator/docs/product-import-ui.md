@@ -1,5 +1,7 @@
 # Importación de productos: fase 3B
 
+> **Retirado en C-8 (09/12/2026).** La interfaz de importación de productos se borró (sin pantalla desde C-6). Se conserva como historial.
+
 ## Alcance
 
 Interfaz en la pestaña Productos del workspace. El botón Importar Excel está en la cabecera de CatalogProductList, junto al contador. Abre un panel sobre la cuadrícula de editor/listado. La mejora posterior incorpora `rejectedRows` al contrato del lector local para identificar filas rechazadas; conserva el contrato del backend, las dependencias y el formato del archivo.

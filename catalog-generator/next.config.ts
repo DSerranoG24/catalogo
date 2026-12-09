@@ -3,7 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Resolve public metadata (and missing resources) before streaming a successful response.
   htmlLimitedBots: /.*/,
-  // C-6: one store per account, in /dashboard/catalogo. The old screens were per catalog; temporary, as a step back would need them.
+  // C-6: one store per account, in /dashboard/catalogo. C-8 retired the old screens per catalog: their links (bookmarks, history) land there.
+  // Not permanent, so that a browser does not keep it if the path is ever used again (scripts/verify-retired-routes.mjs).
   async redirects() {
     return [{ source: "/dashboard/catalogos/:path*", destination: "/dashboard/catalogo", permanent: false }];
   },

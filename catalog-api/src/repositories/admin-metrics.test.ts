@@ -11,7 +11,7 @@ import { presentMetrics, type MetricsCounts } from "../services/admin-metrics";
 const asOf = new Date("2026-10-25T03:00:00Z");
 function counts(): MetricsCounts {
   const cohort = { initiated: 0, pending: 0, confirmedCurrent: 0, confirmedKnown: 0, confirmedDated: 0, legacyCancelledUnknown: 0 };
-  return { accounts: { total: 0, last7Days: 0, last30Days: 0, active: 0, unverified: 0 }, catalogs: { published: 0, last7Days: 0, last30Days: 0 }, orders: { total: 0, last7Days: 0, last30Days: 0 }, repeat: { withOrders: 0, repeating: 0 }, funnel: { allTime: { ...cohort }, last7Days: { ...cohort }, last30Days: { ...cohort } }, daily: [] };
+  return { accounts: { total: 0, last7Days: 0, last30Days: 0, active: 0, unverified: 0 }, catalogs: { published: 0, last7Days: 0, last30Days: 0, visibleReferences: 0 }, orders: { total: 0, last7Days: 0, last30Days: 0 }, repeat: { withOrders: 0, repeating: 0 }, funnel: { allTime: { ...cohort }, last7Days: { ...cohort }, last30Days: { ...cohort } }, daily: [] };
 }
 
 test("metrics zero denominators are null and missing days become 30 dated zeros using Bogota, not UTC day", () => {
@@ -54,7 +54,7 @@ test("metrics repository uses one snapshot, database clock, bounded statements, 
       assert.ok("sql" in query); assert.ok(query.values.every(value => value instanceof Date && value.getTime() === asOf.getTime()));
       assert.doesNotMatch(query.sql, /customer|passwordHash|googleId|quotationSellerSnapshot|\bnotes\b|\bphone\b|\baddress\b/);
       assert.match(query.sql, /c.active AND c\."archivedAt" IS NULL/);
-      assert.match(query.sql, /p.active/); assert.match(query.sql, /firstConfirmedAt/); assert.match(query.sql, /date_trunc\('week'/);
+      assert.doesNotMatch(query.sql, /products/, "C-8: the old catalog does not count"); assert.match(query.sql, /FROM inventory_products p/); assert.match(query.sql, /firstConfirmedAt/); assert.match(query.sql, /date_trunc\('week'/);
       return [{ data: counts() }];
     };
     throw new Error("Unexpected database operation");

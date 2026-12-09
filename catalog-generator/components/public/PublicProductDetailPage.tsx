@@ -2,10 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, startTransition, useEffect, useState } from "react";
-import { Star } from "lucide-react";
+import { startTransition, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { publicApiRequest, PublicCatalog, PublicProduct, PublicProductReview, rememberPublicCatalogTemplate } from "@/lib/api";
+import { PublicCatalog, PublicProduct, rememberPublicCatalogTemplate } from "@/lib/api";
 import FloatingWhatsAppButton from "@/components/public/FloatingWhatsAppButton";
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
@@ -13,14 +12,6 @@ import { CATALOG_CART, VARIANT_CART, parsePublicCart, serializePublicCart, setPu
 import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
 import { initialVariant } from "@/lib/public-store";
 import PublicVariantPicker from "./PublicVariantPicker";
-
-type PublicReviewFeed = {
-  averageRating: number | null;
-  reviewCount: number;
-  reviews: PublicProductReview[];
-};
-
-const emptyReviewFeed: PublicReviewFeed = { averageRating: null, reviewCount: 0, reviews: [] };
 
 export default function PublicProductDetailPage({
   publicId,
@@ -43,13 +34,6 @@ export default function PublicProductDetailPage({
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(0);
   const [added, setAdded] = useState(false);
-  const [reviewFeed, setReviewFeed] = useState(emptyReviewFeed);
-  const [reviewName, setReviewName] = useState("");
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState("");
-  const [reviewSubmitting, setReviewSubmitting] = useState(false);
-  const [reviewError, setReviewError] = useState("");
-  const [reviewNotice, setReviewNotice] = useState("");
   const cartStorageKey = `catalogo-cart-${publicId}`;
 
   useEffect(() => {
@@ -67,22 +51,6 @@ export default function PublicProductDetailPage({
     }
   }, [cartStorageKey, cartVersion, shown.id]);
 
-  useEffect(() => {
-    // The store from the inventory has no reviews (catalog contract, D15).
-    if (variants) return;
-    let active = true;
-    publicApiRequest<PublicReviewFeed>(`/public/catalogs/${encodeURIComponent(publicId)}/products/${encodeURIComponent(product.slug)}/reviews`)
-      .then((result) => {
-        if (active) setReviewFeed(result);
-      })
-      .catch(() => {
-        if (active) setReviewError("No se pudieron cargar las opiniones en este momento.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [product, publicId, variants]);
-
   function addToOrder() {
     let storedCart = parsePublicCart(null, cartVersion);
     try {
@@ -98,32 +66,6 @@ export default function PublicProductDetailPage({
     router.push(`/c/${encodeURIComponent(publicId)}/carrito`);
   }
 
-  async function submitReview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!product) return;
-    setReviewSubmitting(true);
-    setReviewError("");
-    setReviewNotice("");
-    try {
-      const result = await publicApiRequest<{ message: string }>(`/public/catalogs/${encodeURIComponent(publicId)}/products/${encodeURIComponent(product.slug)}/reviews`, {
-        method: "POST",
-        body: JSON.stringify({
-          displayName: reviewName.trim() || undefined,
-          rating: reviewRating,
-          comment: reviewComment.trim(),
-        }),
-      });
-      setReviewNotice(result.message);
-      setReviewName("");
-      setReviewComment("");
-      setReviewRating(5);
-    } catch (requestError) {
-      setReviewError(requestError instanceof Error ? requestError.message : "No se pudo enviar tu reseña.");
-    } finally {
-      setReviewSubmitting(false);
-    }
-  }
-
   const image = shown.images[selectedImage];
   const isOnSale = shown.regularPrice !== null && shown.discountPercent !== null;
   const isTech = catalog.template === "TECH" || catalog.template === "GRID";
@@ -133,11 +75,9 @@ export default function PublicProductDetailPage({
   const foreground = isTech ? "text-[var(--catalog-text,#e5f2ff)]" : isBeauty ? "text-[var(--catalog-text,#552e48)]" : "text-[var(--catalog-text,#322c29)]";
   const accent = isTech ? "text-[var(--catalog-primary,#56e0c0)]" : isBeauty ? "text-[var(--catalog-primary,#b55271)]" : isFashion ? "text-[var(--catalog-primary,#9a554b)]" : "text-[var(--catalog-primary,#ad553b)]";
   const action = isTech ? "bg-[var(--catalog-primary,#56e0c0)] text-[var(--catalog-on-primary,#071421)] hover:bg-[var(--catalog-primary-hover,#8af3d8)]" : isBeauty ? "bg-[var(--catalog-primary,#b55271)] hover:bg-[var(--catalog-primary-hover,#98425f)]" : isFashion ? "bg-[var(--catalog-primary,#322c29)] hover:bg-[var(--catalog-primary-hover,#4c3f39)]" : "bg-[var(--catalog-primary,#263b31)] hover:bg-[var(--catalog-primary-hover,#192b22)]";
-  const reviewSurface = isTech ? "border-[var(--catalog-border-subtle,#26394a)] bg-[var(--catalog-surface,#0e1d2b)]" : isBeauty ? "border-[var(--catalog-border-subtle,#efd5dd)] bg-[var(--catalog-surface,#ffffff)]" : "border-[var(--catalog-border-subtle,#e5d9d0)] bg-[var(--catalog-surface,#fffaf6)]";
-  const reviewText = isTech ? "text-[var(--catalog-text,#e5f2ff)]" : isBeauty ? "text-[var(--catalog-text,#552e48)]" : "text-[var(--catalog-text,#322c29)]";
-  const reviewMuted = isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : isBeauty ? "text-[var(--catalog-text-muted,#896879)]" : "text-[var(--catalog-text-muted,#766b64)]";
-  const reviewInput = isTech ? "border-[var(--catalog-border,#26394a)] bg-[var(--catalog-surface,#091725)] text-[var(--catalog-text,#e5f2ff)] placeholder:text-[var(--catalog-text-muted,#7f94a8)] focus:border-[var(--catalog-focus,#56e0c0)]" : isBeauty ? "border-[var(--catalog-border,#efd5dd)] bg-[var(--catalog-surface,#fffaf9)] text-[var(--catalog-text,#552e48)] placeholder:text-[var(--catalog-text-muted,#b495a4)] focus:border-[var(--catalog-focus,#b55271)]" : "border-[var(--catalog-border,#dfd2c5)] bg-[var(--catalog-surface,#ffffff)] text-[var(--catalog-text,#322c29)] placeholder:text-[var(--catalog-text-muted,#a89a90)] focus:border-[var(--catalog-focus,#9a554b)]";
-  const reviewStar = isTech ? "text-[var(--catalog-primary,#56e0c0)] focus-visible:outline-[var(--catalog-focus,#56e0c0)]" : isBeauty ? "text-[var(--catalog-primary,#b55271)] focus-visible:outline-[var(--catalog-focus,#b55271)]" : "text-[var(--catalog-text-muted,#c28a35)] focus-visible:outline-[var(--catalog-focus,#c28a35)]";
+  const optionSurface = isTech ? "border-[var(--catalog-border-subtle,#26394a)] bg-[var(--catalog-surface,#0e1d2b)]" : isBeauty ? "border-[var(--catalog-border-subtle,#efd5dd)] bg-[var(--catalog-surface,#ffffff)]" : "border-[var(--catalog-border-subtle,#e5d9d0)] bg-[var(--catalog-surface,#fffaf6)]";
+  const bodyText = isTech ? "text-[var(--catalog-text,#e5f2ff)]" : isBeauty ? "text-[var(--catalog-text,#552e48)]" : "text-[var(--catalog-text,#322c29)]";
+  const mutedText = isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : isBeauty ? "text-[var(--catalog-text-muted,#896879)]" : "text-[var(--catalog-text-muted,#766b64)]";
 
   return (
     <main style={themeStyle} data-catalog-themed={themeStyle ? "true" : undefined} className={`${themeStyles.root} min-h-screen ${surface} ${foreground}`}>
@@ -185,8 +125,8 @@ export default function PublicProductDetailPage({
               </>}
             </div>
             {isOnSale && (shown.saleEndsAt || shown.offerEndsOn) && <p className="mt-2 text-xs font-semibold text-[var(--catalog-danger,#b42318)]">Oferta válida hasta {shown.offerEndsOn ? `el ${new Date(`${shown.offerEndsOn}T12:00:00Z`).toLocaleDateString("es-CO", { dateStyle: "long", timeZone: "America/Bogota" })}` : new Date(shown.saleEndsAt!).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}</p>}
-            {shown.availability && <p data-product-availability={shown.availability} aria-live="polite" className={`mt-3 text-sm font-semibold ${reviewText}`}>{cartAvailabilityText(shown)}</p>}
-            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${reviewSurface} ${reviewText}`} muted={reviewMuted} />}
+            {shown.availability && <p data-product-availability={shown.availability} aria-live="polite" className={`mt-3 text-sm font-semibold ${bodyText}`}>{cartAvailabilityText(shown)}</p>}
+            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${optionSurface} ${bodyText}`} muted={mutedText} />}
             <div className={`my-6 border-y py-5 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
               <h2 className={`text-xs font-semibold uppercase ${accent}`}>Detalles</h2>
               <p className={`mt-3 whitespace-pre-line text-sm leading-7 ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : "text-[var(--catalog-text-muted,#756b64)]"}`}>{product.description || "Consulta con la tienda para conocer más detalles de este producto."}</p>
@@ -201,59 +141,6 @@ export default function PublicProductDetailPage({
             </div>
           </div>
         </section>
-
-        {!variants && <section aria-labelledby="reviews-heading" className={`border-t py-8 sm:py-12 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : isBeauty ? "border-[var(--catalog-border-subtle,#efd5dd)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
-          <div className="grid gap-8 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-14">
-            <div>
-              <p className={`text-xs font-semibold uppercase ${accent}`}>Experiencias de clientes</p>
-              <h2 id="reviews-heading" className={`mt-2 font-serif text-3xl ${foreground}`}>Calificaciones y comentarios</h2>
-              <div className="mt-5 flex items-center gap-3">
-                <span className={`text-4xl font-semibold tabular-nums ${foreground}`}>{reviewFeed.averageRating?.toFixed(1) ?? "—"}</span>
-                <div>
-                  <div aria-label={reviewFeed.averageRating ? `${reviewFeed.averageRating.toFixed(1)} de 5 estrellas` : "Sin calificaciones"} className={`flex ${reviewStar}`}>
-                    {Array.from({ length: 5 }, (_, index) => <Star key={index} aria-hidden="true" size={17} fill={reviewFeed.averageRating && index < Math.round(reviewFeed.averageRating) ? "currentColor" : "none"} strokeWidth={1.8} />)}
-                  </div>
-                  <p className={`mt-1 text-xs ${reviewMuted}`}>{reviewFeed.reviewCount} {reviewFeed.reviewCount === 1 ? "reseña publicada" : "reseñas publicadas"}</p>
-                </div>
-              </div>
-              <form onSubmit={submitReview} className={`mt-7 space-y-4 rounded-2xl border p-4 shadow-sm sm:p-5 ${reviewSurface}`}>
-                <h3 className={`text-sm font-semibold ${reviewText}`}>Deja tu opinión</h3>
-                <fieldset>
-                  <legend className={`text-xs font-medium ${reviewMuted}`}>Tu calificación</legend>
-                  <div role="radiogroup" aria-label="Tu calificación" className="mt-2 flex gap-1">
-                    {Array.from({ length: 5 }, (_, index) => {
-                      const rating = index + 1;
-                      return <button key={rating} type="button" role="radio" aria-checked={reviewRating === rating} aria-label={`${rating} ${rating === 1 ? "estrella" : "estrellas"}`} onClick={() => setReviewRating(rating)} className={`grid size-9 place-items-center focus-visible:outline-2 ${reviewStar}`}><Star aria-hidden="true" size={21} fill={rating <= reviewRating ? "currentColor" : "none"} strokeWidth={1.8} /></button>;
-                    })}
-                  </div>
-                </fieldset>
-                <label className={`block text-xs font-medium ${reviewMuted}`}>Nombre público (opcional)<input maxLength={60} value={reviewName} onChange={(event) => setReviewName(event.target.value)} placeholder="Cómo quieres aparecer" className={`mt-1.5 min-h-11 w-full rounded-xl border px-3 text-sm outline-none focus:ring-2 focus:ring-current/10 ${reviewInput}`} /></label>
-                <label className={`block text-xs font-medium ${reviewMuted}`}>Comentario<textarea required minLength={10} maxLength={1200} rows={4} value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} placeholder="¿Qué te pareció el producto?" className={`mt-1.5 w-full resize-y rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-current/10 ${reviewInput}`} /></label>
-                <p className={`text-[11px] leading-5 ${reviewMuted}`}>La reseña se publicará cuando la tienda la apruebe. No se muestra como compra verificada.</p>
-                {reviewError && <p role="alert" className="bg-[var(--catalog-danger-surface,#fff1ec)] px-3 py-2 text-xs text-[var(--catalog-danger,#a5432a)]">{reviewError}</p>}
-                {reviewNotice && <p role="status" className="bg-[var(--catalog-success-surface,#edf5ed)] px-3 py-2 text-xs text-[var(--catalog-success,#24594d)]">{reviewNotice}</p>}
-                <button type="submit" disabled={reviewSubmitting} style={{ color: themeStyle?.["--catalog-on-primary"] ?? (isTech ? "#071421" : "#ffffff") }} className={`min-h-11 rounded-xl px-4 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-60 ${action}`}>{reviewSubmitting ? "Enviando..." : "Enviar reseña"}</button>
-              </form>
-            </div>
-
-            <div className={`divide-y rounded-2xl border px-5 ${isTech ? "divide-[var(--catalog-border-subtle,#26394a)] border-[var(--catalog-border-subtle,#26394a)]" : isBeauty ? "divide-[var(--catalog-border-subtle,#efd5dd)] border-[var(--catalog-border-subtle,#efd5dd)]" : "divide-[var(--catalog-border-subtle,#e5d9d0)] border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
-              {reviewError && reviewFeed.reviewCount === 0 ? <p className="py-6 text-sm text-[var(--catalog-text-muted,#68756e)]">{reviewError}</p> : reviewFeed.reviews.length === 0 ? (
-                <p className="py-6 text-sm text-[var(--catalog-text-muted,#68756e)]">Todavía no hay reseñas publicadas para este producto.</p>
-              ) : reviewFeed.reviews.map((review) => (
-                <article key={review.id} className="py-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className={`text-sm font-semibold ${reviewText}`}>{review.displayName || "Cliente"}</p>
-                    <time dateTime={review.createdAt} className={`text-xs ${reviewMuted}`}>{new Date(review.createdAt).toLocaleDateString("es-CO", { dateStyle: "medium" })}</time>
-                  </div>
-                  <div aria-label={`${review.rating} de 5 estrellas`} className={`mt-2 flex ${reviewStar}`}>
-                    {Array.from({ length: 5 }, (_, index) => <Star key={index} aria-hidden="true" size={14} fill={index < review.rating ? "currentColor" : "none"} strokeWidth={1.8} />)}
-                  </div>
-                  <p className={`mt-2 whitespace-pre-line text-sm leading-6 ${reviewMuted}`}>{review.comment}</p>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>}
       </div>
       <FloatingWhatsAppButton catalog={catalog} message={catalog.whatsappMessage?.trim() || `Hola, quisiera más información sobre ${productName}.`} />
     </main>

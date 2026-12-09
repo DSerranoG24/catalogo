@@ -247,13 +247,71 @@ async function main() {
   await new Promise<void>((resolve, reject) => server?.close(error => error ? reject(error) : resolve())); server = undefined;
   await clearFixtures();
 
+  stage = "PUBLISHED_STORES_READ_THE_INVENTORY";
+  // C-8: a published store is an open catalog whose owner has a reference that the store shows. The SQL of the metrics and the rule of
+  // the store (store-eligibility.ts) must agree; the products of the old catalog no longer count. Everything is rolled back.
+  const { storeFilterWhere } = await import("../services/store-eligibility.js");
+  const rollback = new Error("ROLLBACK_FIXTURES");
+  await db.$transaction(async tx => {
+    const account = async (name: string, catalog: { active?: boolean; archivedAt?: Date } | null) => {
+      const user = await tx.user.create({ data: { email: `${prefix}${name}@example.invalid` } });
+      const store = catalog ? await tx.catalog.create({ data: { userId: user.id, name: "Fixture", slug: `${prefix}${name}`, ...catalog } }) : null;
+      return { id: user.id, catalog: store?.id };
+    };
+    type Variant = { price?: bigint | null; photo?: boolean };
+    const reference = async (ownerId: string, data: { status?: "ACTIVE" | "ARCHIVED"; storeHidden?: boolean; kind?: "SERVICE"; categoryId?: string }, variants: Variant[] = [{}]) => {
+      const product = await tx.inventoryProduct.create({ data: { ownerId, name: "Fixture", ...data, ...(data.status === "ARCHIVED" ? { archivedAt: new Date() } : {}) } });
+      const photos: string[] = [];
+      for (const variant of variants) {
+        const item = await tx.inventoryItem.create({ data: { userId: ownerId, productId: product.id, name: "Fixture", sku: `SKU-${randomUUID()}`, stock: data.kind === "SERVICE" ? 0 : 1 } });
+        if (variant.price !== null) await tx.itemCommercialTerms.create({ data: { itemId: item.id, userId: ownerId, unitSalePrice: variant.price ?? 1000n, referenceUnitCost: 1n } });
+        if (variant.photo !== false) photos.push((await tx.inventoryItemImage.create({ data: { inventoryItemId: item.id, storagePath: `${ownerId}/inventory/${item.id}/${randomUUID()}.png`, isPrimary: true } })).id);
+      }
+      return { id: product.id, photos };
+    };
+    const shown = await account("shown", {});
+    await reference(shown.id, {});
+    // Its only priced variant has no photo, but the reference has one: it is shown.
+    const byReferencePhoto = await reference(shown.id, {}, [{ price: null }, { photo: false }]);
+    await tx.inventoryProduct.update({ where: { id: byReferencePhoto.id }, data: { primaryImageId: byReferencePhoto.photos[0] } });
+    const category = await tx.inventoryCategory.create({ data: { ownerId: shown.id, name: "Oculta" } });
+    await tx.storeCategorySettings.create({ data: { ownerId: shown.id, categoryId: category.id, hidden: true } });
+    for (const data of [{ status: "ARCHIVED" as const }, { storeHidden: true }, { kind: "SERVICE" as const }, { categoryId: category.id }]) await reference(shown.id, data);
+    await reference(shown.id, {}, [{ price: null }]); await reference(shown.id, {}, [{ price: 0n }]); await reference(shown.id, {}, [{ photo: false }]);
+    const unpriced = await account("unpriced", {});
+    await reference(unpriced.id, {}, [{ price: null }]);
+    const archived = await account("archived", { archivedAt: new Date() });
+    await reference(archived.id, {});
+    const inactive = await account("inactive", { active: false });
+    await reference(inactive.id, {});
+    const legacy = await account("legacy", {});
+    await tx.product.create({ data: { catalogId: legacy.catalog!, name: "Antiguo", slug: "antiguo", price: 1000, active: true } });
+
+    const rule = async (ownerId: string) => tx.inventoryProduct.count({ where: { ownerId, ...storeFilterWhere.visible } });
+    assert.deepEqual(await Promise.all([shown, unpriced, archived, inactive, legacy].map(owner => rule(owner.id))), [2, 0, 1, 1, 0], "the rule of the store");
+    // clock_timestamp: CURRENT_TIMESTAMP is the start of this transaction, before the rows created in it.
+    const [now] = await tx.$queryRaw<{ at: Date }[]>`SELECT clock_timestamp() AS at`; assert.ok(now);
+    const [row] = await tx.$queryRaw<{ data: unknown }[]>(adminMetricsSql(now.at)); assert.ok(row);
+    const metrics = presentMetrics(row.data, now.at);
+    observations.publishedStores = metrics.catalogs.published; observations.visibleReferences = metrics.catalogs.visibleReferences;
+    assert.deepEqual(metrics.catalogs, { published: 1, last7Days: 1, last30Days: 1, visibleReferences: 2 });
+    assert.deepEqual([metrics.accounts.total, metrics.accounts.active], [5, 4], "an account with references in Inventario is active");
+    throw rollback;
+  }, { timeout: 30000 }).catch((error: unknown) => { if (error !== rollback) throw error; });
+  assert.equal(await db.user.count({ where: { email: { startsWith: prefix } } }), 0);
+  passed(stage);
+
   stage = "REPRESENTATIVE_FIXTURES_AND_EXPLAIN";
   await db.$executeRaw(Prisma.sql`INSERT INTO users (id,email,"createdAt","updatedAt") SELECT ${prefix} || i, ${prefix} || i || '@example.invalid', CURRENT_TIMESTAMP - (i % 365) * interval '1 day', CURRENT_TIMESTAMP FROM generate_series(1, ${accountCount}::int) AS i`);
   await db.$executeRaw(Prisma.sql`INSERT INTO catalogs (id,"userId",name,slug,"publicId",active,"createdAt","updatedAt") SELECT ${prefix} || i, ${prefix} || i, 'Fixture', ${prefix} || i, ${prefix} || i, i % 10 <> 0, CURRENT_TIMESTAMP - (i % 365) * interval '1 day', CURRENT_TIMESTAMP FROM generate_series(1, ${accountCount}::int) AS i`);
+  // C-8: the store reads the inventory. 50 references per account; one in five without a price, one in two with a photo.
   const productCount = accountCount * 50;
-  await db.$executeRaw(Prisma.sql`INSERT INTO products (id,"catalogId",name,slug,price,active,"createdAt","updatedAt") SELECT ${prefix} || i, ${prefix} || (1 + ((i - 1) % ${accountCount}::int)), 'Fixture', ${prefix} || i, 100, i % 5 <> 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM generate_series(1, ${productCount}::int) AS i`);
+  await db.$executeRaw(Prisma.sql`INSERT INTO inventory_products (id,"ownerId",name,"updatedAt") SELECT ${prefix} || i, ${prefix} || (1 + ((i - 1) % ${accountCount}::int)), 'Fixture', CURRENT_TIMESTAMP FROM generate_series(1, ${productCount}::int) AS i`);
+  await db.$executeRaw(Prisma.sql`INSERT INTO inventory_items (id,"userId","productId",name,sku,"updatedAt") SELECT ${prefix} || i, ${prefix} || (1 + ((i - 1) % ${accountCount}::int)), ${prefix} || i, 'Fixture', ${prefix} || i, CURRENT_TIMESTAMP FROM generate_series(1, ${productCount}::int) AS i`);
+  await db.$executeRaw(Prisma.sql`INSERT INTO item_commercial_terms ("itemId","userId","unitSalePrice","updatedAt") SELECT ${prefix} || i, ${prefix} || (1 + ((i - 1) % ${accountCount}::int)), 1000, CURRENT_TIMESTAMP FROM generate_series(1, ${productCount}::int) AS i WHERE i % 5 <> 0`);
+  await db.$executeRaw(Prisma.sql`INSERT INTO "InventoryItemImage" (id,"inventoryItemId","storagePath","updatedAt") SELECT ${prefix} || i, ${prefix} || i, ${prefix} || (1 + ((i - 1) % ${accountCount}::int)) || '/inventory/' || i || '.png', CURRENT_TIMESTAMP FROM generate_series(1, ${productCount}::int) AS i WHERE i % 2 = 0`);
   await db.$executeRaw(Prisma.sql`INSERT INTO orders (id,"catalogId","customerName","customerPhone",total,status,"createdAt","updatedAt") SELECT ${prefix} || i, ${prefix} || (1 + ((i - 1) % ${accountCount}::int)), 'PRIVATE_CANARY', 'PRIVATE_PHONE', 100, (CASE WHEN i % 4 = 0 THEN 'CANCELLED' WHEN i % 4 = 1 THEN 'CONFIRMED' WHEN i % 4 = 2 THEN 'COMPLETED' ELSE 'PENDING' END)::"OrderStatus", CURRENT_TIMESTAMP - (i % 365) * interval '1 day' - (i % 86400) * interval '1 second', CURRENT_TIMESTAMP FROM generate_series(1, ${orderCount}::int) AS i`);
-  for (const table of ["users", "catalogs", "products", "orders"]) await db.$executeRawUnsafe(`ANALYZE "${schema}"."${table}"`);
+  for (const table of ["users", "catalogs", "inventory_products", "inventory_items", "item_commercial_terms", "InventoryItemImage", "orders"]) await db.$executeRawUnsafe(`ANALYZE "${schema}"."${table}"`);
   const [clock] = await db.$queryRaw<{ at: Date }[]>`SELECT CURRENT_TIMESTAMP AS at`; assert.ok(clock);
   for (const scenario of ["first_run", "warm_repeat"]) {
     const plan = await db.$transaction(async tx => {

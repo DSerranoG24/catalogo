@@ -1,12 +1,8 @@
 import { prisma } from "../config/prisma";
-import { BUSINESS_FIELDS, datosDelNegocio, withBusiness } from "./business-profile.repository";
+import { BUSINESS_FIELDS, datosDelNegocio } from "./business-profile.repository";
 import { quotationCatalogFieldsSchema } from "../schemas/catalog.schema";
 import { assertCatalogThemeCompatibility } from "../schemas/catalog-theme";
 import { assertStoreUpdate } from "../services/owner-store";
-import { resolvePublicHighlights } from "../services/public-catalog-highlights";
-import { publicAvailability } from "../services/public-availability";
-import { resolvePublicProductPrice } from "../services/public-product-price";
-import { pricedTermsSelect } from "../services/current-price";
 
 export async function createCatalog(data: {
   userId: string;
@@ -153,99 +149,4 @@ export async function countCatalogOrders(
   catalogId: string
 ) {
   return prisma.order.count({ where: { catalogId } });
-}
-
-export async function findPublicCatalog(publicId: string, database = prisma) {
-  const catalog = await database.catalog.findFirst({
-    where: { publicId, active: true, archivedAt: null },
-    select: {
-      userId: true,
-      publicId: true,
-      name: true,
-      slug: true,
-      description: true,
-      logoUrl: true,
-      whatsappPhone: true,
-      whatsappMessage: true,
-      phone: true,
-      address: true,
-      businessHours: true,
-      instagramUrl: true,
-      facebookUrl: true,
-      tiktokUrl: true,
-      email: true,
-      mapUrl: true,
-      template: true,
-      themePreset: true,
-      layoutPreset: true,
-      banners: {
-        where: { active: true },
-        select: { id: true, imagePath: true, title: true, subtitle: true, linkType: true, linkValue: true, position: true },
-        orderBy: [{ position: "asc" }, { id: "asc" }],
-        take: 3,
-      },
-      categories: {
-        where: { active: true },
-        select: { id: true, name: true, slug: true, imageUrl: true, position: true },
-        orderBy: { position: "asc" },
-      },
-      products: {
-        where: { active: true },
-        select: {
-          id: true,
-          featured: true,
-          categoryId: true,
-          name: true,
-          slug: true,
-          description: true,
-          brand: true,
-          model: true,
-          stock: true,
-          price: true,
-          salePrice: true,
-          saleStartsAt: true,
-          saleEndsAt: true,
-          category: { select: { id: true, name: true } },
-          inventoryItem: {
-            select: {
-              userId: true,
-              stock: true,
-              minimumStock: true,
-              commercialTerms: { select: { userId: true, ...pricedTermsSelect } },
-              images: {
-                where: { isPrimary: true },
-                select: { id: true, storagePath: true, alt: true, position: true },
-                orderBy: [{ position: "asc" }, { id: "asc" }],
-                take: 1,
-              },
-            },
-          },
-          publication: { select: { userId: true, priceOverride: true } },
-          images: {
-            select: { id: true, url: true, alt: true, position: true },
-            orderBy: { position: "asc" },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      },
-    },
-  });
-  if (!catalog) return null;
-  const products = catalog.products.flatMap(({ inventoryItem, publication, stock, ...product }) => {
-    const ownedInventory = inventoryItem?.userId === catalog.userId ? inventoryItem : null;
-    if (inventoryItem && !ownedInventory) return [];
-    const price = resolvePublicProductPrice({ ...product, inventoryItem, publication }, catalog.userId);
-    if (price === null) return [];
-    const inheritedImage = ownedInventory?.images[0];
-    return [{
-      ...product,
-      price,
-      availability: publicAvailability(ownedInventory?.stock ?? stock, ownedInventory?.minimumStock),
-      images: inheritedImage
-        ? [{ id: inheritedImage.id, url: inheritedImage.storagePath, alt: inheritedImage.alt, position: inheritedImage.position }]
-        : product.images,
-    }];
-  });
-  const { userId: _userId, ...publicCatalog } = withBusiness(catalog, await datosDelNegocio(catalog.userId, database));
-  return { ...publicCatalog, products, ...resolvePublicHighlights(products, catalog.categories, catalog.banners) };
 }

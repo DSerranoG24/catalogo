@@ -4,7 +4,6 @@ import test from "node:test";
 import express from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
-import { storeReadsInventory } from "../config/store-source";
 import { makePublicStoreController } from "../controllers/public-store.controller";
 import { createPublicOrder } from "../repositories/order.repository";
 import { createPublicOrderSchema, storeQuoteSchema } from "../schemas/order.schema";
@@ -263,21 +262,16 @@ test("createPublicOrder reads only variants of the owner, saves the copy and ans
     if (key === "order") return { findUnique: async () => receipt, create: async (args: Prisma.OrderCreateArgs) => { saved.push(args); return { id: "order" }; } };
     throw new Error(`Unexpected ${String(key)}`);
   } });
-  const buyer = { customerName: "Ana", customerPhone: "3001234567", customerAddress: "Calle 10 # 20-30", consent: true as const, idempotencyKey: "key" };
+  const buyer = { customerName: "Ana", customerPhone: "3001234567", customerAddress: "Calle 10 # 20-30", consent: true as const, idempotencyKey: "key", customerConsentVersion: "2026-10-27.v1" };
   await createPublicOrder("public", { ...buyer, items: [{ inventoryItemId: uuid(1), quantity: 2, unitPrice: "50000" }] }, database);
   assert.equal(saved[0]!.data.total, 100_000n);
+  assert.equal(saved[0]!.data.customerConsentVersion, "2026-10-27.v1", "the order keeps the consent version shown");
+  for (const key of ["quotationNumber", "quotationToken", "quotationIssuedAt", "quotationSellerSnapshot"])
+    assert.ok(!(key in saved[0]!.data), "the quotation does not take part in the purchase transaction");
   assert.deepEqual(saved[0]!.data.items, { create: [{ inventoryItemId: uuid(1), productRefId: `ref-${uuid(1)}`, variantLabel: null, productName: "Forro iPhone 13", quantity: 2, unitPrice: 50_000n, subtotal: 100_000n, offerApplied: false }] });
   const old = { ...buyer, items: [{ productId: uuid(1), quantity: 2 }] };
   await assert.rejects(createPublicOrder("public", old, database), (error: unknown) => error instanceof StoreCartError && error.code === "STORE_UPDATED");
   receipt = { id: "before" };
   assert.deepEqual(await createPublicOrder("public", old, database), receipt, "an order created before the deployment is not asked again");
   assert.equal(saved.length, 1);
-});
-
-test("the switch: the inventory by default, the catalog products only with legacy", () => {
-  const before = process.env.STORE_SOURCE;
-  try {
-    delete process.env.STORE_SOURCE; assert.equal(storeReadsInventory(), true);
-    for (const [value, expected] of [["", true], ["inventory", true], ["otro", true], ["legacy", false], [" LEGACY ", false]] as const) { process.env.STORE_SOURCE = value; assert.equal(storeReadsInventory(), expected, value); }
-  } finally { if (before === undefined) delete process.env.STORE_SOURCE; else process.env.STORE_SOURCE = before; }
 });

@@ -1,5 +1,7 @@
 # Importación de productos: fase 3A
 
+> **Retirado en C-8 (09/12/2026).** El lector, la plantilla y la excepción del proxy de la importación de productos se borraron. Solo quedan las defensas ZIP y XML (`lib/product-import/zip.ts`, `xml-guard.ts`), que usa la hoja de Inventario. Se conserva como historial.
+
 Este módulo aporta lector local, plantilla y excepción del proxy. La interfaz y confirmación se describen en [flujo UI](product-import-ui.md); el [contrato del backend](../../docs/product-import.md) recibe solo JSON.
 
 ## Uso del lector

@@ -7,9 +7,6 @@ import express, { type NextFunction, type Response } from "express";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { createMigratedSchema } from "./local-migrated-schema";
 
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
-
 /**
  * Catálogo C-3 (docs/catalog-contract.md, 4.2 and 4.3): the price of today and the offers, on real PostgreSQL through the HTTP
  * routes. The offers are of today's Bogotá day; the sales read their day from a clock that the checks move forward.
@@ -26,7 +23,6 @@ async function main() {
     const { setInventoryTerms } = await import("../services/inventory-batch.service.js");
     const { makeSalesRouter } = await import("../routes/sales.routes.js");
     const { makeSaleService } = await import("../services/sale.service.js");
-    const { getCartQuote } = await import("../services/cart-quote.js");
     const { createPublicOrder } = await import("../repositories/order.repository.js");
     const { bogotaToday, toDbDate, fromDbDate } = await import("../services/expense-dates.js");
     disconnect = () => prisma.$disconnect();
@@ -148,12 +144,11 @@ async function main() {
     await assert.rejects(db.itemCommercialTerms.update({ where: { itemId }, data: { offerPrice: 46_000n } }), /ITEM_OFFER_NOT_BELOW_LIST_PRICE/);
     passed.push("The trigger refuses an offer equal to the list price or above it");
 
-    // ---- An order of a published product, converted ----
+    // ---- An order of the store, converted (C-8: the store sells the variants of the inventory) ----
     const catalog = await db.catalog.create({ data: { userId: owner, name: "Tienda", slug: "tienda", whatsappPhone: "+573000000000" } });
-    const published = await db.product.create({ data: { catalogId: catalog.id, inventoryItemId: itemId, name: "Forro", slug: "forro", price: 50_000 } });
-    const items = [{ productId: published.id, quantity: 1 }];
-    const order = async () => { const quote = await getCartQuote(catalog.publicId, items, db);
-      return createPublicOrder(catalog.publicId, { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Calle 1", consent: true, items, quoteToken: quote.token }, db); };
+    await db.inventoryItemImage.create({ data: { inventoryItemId: itemId, storagePath: `${owner}/inventory/${itemId}/${randomUUID()}.png`, isPrimary: true } });
+    const items = [{ inventoryItemId: itemId, quantity: 1, unitPrice: "40000" }];
+    const order = async () => createPublicOrder(catalog.publicId, { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Calle 1", consent: true, items }, db);
     const atOffer = await order(), expired = await order();
     const orderLine = await db.orderItem.findFirstOrThrow({ where: { orderId: atOffer.id } });
     assert.deepEqual([orderLine.unitPrice, orderLine.offerApplied], [40_000n, true]);

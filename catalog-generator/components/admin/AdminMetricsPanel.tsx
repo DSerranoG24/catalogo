@@ -44,8 +44,8 @@ export default function AdminMetricsPanel() {
       <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[
           { title: "Cuentas creadas", value: data.accounts.total, detail: `7 días: ${number(data.accounts.last7Days)} · 30 días: ${number(data.accounts.last30Days)}` },
-          { title: "Cuentas con productos", value: data.accounts.active, detail: `${percentage(data.accounts.activePercent)} de las cuentas. Al menos un producto existente, aunque esté inactivo.` },
-          { title: "Catálogos publicados", value: data.catalogs.published, detail: `Activos, no archivados y con producto activo. Creados en el periodo que siguen publicados: 7 días ${number(data.catalogs.last7Days)} · 30 días ${number(data.catalogs.last30Days)}.` },
+          { title: "Cuentas con productos", value: data.accounts.active, detail: `${percentage(data.accounts.activePercent)} de las cuentas. Al menos una referencia en Inventario, aunque esté archivada.` },
+          { title: "Catálogos publicados", value: data.catalogs.published, detail: `Activos, no archivados y con al menos una referencia visible en la tienda${data.catalogs.visibleReferences === null ? "" : ` (${number(data.catalogs.visibleReferences)} referencias visibles en total)`}. Creados en el periodo que siguen publicados: 7 días ${number(data.catalogs.last7Days)} · 30 días ${number(data.catalogs.last30Days)}.` },
           { title: "Pedidos registrados", value: data.orders.total, detail: `Incluye cancelados. 7 días: ${number(data.orders.last7Days)} · 30 días: ${number(data.orders.last30Days)}` },
           { title: "Repetición histórica acumulada", value: data.repeat.repeating, detail: `${percentage(data.repeat.percent)} de ${number(data.repeat.withOrders)} cuentas con pedidos. Pedidos en dos o más semanas de lunes a domingo, aunque fueran hace un año.` },
           { title: "Correos sin verificar", value: data.accounts.unverified, detail: `${percentage(data.accounts.unverifiedPercent)} de las cuentas.` },

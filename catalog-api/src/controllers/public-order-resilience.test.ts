@@ -3,52 +3,32 @@ import { once } from "node:events";
 import test from "node:test";
 import express from "express";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
-import { prisma } from "../config/prisma";
-import { getCartQuote, QuoteChangedError } from "../services/cart-quote";
-import { createPublicOrder } from "../repositories/order.repository";
+import type { createPublicOrder } from "../repositories/order.repository";
 import { quotationBaseUrl } from "../services/quotation-data";
 import { QuotationFailureEvent } from "../services/quotation-errors";
 import type { makePublicOrderController } from "./public-catalog.controller";
 
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
-
 const publicId = "11111111-1111-4111-8111-111111111111";
-const productId = "22222222-2222-4222-8222-222222222222";
+const inventoryItemId = "22222222-2222-4222-8222-222222222222";
 const orderId = "33333333-3333-4333-8333-333333333333";
 const createdAt = new Date("2026-10-24T10:00:00Z");
 const receipt = { id: orderId, status: "PENDING" as const, total: 2500n, createdAt,
   items: [{ productName: "Producto", quantity: 2, unitPrice: 1250n, subtotal: 2500n }] };
 type Dependencies = NonNullable<Parameters<typeof makePublicOrderController>[0]>;
 
-// Exercise the real order repository and its idempotency against an isolated persistence double.
+// C-8: the order repository has its own tests (public-store, PostgreSQL); here a double with idempotency by key
+// isolates what the controller does after the commit.
 function purchaseStore() {
   let saved: typeof receipt | null = null;
   let writes = 0;
-  const database = new Proxy(prisma, {
-    get(_target, key) {
-      if (key === "$transaction") return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => fn(database);
-      if (key === "$queryRaw") return async () => [{ id: "catalog" }];
-      if (key === "orderDeletionMarker") return { findUnique: async () => null };
-      if (key === "catalog") return { findFirst: async () => ({ id: "catalog" }) };
-      if (key === "product") return { findMany: async () => [{ id: productId, name: "Producto", stock: 10, price: 1250, salePrice: null, saleStartsAt: null, saleEndsAt: null }] };
-      if (key === "order") return {
-        findUnique: async () => saved,
-        create: async (args: Prisma.OrderCreateArgs) => {
-          assert.equal(args.data.total, 2500);
-          assert.equal(args.data.quotationNumber, undefined);
-          assert.equal(args.data.quotationToken, undefined);
-          writes++;
-          saved = receipt;
-          return saved;
-        },
-      };
-      throw new Error("Unexpected database operation");
-    },
-  });
-  return { create: (id: string, data: Parameters<typeof createPublicOrder>[1]) => createPublicOrder(id, data, database),
-    quote: () => getCartQuote(publicId, [{ productId, quantity: 2 }], database),
+  const create = async (_id: string, data: Parameters<typeof createPublicOrder>[1]) => {
+    assert.equal(data.idempotencyKey, "same-purchase");
+    if (saved) return saved;
+    writes++;
+    saved = receipt;
+    return saved;
+  };
+  return { create: create as unknown as Dependencies["create"],
     get writes() { return writes; }, get saved() { return saved; } };
 }
 
@@ -79,8 +59,8 @@ async function withController(overrides: Partial<Dependencies>, verify: (context
     await verify({ events, store, submit: async () => {
       const response = await fetch(`http://127.0.0.1:${address.port}/catalogs/${publicId}/orders`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quoteToken: (await store.quote()).token, idempotencyKey: "same-purchase", customerName: "Cliente de prueba", customerPhone: "3000000000",
-          customerAddress: "Dirección de prueba", consent: true, items: [{ productId, quantity: 2 }] }),
+        body: JSON.stringify({ idempotencyKey: "same-purchase", customerName: "Cliente de prueba", customerPhone: "3000000000",
+          customerAddress: "Dirección de prueba", consent: true, items: [{ inventoryItemId, quantity: 2, unitPrice: "1250" }] }),
       });
       assert.equal(response.status, 201);
       const result = bodySchema.parse(await response.json());
@@ -146,31 +126,4 @@ test("quotation formatting failure returns 201 with all quotation fields null", 
     assert.equal(result.order.quotationIssuedAt, null);
     assert.equal(events[0]?.errorCode, "QUOTATION_INTEGRITY");
   });
-});
-
-test("quote conflicts return identifiable 409, current public quote and never issue a PDF", async () => {
-  process.env.SUPABASE_URL = "https://example.supabase.co";
-  process.env.SUPABASE_SECRET_KEY = "local-test-placeholder";
-  const { makePublicOrderController } = await import("./public-catalog.controller.js");
-  const store = purchaseStore();
-  const quote = await store.quote();
-  let issued = 0;
-  const app = express(); app.use(express.json());
-  app.post("/:publicId/orders", makePublicOrderController({
-    create: async () => { throw new QuoteChangedError(quote); },
-    issue: async () => { issued++; return null; }, base: () => "https://example.invalid", log: () => {},
-  }));
-  const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  try {
-    const response = await fetch(`http://127.0.0.1:${address.port}/${publicId}/orders`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customerName: "Test", customerPhone: "0000000", customerAddress: "Test address", consent: true, items: [{ productId, quantity: 2 }], quoteToken: quote.token }),
-    });
-    assert.equal(response.status, 409);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    const body = await response.json();
-    assert.equal(body.code, "QUOTE_CHANGED"); assert.deepEqual(body.quote, quote);
-    assert.equal(issued, 0); assert.equal(store.writes, 0);
-  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });

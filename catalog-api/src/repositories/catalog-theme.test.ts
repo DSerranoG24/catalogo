@@ -4,7 +4,8 @@ import express from "express";
 import { once } from "node:events";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { prisma } from "../config/prisma";
-import { createCatalog, findPublicCatalog, updateCatalog } from "./catalog.repository";
+import { createCatalog, updateCatalog } from "./catalog.repository";
+import { storeCatalogSelect } from "../services/public-store";
 import type { Prisma } from "@prisma/client";
 import { CatalogThemeError } from "../schemas/catalog-theme";
 
@@ -151,20 +152,12 @@ test("HTTP controller rejects forged presets and incompatible partial updates wi
   }
 });
 
-test("public catalog explicitly selects its preset and keeps publication filters", async () => {
-  const calls: { where: unknown; select: { themePreset?: boolean } }[] = [];
-  const database = new Proxy(prisma, { get(_target, key) {
-    if (key === "businessProfile") return { findUnique: async () => null };
-    if (key === "catalog") return {
-      findFirst: async (args: typeof calls[number]) => { calls.push(args); return null; },
-    };
-    throw new Error("Unexpected database call");
-  } });
-  await findPublicCatalog("public-id", database);
-  assert.deepEqual(calls[0]?.where, { publicId: "public-id", active: true, archivedAt: null });
-  assert.equal(calls[0]?.select.themePreset, true);
+test("the public store selects the preset and the layout as saved, without interpreting them", () => {
+  // C-8: the store reads the inventory; the design of the catalog travels as it is (public-store.test.ts covers the page).
+  assert.equal(storeCatalogSelect.themePreset, true);
+  assert.equal(storeCatalogSelect.layoutPreset, true);
+  assert.equal(storeCatalogSelect.template, true);
 });
-
 
 test("layout updates preserve omission, clear with null and keep owner filtering", async () => {
   const row: { layoutPreset: string | null; name: string } = { layoutPreset: null, name: "Local" };
@@ -189,18 +182,4 @@ test("layout updates preserve omission, clear with null and keep owner filtering
   assert.equal(row.layoutPreset, "sidebar-compact");
   await updateCatalog("catalog", "owner", { layoutPreset: null }, database);
   assert.equal(row.layoutPreset, null);
-});
-
-test("public catalog selects layoutPreset without interpreting unknown persisted identifiers", async () => {
-  const database = new Proxy(prisma, { get(_target, key) {
-    if (key === "businessProfile") return { findUnique: async () => null };
-    if (key === "catalog") return { findFirst: async (args: { where: { userId?: string }; select: { layoutPreset?: boolean } }) => {
-      if (!("publicId" in args.where)) return null; // «Mi negocio» without a ficha
-      assert.equal(args.select.layoutPreset, true);
-      return { layoutPreset: "future-layout", products: [], categories: [], banners: [] };
-    } };
-    throw new Error("Unexpected database call");
-  } });
-  const catalog = await findPublicCatalog("public", database);
-  assert.equal(catalog?.layoutPreset, "future-layout");
 });

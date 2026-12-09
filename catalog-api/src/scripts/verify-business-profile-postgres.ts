@@ -25,7 +25,7 @@ async function main() {
     const { makeReceivablesService } = await import("../services/receivables.service.js");
     const { findStoreCatalog } = await import("../repositories/public-store.repository.js");
     const { storeView } = await import("../services/public-store.js");
-    const { findPublicCatalog, findCatalogById, findCatalogsByUser, updateCatalog } = await import("../repositories/catalog.repository.js");
+    const { findCatalogById, findCatalogsByUser, updateCatalog } = await import("../repositories/catalog.repository.js");
     const { getCatalogService, getCatalogsService } = await import("../services/catalog.service.js");
     const { getCatalogOrdersController } = await import("../controllers/order.controller.js");
     const { issueQuotation } = await import("../repositories/quotation-issue.repository.js");
@@ -64,14 +64,14 @@ async function main() {
     const signer = async () => [(await call("GET", "/receivables/settings")).body, (await call("GET", `/orders/${storeId}`)).body].map(body => (body.result ?? body).business);
     /** What each reader says of the business. Each call issues a new quotation. */
     const readers = async () => {
-      const store = await shop(), legacy = (await findPublicCatalog(link, db))!, panel = (await call("GET", "/store")).body.result.store, preview = (await call("GET", "/store/preview")).body.result.catalog;
+      const store = await shop(), panel = (await call("GET", "/store")).body.result.store, preview = (await call("GET", "/store/preview")).body.result.catalog;
       const id = await order(), issued = await issueQuotation(link, id, db); assert.ok(issued);
       const quotation = (await findQuotation(link, id, issued.quotationToken, db))!, seller = quotation.quotationSellerSnapshot as { name: string; whatsappPhone: string };
       const [listed] = await getCatalogsService(owner), one = (await getCatalogService(storeId, owner))!;
       return {
         id, token: issued.quotationToken, logo: quotation.logoUrl, store,
-        names: [store, legacy, panel, preview, seller, ...await signer(), listed!, one, await readCatalogDeletionPreview(owner, storeId, db)].map(row => row.name),
-        phones: [store, legacy, panel, preview, seller, listed!, one].map(row => row.whatsappPhone),
+        names: [store, panel, preview, seller, ...await signer(), listed!, one, await readCatalogDeletionPreview(owner, storeId, db)].map(row => row.name),
+        phones: [store, panel, preview, seller, listed!, one].map(row => row.whatsappPhone),
       };
     };
     const state = async () => JSON.stringify([
@@ -111,7 +111,7 @@ async function main() {
     // ---- Every reader uses the ficha; what was issued does not change ----
     const saved = await readers();
     assert.deepEqual([new Set(saved.names), new Set(saved.phones), saved.logo], [new Set(["Celulares DSerrano"]), new Set(["+573009998877"]), storeLogo]);
-    assert.ok(!/900\.222|Condiciones/.test(JSON.stringify([saved.store, await findPublicCatalog(link, db)])), "the public answers gain no private field");
+    assert.ok(!/900\.222|Condiciones/.test(JSON.stringify(saved.store)), "the public answers gain no private field");
     const issued = async () => (await findQuotation(link, unsaved.id, unsaved.token, db))!;
     const copy = (await issued()).quotationSellerSnapshot as Record<string, string>;
     assert.deepEqual([copy.name, copy.nit, copy.address, copy.quotationTerms], ["Tienda vieja", "900.111", "Calle vieja", "Condiciones viejas"]);

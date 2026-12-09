@@ -1,9 +1,7 @@
 import { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { recoverIdempotentOrder } from "./order-idempotency";
-import { lockCartQuote, resolveCart, quoteOrder, QuoteChangedError } from "../services/cart-quote";
 import { deletedOrderKeyHash } from "./order-privacy.repository";
-import { storeReadsInventory } from "../config/store-source";
 import { bogotaToday } from "../services/expense-dates";
 import { storeUpdated, variantOrder } from "../services/public-store";
 import { readVariantCart } from "./public-store.repository";
@@ -16,20 +14,6 @@ const areVariants = (items: CatalogLine[] | VariantLine[]): items is VariantLine
 async function variantLines(tx: Prisma.TransactionClient, ownerId: string, items: VariantLine[]) {
   const day = bogotaToday();
   return variantOrder(await readVariantCart(tx, ownerId, items, day), day);
-}
-
-/** The products of the catalog (STORE_SOURCE=legacy), with the quote the buyer confirmed. */
-async function catalogLines(tx: Prisma.TransactionClient, catalog: { id: string; userId: string }, requested: CatalogLine[], quoteToken?: string) {
-  await lockCartQuote(tx, catalog.id, requested);
-  const currentCatalog = await tx.catalog.findFirst({
-    where: { id: catalog.id, userId: catalog.userId, active: true, archivedAt: null }, select: { id: true },
-  });
-  if (!currentCatalog) throw new QuoteChangedError(null);
-  const { quote, offers } = await resolveCart(tx, catalog, requested);
-  if (!quoteToken) throw new QuoteChangedError(quote, "QUOTE_REQUIRED");
-  if (!/^q1\.[a-f0-9]{64}$/.test(quoteToken)) throw new QuoteChangedError(quote, "QUOTE_INVALID");
-  if (quote.token !== quoteToken || !quote.available) throw new QuoteChangedError(quote);
-  return quoteOrder(quote, offers);
 }
 
 const publicOrderReceipt = {
@@ -78,11 +62,9 @@ export async function createPublicOrder(
       if (existing) return existing;
     }
 
-    // After the receipt: an order already created is answered even if the store changed its source meanwhile.
-    if (areVariants(data.items) !== storeReadsInventory()) throw storeUpdated();
-    const { items, total } = areVariants(data.items)
-      ? await variantLines(transaction, catalog.userId, data.items)
-      : await catalogLines(transaction, catalog, data.items, data.quoteToken);
+    // After the receipt: an order already created is answered. Lines of products of the catalog (a page opened before C-4) ask to reload.
+    if (!areVariants(data.items)) throw storeUpdated();
+    const { items, total } = await variantLines(transaction, catalog.userId, data.items);
 
     return transaction.order.create({
       data: {

@@ -38,12 +38,16 @@ async function main() {
     const keys = () => ({ operationId: randomUUID(), requestId: randomUUID() });
     type Data = { kind?: "QUANTITY" | "SERVICE"; storeHidden?: boolean; categoryId?: string; archived?: boolean; mainPhoto?: boolean };
     type VariantData = { price?: bigint | null; photo?: "MAIN" | "OTHER" | null };
+    // Letters only: the search looks for each word in every part of the key, the SKU too. A random SKU with «000» brought another
+    // reference to «ref 000» once in a few runs (C-8, point 5).
+    let skus = 0;
+    const sku = () => { let n = skus++, text = ""; do { text = String.fromCharCode(65 + n % 26) + text; n = Math.floor(n / 26); } while (n > 0); return `SKU-${text}`; };
     const add = async (ownerId: string, name: string, { archived, mainPhoto, ...data }: Data, variants: VariantData[]) => {
       const reference = await db.inventoryProduct.create({ data: { ownerId, name, ...data } });
       const ids: string[] = [];
       let last = "";
       for (const { price = 50_000n, photo = null } of variants) {
-        const item = await db.inventoryItem.create({ data: { userId: ownerId, productId: reference.id, name, sku: randomUUID().toUpperCase() } });
+        const item = await db.inventoryItem.create({ data: { userId: ownerId, productId: reference.id, name, sku: sku() } });
         if (price !== null) await db.itemCommercialTerms.create({ data: { itemId: item.id, userId: ownerId, unitSalePrice: price } });
         if (photo) last = (await db.inventoryItemImage.create({ data: { inventoryItemId: item.id, storagePath: `${ownerId}/inventory/${item.id}/${randomUUID()}.png`, isPrimary: photo === "MAIN" } })).id;
         ids.push(item.id);
@@ -142,7 +146,12 @@ async function main() {
     assert.equal(expected.visible.length + expected.hidden.length + expected.missing.length, products.length, "each product is in one filter; a service, in none");
     assert.ok(all.filter(row => row.kind === "SERVICE").every(row => !row.store.visible && row.store.reasons.includes("SERVICE")));
     assert.deepEqual(names((await findStoreReferences(matrix, db)).filter(row => eligibleVariants(row).length)), names(expected.visible), "the same ones the public store shows");
-    assert.deepEqual(names(await listed("&store=visible&q=ref%20000")), ["Ref 000"], "the filter adds to the search");
+    for (let run = 1; run <= 25; run++) assert.deepEqual(names(await listed("&store=visible&q=ref%20000")), ["Ref 000"], `the filter adds to the search (run ${run})`);
+    // The cause of the old intermittent failure, now on purpose: a SKU with «000» makes another reference match both words.
+    const neighbour = expected.visible.find(row => row.name !== "Ref 000")!;
+    const variant = await db.inventoryItem.findFirstOrThrow({ where: { productId: neighbour.id }, select: { id: true } });
+    await db.inventoryItem.update({ where: { id: variant.id }, data: { sku: "SKU-A000" } });
+    assert.deepEqual(names(await listed("&store=visible&q=ref%20000")), names([{ name: "Ref 000" }, neighbour]), "every word, in any part of the key");
     assert.equal((await call("GET", "/products?store=other")).status, 400);
     passed.push(`Filters «visible», «hidden» and «missing»: the database and the eligibility module agree on ${count} combinations, and with the public store`);
 

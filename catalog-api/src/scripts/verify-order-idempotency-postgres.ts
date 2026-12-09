@@ -4,9 +4,6 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { createMigratedSchema } from "./local-migrated-schema";
 
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
-
 async function main() {
   const { close } = await createMigratedSchema("order_idempotency");
   try { await verify(); } finally { await close(); }
@@ -29,23 +26,19 @@ async function verify() {
           name: `Idempotencia ${suffix}`,
           slug: `idempotencia-${suffix}-${randomUUID()}`,
         },
-        select: { id: true, publicId: true },
+        select: { id: true, publicId: true, userId: true },
       })
     ));
     catalogIds.push(...catalogs.map(({ id }) => id));
 
-    const products = await Promise.all(catalogs.map((catalog, index) =>
-      prisma.product.create({
-        data: {
-          catalogId: catalog.id,
-          name: `Producto de prueba ${index + 1}`,
-          slug: `producto-${randomUUID()}`,
-          price: 1250 + index * 250,
-          stock: 10,
-        },
-        select: { id: true, price: true },
-      })
-    ));
+    // C-8: the store sells the variants of the inventory: with a price and a photo they are in it.
+    const products = await Promise.all(catalogs.map(async (catalog, index) => {
+      const price = 1250 + index * 250;
+      const item = await prisma.inventoryItem.create({ data: { userId: catalog.userId, name: `Producto de prueba ${index + 1}`, sku: `SKU-${randomUUID()}`, stock: 10 }, select: { id: true } });
+      await prisma.itemCommercialTerms.create({ data: { itemId: item.id, userId: catalog.userId, unitSalePrice: BigInt(price) } });
+      await prisma.inventoryItemImage.create({ data: { inventoryItemId: item.id, storagePath: `${catalog.userId}/inventory/${item.id}/${randomUUID()}.png`, isPrimary: true } });
+      return { id: item.id, price };
+    }));
 
     server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve, reject) => {
@@ -63,14 +56,8 @@ async function verify() {
       const catalog = catalogs[catalogIndex];
       assert.ok(product && catalog);
 
-      const items = [{ productId: product.id, quantity: 2 }];
-      // As the cart does: confirm the server's quote, then send its token with the order.
-      const quoted = await fetch(`${apiBase}/public/catalogs/${encodeURIComponent(catalog.publicId)}/quote`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }),
-      });
-      assert.equal(quoted.status, 200, "Expected a quote from the local API");
-      const { quote } = await quoted.json() as { quote: { token: string; available: boolean } };
-      assert.equal(quote.available, true);
+      // As the cart does: each line brings the price the buyer saw; the server checks it against the price of today.
+      const items = [{ inventoryItemId: product.id, quantity: 2, unitPrice: String(product.price) }];
 
       const response = await fetch(
         `${apiBase}/public/catalogs/${encodeURIComponent(catalog.publicId)}/orders`,
@@ -84,7 +71,6 @@ async function verify() {
             customerAddress: "Calle 10 # 20-30",
             consent: true,
             total: 1,
-            quoteToken: quote.token,
             items,
           }),
         }
@@ -149,17 +135,17 @@ async function verify() {
     assert.notEqual(withoutKeyA.id, withoutKeyB.id);
     assert.notEqual(withoutKeyA.quotationNumber, withoutKeyB.quotationNumber);
 
-    const unquoted = await fetch(`${apiBase}/public/catalogs/${catalogs[0].publicId}/orders`, {
+    const stale = await fetch(`${apiBase}/public/catalogs/${catalogs[0].publicId}/orders`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customerName: "Prueba local", customerPhone: "3001234567", customerAddress: "Direccion de prueba", consent: true, items: [{ productId: products[0].id, quantity: 1 }] }),
+      body: JSON.stringify({ customerName: "Prueba local", customerPhone: "3001234567", customerAddress: "Direccion de prueba", consent: true, items: [{ inventoryItemId: products[0].id, quantity: 1, unitPrice: String(products[0].price - 1) }] }),
     });
-    assert.equal(unquoted.status, 409, "an order without the confirmed quote is refused");
+    assert.deepEqual([stale.status, ((await stale.json()) as { code?: string }).code], [409, "PRICE_CHANGED"], "a price that is not the one of today is refused");
 
     const beforeArchive = await prisma.catalog.findUniqueOrThrow({ where: { id: catalogs[0].id }, select: { quotationCounter: true } });
     await prisma.catalog.update({ where: { id: catalogs[0].id }, data: { archivedAt: new Date() } });
     const blocked = await fetch(`${apiBase}/public/catalogs/${catalogs[0].publicId}/orders`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customerName: "Prueba local", customerPhone: "3001234567", customerAddress: "Direccion de prueba", consent: true, items: [{ productId: products[0].id, quantity: 1 }] }),
+      body: JSON.stringify({ customerName: "Prueba local", customerPhone: "3001234567", customerAddress: "Direccion de prueba", consent: true, items: [{ inventoryItemId: products[0].id, quantity: 1, unitPrice: String(products[0].price) }] }),
     });
     assert.equal(blocked.status, 404);
     const afterArchive = await prisma.catalog.findUniqueOrThrow({ where: { id: catalogs[0].id }, select: { quotationCounter: true } });

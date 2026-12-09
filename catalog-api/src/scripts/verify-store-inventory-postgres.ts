@@ -208,21 +208,10 @@ async function main() {
       await db.inventoryProduct.update({ where: { id: cover.id }, data: { storeHidden: false } });
     });
 
-    await check("Switch: STORE_SOURCE=legacy goes back to the products of the catalog, without the number of stock", async () => {
-      await db.product.create({ data: { catalogId: shop.catalog.id, name: "Producto antiguo", slug: "antiguo", price: 10_000, stock: 4_321 } });
-      process.env.STORE_SOURCE = "legacy";
-      try {
-        const answer = await read(id);
-        assert.deepEqual([answer.body.catalog.products.map((row: { name: string }) => row.name), "source" in answer.body.catalog], [["Producto antiguo"], false]);
-        assert.deepEqual([answer.body.catalog.products[0].availability, answer.text.includes("4321"), answer.text.includes('"stock"')], ["AVAILABLE", false, false]);
-        const productId = answer.body.catalog.products[0].id, quote = await post(`${id}/quote`, { items: [{ productId, quantity: 1 }] });
-        assert.deepEqual([quote.status, quote.text.includes("4321"), quote.text.includes('"stock"')], [200, false, false]);
-        assert.equal((await read(`${id}/products/${cover.id}`)).status, 404);
-        assert.equal((await read(`${id}/products/antiguo/reviews`)).status, 200);
-        const variant = await post(`${id}/quote`, { items: [line(marble, 1, "50000")] });
-        assert.deepEqual([variant.status, variant.body.code], [409, "STORE_UPDATED"]);
-      } finally { delete process.env.STORE_SOURCE; }
-      assert.equal((await post(`${id}/quote`, { items: [{ productId: randomUUID(), quantity: 1 }] })).body.code, "STORE_UPDATED");
+    await check("C-8: a line of a product of the catalog (a page opened before C-4) asks to reload", async () => {
+      assert.deepEqual([(await post(`${id}/quote`, { items: [{ productId: randomUUID(), quantity: 1 }] })).body.code], ["STORE_UPDATED"]);
+      const old = await post(`${id}/orders`, { customerName: "Cliente", customerPhone: "3000000000", customerAddress: "Calle 1 # 2-3", consent: true, items: [{ productId: randomUUID(), quantity: 1 }] });
+      assert.deepEqual([old.status, old.body.code], [409, "STORE_UPDATED"]);
     });
 
     await check(`Performance: ${VARIANTS} variants in ${REFERENCES} references, with a fixed number of queries`, async () => {

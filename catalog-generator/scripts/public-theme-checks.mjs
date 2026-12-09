@@ -61,7 +61,8 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
       }
     } else if (kind === "detail") {
       await navigateDocument(`${base}/c/${id}/producto/producto-1`);
-      await poll(() => evaluate(`Boolean(document.getElementById('reviews-heading'))`));
+      // C-8: the detail has no reviews block any more; wait for the name of the product.
+      await poll(() => evaluate(`Boolean(document.querySelector('main h1'))`));
     }
     await evaluate("document.fonts.ready.then(()=>true)");
     await pause(70);

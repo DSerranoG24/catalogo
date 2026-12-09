@@ -15,17 +15,12 @@ import { makeInventoryPublicationRouter } from "./routes/inventory-publication.r
 import { makeInventoryWorkbookRouter } from "./routes/inventory-workbook.routes";
 import { makeInventoryV2Router } from "./routes/inventory-v2.routes";
 import catalogRoutes from "./routes/catalog.routes";
-import categoryRoutes from "./routes/category.routes";
-import productRoutes from "./routes/product.routes";
-import { makeProductImportRouter } from "./routes/product-import.routes";
-import productImageRoutes from "./routes/product-image.routes";
 import publicCatalogRoutes from "./routes/public-catalog.routes";
 import orderRoutes from "./routes/order.routes";
 import { makeOwnerStoreRouter } from "./routes/owner-store.routes";
 import { makeBusinessProfileRouter } from "./routes/business-profile.routes";
 import { makeSalesRouter } from "./routes/sales.routes";
 import { makeReceivablesRouter } from "./routes/receivables.routes";
-import productReviewRoutes from "./routes/product-review.routes";
 import { apiErrorHandler, routeNotFound } from "./middlewares/error.middleware";
 import { rateLimit } from "express-rate-limit";
 
@@ -69,8 +64,8 @@ app.use("/api", makeSalesRouter());
 // Cartera (F2-2): /receivables, /customers/:id/{receivables,receipts,credit/apply,opening-debts}, /sales/:id/{due-date,payment-terms}.
 app.use("/api", makeReceivablesRouter());
 app.use("/api/inventory", makeInventoryBatchRouter());
+// C-8: only the photos of the variants; «Publicar en catálogo» (/inventory/publications) was retired.
 app.use("/api/inventory", makeInventoryPublicationRouter());
-app.use("/api/products/catalog/:catalogId/import", makeProductImportRouter());
 app.use(express.json({ limit: "32kb" }));
 app.use(express.urlencoded({ extended: true, limit: "32kb" }));
 
@@ -88,13 +83,10 @@ app.use("/api/dashboard", makeDashboardRouter());
 app.use("/api/catalogs", catalogRoutes);
 app.use("/api/store", makeOwnerStoreRouter());
 app.use("/api/business-profile", makeBusinessProfileRouter());
-app.use("/api/categories", categoryRoutes);
-app.use("/api/products", productRoutes);
-app.use("/api/product-images", productImageRoutes);
 app.use("/api/public/catalogs", publicCatalogRoutes);
 app.use("/api/orders", orderRoutes);
-app.use("/api/reviews", productReviewRoutes);
 
+// C-8: /categories, /products, /product-images and /reviews (the catalog of before) answer 404 here.
 app.use(routeNotFound);
 app.use(apiErrorHandler);
 

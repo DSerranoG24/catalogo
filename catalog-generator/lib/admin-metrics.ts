@@ -21,7 +21,8 @@ export function parseAdminMetrics(value: unknown) {
   return {
     asOf: row.asOf,
     accounts: { total: count(accounts.total), last7Days: count(accounts.last7Days), last30Days: count(accounts.last30Days), active: count(accounts.active), activePercent: percent(accounts.activePercent), unverified: count(accounts.unverified), unverifiedPercent: percent(accounts.unverifiedPercent) },
-    catalogs: { published: count(catalogs.published), last7Days: count(catalogs.last7Days), last30Days: count(catalogs.last30Days) },
+    // C-8: an API older than C-8 does not send visibleReferences (and counted catalog products).
+    catalogs: { published: count(catalogs.published), last7Days: count(catalogs.last7Days), last30Days: count(catalogs.last30Days), visibleReferences: catalogs.visibleReferences === undefined ? null : count(catalogs.visibleReferences) },
     orders: { total: count(orders.total), last7Days: count(orders.last7Days), last30Days: count(orders.last30Days) },
     repeat: { withOrders: count(repeat.withOrders), repeating: count(repeat.repeating), percent: percent(repeat.percent) },
     funnel: { allTime: cohort(funnel.allTime), last7Days: cohort(funnel.last7Days), last30Days: cohort(funnel.last30Days) },

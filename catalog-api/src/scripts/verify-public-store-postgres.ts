@@ -6,11 +6,9 @@ import type { Server } from "node:http";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { storageDouble } from "./local-storage-double";
 
-// The products of the catalog, as with the switch off (docs/catalog-contract.md, D18).
-process.env.STORE_SOURCE = "legacy";
-
 /**
- * Catálogo C-1: the published store (docs/catalog-diagnosis.md, 4). Real HTTP API and PostgreSQL, and a Storage double on
+ * Catálogo C-1: the published store (docs/catalog-diagnosis.md, 4). C-8 retired the products of the catalog: the offers, the quote
+ * and the orders of the store are in verify-store-inventory-postgres.ts and verify-offers-postgres.ts; here remain the photos and the closure. Real HTTP API and PostgreSQL, and a Storage double on
  * loopback that keeps its objects in memory. Every check runs even if another fails, so it can be executed on the code
  * before a fix to see which ones break.
  */
@@ -53,128 +51,29 @@ async function main() {
       const image = await db.inventoryItemImage.create({ data: { inventoryItemId: row.id, storagePath: path, isPrimary: true } });
       return { ...row, image, path };
     };
-    // Linked as the store reads it today: a catalog product with inventoryItemId. Publishing from Inventario never worked (4.2).
-    const linked = (owner: Account, source: { id: string; name: string }, price: number, offer: object = {}) => db.product.create({ data: {
-      catalogId: owner.catalog.id, inventoryItemId: source.id, name: source.name, slug: `p-${source.id}`, price, stock: 1, ...offer } });
     const store = async (owner: Account) => {
       const response = await fetch(`${base}/${owner.catalog.publicId}`);
       const text = await response.text();
       return { status: response.status, text, products: (JSON.parse(text).catalog?.products ?? []) as Record<string, unknown>[] };
     };
-    const post = async (owner: Account, path: string, body: object) => {
-      const response = await fetch(`${base}/${owner.catalog.publicId}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
-      return { status: response.status, body: await response.json() as any };
-    };
-    const order = (owner: Account, items: object[], quoteToken: string) => post(owner, "orders", {
-      customerName: "Prueba local", customerPhone: "3001234567", customerAddress: "Calle 10 # 20-30", consent: true, quoteToken, items });
-
     const shop = await account("Tienda de prueba");
     const offerItem = await item(shop, "Forro en oferta", 50_000, 10);
     const plainItem = await item(shop, "Cable", 20_000, 10);
-    const now = Date.now();
-    const current = { salePrice: 40_000, saleStartsAt: new Date(now - 3_600_000), saleEndsAt: new Date(now + 86_400_000) };
-    const expired = { salePrice: 40_000, saleStartsAt: new Date(now - 172_800_000), saleEndsAt: new Date(now - 86_400_000) };
-    const offer = await linked(shop, offerItem, 50_000, current);
-    const plain = await linked(shop, plainItem, 20_000);
-    const setPrice = (value: number) => db.itemCommercialTerms.update({ where: { itemId: offerItem.id }, data: { unitSalePrice: BigInt(value), version: { increment: 1 } } });
-    const offerLine = [{ productId: offer.id, quantity: 1 }];
-    const shown = async () => {
-      const result = await store(shop);
-      assert.equal(result.status, 200, "la tienda debe seguir abierta");
-      assert.equal(result.products.length, 2);
-      assert.equal(result.products.find(row => row.id === plain.id)?.price, 20_000);
-      return result.products.find(row => row.id === offer.id)!;
-    };
-
-    await check("OFERTA_VIGENTE_VALIDA", async () => {
-      const row = await shown();
-      assert.deepEqual([row.price, row.regularPrice, row.discountPercent], [40_000, 50_000, 20]);
-    });
-    // 4.1: the inventory price falls to the offer (or below it) while products.salePrice stays.
-    for (const price of [40_000, 35_000]) await check(`CAIDA_PRECIO_${price}_CON_OFERTA_VIGENTE`, async () => {
-      await setPrice(price);
-      const row = await shown();
-      assert.deepEqual([row.price, row.regularPrice, row.discountPercent, row.saleEndsAt], [price, null, null, null], "sin rebaja real se muestra el precio del inventario");
-      const { status, body } = await post(shop, "quote", { items: offerLine });
-      assert.equal(status, 200);
-      assert.equal(body.quote.available, true, "el carrito acepta lo que la tienda muestra");
-      assert.equal(body.quote.lines[0].product.price, price);
-      const created = await order(shop, offerLine, body.quote.token);
-      assert.equal(created.status, 201);
-      assert.equal(created.body.order.total, String(price), "el pedido cobra el precio mostrado");
-    });
-    await check("CAIDA_CON_OFERTA_VENCIDA", async () => {
-      await db.product.update({ where: { id: offer.id }, data: expired });
-      await setPrice(40_000);
-      assert.deepEqual([(await shown()).price, (await shown()).regularPrice], [40_000, null]);
-    });
-    await check("LA_OFERTA_VUELVE_AL_SUBIR_EL_PRECIO", async () => {
-      await db.product.update({ where: { id: offer.id }, data: current });
-      await setPrice(50_000);
-      assert.deepEqual([(await shown()).price, (await shown()).regularPrice], [40_000, 50_000]);
-    });
-
-    const setStock = (stock: number, minimumStock = 0) => db.inventoryItem.update({ where: { id: plainItem.id }, data: { stock, minimumStock } });
-    const plainLine = [{ productId: plain.id, quantity: 1 }];
-    // Without a minimum the threshold is 2 (catalog-contract.md, 4.5).
-    for (const [stock, minimum, expected] of [[10, 3, "AVAILABLE"], [3, 3, "LOW"], [0, 3, "OUT"], [3, 0, "AVAILABLE"], [2, 0, "LOW"], [0, 0, "OUT"]] as const) {
-      await check(`DISPONIBILIDAD_${stock}_MINIMO_${minimum}`, async () => {
-        await setStock(stock, minimum);
-        const result = await store(shop);
-        assert.equal(result.products.find(row => row.id === plain.id)?.availability, expected);
-        for (const secret of ["minimumStock", "777777", "referenceUnitCost", "commercialTerms"]) assert.ok(!result.text.includes(secret), `${secret} no es público`);
-        const { body } = await post(shop, "quote", { items: plainLine });
-        assert.equal(body.quote.lines[0].product.availability, expected);
-        assert.equal(body.quote.available, true, "un agotado se puede pedir");
-        assert.ok(!JSON.stringify(body).includes("minimumStock"));
-        for (const text of [result.text, JSON.stringify(body)]) assert.ok(!text.includes('"stock"'), "el número de existencias no es público");
-      });
-    }
-    await setStock(10);
-
-    await check("UNA_VENTA_NO_INVALIDA_LA_COTIZACION", async () => {
-      const { body } = await post(shop, "quote", { items: plainLine });
-      await setStock(9);
-      assert.equal((await order(shop, plainLine, body.quote.token)).status, 201);
-    });
-    await check("UN_CAMBIO_DE_PRECIO_SI_INVALIDA_LA_COTIZACION", async () => {
-      const { body } = await post(shop, "quote", { items: plainLine });
-      await db.itemCommercialTerms.update({ where: { itemId: plainItem.id }, data: { unitSalePrice: 21_000n } });
-      const rejected = await order(shop, plainLine, body.quote.token);
-      assert.deepEqual([rejected.status, rejected.body.code], [409, "QUOTE_CHANGED"]);
-      await db.itemCommercialTerms.update({ where: { itemId: plainItem.id }, data: { unitSalePrice: 20_000n } });
-    });
-    await check("COTIZAR_NO_ESPERA_A_UNA_VENTA", async () => {
-      await db.$transaction(async tx => {
-        await tx.$queryRaw`SELECT id FROM inventory_items WHERE id = ${plainItem.id} FOR UPDATE`;
-        const answer = await Promise.race([post(shop, "quote", { items: plainLine }), new Promise<null>(resolve => setTimeout(() => resolve(null), 2_000))]);
-        assert.ok(answer, "la cotización quedó esperando el bloqueo del artículo");
-        assert.equal(answer.status, 200);
-      }, { timeout: 15_000 });
-    });
-
     await check("FIRMAS_POR_LOTE_Y_FOTO_PERDIDA", async () => {
+      // Each variant is born with its own reference (the default of inventory_items.productId); the store shows the references.
+      const ofItem = (result: Awaited<ReturnType<typeof store>>, source: { productId: string }) => result.products.find(row => row.id === source.productId);
       storage.calls.sign = 0;
       const complete = await store(shop);
+      assert.equal(complete.status, 200);
+      assert.equal(complete.products.length, 2);
       assert.ok(complete.products.every(row => (row.images as unknown[]).length === 1));
       assert.equal(storage.calls.sign, 1, "una llamada de firma por lectura de la tienda");
       storage.objects.delete(plainItem.path);
       const result = await store(shop);
       assert.equal(result.status, 200, "una foto que falta en Storage no cierra la tienda");
-      assert.deepEqual(result.products.find(row => row.id === plain.id)?.images, []);
-      assert.equal((result.products.find(row => row.id === offer.id)?.images as unknown[]).length, 1);
+      assert.deepEqual(ofItem(result, plainItem)?.images, []);
+      assert.equal((ofItem(result, offerItem)?.images as unknown[]).length, 1);
       storage.objects.add(plainItem.path);
-    });
-
-    await check("RESENAS_DE_UN_CATALOGO_ARCHIVADO", async () => {
-      const path = `products/${plain.slug}/reviews`, review = { rating: 5, comment: "Reseña sintética de prueba" };
-      assert.equal((await fetch(`${base}/${shop.catalog.publicId}/${path}`)).status, 200);
-      assert.equal((await post(shop, path, review)).status, 201);
-      await db.catalog.update({ where: { id: shop.catalog.id }, data: { archivedAt: new Date() } });
-      try {
-        assert.equal((await fetch(`${base}/${shop.catalog.publicId}/${path}`)).status, 404);
-        assert.equal((await post(shop, path, review)).status, 404);
-      } finally { await db.catalog.update({ where: { id: shop.catalog.id }, data: { archivedAt: null } }); }
     });
 
     await check("BORRAR_UNA_FOTO_BORRA_SU_ARCHIVO", async () => {

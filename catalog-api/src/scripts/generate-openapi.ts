@@ -6,10 +6,7 @@ import { createCatalogSchema, updateCatalogSchema } from "../schemas/catalog.sch
 import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
 import { saveBusinessProfileSchema } from "../schemas/business-profile.schema";
 import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storePublicationSchema } from "../schemas/owner-store.schema";
-import { createCategorySchema, updateCategorySchema } from "../schemas/category.schema";
-import { createProductSchema, updateProductSchema } from "../schemas/product.schema";
 import { createPublicOrderSchema, storeQuoteSchema, updateOrderSchema } from "../schemas/order.schema";
-import { createProductReviewSchema, moderateProductReviewSchema } from "../schemas/product-review.schema";
 import { createCustomerSchema, updateCustomerSchema, customerListSchema } from "../schemas/customer.schema";
 import { createSaleSchema, updateDraftSaleSchema, convertOrderToSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, salePaymentsSchema,
   voidSalePaymentSchema, saleCustomerLinkSchema, saleRefundSchema, creditRefundSchema, creditRefundVoidSchema } from "../schemas/sales.schema";
@@ -36,15 +33,9 @@ const schemas = {
   StorePublication: storePublicationSchema,
   StoreFeatured: storeFeaturedSchema,
   StoreCategories: storeCategoriesSchema,
-  CreateCategory: createCategorySchema,
-  UpdateCategory: updateCategorySchema,
-  CreateProduct: createProductSchema,
-  UpdateProduct: updateProductSchema,
   CreatePublicOrder: createPublicOrderSchema,
   StoreQuote: storeQuoteSchema,
   UpdateOrder: updateOrderSchema,
-  CreateProductReview: createProductReviewSchema,
-  ModerateProductReview: moderateProductReviewSchema,
   CreateCustomer: createCustomerSchema,
   UpdateCustomer: updateCustomerSchema,
   CustomerListQuery: customerListSchema,
@@ -420,40 +411,10 @@ const paths = {
     post: operation("Upload catalog logo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["image"], properties: { image: { type: "string", format: "binary" } } } } } } }),
     delete: operation("Delete catalog logo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
   },
-  "/api/categories/catalog/{catalogId}": {
-    get: operation("Listar categorías", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }),
-    post: operation("Crear categoría", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }], requestBody: jsonBody("CreateCategory") }),
-  },
-  "/api/categories/{id}": {
-    get: operation("Get category", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-    put: operation("Update category", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UpdateCategory") }),
-    delete: operation("Delete category", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-  },
-  "/api/categories/{id}/image": {
-    post: operation("Upload category image", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["image"], properties: { image: { type: "string", format: "binary" } } } } } } }),
-    delete: operation("Delete category image", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-  },
-  "/api/products/catalog/{catalogId}": {
-    get: operation("Listar productos", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }),
-    post: operation("Crear producto", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }], requestBody: jsonBody("CreateProduct") }),
-  },
-  "/api/products/{id}": {
-    get: operation("Obtener producto", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-    put: operation("Actualizar producto", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UpdateProduct") }),
-    delete: operation("Eliminar producto", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-  },
-  "/api/product-images/product/{id}": {
-    get: operation("List product images", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-    post: operation("Upload product image", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["image"], properties: { image: { type: "string", format: "binary" } } } } } } }),
-  },
-  "/api/product-images/{imageId}": {
-    get: operation("Get product image", { security: secured, parameters: [{ $ref: "#/components/parameters/imageId" }] }),
-    delete: operation("Delete product image", { security: secured, parameters: [{ $ref: "#/components/parameters/imageId" }] }),
-  },
   "/api/orders/catalog/{catalogId}": { get: operation("Listar pedidos del catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }) },
   "/api/orders/{orderId}": { patch: operation("Actualizar estado del pedido", { security: secured, parameters: [{ $ref: "#/components/parameters/orderId" }], requestBody: jsonBody("UpdateOrder") }) },
   "/api/public/catalogs/{publicId}/orders": { post: operation("Crear pedido público", { parameters: [{ $ref: "#/components/parameters/publicId" }], requestBody: jsonBody("CreatePublicOrder"),
-    description: "C-4: items son variantes {inventoryItemId, quantity, unitPrice}; unitPrice es el precio que vio el cliente, en texto. Idempotente por idempotencyKey. No reserva ni mueve existencias. Con STORE_SOURCE=legacy, items son {productId, quantity} y hace falta quoteToken.",
+    description: "C-4: items son variantes {inventoryItemId, quantity, unitPrice}; unitPrice es el precio que vio el cliente, en texto. Idempotente por idempotencyKey. No reserva ni mueve existencias. Una línea {productId, quantity} (página abierta antes de C-4) responde STORE_UPDATED.",
     responses: { "201": response, "400": { description: "Datos inválidos" }, "404": { description: "Tienda no encontrada o VARIANT_NOT_FOUND, con inventoryItemIds" }, "409": { description: "PRICE_CHANGED y VARIANT_UNAVAILABLE, con quote; STORE_UPDATED; pedido eliminado" } } }) },
   "/api/public/catalogs/{publicId}/quote": { post: operation("Cotizar el carrito", { parameters: [{ $ref: "#/components/parameters/publicId" }], requestBody: jsonBody("StoreQuote"),
     description: "C-4: variantes y cantidades; unitPrice es opcional. {success, quote: {available, priceChanged, total, lines: [{inventoryItemId, quantity, priceChanged, subtotal, variant}]}}. Una variante que ya no está en la tienda llega con variant null.",
@@ -464,20 +425,11 @@ const paths = {
   "/api/public/catalogs/{publicId}/products/{id}": { get: operation("Leer un producto de la tienda con sus variantes", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/id" }],
     description: "C-4: id es el de la referencia. {success, catalog: negocio y diseño, product: {…, variants: [{id, label, images, price, listPrice, offerEndsOn, availability}]}}.",
     responses: { "200": response, "404": { description: "Tienda o producto no encontrado" } } }) },
-  "/api/reviews/{id}": {
-    patch: operation("Moderar reseña", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ModerateProductReview") }),
-    delete: operation("Eliminar reseña", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
-  },
-  "/api/reviews/catalog/{catalogId}": { get: operation("List catalog reviews", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }) },
-  "/api/public/catalogs/{publicId}/products/{productSlug}/reviews": {
-    get: operation("Listar reseñas públicas (solo con STORE_SOURCE=legacy)", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/productSlug" }] }),
-    post: operation("Crear reseña (solo con STORE_SOURCE=legacy)", { parameters: [{ $ref: "#/components/parameters/publicId" }, { $ref: "#/components/parameters/productSlug" }], requestBody: jsonBody("CreateProductReview"), responses: { "201": response, "400": { description: "Datos inválidos" } } }),
-  },
 };
 
 const components = {
   securitySchemes: { bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" } },
-  parameters: Object.fromEntries(["id", "catalogId", "orderId", "publicId", "productSlug", "imageId"].map((name) => [name, {
+  parameters: Object.fromEntries(["id", "catalogId", "orderId", "publicId"].map((name) => [name, {
     name,
     in: "path",
     required: true,

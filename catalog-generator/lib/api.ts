@@ -45,18 +45,6 @@ export type Category = {
   position: number;
 };
 
-export type ProductReview = {
-  id: string;
-  displayName: string | null;
-  rating: number;
-  comment: string;
-  status: "PENDING" | "APPROVED" | "REJECTED";
-  createdAt: string;
-  product: { id: string; name: string };
-};
-
-export type PublicProductReview = Pick<ProductReview, "id" | "displayName" | "rating" | "comment" | "createdAt">;
-
 export type ProductImage = {
   id: string;
   url: string;
@@ -85,18 +73,6 @@ export type Product = {
   category: Category | null;
   images: ProductImage[];
 };
-
-export type ProductPage = {
-  needsCompletionCount: number;
-  products: Product[];
-  page: number;
-  pageSize: number;
-  totalProducts: number;
-  totalFiltered: number;
-  totalPages: number;
-};
-
-export type ProductSuggestion = Pick<Product, "id" | "name" | "sku" | "brand" | "model" | "categoryId" | "description">;
 
 export type PublicProduct = {
   id: string;
@@ -188,16 +164,6 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
-}
-
-export function slugify(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 }
 
 export function getSession(): Session | null {

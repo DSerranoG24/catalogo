@@ -10,19 +10,30 @@ export function adminMetricsSql(asOf: Date) {
     ), limits AS (
       SELECT *, (today - interval '6 days') AT TIME ZONE 'America/Bogota' AT TIME ZONE 'UTC' AS start7,
         (today - interval '29 days') AT TIME ZONE 'America/Bogota' AT TIME ZONE 'UTC' AS start30 FROM bounds
+    ), visible_references AS (
+      -- C-8: what the store shows (store-eligibility.ts, storeFilterWhere.visible): an active reference, not hidden, not a service, out of
+      -- a hidden category, with a variant that has a price and a photo (its own or the reference's). test:platform-metrics-postgres compares them.
+      SELECT p.id, p."ownerId" FROM inventory_products p
+      WHERE p.status = 'ACTIVE' AND NOT p."storeHidden" AND p.kind <> 'SERVICE'
+        AND NOT EXISTS (SELECT 1 FROM store_category_settings s WHERE s."categoryId" = p."categoryId" AND s."ownerId" = p."ownerId" AND s.hidden)
+        AND EXISTS (SELECT 1 FROM inventory_items i JOIN item_commercial_terms t ON t."itemId" = i.id AND t."userId" = i."userId"
+          WHERE i."productId" = p.id AND i."userId" = p."ownerId" AND t."unitSalePrice" > 0
+            AND (p."primaryImageId" IS NOT NULL OR EXISTS (SELECT 1 FROM "InventoryItemImage" m WHERE m."inventoryItemId" = i.id)))
+    ), published AS (
+      SELECT c.id, c."userId", c."createdAt" FROM catalogs c
+      WHERE c.active AND c."archivedAt" IS NULL AND EXISTS (SELECT 1 FROM visible_references r WHERE r."ownerId" = c."userId")
     ), accounts AS (
       SELECT count(*) AS total,
         count(*) FILTER (WHERE u."createdAt" >= b.start7 AND u."createdAt" <= b.cut) AS d7,
         count(*) FILTER (WHERE u."createdAt" >= b.start30 AND u."createdAt" <= b.cut) AS d30,
         count(*) FILTER (WHERE u."emailVerifiedAt" IS NULL) AS unverified,
-        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM catalogs c JOIN products p ON p."catalogId" = c.id WHERE c."userId" = u.id)) AS active
+        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM inventory_products p WHERE p."ownerId" = u.id)) AS active
       FROM users u CROSS JOIN limits b
     ), catalogs_now AS (
       SELECT count(*) AS published,
         count(*) FILTER (WHERE c."createdAt" >= b.start7 AND c."createdAt" <= b.cut) AS d7,
         count(*) FILTER (WHERE c."createdAt" >= b.start30 AND c."createdAt" <= b.cut) AS d30
-      FROM catalogs c CROSS JOIN limits b WHERE c.active AND c."archivedAt" IS NULL
-        AND EXISTS (SELECT 1 FROM products p WHERE p."catalogId" = c.id AND p.active)
+      FROM published c CROSS JOIN limits b
     ), orders_count AS (
       SELECT count(*) AS total,
         count(*) FILTER (WHERE o."createdAt" >= b.start7 AND o."createdAt" <= b.cut) AS d7,
@@ -56,7 +67,8 @@ export function adminMetricsSql(asOf: Date) {
     )
     SELECT jsonb_build_object(
       'accounts', (SELECT jsonb_build_object('total', total, 'last7Days', d7, 'last30Days', d30, 'active', active, 'unverified', unverified) FROM accounts),
-      'catalogs', (SELECT jsonb_build_object('published', published, 'last7Days', d7, 'last30Days', d30) FROM catalogs_now),
+      'catalogs', (SELECT jsonb_build_object('published', published, 'last7Days', d7, 'last30Days', d30,
+        'visibleReferences', (SELECT count(*) FROM visible_references r WHERE EXISTS (SELECT 1 FROM published c WHERE c."userId" = r."ownerId"))) FROM catalogs_now),
       'orders', (SELECT jsonb_build_object('total', total, 'last7Days', d7, 'last30Days', d30) FROM orders_count),
       'repeat', (SELECT jsonb_build_object('withOrders', with_orders, 'repeating', repeating) FROM repeats),
       'funnel', (SELECT jsonb_object_agg(label, data) FROM cohorts),
