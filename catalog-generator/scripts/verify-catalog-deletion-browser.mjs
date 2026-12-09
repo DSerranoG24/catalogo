@@ -6,6 +6,7 @@ import { storeRead } from "./store-fixture.mjs";
 const id = n => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 const catalogOf = (n, name, archivedAt = null) => ({ id: id(n), publicId: id(n), name, slug: `tienda-${n}`, template: "TECH", active: true, archivedAt, logoUrl: null });
 let catalogs = [catalogOf(1, "1Hora")]; // one store per account: each part sets its own
+// An API before C-8b still counts products, photos, categories and reviews of the catalog before C-4: the panel no longer shows them.
 const counts = { products: 2, photos: 1, categories: 3, banners: 2, reviews: 4, orders: 13, files: 6, ordersWithSale: 0 };
 const writes = [], checks = [];
 let failures = [], orphanReply, routeMissing = false;
@@ -58,7 +59,8 @@ await privatePanelFixture(handler, async ({ command, evaluate, poll, click, fill
 
   await size(1280); await open(catalogOf(1, "1Hora")); await waitDialog("Pedidos");
   const shown = await dialog();
-  for (const value of ["«1Hora»", "Productos del catálogo anterior\n2", "Fotos del catálogo anterior\n1", "Pedidos\n13", "Banners\n2", "Tus clientes, tus ventas y tu inventario se conservan"]) assert.ok(shown.includes(value), value);
+  for (const value of ["«1Hora»", "Pedidos\n13", "Banners\n2", "Tus clientes, tus ventas y tu inventario se conservan"]) assert.ok(shown.includes(value), value);
+  for (const value of ["catálogo anterior", "Reseñas"]) assert.ok(!shown.includes(value), value);
   for (const width of [320, 390, 1280]) { await size(width); await fits(`dialog ${width}`); }
   await noGreen("dialog without the old green");
   assert.equal(await submit("Eliminar definitivamente"), "disabled");

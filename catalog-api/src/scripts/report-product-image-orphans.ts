@@ -174,12 +174,7 @@ async function readSnapshot(database: PrismaClient): Promise<ReferenceSnapshot> 
       snapshot.catalogIds.push(row.id);
       snapshot.references.push({ source: "Catalog.logoUrl", id: row.id, catalogId: row.id, value: row.logoUrl, optional: true });
     });
-    await pages(cursor => tx.productImage.findMany({ ...paging(cursor), select: { id: true, url: true, product: { select: { catalogId: true } } } }), row => {
-      snapshot.references.push({ source: "ProductImage.url", id: row.id, catalogId: row.product.catalogId, value: row.url });
-    });
-    await pages(cursor => tx.category.findMany({ ...paging(cursor), select: { id: true, catalogId: true, imageUrl: true } }), row => {
-      snapshot.references.push({ source: "Category.imageUrl", id: row.id, catalogId: row.catalogId, value: row.imageUrl, optional: true });
-    });
+    // Since C-8b the photos and categories of the catalog before C-4 are gone: logos, banners and the queues are what is left in these folders.
     await pages(cursor => tx.catalogBanner.findMany({ ...paging(cursor), select: { id: true, catalogId: true, imagePath: true } }), row => {
       snapshot.references.push({ source: "CatalogBanner.imagePath", id: row.id, catalogId: row.catalogId, value: row.imagePath });
     });

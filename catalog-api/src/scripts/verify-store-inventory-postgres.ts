@@ -172,11 +172,12 @@ async function main() {
       await assert.rejects(createPublicOrder(id, { ...data, idempotencyKey: randomUUID() }, db), { code: "PRICE_CHANGED" }, "the offer expired");
       await assert.rejects(createPublicOrder(id, { ...data, idempotencyKey: randomUUID(), items: [{ productId: marble, quantity: 1 }] }, db), { code: "STORE_UPDATED" });
       assert.equal(await db.order.count(), 1);
-      const saved = await db.orderItem.findMany({ where: { orderId }, orderBy: { unitPrice: "asc" }, omit: { id: true, orderId: true } });
+      // Without productId (the catalog before C-4): the column leaves the database in C-8b.
+      const saved = await db.orderItem.findMany({ where: { orderId }, orderBy: { unitPrice: "asc" }, omit: { id: true, orderId: true, productId: true } });
       assert.deepEqual(saved, [
-        { productId: null, productName: "Forro iPhone 13 · Mármol negro", quantity: 2, unitPrice: 40_000n, subtotal: 80_000n, inventoryItemId: marble, productRefId: cover.id, variantLabel: "Mármol negro", offerApplied: true },
-        { productId: null, productName: "Forro iPhone 13 · Azul", quantity: 1, unitPrice: 60_000n, subtotal: 60_000n, inventoryItemId: blue, productRefId: cover.id, variantLabel: "Azul", offerApplied: false },
-        { productId: null, productName: "iPhone 13 · Negro · Reacondicionado", quantity: 2, unitPrice: 2_400_000_000n, subtotal: 4_800_000_000n, inventoryItemId: phone.variants[0], productRefId: phone.id, variantLabel: "Negro · Reacondicionado", offerApplied: false },
+        { productName: "Forro iPhone 13 · Mármol negro", quantity: 2, unitPrice: 40_000n, subtotal: 80_000n, inventoryItemId: marble, productRefId: cover.id, variantLabel: "Mármol negro", offerApplied: true },
+        { productName: "Forro iPhone 13 · Azul", quantity: 1, unitPrice: 60_000n, subtotal: 60_000n, inventoryItemId: blue, productRefId: cover.id, variantLabel: "Azul", offerApplied: false },
+        { productName: "iPhone 13 · Negro · Reacondicionado", quantity: 2, unitPrice: 2_400_000_000n, subtotal: 4_800_000_000n, inventoryItemId: phone.variants[0], productRefId: phone.id, variantLabel: "Negro · Reacondicionado", offerApplied: false },
       ]);
       assert.deepEqual(await db.inventoryItem.findMany({ orderBy: { id: "asc" } }), before, "the order neither reserves nor moves stock");
     });

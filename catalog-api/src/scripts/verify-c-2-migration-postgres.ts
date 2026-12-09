@@ -236,15 +236,8 @@ async function main() {
   await rejects(() => db.catalog.create({ data: { userId: a, name: "Otra", slug: "otra" } }), /P2002|Unique constraint/, "a second catalog");
   await db.catalog.update({ where: { id: storeB }, data: { archivedAt: new Date(), active: false } });
   await rejects(() => db.catalog.create({ data: { userId: b, name: "Otra", slug: "otra" } }), /P2002|Unique constraint/, "an archived catalog counts");
-  process.env.SUPABASE_URL = "https://example.supabase.co"; process.env.SUPABASE_SECRET_KEY = "local-c-2-fixture-only";
-  const { createCatalogController } = await import("../controllers/catalog.controller.js");
-  const { prisma } = await import("../config/prisma.js");
-  const answer: { status?: number; body?: unknown } = {};
-  const response = { status(code: number) { answer.status = code; return response; }, json(body: unknown) { answer.body = body; return response; } };
-  const log = console.error; console.error = () => undefined;
-  try { await createCatalogController({ user: { id: a }, body: { name: "Otra", slug: "otra" } } as never, response as never); } finally { console.error = log; await prisma.$disconnect(); }
-  assert.deepEqual(answer, { status: 409, body: { success: false, message: "Ya tienes una tienda. Cada cuenta tiene una sola." } });
-  passed("One store per owner: a second catalog is refused, also with the first one archived; the API answers 400 in Spanish, without a raw code");
+  // C-8b retired POST /catalogs: a store is created in Catálogo (POST /store, test:owner-store-postgres answers STORE_EXISTS).
+  passed("One store per owner: a second catalog is refused, also with the first one archived");
 
   stage = "ORDER_LINES";
   const line = (data: { inventoryItemId?: string; productRefId?: string; variantLabel?: string; offerApplied?: boolean }, catalogId = storeA) => db.order.create({ data: { catalogId, customerName: "Cliente sintético", customerPhone: "3000000000", total: 6_000_000_000n,

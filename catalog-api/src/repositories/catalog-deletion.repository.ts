@@ -9,32 +9,27 @@ import { findStoreReceipt, saveStoreReceipt } from "./store-operations";
 import { isStoredFilePath } from "../services/storage-path";
 
 /** «Eliminar catálogo definitivamente» (docs/catalog-contract.md, 4.7c). Only counts: the receipt keeps no names nor personal data. */
-export type CatalogDeletionCounts = { products: number; photos: number; categories: number; banners: number; reviews: number; orders: number; files: number };
+/** C-8b: products, photos, categories and reviews of the catalog before C-4 left the count; a panel opened before shows only what is above 0. */
+export type CatalogDeletionCounts = { banners: number; orders: number; files: number };
 const KIND = "CATALOG_DELETE";
 /** The name as it is read on screen: HTML collapses spaces, so the owner cannot see nor type them. */
 const visibleName = (value: string) => value.normalize("NFC").replace(/\s+/g, " ").trim();
 
 async function catalogFiles(tx: Prisma.TransactionClient, catalogId: string) {
-  const [catalog, photos, categories, banners] = [
+  const [catalog, banners] = [
     await tx.catalog.findUniqueOrThrow({ where: { id: catalogId }, select: { logoUrl: true } }),
-    await tx.productImage.findMany({ where: { product: { catalogId } }, select: { url: true } }),
-    await tx.category.findMany({ where: { catalogId, imageUrl: { not: null } }, select: { imageUrl: true } }),
     await tx.catalogBanner.findMany({ where: { catalogId }, select: { imagePath: true } }),
   ];
   // The first save of «Mi negocio» kept the logo of the store: then it is of the ficha, which outlives the store.
   const logo = catalog.logoUrl && !await tx.businessProfile.findFirst({ where: { logoUrl: catalog.logoUrl }, select: { ownerId: true } }) ? catalog.logoUrl : null;
-  const values = [logo, ...photos.map(row => row.url), ...categories.map(row => row.imageUrl), ...banners.map(row => row.imagePath)];
+  const values = [logo, ...banners.map(row => row.imagePath)];
   // Only files of this catalog. A photo shared with the inventory, or an external URL, is not its own to delete.
   return [...new Set(values.filter((path): path is string => path !== null && path.startsWith(`${catalogId}/`) && isStoredFilePath(path)))];
 }
 
 async function countCatalog(tx: Prisma.TransactionClient, catalogId: string): Promise<CatalogDeletionCounts> {
   return {
-    products: await tx.product.count({ where: { catalogId } }),
-    photos: await tx.productImage.count({ where: { product: { catalogId } } }),
-    categories: await tx.category.count({ where: { catalogId } }),
     banners: await tx.catalogBanner.count({ where: { catalogId } }),
-    reviews: await tx.productReview.count({ where: { product: { catalogId } } }),
     orders: await tx.order.count({ where: { catalogId } }),
     files: (await catalogFiles(tx, catalogId)).length,
   };
@@ -54,7 +49,7 @@ export async function readCatalogDeletionPreview(ownerId: string, catalogId: str
 
 /**
  * Deletes the catalog and everything under it, and queues its files. The caller holds the account lock. Children first, so no
- * foreign key rewrites rows about to disappear; publications before products, which they restrict. Customers, sales and inventory stay.
+ * foreign key rewrites rows about to disappear. Customers, sales and inventory stay. C-8b: nothing of the catalog before C-4.
  */
 async function purgeCatalog(tx: Prisma.TransactionClient, catalogId: string) {
   const counts = await countCatalog(tx, catalogId);
@@ -63,11 +58,6 @@ async function purgeCatalog(tx: Prisma.TransactionClient, catalogId: string) {
   await tx.orderItem.deleteMany({ where: { order: { catalogId } } });
   await tx.order.deleteMany({ where: { catalogId } });
   await tx.orderDeletionMarker.deleteMany({ where: { catalogId } });
-  await tx.inventoryPublication.deleteMany({ where: { catalogId } });
-  await tx.productReview.deleteMany({ where: { product: { catalogId } } });
-  await tx.productImage.deleteMany({ where: { product: { catalogId } } });
-  await tx.product.deleteMany({ where: { catalogId } });
-  await tx.category.deleteMany({ where: { catalogId } });
   await tx.catalogBanner.deleteMany({ where: { catalogId } });
   await tx.catalog.delete({ where: { id: catalogId } });
   return counts;
@@ -99,13 +89,3 @@ export async function deleteCatalogPermanently(ownerId: string, catalogId: strin
   }, { maxWait: 10_000, timeout: 60_000 });
 }
 
-/** DELETE /catalogs/:id, for pages opened before C-1b: only a catalog without orders. It also queues the files now. */
-export async function deleteCatalogWithoutOrders(ownerId: string, catalogId: string, database = prisma) {
-  return database.$transaction(async tx => {
-    await lockAccountForMoney(tx, ownerId);
-    await lockCatalogWithOrders(tx, ownerId, catalogId);
-    if (await tx.order.count({ where: { catalogId } })) throw new Error("CATALOG_HAS_ORDERS");
-    await purgeCatalog(tx, catalogId);
-    return { count: 1 };
-  }, { maxWait: 10_000, timeout: 60_000 });
-}

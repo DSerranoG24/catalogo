@@ -26,7 +26,7 @@ async function main() {
     const { findStoreCatalog } = await import("../repositories/public-store.repository.js");
     const { storeView } = await import("../services/public-store.js");
     const { findCatalogById, findCatalogsByUser, updateCatalog } = await import("../repositories/catalog.repository.js");
-    const { getCatalogService, getCatalogsService } = await import("../services/catalog.service.js");
+    const { getCatalogsService } = await import("../services/catalog.service.js");
     const { getCatalogOrdersController } = await import("../controllers/order.controller.js");
     const { issueQuotation } = await import("../repositories/quotation-issue.repository.js");
     const { findQuotation } = await import("../repositories/quotation.repository.js");
@@ -67,11 +67,11 @@ async function main() {
       const store = await shop(), panel = (await call("GET", "/store")).body.result.store, preview = (await call("GET", "/store/preview")).body.result.catalog;
       const id = await order(), issued = await issueQuotation(link, id, db); assert.ok(issued);
       const quotation = (await findQuotation(link, id, issued.quotationToken, db))!, seller = quotation.quotationSellerSnapshot as { name: string; whatsappPhone: string };
-      const [listed] = await getCatalogsService(owner), one = (await getCatalogService(storeId, owner))!;
+      const [listed] = await getCatalogsService(owner);
       return {
         id, token: issued.quotationToken, logo: quotation.logoUrl, store,
-        names: [store, panel, preview, seller, ...await signer(), listed!, one, await readCatalogDeletionPreview(owner, storeId, db)].map(row => row.name),
-        phones: [store, panel, preview, seller, listed!, one].map(row => row.whatsappPhone),
+        names: [store, panel, preview, seller, ...await signer(), listed!, await readCatalogDeletionPreview(owner, storeId, db)].map(row => row.name),
+        phones: [store, panel, preview, seller, listed!].map(row => row.whatsappPhone),
       };
     };
     const state = async () => JSON.stringify([

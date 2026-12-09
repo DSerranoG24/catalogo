@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCatalogSchema, updateCatalogSchema } from "./catalog.schema";
+import { updateCatalogSchema } from "./catalog.schema";
 
 test("accepts optional commercial profile fields and null values for clearing", () => {
   const result = updateCatalogSchema.safeParse({
@@ -24,8 +24,8 @@ test("rejects invalid phone numbers, non-HTTP links, and invalid email", () => {
   assert.equal(updateCatalogSchema.safeParse({ email: "not-an-email" }).success, false);
 });
 
-test("theme presets accept only curated identifiers, null and omission on create/update", () => {
-  for (const schema of [updateCatalogSchema, createCatalogSchema]) {
+test("theme presets accept only curated identifiers, null and omission", () => {
+  for (const schema of [updateCatalogSchema]) {
     const base = { name: "Local", slug: "local" };
     assert.equal(Object.hasOwn(schema.parse(base), "themePreset"), false);
     assert.equal(schema.parse({ ...base, themePreset: null }).themePreset, null);
@@ -40,7 +40,7 @@ test("theme presets accept only curated identifiers, null and omission on create
 
 
 test("layout writes accept only supported identifiers, omission and null independently of template", () => {
-  for (const schema of [createCatalogSchema, updateCatalogSchema]) {
+  for (const schema of [updateCatalogSchema]) {
     for (const template of ["TECH", "GRID", "FASHION", "BEAUTY", "GLAMOUR"]) {
       const base = { name: "Local", slug: "local", template };
       assert.equal(Object.hasOwn(schema.parse(base), "layoutPreset"), false);

@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { registerSchema, loginSchema } from "../schemas/auth.schema";
-import { createCatalogSchema, updateCatalogSchema } from "../schemas/catalog.schema";
+import { updateCatalogSchema } from "../schemas/catalog.schema";
 import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
 import { saveBusinessProfileSchema } from "../schemas/business-profile.schema";
 import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storePublicationSchema } from "../schemas/owner-store.schema";
@@ -24,7 +24,6 @@ const schemas = {
   Register: registerSchema,
   Login: loginSchema,
   GoogleLogin: z.object({ idToken: z.string().min(1).max(10_000) }),
-  CreateCatalog: createCatalogSchema,
   UpdateCatalog: updateCatalogSchema,
   DeleteCatalogPermanently: deleteCatalogPermanentlySchema,
   DeleteStorageOrphans: deleteOrphansSchema,
@@ -349,12 +348,9 @@ const paths = {
   "/api/auth/login": { post: operation("Iniciar sesión", { requestBody: jsonBody("Login"), responses: { "200": response, "400": { description: "Datos inválidos" }, "401": { description: "Credenciales inválidas" } } }) },
   "/api/catalogs": {
     get: operation("Listar catálogos del usuario", { security: secured }),
-    post: operation("Crear catálogo", { security: secured, requestBody: jsonBody("CreateCatalog"), responses: { "201": response, "400": { description: "Datos inválidos" } } }),
   },
   "/api/catalogs/{id}": {
-    get: operation("Obtener catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
     put: operation("Actualizar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UpdateCatalog") }),
-    delete: operation("Eliminar catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
   },
   "/api/business-profile": {
     get: operation("Leer «Mi negocio», la ficha de la cuenta. No escribe", { security: secured, description: "C-7: {result: {saved, version, profile}}. Sin ficha, saved es false, version es 0 y profile propone los datos de la tienda; logoUrl es una dirección firmada." }),
@@ -406,10 +402,6 @@ const paths = {
   "/api/admin/storage/orphans/delete": {
     post: operation("Administrador: encolar el borrado de la lista recién vista (máximo 200 archivos)", { security: secured, requestBody: jsonBody("DeleteStorageOrphans"),
       responses: { "200": response, "400": { description: "Falta la confirmación" }, "404": { description: "Sin permiso" }, "409": { description: "ORPHAN_LIST_EXPIRED u ORPHAN_LIST_CHANGED" }, "503": { description: "No se pudo revisar el almacenamiento" } } }),
-  },
-  "/api/catalogs/{id}/logo": {
-    post: operation("Upload catalog logo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["image"], properties: { image: { type: "string", format: "binary" } } } } } } }),
-    delete: operation("Delete catalog logo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }] }),
   },
   "/api/orders/catalog/{catalogId}": { get: operation("Listar pedidos del catálogo", { security: secured, parameters: [{ $ref: "#/components/parameters/catalogId" }] }) },
   "/api/orders/{orderId}": { patch: operation("Actualizar estado del pedido", { security: secured, parameters: [{ $ref: "#/components/parameters/orderId" }], requestBody: jsonBody("UpdateOrder") }) },

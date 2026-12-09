@@ -94,7 +94,6 @@ async function main() {
   await sale(b.id, "DELIVERED", "2026-03-01T14:30:00.000Z", [{ item: items.bItem.id, quantity: 1, unitPrice: 123n, unitCost: 100n }]);
   const catalogA = await db.catalog.create({ data: { userId: a.id, name: "A", slug: `a-${runId}` }, select: { id: true } });
   const catalogB = await db.catalog.create({ data: { userId: b.id, name: "B", slug: `b-${runId}`, active: false }, select: { id: true } });
-  await db.product.create({ data: { catalogId: catalogA.id, name: "Producto", slug: `p-${runId}`, price: 1000 } });
   const order = (catalogId: string, status: "PENDING" | "CONFIRMED", anonymizedAt: Date | null = null) =>
     db.order.create({ data: { catalogId, customerName: "PRIVATE_CANARY", customerPhone: "3000000000", total: 1000, status, anonymizedAt } });
   await order(catalogA.id, "PENDING"); await order(catalogA.id, "PENDING", new Date()); await order(catalogA.id, "CONFIRMED"); await order(catalogB.id, "PENDING");

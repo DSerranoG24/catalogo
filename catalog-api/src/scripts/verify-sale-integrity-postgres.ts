@@ -308,9 +308,10 @@ async function main() {
   pass(stage);
 
   const catalog = await database.catalog.create({ data: { userId: owner.id, name: "Synthetic catalog", slug: `synthetic-${randomUUID().slice(0, 8)}` } });
-  async function productFor(row: { id: string; sku: string }) { return database.product.create({ data: { catalogId: catalog.id, name: `Product ${row.sku}`, slug: `p-${row.sku.toLowerCase()}`, price: 100, inventoryItemId: row.id } }); }
-  const order = (productId: string, quantity: number) => database.order.create({ data: { catalogId: catalog.id, customerName: "Synthetic buyer", customerPhone: "3000000000", total: 100 * quantity,
-    items: { create: { productId, productName: "Synthetic product", quantity, unitPrice: 100, subtotal: 100 * quantity } } } });
+  // C-4: an order line is the variant the buyer chose (C-8b: the products of the catalog before C-4 are gone).
+  const productFor = (row: { id: string }) => ({ id: row.id });
+  const order = (inventoryItemId: string, quantity: number) => database.order.create({ data: { catalogId: catalog.id, customerName: "Synthetic buyer", customerPhone: "3000000000", total: 100 * quantity,
+    items: { create: { inventoryItemId, productName: "Synthetic product", quantity, unitPrice: 100, subtotal: 100 * quantity } } } });
   type Converted = { sale: Result & { id: string; sourceOrderId: string; lines: { unitPrice: bigint }[] }; idempotent: boolean };
   const convert = (orderId: string, mode: "DRAFT" | "CONFIRMED" | "DELIVERED", k = keys()) => service.convertOrderToSale(owner.id, orderId, { ...k, mode, acceptPriceDifference: false }) as unknown as Promise<Converted>;
 

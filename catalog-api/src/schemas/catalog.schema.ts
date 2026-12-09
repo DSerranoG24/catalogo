@@ -27,33 +27,6 @@ export const quotationCatalogFieldsSchema = z.object({
   quotationTerms: z.string().trim().max(4000).nullable().optional(),
 });
 
-export const createCatalogSchema = z.object({
-  ...quotationCatalogFieldsSchema.shape,
-  name: z.string().trim().min(1).max(100),
-  slug: z
-    .string()
-    .min(1)
-    .max(100)
-    .regex(
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      "El slug solo puede contener letras minúsculas, números y guiones"
-    ),
-  description: z.string().max(500).nullable().optional(),
-  whatsappMessage: z.string().trim().max(500).nullable().optional(),
-  whatsappPhone: whatsappPhoneSchema.optional(),
-  phone: phoneSchema.optional(),
-  address: z.string().trim().max(250).optional(),
-  businessHours: z.string().trim().max(500).optional(),
-  instagramUrl: httpUrlSchema.optional(),
-  facebookUrl: httpUrlSchema.optional(),
-  tiktokUrl: httpUrlSchema.optional(),
-  email: z.string().trim().email().max(254).optional(),
-  mapUrl: httpUrlSchema.optional(),
-  template: catalogTemplateSchema.optional(),
-  themePreset: themePresetSchema,
-  layoutPreset: layoutPresetSchema,
-});
-
 export const updateCatalogSchema = z.object({
   ...quotationCatalogFieldsSchema.shape,
   name: z.string().trim().min(1).max(100).optional(),

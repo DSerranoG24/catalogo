@@ -74,6 +74,9 @@ const retired = [
   ["GET", "/api/public/catalogs/00000000-0000-4000-8000-000000000001/products/forro/reviews"], ["POST", "/api/public/catalogs/00000000-0000-4000-8000-000000000001/products/forro/reviews"],
   ["GET", "/api/inventory/publications"], ["POST", "/api/inventory/publications"], ["PATCH", "/api/inventory/publications/00000000-0000-4000-8000-000000000001"],
   ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001/featured"], ["PUT", "/api/catalogs/00000000-0000-4000-8000-000000000001/featured"],
+  // C-8b: the routes of the catalogs that the panel no longer called (it creates and deletes the store in Catálogo; the logo is of «Mi negocio»).
+  ["POST", "/api/catalogs"], ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001"], ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/logo"], ["DELETE", "/api/catalogs/00000000-0000-4000-8000-000000000001/logo"], ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/archive"],
+  ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/reactivate"], ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001/order-count"], ["DELETE", "/api/catalogs/00000000-0000-4000-8000-000000000001"],
 ] as const;
 
 type Layer = { match(path: string): boolean; path: string; route?: { methods: Record<string, boolean> }; handle: { stack?: Layer[] } };
@@ -88,14 +91,16 @@ function routed(stack: Layer[], method: string, path: string): boolean {
 
 test("retired routes of the old catalog have no handler; anonymous requests get the generic 404", async () => {
   const { default: app } = await import("./app.js") as unknown as { default: Express & { router: { stack: Layer[] } } };
-  for (const [method, path] of [["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001"], ["GET", "/api/public/catalogs/00000000-0000-4000-8000-000000000001"],
+  // What the panel and the store still call.
+  for (const [method, path] of [["GET", "/api/catalogs"], ["PUT", "/api/catalogs/00000000-0000-4000-8000-000000000001"], ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001/deletion-preview"], ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/delete-permanently"],
+    ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001/banners"], ["GET", "/api/public/catalogs/00000000-0000-4000-8000-000000000001"],
     ["POST", "/api/inventory/items/00000000-0000-4000-8000-000000000001/images"], ["PUT", "/api/store/featured"]] as const) {
     assert.equal(routed(app.router.stack, method, path), true, `${method} ${path} is still served`);
   }
   for (const [method, path] of retired) {
     assert.equal(routed(app.router.stack, method, path), false, `${method} ${path} was retired`);
     // Routers that authenticate at their mount answer 401 before their 404; the rest, the same 404 as any unknown route.
-    if (path.startsWith("/api/inventory/") || path.startsWith("/api/catalogs/")) continue;
+    if (path.startsWith("/api/inventory/") || path.startsWith("/api/catalogs")) continue;
     const response = await fetch(`${baseUrl}${path}`, { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
     assert.equal(response.status, 404, `${method} ${path}`);
     assert.deepEqual(await response.json(), { success: false, error: "ROUTE_NOT_FOUND" });

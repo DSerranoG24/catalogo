@@ -4,7 +4,7 @@ import express from "express";
 import { once } from "node:events";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { prisma } from "../config/prisma";
-import { createCatalog, updateCatalog } from "./catalog.repository";
+import { updateCatalog } from "./catalog.repository";
 import { storeCatalogSelect } from "../services/public-store";
 import type { Prisma } from "@prisma/client";
 import { CatalogThemeError } from "../schemas/catalog-theme";
@@ -25,12 +25,10 @@ test("theme writes preserve omission, clear with null, and always scope updates 
     };
     throw new Error("Unexpected database call");
   } });
-  await createCatalog({ userId: "owner", name: "Local", slug: "local", themePreset: "forest" }, database);
   await updateCatalog("catalog", "owner", { name: "Nuevo" }, database);
   await updateCatalog("catalog", "owner", { themePreset: null }, database);
   await updateCatalog("catalog", "other-owner", { themePreset: "night-mint" }, database);
   assert.deepEqual(calls, [
-    { data: { userId: "owner", name: "Local", slug: "local", themePreset: "forest" } },
     { where: { id: "catalog", userId: "owner" }, data: { name: "Nuevo" } },
     { where: { id: "catalog", userId: "owner" }, data: { themePreset: null } },
     { where: { id: "catalog", userId: "other-owner" }, data: { themePreset: "night-mint" } },
@@ -71,7 +69,6 @@ test("all eight presets save on compatible designs and omission preserves the pe
     const f = themeDatabase(template);
     for (const themePreset of ["forest", "ocean", "terracotta", "rose", "violet", "graphite", "night-mint", "night-amber"]) {
       if (["TECH", "GRID"].includes(template) && !themePreset.startsWith("night-")) continue;
-      await createCatalog({ userId: "owner", name: "Local", slug: "local", template, themePreset }, f.database);
       await updateCatalog("catalog", "owner", { themePreset }, f.database);
       await updateCatalog("catalog", "owner", { template }, f.database);
       assert.equal(f.row.themePreset, themePreset);
@@ -86,7 +83,6 @@ test("server rejects forged full and partial incompatible combinations without c
     const f = themeDatabase(template, "night-mint");
     for (const themePreset of ["forest", "ocean", "terracotta", "rose", "violet", "graphite", "unknown", "__proto__"]) {
       await assert.rejects(updateCatalog("catalog", "owner", { themePreset }, f.database), CatalogThemeError);
-      await assert.rejects(createCatalog({ userId: "owner", name: "Local", slug: "local", template, themePreset }, f.database), CatalogThemeError);
     }
     assert.equal(f.writes, 0);
     assert.equal(f.row.themePreset, "night-mint");
@@ -113,7 +109,7 @@ test("concurrent template and preset writes validate the merged pair while holdi
 test("HTTP controller rejects forged presets and incompatible partial updates with controlled 400 responses", async () => {
   process.env.SUPABASE_URL = "https://example.supabase.co";
   process.env.SUPABASE_SECRET_KEY = "local-theme-test-only";
-  const { makeUpdateCatalogController, createCatalogController } = await import("../controllers/catalog.controller.js");
+  const { makeUpdateCatalogController } = await import("../controllers/catalog.controller.js");
   const f = themeDatabase("GRID", "night-mint");
   const updateCatalogController = makeUpdateCatalogController((id, owner, data) => updateCatalog(id, owner, data, f.database));
   const app = express();
@@ -124,7 +120,6 @@ test("HTTP controller rejects forged presets and incompatible partial updates wi
     next();
   });
   app.put("/catalogs/:id", updateCatalogController);
-  app.post("/catalogs", createCatalogController);
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -135,7 +130,6 @@ test("HTTP controller rejects forged presets and incompatible partial updates wi
     for (const body of [{ themePreset: "forest" }, { template: "TECH", themePreset: "forest" }, { themePreset: "unknown" }, { layoutPreset: "future-layout" }]) {
       assert.equal((await put(body)).status, 400);
     }
-    assert.equal((await fetch(new URL("/catalogs", url), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Local", slug: "local", template: "TECH", themePreset: "forest" }) })).status, 400);
     for (const themePreset of ["forest", "ocean", "terracotta", "rose", "violet", "graphite", "night-mint", "night-amber"]) {
       assert.equal((await put({ template: "FASHION", themePreset })).status, 200);
       assert.equal(f.row.themePreset, themePreset);

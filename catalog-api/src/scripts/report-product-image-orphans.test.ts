@@ -19,12 +19,12 @@ function listing(entries: ListedObject[]) {
 
 test("report walks levels and all pages, counts bytes, and excludes jpeg/jpg/png/webp references from every source", async () => {
   const snapshot = empty();
-  const sources = ["ProductImage.url", "Catalog.logoUrl", "Category.imageUrl", "CatalogBanner.imagePath", "ProductImageCleanupTask.path", "AccountClosureJob.pendingPaths"];
+  const sources = ["Catalog.logoUrl", "CatalogBanner.imagePath", "ProductImageCleanupTask.path", "AccountClosureJob.pendingPaths"];
   snapshot.references = sources.map((source, i) => ({ source, id: String(i), catalogId: catalog, value: path(i) }));
   let reads = 0;
   const report = await buildProductImageOrphanReport({ readReferences: async () => { reads++; return snapshot; }, list: listing(Array.from({ length: 205 }, (_, i) => object(i))) }, now);
-  assert.equal(reads, 2); assert.equal(report.counts.objects, 205); assert.equal(report.counts.candidates, 199);
-  assert.equal(report.exclusions.filter(item => item.reason === "REFERENCED").length, 6);
+  assert.equal(reads, 2); assert.equal(report.counts.objects, 205); assert.equal(report.counts.candidates, 201);
+  assert.equal(report.exclusions.filter(item => item.reason === "REFERENCED").length, 4);
   assert.equal(report.knownBytes.total, 2050); assert.equal(report.candidates[0].ageHours, 48);
   const extensions = ["jpeg", "jpg", "png", "webp"];
   const variants = await buildProductImageOrphanReport({ readReferences: async () => empty(), list: listing(extensions.map((ext, i) => object(i, { name: file(i).replace("jpg", ext) }))) }, now);
@@ -42,14 +42,14 @@ test("recent, boundary, invalid, absent and inconsistent dates cannot become can
 test("second full reference read protects new references; removed references are conservatively protected too", async () => {
   let reads = 0;
   const report = await buildProductImageOrphanReport({ readReferences: async () => {
-    const snapshot = empty(); snapshot.references = [{ source: "ProductImage.url", id: "image", catalogId: catalog, value: path(reads++ === 0 ? 0 : 1) }]; return snapshot;
+    const snapshot = empty(); snapshot.references = [{ source: "CatalogBanner.imagePath", id: "image", catalogId: catalog, value: path(reads++ === 0 ? 0 : 1) }]; return snapshot;
   }, list: listing([object(0), object(1), object(2)]) }, now);
   assert.equal(reads, 2); assert.deepEqual(report.candidates.map(item => item.path), [path(2)]);
 });
 
 test("unknown historical URLs block their catalog and never leak into report; unscoped anomaly blocks everything", async () => {
   for (const scope of [catalog, null]) {
-    const snapshot = empty(); snapshot.references = [{ source: "ProductImage.url", id: "image", catalogId: scope,
+    const snapshot = empty(); snapshot.references = [{ source: "CatalogBanner.imagePath", id: "image", catalogId: scope,
       value: "https://private.invalid/storage/v1/object/sign/product-images/a?token=DO_NOT_PRINT" }];
     const report = await buildProductImageOrphanReport({ readReferences: async () => snapshot, list: listing([object(0)]) }, now);
     assert.equal(report.candidates.length, 0); assert.equal(report.anomalies.length, 1);
@@ -59,7 +59,7 @@ test("unknown historical URLs block their catalog and never leak into report; un
 
 test("a cross-catalog reference protects its target and blocks both scopes rather than declaring it orphaned", async () => {
   const snapshot = empty(); snapshot.catalogIds.push(product);
-  snapshot.references = [{ source: "ProductImage.url", id: "image", catalogId: product, value: path(0) }];
+  snapshot.references = [{ source: "CatalogBanner.imagePath", id: "image", catalogId: product, value: path(0) }];
   const report = await buildProductImageOrphanReport({ readReferences: async () => snapshot, list: listing([object(0), object(1)]) }, now);
   assert.equal(report.candidates.length, 0); assert.equal(report.exclusions[0].reason, "REFERENCED");
   assert.deepEqual(report.blockedCatalogIds, [catalog, product]);

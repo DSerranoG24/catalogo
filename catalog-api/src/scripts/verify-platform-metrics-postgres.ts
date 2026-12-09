@@ -284,11 +284,11 @@ async function main() {
     await reference(archived.id, {});
     const inactive = await account("inactive", { active: false });
     await reference(inactive.id, {});
-    const legacy = await account("legacy", {});
-    await tx.product.create({ data: { catalogId: legacy.catalog!, name: "Antiguo", slug: "antiguo", price: 1000, active: true } });
+    // An active store without references (C-8b: the products of the catalog before C-4 no longer exist to count).
+    const empty = await account("empty", {});
 
     const rule = async (ownerId: string) => tx.inventoryProduct.count({ where: { ownerId, ...storeFilterWhere.visible } });
-    assert.deepEqual(await Promise.all([shown, unpriced, archived, inactive, legacy].map(owner => rule(owner.id))), [2, 0, 1, 1, 0], "the rule of the store");
+    assert.deepEqual(await Promise.all([shown, unpriced, archived, inactive, empty].map(owner => rule(owner.id))), [2, 0, 1, 1, 0], "the rule of the store");
     // clock_timestamp: CURRENT_TIMESTAMP is the start of this transaction, before the rows created in it.
     const [now] = await tx.$queryRaw<{ at: Date }[]>`SELECT clock_timestamp() AS at`; assert.ok(now);
     const [row] = await tx.$queryRaw<{ data: unknown }[]>(adminMetricsSql(now.at)); assert.ok(row);

@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ApiError, apiRequest, type Catalog } from "@/lib/api";
 
-type Preview = { name: string; slug: string; products: number; photos: number; categories: number; banners: number; reviews: number; orders: number; ordersWithSale: number };
+/** C-8b: the API no longer counts the products, photos, categories and reviews of the catalog before C-4; they are gone. */
+type Preview = { name: string; slug: string; banners: number; orders: number; ordersWithSale: number };
 /** The same reading as the API: HTML collapses spaces, so the owner cannot see them. */
 const visibleName = (value: string) => value.normalize("NFC").replace(/\s+/g, " ").trim();
 const errorText = (failure: unknown, fallback: string) => {
@@ -51,9 +52,7 @@ export default function DeleteCatalogDialog({ catalog, onClose, onDeleted }: { c
     }
   }
 
-  const rows: [string, number][] = preview ? [["Pedidos", preview.orders], ["Banners", preview.banners],
-    // Of the catalog before the inventory: only the accounts that had one still keep them.
-    ...([["Productos del catálogo anterior", preview.products], ["Fotos del catálogo anterior", preview.photos], ["Categorías del catálogo anterior", preview.categories], ["Reseñas", preview.reviews]] as [string, number][]).filter(([, value]) => value > 0)] : [];
+  const rows: [string, number][] = preview ? [["Pedidos", preview.orders], ["Banners", preview.banners]] : [];
   return <AlertDialog theme="panel" open onOpenChange={open => { if (!open && !busy) onClose(); }} busy={busy} title="Eliminar la tienda definitivamente"
     description={<>Vas a borrar «{catalog.name}» con todo su contenido. No se puede deshacer.</>}>
     {!preview && !error && <p role="status" className="mt-4 text-sm text-[var(--vy-text-muted)]">Contando lo que se borrará…</p>}

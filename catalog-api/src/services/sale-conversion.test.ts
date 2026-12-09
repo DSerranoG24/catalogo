@@ -6,10 +6,11 @@ import { makeSaleService, OrderAlreadyConvertedError } from "./sale.service";
 
 type Setup = { status?: string; stock?: number; orderPrice?: number; currentPrice?: number; inventory?: boolean; owner?: boolean; offer?: object };
 function setup(options: Setup = {}) {
-  const ids = { order: randomUUID(), product: randomUUID(), item: randomUUID(), sale: randomUUID(), line: randomUUID(), customer: randomUUID() };
+  const ids = { order: randomUUID(), item: randomUUID(), sale: randomUUID(), line: randomUUID(), customer: randomUUID() };
   const state: any = { stock: options.stock ?? 5, sales: [], lines: [], operations: [], movements: [], entries: [], order: { id: ids.order, status: options.status ?? "PENDING", customerName: "Cliente", customerPhone: "300", customerEmail: "buyer@example.invalid", catalogId: "catalog", items: [] } };
   const item = options.inventory === false ? null : { id: ids.item, name: "Producto", sku: "SKU", stock: state.stock, commercialTerms: { unitSalePrice: BigInt(options.currentPrice ?? options.orderPrice ?? 100), referenceUnitCost: 20n, version: 1, ...options.offer } };
-  state.order.items = [{ id: randomUUID(), productId: options.inventory === false ? null : ids.product, product: options.owner === false ? null : { id: ids.product, catalogId: "catalog", inventoryItem: item }, productName: "Nombre pedido", quantity: 2, unitPrice: BigInt(options.orderPrice ?? 100), subtotal: 200n }];
+  // C-4: the line keeps the variant the buyer chose. Without one (an order of the catalog before C-4) it cannot be converted.
+  state.order.items = [{ inventoryItemId: item ? ids.item : null, inventoryItem: item, productName: "Nombre pedido", quantity: 2, unitPrice: BigInt(options.orderPrice ?? 100), offerApplied: false }];
   state.customer = { id: ids.customer, ownerId: "owner", fullName: "Ficha interna", phone: "3110000000", email: "internal@example.invalid", archivedAt: null };
   const locks: string[] = [];
   const tx: any = {
@@ -21,7 +22,7 @@ function setup(options: Setup = {}) {
       return state.customer.id === args.where?.id && state.customer.ownerId === args.where?.ownerId ? state.customer : null;
     } },
     // Orders are read through the catalog owner: another account finds nothing.
-    order: { findFirst: async ({ where }: any) => options.owner === false || where.catalog?.userId !== "owner" ? null : state.order },
+    order: { findFirst: async (args: any) => { state.orderQuery = args; return options.owner === false || args.where.catalog?.userId !== "owner" ? null : state.order; } },
     saleOperation: {
       findFirst: async ({ where }: any) => { assert.equal(where.OR, undefined, "receipts are looked up by operationId only"); const op = state.operations.find((candidate: any) => candidate.userId === where.userId && candidate.id === where.id); return op ? { ...op, sale: state.sales.find((sale: any) => sale.id === op.saleId) } : null; },
       create: async ({ data }: any) => { const op = { ...data }; state.operations.push(op); return op; },
@@ -75,8 +76,8 @@ test("F2a-3c: converting and delivering in one call is no longer offered; nothin
   assert.deepEqual([f.state.sales.length, f.state.movements.length, f.state.operations.length, f.state.stock], [0, 0, 0, 5]);
 });
 test("conversion rejects foreign, cancelled, missing-inventory and insufficient-stock orders atomically", async () => { const foreign = setup({ owner: false }); await assert.rejects(() => foreign.service.convertOrderToSale("owner", foreign.ids.order, foreign.input), /ORDER_NOT_FOUND/); assert.equal(foreign.state.sales.length, 0); const cancelled = setup({ status: "CANCELLED" }); await assert.rejects(() => cancelled.service.convertOrderToSale("owner", cancelled.ids.order, cancelled.input), /ORDER_STATUS_NOT_CONVERTIBLE/); const noItem = setup({ inventory: false }); await assert.rejects(() => noItem.service.convertOrderToSale("owner", noItem.ids.order, noItem.input), /ORDER_ITEM_NOT_INVENTORY/); const low = setup({ stock: 1 }); await assert.rejects(() => low.service.convertOrderToSale("owner", low.ids.order, { ...low.input, mode: "CONFIRMED" }), /STOCK_INSUFFICIENT/); assert.equal(low.state.sales.length, 0); assert.equal(low.state.movements.length, 0); });
-test("conversion requires explicit acceptance but preserves the order price after an inventory price increase", async () => { const rejected = setup({ orderPrice: 100, currentPrice: 120 }); await assert.rejects(() => rejected.service.convertOrderToSale("owner", rejected.ids.order, rejected.input), /PRICE_DIFFERENCE_REQUIRES_CONFIRMATION/); const accepted = setup({ orderPrice: 100, currentPrice: 120 }); const result = await accepted.service.convertOrderToSale("owner", accepted.ids.order, { ...accepted.input, mode: "CONFIRMED", acceptPriceDifference: true }); assert.equal(result.sale.total, 200n); assert.equal(result.sale.lines[0].unitPrice, 100n); assert.equal(result.sale.lines[0].lineTotal, 200n); assert.equal(accepted.state.stock, 3); assert.equal(accepted.state.order.items[0].product.inventoryItem.commercialTerms.unitSalePrice, 120n); });
-test("conversion preserves the order price after an inventory price decrease", async () => { const f = setup({ orderPrice: 100, currentPrice: 80 }); const result = await f.service.convertOrderToSale("owner", f.ids.order, { ...f.input, mode: "CONFIRMED", acceptPriceDifference: true }); assert.equal(result.sale.subtotal, 200n); assert.equal(result.sale.total, 200n); assert.equal(result.sale.lines[0].unitPrice, 100n); assert.equal(result.sale.lines[0].lineTotal, 200n); assert.equal(f.state.stock, 3); assert.equal(f.state.order.items[0].product.inventoryItem.commercialTerms.unitSalePrice, 80n); });
+test("conversion requires explicit acceptance but preserves the order price after an inventory price increase", async () => { const rejected = setup({ orderPrice: 100, currentPrice: 120 }); await assert.rejects(() => rejected.service.convertOrderToSale("owner", rejected.ids.order, rejected.input), /PRICE_DIFFERENCE_REQUIRES_CONFIRMATION/); const accepted = setup({ orderPrice: 100, currentPrice: 120 }); const result = await accepted.service.convertOrderToSale("owner", accepted.ids.order, { ...accepted.input, mode: "CONFIRMED", acceptPriceDifference: true }); assert.equal(result.sale.total, 200n); assert.equal(result.sale.lines[0].unitPrice, 100n); assert.equal(result.sale.lines[0].lineTotal, 200n); assert.equal(accepted.state.stock, 3); assert.equal(accepted.state.order.items[0].inventoryItem.commercialTerms.unitSalePrice, 120n); });
+test("conversion preserves the order price after an inventory price decrease", async () => { const f = setup({ orderPrice: 100, currentPrice: 80 }); const result = await f.service.convertOrderToSale("owner", f.ids.order, { ...f.input, mode: "CONFIRMED", acceptPriceDifference: true }); assert.equal(result.sale.subtotal, 200n); assert.equal(result.sale.total, 200n); assert.equal(result.sale.lines[0].unitPrice, 100n); assert.equal(result.sale.lines[0].lineTotal, 200n); assert.equal(f.state.stock, 3); assert.equal(f.state.order.items[0].inventoryItem.commercialTerms.unitSalePrice, 80n); });
 test("same operation/request is idempotent and a changed payload conflicts", async () => { const f = setup(); const first = await f.service.convertOrderToSale("owner", f.ids.order, f.input); const retry = await f.service.convertOrderToSale("owner", f.ids.order, f.input); assert.equal(retry.idempotent, true); assert.equal(f.state.sales.length, 1); await assert.rejects(() => f.service.convertOrderToSale("owner", f.ids.order, { ...f.input, mode: "CONFIRMED" }), /IDEMPOTENCY_CONFLICT/); assert.equal(first.sale.id, retry.sale.id); });
 
 test("order buyer snapshots are exact, without Customer assignment or writes to the source order", async () => {
@@ -172,7 +173,7 @@ test("formatted phones and the full 24-character public limit are preserved exac
 
 test("confirmed conversion locks the order, then the items by id, and reads stock after the lock", async () => {
   const f = setup({ stock: 5 });
-  f.state.order.items[0].product.inventoryItem.stock = 99; // stale value read with the order
+  f.state.order.items[0].inventoryItem.stock = 99; // stale value read with the order
   await f.service.convertOrderToSale("owner", f.ids.order, { ...f.input, mode: "CONFIRMED" });
   const orderLock = f.locks.findIndex(sql => /FROM orders .*FOR UPDATE/s.test(sql));
   const itemLock = f.locks.findIndex(sql => /FROM inventory_items .*ORDER BY id FOR UPDATE/s.test(sql));
@@ -219,12 +220,13 @@ test("conversion (F2a-4): another account never learns the saleId of a converted
 });
 
 test("C-4: an order of the store converts with the variant it saved and its own price", async () => {
-  const f = setup({ orderPrice: 80, currentPrice: 100 }), line = f.state.order.items[0];
-  // As the store writes it: no catalog product.
-  line.inventoryItemId = f.ids.item; line.inventoryItem = line.product.inventoryItem; line.productId = null; line.product = null;
+  const f = setup({ orderPrice: 80, currentPrice: 100 });
   await assert.rejects(f.service.convertOrderToSale("owner", f.ids.order, f.input), /PRICE_DIFFERENCE_REQUIRES_CONFIRMATION/);
   const result: any = await f.service.convertOrderToSale("owner", f.ids.order, { ...f.input, acceptPriceDifference: true, mode: "CONFIRMED" });
   assert.deepEqual([result.sale.lines[0].inventoryItemId, result.sale.lines[0].unitPrice, f.state.stock], [f.ids.item, 80n, 3]);
+  // C-8b: explicit columns of the line, never the product of the catalog before C-4 nor order_items.productId, which leave the database.
+  const columns = f.state.orderQuery.include.items.select;
+  assert.deepEqual(Object.keys(columns).sort(), ["inventoryItem", "inventoryItemId", "offerApplied", "productName", "quantity", "unitPrice"]);
 });
 test("conversion compares with the price of today, the offer included, and records on the line whether the price was the offer", async () => {
   const day = (value: string) => new Date(`${value}T00:00:00.000Z`);

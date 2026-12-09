@@ -5,20 +5,19 @@ import { prisma } from "../config/prisma";
 import { runProductImageCleanupBatch } from "./product-image-cleanup-worker";
 
 const catalogId = "11111111-1111-4111-8111-111111111111";
-const productId = "22222222-2222-4222-8222-222222222222";
+const folderId = "22222222-2222-4222-8222-222222222222";
 const fileId = "33333333-3333-4333-8333-333333333333";
-const path = `${catalogId}/${productId}/${fileId}.jpeg`;
+const path = `${catalogId}/banners/${fileId}.jpeg`;
 const date = new Date("2026-10-28T12:00:00Z");
 function fixture() {
-  let images = [{ id: "image", productId, url: path, product: { catalogId } }];
   let tasks: { id: string; path: string; bucket: string; catalogId: string; attempts: number; nextAttemptAt: Date }[] = [];
-  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", catalogBanner: "imagePath", category: "imageUrl", catalog: "logoUrl", businessProfile: "logoUrl" };
+  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", catalogBanner: "imagePath", catalog: "logoUrl", businessProfile: "logoUrl" };
   let active = false, failEnqueue = false, failCommit = false;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
-      const before = structuredClone({ images, tasks }); active = true;
+      const before = structuredClone({ tasks }); active = true;
       try { const result = await work(database); if (failCommit) throw new Error("commit-failed"); return result; }
-      catch (error) { ({ images, tasks } = before); throw error; } finally { active = false; }
+      catch (error) { ({ tasks } = before); throw error; } finally { active = false; }
     };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray | Prisma.Sql) => {
       assert.ok(active);
@@ -26,11 +25,6 @@ function fixture() {
       return [{ id: catalogId, archivedAt: null }];
     };
     if (key === "$executeRaw") return async () => { assert.ok(active); return 0; };
-    if (key === "productImage") return {
-      findMany: async () => { assert.ok(active); return images; },
-      findFirst: async (args: Prisma.ProductImageFindFirstArgs) => { assert.ok(active); return images.find(image => args.where?.url ? image.url === args.where.url : image.id === args.where?.id) ?? null; },
-      deleteMany: async () => { assert.ok(active); const count = images.length; images = []; return { count }; },
-    };
     if (key === "productImageCleanupTask") return {
       createMany: async (args: { data: { path: string; bucket: string; catalogId: string }[] }) => {
         assert.ok(active); if (failEnqueue) throw new Error("queue-failed");
@@ -41,15 +35,15 @@ function fixture() {
       update: async (args: { data: { nextAttemptAt: Date } }) => { assert.ok(active); assert.ok(tasks[0]); tasks[0].attempts++; tasks[0].nextAttemptAt = args.data.nextAttemptAt; return tasks[0]; },
       delete: async () => { assert.ok(active); return tasks.shift(); },
     };
-    // The other tables that name files: the worker asks them all before removing.
-    if (key === "inventoryItemImage" || key === "catalogBanner" || key === "category" || key === "catalog" || key === "businessProfile") return {
+    // The tables that name files: the worker asks them all before removing. C-8b: not the photos nor the categories of the catalog before C-4.
+    if (key === "inventoryItemImage" || key === "catalogBanner" || key === "catalog" || key === "businessProfile") return {
       findFirst: async (args: { where: Record<string, string> }) => { assert.ok(active); const [column, value] = Object.entries(args.where)[0]!; return used[key] === value && column === columns[key] ? { id: "row" } : null; },
     };
     throw new Error(`Unexpected delegate ${String(key)}`);
   } });
   /** C-8: the queue receives files of inventory, banners, logos and orphans; the worker treats them all the same. */
-  const queue = () => { tasks.push({ id: `task-${tasks.length}`, path, bucket: "product-images", catalogId, attempts: 0, nextAttemptAt: new Date(0) }); images = []; };
-  return { database, used, queue, get images() { return images; }, get tasks() { return tasks; },
+  const queue = () => { tasks.push({ id: `task-${tasks.length}`, path, bucket: "product-images", catalogId, attempts: 0, nextAttemptAt: new Date(0) }); };
+  return { database, used, queue, get tasks() { return tasks; },
     failQueue() { failEnqueue = true; }, failCommit(value: boolean) { failCommit = value; } };
 }
 
@@ -72,9 +66,9 @@ test("remote success followed by failed commit is safely retried without losing 
   await runProductImageCleanupBatch(storage, f.database); assert.equal(removes, 2); assert.equal(f.tasks.length, 0);
 });
 
-test("worker removes logos, categories, banners and inventory photos once no row uses them", async () => {
-  for (const [table, other] of [["catalog", `${catalogId}/branding/${fileId}.jpg`], ["category", `${catalogId}/categories/${productId}/${fileId}.jpg`],
-    ["catalogBanner", `${catalogId}/banners/${fileId}.jpg`], ["inventoryItemImage", `${catalogId}/inventory/${productId}/${fileId}.jpg`],
+test("worker removes logos, banners and inventory photos once no row uses them", async () => {
+  for (const [table, other] of [["catalog", `${catalogId}/branding/${fileId}.jpg`],
+    ["catalogBanner", `${catalogId}/banners/${fileId}.jpg`], ["inventoryItemImage", `${catalogId}/inventory/${folderId}/${fileId}.jpg`],
     ["businessProfile", `${catalogId}/business/${fileId}.jpg`]] as const) {
     const f = fixture(); f.queue(); f.tasks[0].path = other; f.used[table] = other;
     const removed: string[] = [], storage = { remove: async (paths: string[]) => { removed.push(...paths); } };
@@ -90,9 +84,9 @@ test("worker retains invalid, foreign, wrong-bucket or still-referenced tasks wi
     const f = fixture(); f.queue(); const task = f.tasks[0];
     if (kind === "unknown") task.path = `${catalogId}/backup/${fileId}.jpg`;
     if (kind === "folder") task.path = `${catalogId}/branding`;
-    if (kind === "foreign") task.catalogId = productId;
+    if (kind === "foreign") task.catalogId = folderId;
     if (kind === "bucket") task.bucket = "other";
-    if (kind === "reference") f.images.push({ id: "shared", productId, url: path, product: { catalogId } });
+    if (kind === "reference") f.used.catalogBanner = path;
     let removals = 0;
     await runProductImageCleanupBatch({ remove: async () => { removals++; } }, f.database);
     assert.equal(removals, 0);

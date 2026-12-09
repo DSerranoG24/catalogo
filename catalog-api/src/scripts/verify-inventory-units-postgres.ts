@@ -365,16 +365,15 @@ async function main() {
 
   stage = "ORDER_CONVERSION";
   const catalog = await db.catalog.create({ data: { userId: ownerA, name: "Tienda", slug: `t-${runId.slice(0, 8)}` } });
-  const storeProduct = await db.product.create({ data: { catalogId: catalog.id, name: "iPhone 13", slug: `p-${runId.slice(0, 8)}`, price: 2500000, inventoryItemId: iphone } });
   const order = await db.order.create({ data: { catalogId: catalog.id, customerName: "Comprador", customerPhone: "3000000000", total: 2500000,
-    items: { create: { productId: storeProduct.id, productName: "iPhone 13", quantity: 1, unitPrice: 2500000, subtotal: 2500000 } } } });
+    items: { create: { inventoryItemId: iphone, productName: "iPhone 13", quantity: 1, unitPrice: 2500000, subtotal: 2500000 } } } });
   assert.equal(convertOrderToSaleSchema.safeParse({ ...op(), mode: "DRAFT", units: [{ inventoryItemId: iphone, unitIds: [u5] }] }).success, false, "a draft takes no units");
   await expectCode(sales.convertOrderToSale(ownerA, order.id, convertOrderToSaleSchema.parse({ ...op(), mode: "CONFIRMED" })), "UNITS_REQUIRED");
   const conversion = json<{ sale: { id: string; status: string; lines: { units: { unitId: string; imei1: string }[] }[] } }>(
     await sales.convertOrderToSale(ownerA, order.id, convertOrderToSaleSchema.parse({ ...op(), mode: "CONFIRMED", units: [{ inventoryItemId: iphone, unitIds: [u5] }] })));
   assert.deepEqual([conversion.sale.status, conversion.sale.lines[0]!.units[0]!.imei1, await statusOf(u5)], ["CONFIRMED", i5, "RESERVED"]);
   // The public order never carries the IMEI or the cost: the order rows have no such columns.
-  const [orderColumns] = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name IN ('orders', 'OrderItem', 'Product') AND column_name ~* 'imei|serial|purchaseCost'`;
+  const [orderColumns] = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name IN ('orders', 'order_items') AND column_name ~* 'imei|serial|purchaseCost'`;
   assert.equal(Number(orderColumns!.n), 0);
   passed("Order conversion: the units are chosen like on confirming (none: UNITS_REQUIRED; a draft takes none); the unit is reserved and the sale shows its IMEI; orders and the store have no IMEI or cost columns");
 

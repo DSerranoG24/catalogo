@@ -77,7 +77,7 @@ type Db = PrismaClient;
 const keys = () => ({ operationId: randomUUID(), requestId: randomUUID() });
 const noReauth = async () => {};
 
-/** An account with an inventory item (with price) published in a catalog, and an optional PENDING order of it. */
+/** An account with an inventory item (with price) and an optional PENDING order of it in its store. */
 async function account(db: Db, stock: number, withOrder: boolean) {
   const owner = await db.user.create({ data: { email: `${runId}-${randomUUID().slice(0, 8)}@example.invalid` }, select: { id: true } });
   const item = await db.inventoryItem.create({ data: { userId: owner.id, name: "Cargador", sku: `C-${randomUUID().slice(0, 8)}`, stock } });
@@ -85,9 +85,9 @@ async function account(db: Db, stock: number, withOrder: boolean) {
   let orderId: string | null = null;
   if (withOrder) {
     const catalog = await db.catalog.create({ data: { userId: owner.id, name: "Tienda", slug: `t-${randomUUID().slice(0, 8)}` } });
-    const product = await db.product.create({ data: { catalogId: catalog.id, name: "Cargador", slug: `p-${randomUUID().slice(0, 8)}`, price: 20000, inventoryItemId: item.id } });
+    // The variant the buyer chose (C-4).
     const order = await db.order.create({ data: { catalogId: catalog.id, customerName: "Comprador", customerPhone: "3000000000", total: 20000,
-      items: { create: { productId: product.id, productName: "Cargador", quantity: 1, unitPrice: 20000, subtotal: 20000 } } } });
+      items: { create: { inventoryItemId: item.id, productRefId: item.productId, productName: "Cargador", quantity: 1, unitPrice: 20000, subtotal: 20000 } } } });
     orderId = order.id;
   }
   return { ownerId: owner.id, itemId: item.id, orderId };

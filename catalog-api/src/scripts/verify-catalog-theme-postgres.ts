@@ -117,7 +117,7 @@ async function main() {
   const { prisma } = await import("../config/prisma.js"); appDb = prisma;
   const { authenticate } = await import("../middlewares/auth.middleware.js");
   const { generateToken } = await import("../utils/jwt.js");
-  const { updateCatalogController, createCatalogController } = await import("../controllers/catalog.controller.js");
+  const { updateCatalogController } = await import("../controllers/catalog.controller.js");
   const { makePublicStoreController } = await import("../controllers/public-store.controller.js");
   const { findStoreCatalog, findStoreReferences, findStoreReference, quoteVariantCart } = await import("../repositories/public-store.repository.js");
   const { bogotaToday } = await import("../services/expense-dates.js");
@@ -127,7 +127,6 @@ async function main() {
   const app = express(); app.use(express.json());
   app.get("/api/public/catalogs/:publicId", store.store);
   app.put("/api/catalogs/:id", authenticate, updateCatalogController);
-  app.post("/api/catalogs", authenticate, createCatalogController);
   server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}/api`;
@@ -143,10 +142,8 @@ async function main() {
   const beforeIncompatible = await current();
   observations.incompatiblePartialStatus = (await put({ template: "TECH" })).status;
   observations.incompatibleFullStatus = (await put({ template: "TECH", themePreset: "forest" })).status;
-  observations.incompatibleCreateStatus = (await fetch(`${base}/catalogs`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "Rejected fixture", slug: "rejected", template: "TECH", themePreset: "forest" }) })).status;
   assert.equal(observations.incompatiblePartialStatus, 400);
   assert.equal(observations.incompatibleFullStatus, 400);
-  assert.equal(observations.incompatibleCreateStatus, 400);
   // The service canonicalizes FASHION to EDITORIAL; rejected writes must preserve it.
   assert.deepEqual(await current(), beforeIncompatible); passed(stage);
 

@@ -64,7 +64,9 @@ async function main() {
   await cp(path.join(migrationRoot, migrationNames[0]), path.join(folder, "migrations", migrationNames[0]), { recursive: true });
   deploy();
   const [kept] = await database.$queryRaw<{ stock: number }[]>`SELECT stock FROM products WHERE id = ${product.id}`;
-  assert.equal(kept?.stock, 7); pass(stage);
+  assert.equal(kept?.stock, 7);
+  // It leaves before the later migrations: the one of C-8b refuses to drop a table of the catalog before C-4 with rows.
+  await database.$executeRaw`DELETE FROM products WHERE id = ${product.id}`; pass(stage);
   // The repository now requires the batch audit/version columns. The separate batch
   // rehearsal tests migration backfill over legacy inventory rows before loading it.
   for (const name of names.slice(inventoryStart + 1)) await cp(path.join(migrationRoot, name), path.join(folder, "migrations", name), { recursive: true });

@@ -74,7 +74,13 @@ async function main() {
   assert.deepEqual(ledger.map(row => row.migration_name), names.slice(0, 19)); passed();
   stage = "FEATURED_BOOLEAN_NOT_NULL_DEFAULT_FALSE";
   const [column] = await database.$queryRaw<{ data_type: string; is_nullable: string; column_default: string | null }[]>`SELECT data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema=${schema} AND table_name='products' AND column_name='featured'`;
-  assert.deepEqual(column, { data_type: "boolean", is_nullable: "NO", column_default: "false" }); observations.column = column; passed();
+  assert.deepEqual(column, { data_type: "boolean", is_nullable: "NO", column_default: "false" }); observations.column = column;
+  // The product that existed before the migration is not featured. Read with SQL at this point: C-8b drops the table of the catalog before C-4.
+  const [existingRow] = await database.$queryRawUnsafe<{ featured: boolean }[]>(`SELECT featured FROM "${schema}".products WHERE id = $1`, existing);
+  assert.equal(existingRow?.featured, false);
+  assert.equal(Number((await database.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM "${schema}".products WHERE featured`))[0]?.n), 0);
+  // And it leaves: the migration of C-8b refuses to drop a table of the catalog before C-4 with rows.
+  await database.$executeRawUnsafe(`DELETE FROM "${schema}".products WHERE id = $1`, existing); passed();
   stage = "BANNER_CONSTRAINTS_AND_INDEX";
   const constraints = await database.$queryRaw<{ conname: string; contype: string; condeferrable: boolean; condeferred: boolean; definition: string }[]>`
     SELECT c.conname,c.contype::text,c.condeferrable,c.condeferred,pg_get_constraintdef(c.oid) AS definition
@@ -98,9 +104,7 @@ async function main() {
   stage = "LATER_MIGRATIONS";
   for (const name of names.slice(highlightsIndex + 1)) await cp(path.join(root, name), path.join(directory, "migrations", name), { recursive: true });
   deploy(); observations.finalMigrationCount = names.length; passed();
-  stage = "EXISTING_PRODUCTS_FALSE_AND_NO_AUTOMATIC_BANNERS";
-  assert.equal((await database.product.findUniqueOrThrow({ where: { id: existing } })).featured, false);
-  assert.equal(await database.product.count({ where: { featured: true } }), 0);
+  stage = "NO_AUTOMATIC_BANNERS";
   assert.equal(await database.catalogBanner.count(), 0); passed();
   // Application modules are imported only after destination validation and migration.
   const { prisma } = await import("../config/prisma.js"); applicationDb = prisma;

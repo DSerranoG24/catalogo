@@ -5,12 +5,11 @@ import express from "express";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { makeCatalogDeletionController } from "../controllers/catalog-deletion.controller";
-import { deleteCatalogPermanently, deleteCatalogWithoutOrders, readCatalogDeletionPreview } from "./catalog-deletion.repository";
+import { deleteCatalogPermanently, readCatalogDeletionPreview } from "./catalog-deletion.repository";
 
 const id = (digit: string) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
-const catalogId = id("1"), productId = id("2"), categoryId = id("3"), itemId = id("4"), owner = id("5"), operationId = id("6");
-const logo = `${catalogId}/branding/${id("7")}.png`, photo = `${catalogId}/${productId}/${id("8")}.jpg`, photo2 = `${catalogId}/${productId}/${id("9")}.webp`;
-const category = `${catalogId}/categories/${categoryId}/${id("a")}.png`, banner = `${catalogId}/banners/${id("b")}.png`;
+const catalogId = id("1"), itemId = id("4"), owner = id("5"), operationId = id("6");
+const logo = `${catalogId}/branding/${id("7")}.png`, banner = `${catalogId}/banners/${id("b")}.png`;
 const shared = `${owner}/inventory/${itemId}/${id("c")}.png`;
 
 /** Strict double: one catalog of `owner`, transactions with rollback, and every delegate or filter that is not expected fails. */
@@ -18,7 +17,7 @@ function store({ name = "1Hora", orders = 2, sales = 0 } = {}) {
   let state = { exists: true, orders, tasks: [] as { path: string; catalogId: string; bucket: string }[], receipts: [] as any[], deleted: [] as string[] };
   const locks: string[] = [];
   let active = false, failAt = "";
-  const inCatalog = (where: any) => assert.ok([where.catalogId, where.id, where.product?.catalogId, where.order?.catalogId].includes(catalogId), "every write is limited to the catalog");
+  const inCatalog = (where: any) => assert.ok([where.catalogId, where.id, where.order?.catalogId].includes(catalogId), "every write is limited to the catalog");
   const removes = (table: string, count = 1) => async ({ where }: any) => { assert.ok(active); inCatalog(where); if (failAt === table) throw new Error("database-failure"); state.deleted.push(table); if (table === "orders") state.orders = 0; return { count }; };
   const delegates: Record<string, object> = {
     catalog: {
@@ -28,16 +27,12 @@ function store({ name = "1Hora", orders = 2, sales = 0 } = {}) {
       delete: async ({ where }: any) => { inCatalog(where); state.exists = false; state.deleted.push("catalogs"); },
     },
     businessProfile: { findUnique: async () => null, findFirst: async () => null },
-    product: { count: async () => 1, deleteMany: removes("products") },
-    productImage: { count: async () => 3, findMany: async () => [{ url: photo }, { url: photo2 }, { url: shared }], deleteMany: removes("product_images") },
-    category: { count: async () => 1, findMany: async () => [{ imageUrl: category }, { imageUrl: "https://example.invalid/external.png" }], deleteMany: removes("categories") },
-    catalogBanner: { count: async () => 1, findMany: async () => [{ imagePath: banner }], deleteMany: removes("catalog_banners") },
-    productReview: { count: async () => 4, deleteMany: removes("product_reviews") },
+    // C-8b: no delegate of the catalog before C-4 (products, photos, categories, reviews, publications): reading one fails the test.
+    catalogBanner: { count: async () => 1, findMany: async () => [{ imagePath: banner }, { imagePath: shared }, { imagePath: "https://example.invalid/external.png" }], deleteMany: removes("catalog_banners") },
     order: { count: async () => state.orders, deleteMany: removes("orders") },
     orderItem: { deleteMany: removes("order_items") },
     orderCustomerOperation: { deleteMany: removes("order_customer_operations") },
     orderDeletionMarker: { deleteMany: removes("order_deletion_markers") },
-    inventoryPublication: { deleteMany: removes("publications") },
     sale: { count: async ({ where }: any) => { assert.deepEqual(where, { sourceOrder: { catalogId } }); return sales; } },
     productImageCleanupTask: { createMany: async ({ data }: any) => { assert.ok(active); state.tasks.push(...data); return { count: data.length }; } },
     storeOperation: {
@@ -68,11 +63,11 @@ const untouched = (f: ReturnType<typeof store>) => assert.deepEqual([f.state.exi
 test("deletes children before parents, after locking account, orders and catalog, and queues every file of the catalog", async () => {
   const f = store();
   const result = await deleteCatalogPermanently(owner, catalogId, { operationId, name: "1Hora" }, f.database);
-  assert.deepEqual(result, { idempotent: false, deleted: { products: 1, photos: 3, categories: 1, banners: 1, reviews: 4, orders: 2, files: 5 } });
+  assert.deepEqual(result, { idempotent: false, deleted: { banners: 1, orders: 2, files: 2 } });
   assert.deepEqual(f.locks, ["account", "users", "orders", "catalogs"]);
-  assert.deepEqual(f.state.deleted, ["order_customer_operations", "order_items", "orders", "order_deletion_markers", "publications", "product_reviews", "product_images", "products", "categories", "catalog_banners", "catalogs"]);
-  // Logo, photos, category and banner. Never the inventory photo a product shared, nor an external URL.
-  assert.deepEqual(f.state.tasks.map(task => task.path).sort(), [logo, photo, photo2, category, banner].sort());
+  assert.deepEqual(f.state.deleted, ["order_customer_operations", "order_items", "orders", "order_deletion_markers", "catalog_banners", "catalogs"]);
+  // Logo and banner. Never a file outside the folder of the catalog, nor an external URL.
+  assert.deepEqual(f.state.tasks.map(task => task.path).sort(), [logo, banner].sort());
   assert.ok(f.state.tasks.every(task => task.catalogId === catalogId && task.bucket === "product-images"));
   assert.ok(!JSON.stringify(f.state.receipts).includes("1Hora"), "the receipt keeps counts, not names");
 });
@@ -110,18 +105,9 @@ test("another owner gets not found, and a failure in the middle rolls everything
   await assert.rejects(deleteCatalogPermanently(id("f"), catalogId, { operationId, name: "1Hora" }, f.database), /CATALOG_NOT_FOUND/);
   await assert.rejects(readCatalogDeletionPreview(id("f"), catalogId, f.database), /CATALOG_NOT_FOUND/);
   untouched(f);
-  f.fail("products");
+  f.fail("catalog_banners");
   await assert.rejects(deleteCatalogPermanently(owner, catalogId, { operationId, name: "1Hora" }, f.database), /database-failure/);
   untouched(f);
-});
-
-test("the previous route still refuses a catalog with orders and now queues its files", async () => {
-  const f = store();
-  await assert.rejects(deleteCatalogWithoutOrders(owner, catalogId, f.database), /CATALOG_HAS_ORDERS/);
-  untouched(f);
-  const empty = store({ orders: 0 });
-  assert.deepEqual(await deleteCatalogWithoutOrders(owner, catalogId, empty.database), { count: 1 });
-  assert.equal(empty.state.tasks.length, 5);
 });
 
 test("HTTP: session, body and Spanish answers without internal details", async () => {
@@ -143,7 +129,7 @@ test("HTTP: session, body and Spanish answers without internal details", async (
   const error = console.error, logged: unknown[] = []; console.error = (...values) => { logged.push(...values); };
   try {
     const [status, { preview }] = await call(`${catalogId}/deletion-preview`);
-    assert.equal(status, 200); assert.deepEqual([preview.name, preview.products, preview.orders, preview.banners, preview.photos], ["1Hora", 1, 2, 1, 3]);
+    assert.equal(status, 200); assert.deepEqual([preview.name, preview.orders, preview.banners, "products" in preview, "photos" in preview], ["1Hora", 2, 1, false, false]);
     for (const body of [{}, { operationId }, { name: "1Hora" }, { operationId: "x", name: "1Hora" }, { operationId, name: "1Hora", force: true }]) assert.equal((await call(`${catalogId}/delete-permanently`, body))[0], 400);
     const wrong = await call(`${catalogId}/delete-permanently`, { operationId, name: "Otra" });
     assert.equal(wrong[0], 409); assert.match(wrong[1].message, /nombre no coincide/);

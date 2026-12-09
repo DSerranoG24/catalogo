@@ -88,8 +88,8 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "storeOperation") return { deleteMany: async (args: Prisma.StoreOperationDeleteManyArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); actions.push("storeReceipts"); return { count: 2 }; } };
     if (key === "productImageCleanupTask") return { createMany: async (args: { data: { path: string }[] }) => { actions.push(...args.data.map(task => `queue:${task.path}`)); return { count: args.data.length }; } };
     if (key === "inventoryItemImage") return { deleteMany: async (args: Prisma.InventoryItemImageDeleteManyArgs) => { assert.deepEqual(args.where, { item: { userId: "owner" } }); actions.push("inventoryPhotos"); return { count: 1 }; } };
-    if (key === "inventoryPublication") return { deleteMany: async (args: Prisma.InventoryPublicationDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner" }); actions.push("publications"); return { count: 1 }; } };
-    if (key === "product" || key === "category" || key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
+    // C-8b: no delegate of the catalog before C-4 (products, categories, publications); asking one fails here.
+    if (key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
     if (key === "catalog") return {
       deleteMany: async (args: Prisma.CatalogDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner", orders: { none: {} } }); actions.push("deleteEmptyCatalogs"); return { count: 1 }; },
       updateMany: async () => { actions.push("scrubCatalogs"); return { count: 1 }; },
@@ -130,7 +130,7 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   assert.ok(restarted.actions.includes("inventoryPhotos"));
   // The logo of «Mi negocio» can be in the folder of a store deleted before: it is queued by its path.
   assert.deepEqual(restarted.actions.filter(action => action === "business" || action.startsWith("queue:")), [`queue:${businessLogo}`, "business"]);
-  assert.ok(restarted.actions.indexOf("publications") >= 0 && restarted.actions.indexOf("publications") < restarted.actions.indexOf("product"), "publications restrict products");
+  assert.ok(restarted.actions.includes("catalogBanner"));
   // C-7b: no receipt of the store nor of «Mi negocio» outlives the account.
   assert.deepEqual(restarted.actions.filter(action => action === "storeReceipts"), ["storeReceipts"]);
 });

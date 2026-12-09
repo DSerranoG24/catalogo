@@ -23,7 +23,7 @@ async function main() {
     const { makeInventoryV2Repository } = await import("../repositories/inventory-v2.repository.js");
     const { makePublicStoreController } = await import("../controllers/public-store.controller.js");
     const { findStoreCatalog, findStoreReference, findStoreReferences, quoteVariantCart } = await import("../repositories/public-store.repository.js");
-    const { createCatalog, updateCatalog } = await import("../repositories/catalog.repository.js");
+    const { updateCatalog } = await import("../repositories/catalog.repository.js");
     const banners = await import("../repositories/catalog-banner.repository.js");
     disconnect = () => prisma.$disconnect();
     const account = async (name: string) => (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name } })).id;
@@ -87,7 +87,7 @@ async function main() {
     assert.deepEqual(same.map(reply => reply.status).sort(), [200, 409]); refused(same.find(reply => reply.status === 409)!, 409, "STORE_LINK_TAKEN");
     const loser = same[0]!.status === 409 ? other : third, two = await Promise.all(["una", "dos"].map(link => call("POST", "/store", { ...op(), name: "Tienda", link: `tienda-${link}`, template: "FASHION" }, loser)));
     assert.deepEqual(two.map(reply => reply.status).sort(), [200, 409]); refused(two.find(reply => reply.status === 409)!, 409, "STORE_EXISTS");
-    await assert.rejects(createCatalog({ userId: owner, name: "Vieja", slug: "vieja", active: false }, db), (error: { code?: string }) => error.code === "P2002", "the previous route cannot create a second one either");
+    await assert.rejects(db.catalog.create({ data: { userId: owner, name: "Vieja", slug: "vieja", active: false } }), (error: { code?: string }) => error.code === "P2002", "the database refuses a second one too");
     passed.push("Create: a draft with the chosen link; a retry is the same store; second store, taken link and both races are a clear 409");
 
     // ---- Draft: not public, with its preview ----

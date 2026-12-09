@@ -33,7 +33,18 @@ try {
   // The public detail of the store (/public/catalogs/:id/products/:id, lib/public-catalog.server.ts) is current: its reads are skipped.
   const offenders = files.flatMap(file => { const text = fs.readFileSync(file, "utf8").split("\n").filter(line => !line.includes("readPublic<")).join("\n"); return retired.filter(pattern => pattern.test(text)).map(pattern => `${path.relative(root, file)} ${pattern}`); });
   assert.deepEqual(offenders, [], "a live file calls a retired route of the API");
-  console.log(`PASS no file of the panel or the store (${files.length}) calls a retired route of the API`);
+  // C-8b: of /catalogs the panel only lists, changes the design, previews and deletes for good, and the banners. Creating, reading one,
+  // the logo, archiving, reactivating, counting orders and DELETE /catalogs/:id were retired.
+  const current = [/^\/catalogs$/, /^\/catalogs\/\$\{[^}]+\}$/, /^\/catalogs\/\$\{[^}]+\}\/(?:deletion-preview|delete-permanently)$/, /^\/catalogs\/\$\{[^}]+\}\/banners(?:\/|\$|$)/];
+  const calls = files.flatMap(file => { const text = fs.readFileSync(file, "utf8");
+    return [...text.matchAll(/["'`](\/catalogs[^"'`?]*)/g)].map(match => ({ file: path.relative(root, file), path: match[1], line: text.slice(0, match.index).split("\n").length })); });
+  const unknown = calls.filter(call => !current.some(pattern => pattern.test(call.path))).map(call => `${call.file}:${call.line} ${call.path}`);
+  assert.deepEqual(unknown, [], "a live file calls a retired route of the catalogs");
+  // The only use of /catalogs/:id is the change of design (PUT), never a read nor a DELETE.
+  const single = calls.filter(call => /^\/catalogs\/\$\{[^}]+\}$/.test(call.path));
+  for (const call of single) assert.match(fs.readFileSync(path.join(root, call.file), "utf8").split("\n")[call.line - 1], /method:\s*"PUT"/, `${call.file}:${call.line}`);
+  assert.ok(calls.length >= 4 && single.length >= 1, "the current calls are found");
+  console.log(`PASS no file of the panel or the store (${files.length}) calls a retired route of the API; ${calls.length} calls to /catalogs, all current`);
 
   // /admin: since C-8 the API counts the stores that show a reference and sends visibleReferences; an older API does not send it.
   const { parseAdminMetrics } = require("../lib/admin-metrics.ts");

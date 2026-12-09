@@ -38,7 +38,7 @@ for (const [name, row, shared, storageFails, expected] of [
   ["never touches a file outside the owner's folder", "other/inventory/item/a.png", 0, false, ["delete"]],
 ] as const) test(`deleting an inventory image ${name}`, async () => {
   const events: string[] = [];
-  const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryPublication: { count: async () => 0 }, inventoryItemImage: {
+  const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryItemImage: {
     findFirst: async () => ({ id: "image", inventoryItemId: "item" }), count: async () => shared,
     delete: async () => { events.push("delete"); return { id: "image", storagePath: row }; } } };
   const service = makeInventoryPublicationService({ $transaction: async (fn: any) => fn(tx) } as any, { uuid: () => "x", upload: async () => { throw new Error("unexpected"); },

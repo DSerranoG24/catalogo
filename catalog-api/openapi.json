@@ -1715,56 +1715,9 @@
             "bearerAuth": []
           }
         ]
-      },
-      "post": {
-        "summary": "Crear catálogo",
-        "responses": {
-          "201": {
-            "description": "Respuesta de la API"
-          },
-          "400": {
-            "description": "Datos inválidos"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateCatalog"
-              }
-            }
-          }
-        }
       }
     },
     "/api/catalogs/{id}": {
-      "get": {
-        "summary": "Obtener catálogo",
-        "responses": {
-          "200": {
-            "description": "Respuesta de la API"
-          },
-          "400": {
-            "description": "Solicitud inválida"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/id"
-          }
-        ]
-      },
       "put": {
         "summary": "Actualizar catálogo",
         "responses": {
@@ -1795,27 +1748,6 @@
             }
           }
         }
-      },
-      "delete": {
-        "summary": "Eliminar catálogo",
-        "responses": {
-          "200": {
-            "description": "Respuesta de la API"
-          },
-          "400": {
-            "description": "Solicitud inválida"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/id"
-          }
-        ]
       }
     },
     "/api/business-profile": {
@@ -2271,69 +2203,6 @@
             }
           }
         }
-      }
-    },
-    "/api/catalogs/{id}/logo": {
-      "post": {
-        "summary": "Upload catalog logo",
-        "responses": {
-          "200": {
-            "description": "Respuesta de la API"
-          },
-          "400": {
-            "description": "Solicitud inválida"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/id"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "image"
-                ],
-                "properties": {
-                  "image": {
-                    "type": "string",
-                    "format": "binary"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "summary": "Delete catalog logo",
-        "responses": {
-          "200": {
-            "description": "Respuesta de la API"
-          },
-          "400": {
-            "description": "Solicitud inválida"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/id"
-          }
-        ]
       }
     },
     "/api/orders/catalog/{catalogId}": {
@@ -5050,103 +4919,6 @@
         },
         "required": [
           "idToken"
-        ]
-      },
-      "CreateCatalog": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "slug": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100,
-            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "whatsappMessage": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "whatsappPhone": {
-            "type": "string",
-            "pattern": "^\\+[1-9]\\d{7,14}$"
-          },
-          "phone": {
-            "type": "string",
-            "maxLength": 30,
-            "pattern": "^\\+?[0-9\\s().-]+$"
-          },
-          "address": {
-            "type": "string",
-            "maxLength": 250
-          },
-          "businessHours": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "instagramUrl": {
-            "type": "string",
-            "maxLength": 2048,
-            "format": "uri"
-          },
-          "facebookUrl": {
-            "type": "string",
-            "maxLength": 2048,
-            "format": "uri"
-          },
-          "tiktokUrl": {
-            "type": "string",
-            "maxLength": 2048,
-            "format": "uri"
-          },
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-          },
-          "mapUrl": {
-            "type": "string",
-            "maxLength": 2048,
-            "format": "uri"
-          },
-          "template": {
-            "type": "string",
-            "enum": [
-              "EDITORIAL",
-              "GRID",
-              "BOUTIQUE",
-              "TECH",
-              "FASHION",
-              "BEAUTY",
-              "GLAMOUR"
-            ]
-          }
-        },
-        "required": [
-          "name",
-          "slug"
         ]
       },
       "UpdateCatalog": {

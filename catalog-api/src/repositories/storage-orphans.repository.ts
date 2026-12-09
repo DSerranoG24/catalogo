@@ -7,12 +7,10 @@ export async function readStorageReferences(database = prisma) {
   return database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     const used = [
-      ...(await tx.productImage.findMany({ select: { url: true } })).map(row => row.url),
       ...(await tx.inventoryItemImage.findMany({ select: { storagePath: true } })).map(row => row.storagePath),
       ...(await tx.catalogBanner.findMany({ select: { imagePath: true } })).map(row => row.imagePath),
       ...(await tx.catalog.findMany({ where: { logoUrl: { not: null } }, select: { logoUrl: true } })).map(row => row.logoUrl!),
       ...(await tx.businessProfile.findMany({ where: { logoUrl: { not: null } }, select: { logoUrl: true } })).map(row => row.logoUrl!),
-      ...(await tx.category.findMany({ where: { imageUrl: { not: null } }, select: { imageUrl: true } })).map(row => row.imageUrl!),
     ];
     const pending = [
       ...(await tx.productImageCleanupTask.findMany({ select: { path: true } })).map(row => row.path),

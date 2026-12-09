@@ -4,34 +4,6 @@ import { quotationCatalogFieldsSchema } from "../schemas/catalog.schema";
 import { assertCatalogThemeCompatibility } from "../schemas/catalog-theme";
 import { assertStoreUpdate } from "../services/owner-store";
 
-export async function createCatalog(data: {
-  userId: string;
-  name: string;
-  slug: string;
-  description?: string | null;
-  nit?: string | null;
-  quotationTerms?: string | null;
-  whatsappMessage?: string | null;
-  whatsappPhone?: string;
-  phone?: string;
-  address?: string;
-  businessHours?: string;
-  instagramUrl?: string;
-  facebookUrl?: string;
-  tiktokUrl?: string;
-  email?: string;
-  mapUrl?: string;
-  template?: string;
-  themePreset?: string | null;
-  layoutPreset?: string | null;
-  active?: boolean;
-}, database = prisma) {
-  assertCatalogThemeCompatibility(data.template ?? "EDITORIAL", data.themePreset);
-  return database.catalog.create({
-    data: { ...data, ...quotationCatalogFieldsSchema.parse(data) },
-  });
-}
-
 export async function findCatalogsByUser(userId: string) {
   return prisma.catalog.findMany({
     where: {
@@ -125,28 +97,3 @@ export async function updateCatalog(
   });
 }
 
-export async function archiveCatalog(
-  id: string,
-  userId: string
-) {
-  return prisma.catalog.updateMany({
-    where: { id, userId },
-    data: { archivedAt: new Date() },
-  });
-}
-
-export async function reactivateCatalog(
-  id: string,
-  userId: string
-) {
-  return prisma.catalog.updateMany({
-    where: { id, userId },
-    data: { archivedAt: null },
-  });
-}
-
-export async function countCatalogOrders(
-  catalogId: string
-) {
-  return prisma.order.count({ where: { catalogId } });
-}

@@ -25,7 +25,7 @@ async function main() {
     const { runAccountClosureBatch } = await import("../services/account-closure-worker.js");
     const { closureStorage } = await import("../services/storage.service.js");
     const { runProductImageCleanupBatch } = await import("../services/product-image-cleanup-worker.js");
-    const { deleteCatalogPermanently, deleteCatalogWithoutOrders, readCatalogDeletionPreview } = await import("../repositories/catalog-deletion.repository.js");
+    const { deleteCatalogPermanently, readCatalogDeletionPreview } = await import("../repositories/catalog-deletion.repository.js");
     const { STORE_OPERATION_KINDS } = await import("../repositories/store-operations.js");
     const { makeStorageOrphansService } = await import("../services/storage-orphans.service.js");
     disconnect = () => prisma.$disconnect();
@@ -37,13 +37,8 @@ async function main() {
       return { user, catalog };
     };
     type Account = Awaited<ReturnType<typeof account>>;
-    /** An inventory item published in the catalog, as the publication service would leave it. */
-    const published = async ({ user, catalog }: Account) => {
-      const item = await db.inventoryItem.create({ data: { userId: user.id, name: "Publicado", sku: `SKU-${randomUUID().slice(0, 8)}`, stock: 1 } });
-      const product = await db.product.create({ data: { catalogId: catalog.id, inventoryItemId: item.id, name: "Publicado", slug: `p-${item.id}`, price: 10_000 } });
-      const publication = await db.inventoryPublication.create({ data: { userId: user.id, inventoryItemId: item.id, catalogId: catalog.id, productId: product.id, status: "PUBLISHED" } });
-      return { item, product, publication };
-    };
+    /** A variant of the inventory of the account. C-8b: the products and publications of the catalog before C-4 are not created any more. */
+    const published = async ({ user }: Account) => ({ item: await db.inventoryItem.create({ data: { userId: user.id, name: "Publicado", sku: `SKU-${randomUUID().slice(0, 8)}`, stock: 1 } }) });
     const runClosure = async (userId: string) => {
       for (let batch = 0; batch < 60; batch++) {
         await runAccountClosureBatch(closureStorage);
@@ -52,10 +47,10 @@ async function main() {
       assert.fail("el cierre no terminó");
     };
 
-    // 4.15: products and catalogs are RESTRICT for InventoryPublication.
-    for (const withOrder of [false, true]) await check(`CIERRE_CON_PUBLICACION${withOrder ? "_Y_PEDIDO" : ""}`, async () => {
+    // The closure keeps the inventory and, with orders, the catalog. C-8b: it no longer reads the tables of the catalog before C-4.
+    for (const withOrder of [false, true]) await check(`CIERRE_CON_INVENTARIO${withOrder ? "_Y_PEDIDO" : ""}`, async () => {
       const closing = await account("Se cierra"), neighbour = await account("Otra");
-      const { item } = await published(closing), foreign = await published(neighbour);
+      const { item } = await published(closing); await published(neighbour);
       file(`${closing.catalog.id}/branding`);
       if (withOrder) await db.order.create({ data: { catalogId: closing.catalog.id, customerName: "Cliente anonimizado", customerPhone: "", status: "COMPLETED", anonymizedAt: new Date(), total: 1 } });
       // C-7b: receipts of the store of both accounts. Until it is closed, not even its owner's can be deleted.
@@ -67,39 +62,34 @@ async function main() {
       assert.equal(await db.storeOperation.count({ where: { ownerId: closing.user.id } }), 0, "no receipt of the store outlives the account");
       assert.equal(await db.storeOperation.count({ where: { ownerId: neighbour.user.id } }), 1, "the ones of another account stay");
       assert.equal(await db.compatibilityOperation.count({ where: { ownerId: closing.user.id, resourceKind: { in: [...STORE_OPERATION_KINDS] } } }), 0, "and none is left in the receipts of Inventario");
-      assert.equal(await db.inventoryPublication.count({ where: { userId: closing.user.id } }), 0);
-      assert.equal(await db.product.count({ where: { catalogId: closing.catalog.id } }), 0);
       assert.equal(await db.catalog.count({ where: { id: closing.catalog.id } }), withOrder ? 1 : 0, "el catálogo solo queda si tiene pedidos");
       assert.equal(await db.inventoryItem.count({ where: { id: item.id } }), 1, "el artículo se conserva");
       assert.equal((await db.user.findUniqueOrThrow({ where: { id: closing.user.id } })).email, `${closing.user.id}@closed.invalid`);
-      assert.equal(await db.inventoryPublication.count({ where: { id: foreign.publication.id } }), 1, "las publicaciones de otra cuenta no se tocan");
+      assert.equal(await db.catalog.count({ where: { id: neighbour.catalog.id } }), 1, "el catálogo de otra cuenta no se toca");
     });
 
     /** A catalog with everything the contract deletes, its files and a customer linked to one of its orders. */
     const full = async ({ user, catalog }: Account) => {
-      const [categoryId, productId] = [randomUUID(), randomUUID()];
-      const files = { logo: file(`${catalog.id}/branding`), category: file(`${catalog.id}/categories/${categoryId}`), first: file(`${catalog.id}/${productId}`), second: file(`${catalog.id}/${productId}`), banner: file(`${catalog.id}/banners`) };
+      const files = { logo: file(`${catalog.id}/branding`), banner: file(`${catalog.id}/banners`) };
+      const variant = await db.inventoryItem.create({ data: { userId: user.id, name: "Forro", sku: `SKU-${randomUUID().slice(0, 8)}`, stock: 1 } });
       await db.catalog.update({ where: { id: catalog.id }, data: { logoUrl: files.logo } });
-      await db.category.create({ data: { id: categoryId, catalogId: catalog.id, name: "Forros", slug: "forros", imageUrl: files.category } });
-      await db.product.create({ data: { id: productId, catalogId: catalog.id, categoryId, name: "Forro", slug: "forro", price: 10_000, images: { create: [{ url: files.first }, { url: files.second }] }, reviews: { create: { rating: 5, comment: "Reseña sintética de prueba" } } } });
-      await db.catalogBanner.create({ data: { catalogId: catalog.id, imagePath: files.banner, title: "Banner", linkType: "PRODUCT", linkValue: productId } });
+      await db.catalogBanner.create({ data: { catalogId: catalog.id, imagePath: files.banner, title: "Banner", linkType: "PRODUCT", linkValue: variant.productId } });
       await db.orderDeletionMarker.create({ data: { catalogId: catalog.id, keyHash: "a".repeat(64) } });
       const customer = await db.customer.create({ data: { ownerId: user.id, fullName: "Cliente sintético", phone: "3000000000" } });
       const orders = [];
       for (const status of ["PENDING", "COMPLETED"] as const) orders.push(await db.order.create({ data: { catalogId: catalog.id, customerId: customer.id, customerName: "Cliente sintético", customerPhone: "3000000000", status, total: 10_000,
-        items: { create: { productId, productName: "Forro", quantity: 1, unitPrice: 10_000, subtotal: 10_000 } },
+        items: { create: { inventoryItemId: variant.id, productRefId: variant.productId, productName: "Forro", quantity: 1, unitPrice: 10_000, subtotal: 10_000 } },
         customerOperations: { create: { ownerId: user.id, operationId: randomUUID(), customerId: customer.id, requestHash: "b".repeat(64) } } } }));
-      return { files: Object.values(files), productId, customer, orders };
+      return { files: Object.values(files), customer, orders };
     };
     /** Every row that hangs from a catalog. */
     const rows = async (catalogId: string) => ({
-      catalogs: await db.catalog.count({ where: { id: catalogId } }), categories: await db.category.count({ where: { catalogId } }), banners: await db.catalogBanner.count({ where: { catalogId } }),
-      products: await db.product.count({ where: { catalogId } }), orders: await db.order.count({ where: { catalogId } }), markers: await db.orderDeletionMarker.count({ where: { catalogId } }), publications: await db.inventoryPublication.count({ where: { catalogId } }),
-      images: await db.productImage.count({ where: { product: { catalogId } } }), reviews: await db.productReview.count({ where: { product: { catalogId } } }),
+      catalogs: await db.catalog.count({ where: { id: catalogId } }), banners: await db.catalogBanner.count({ where: { catalogId } }),
+      orders: await db.order.count({ where: { catalogId } }), markers: await db.orderDeletionMarker.count({ where: { catalogId } }),
       items: await db.orderItem.count({ where: { order: { catalogId } } }), operations: await db.orderCustomerOperation.count({ where: { order: { catalogId } } }),
     });
-    const totals = async () => [await db.productImage.count(), await db.productReview.count(), await db.orderItem.count(), await db.orderCustomerOperation.count()];
-    const complete = { catalogs: 1, categories: 1, banners: 1, products: 2, orders: 2, markers: 1, publications: 1, images: 2, reviews: 1, items: 2, operations: 2 };
+    const totals = async () => [await db.orderItem.count(), await db.orderCustomerOperation.count()];
+    const complete = { catalogs: 1, banners: 1, orders: 2, markers: 1, items: 2, operations: 2 };
     const empty = Object.fromEntries(Object.keys(complete).map(key => [key, 0]));
     // The column has no time zone: a local server outside UTC would see the tasks as scheduled for later.
     const due = () => db.$executeRaw`UPDATE product_image_cleanup_tasks SET "nextAttemptAt" = CURRENT_TIMESTAMP - INTERVAL '1 minute'`;
@@ -119,10 +109,9 @@ async function main() {
       assert.ok(before.every((value, index) => others[index]! > value));
 
       const preview = await readCatalogDeletionPreview(owner.user.id, owner.catalog.id);
-      assert.deepEqual(preview, { name: "1Hora", slug: "tienda", products: 2, photos: 2, categories: 1, banners: 1, reviews: 1, orders: 2, files: 5, ordersWithSale: 0 });
+      assert.deepEqual(preview, { name: "1Hora", slug: "tienda", banners: 1, orders: 2, files: 2, ordersWithSale: 0 });
       await assert.rejects(deleteCatalogPermanently(neighbour.user.id, owner.catalog.id, request("1Hora")), /CATALOG_NOT_FOUND/);
       await assert.rejects(deleteCatalogPermanently(owner.user.id, owner.catalog.id, request("1hora")), /CATALOG_NAME_MISMATCH/);
-      await assert.rejects(deleteCatalogWithoutOrders(owner.user.id, owner.catalog.id), /CATALOG_HAS_ORDERS/);
       assert.deepEqual(await rows(owner.catalog.id), complete);
 
       const input = request("1Hora");
@@ -165,14 +154,6 @@ async function main() {
       finally { await db.$executeRawUnsafe(`DROP TRIGGER test_block ON catalog_banners`); }
       assert.deepEqual(await rows(owner.catalog.id), complete);
       assert.deepEqual([await db.productImageCleanupTask.count(), await db.storeOperation.count({ where: { ownerId: owner.user.id } })], [0, 0]);
-    });
-
-    await check("RUTA_ANTERIOR_SIN_PEDIDOS_ENCOLA_SUS_ARCHIVOS", async () => {
-      const owner = await account("Vacío"), logo = file(`${owner.catalog.id}/branding`);
-      await db.catalog.update({ where: { id: owner.catalog.id }, data: { logoUrl: logo } });
-      await deleteCatalogWithoutOrders(owner.user.id, owner.catalog.id);
-      assert.deepEqual(await rows(owner.catalog.id), empty);
-      await drain(); assert.equal(storage.objects.has(logo), false);
     });
 
     await check("HUERFANOS_CON_POSTGRESQL_Y_STORAGE", async () => {

@@ -291,9 +291,8 @@ async function main() {
 
   stage = "ORDER_CONVERSION_WITH_PAYMENTS";
   const catalog = await db.catalog.create({ data: { userId: a, name: "Tienda", slug: `t-${runId.slice(0, 8)}` } });
-  const product = await db.product.create({ data: { catalogId: catalog.id, name: "Celular", slug: "celular", price: 85000, inventoryItemId: phone } });
   const order = async () => (await db.order.create({ data: { catalogId: catalog.id, customerName: "Comprador", customerPhone: "3000000000", total: 85000,
-    items: { create: { productId: product.id, productName: "Celular", quantity: 1, unitPrice: 85000, subtotal: 85000 } } } })).id;
+    items: { create: { inventoryItemId: phone, productName: "Celular", quantity: 1, unitPrice: 85000, subtotal: 85000 } } } })).id;
   const partial = await order();
   // F2a-3c: converting and delivering in one call is no longer offered, even fully paid; nothing is created.
   await rejects(() => sales.convertOrderToSale(a, partial, { ...keys(), mode: "DELIVERED", acceptPriceDifference: false, payments: [cash("40000"), { method: "CARD", amount: "45000" }] } as never), "ORDER_CONVERSION_DELIVERY_REMOVED", "delivered conversion");
