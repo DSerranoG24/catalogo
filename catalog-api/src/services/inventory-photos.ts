@@ -8,6 +8,9 @@
 export const PHOTO_ORDER = [{ isPrimary: "desc" as const }, { position: "asc" as const }, { id: "asc" as const }];
 /** How many general photos a reference may have (also checked by the database). */
 export const GENERAL_PHOTOS_MAX = 8;
+/** I-8c (owner's decision of 10/12/2026): how many photos of its own a variant may have. Checked by the API, not the database: a variant
+ * that already had more keeps them, and only new uploads are refused. */
+export const VARIANT_PHOTOS_MAX = 8;
 
 type WithPhotos<P> = { images: readonly P[] };
 

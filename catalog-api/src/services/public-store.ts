@@ -56,7 +56,9 @@ export function variantLabel(variant: Parameters<typeof attributesOf>[0] & { con
 export const orderedName = (referenceName: string, label: string | null) => label ? `${referenceName.trim()} · ${label}` : referenceName.trim();
 
 const categoryOf = (reference: StoreReference) => reference.category ? { id: reference.category.id, name: reference.category.name } : { ...OTHER_CATEGORY };
-const imageView = (images: StoreImage[], url: SignedUrl) => images.flatMap(image => { const signed = url(image.storagePath); return signed ? [{ id: image.id, url: signed, alt: image.alt }] : []; });
+// I-8c (owner's decision of 10/12/2026): the text of a photo is never typed; it is «product · variant» (the card: the product name).
+// A stored alt is ignored, so a renamed product or variant is never described with its old name.
+const imageView = (images: StoreImage[], url: SignedUrl, alt: string) => images.flatMap(image => { const signed = url(image.storagePath); return signed ? [{ id: image.id, url: signed, alt }] : []; });
 
 /** The price of an eligible variant. The list price and the last day are only known while the offer is charged. */
 export function priceOf(variant: StoreVariant, day: string) {
@@ -73,7 +75,7 @@ export function referenceView(reference: StoreReference, variants: StoreVariant[
   return {
     id: reference.id, name: reference.name, brand: reference.brand, description: reference.description,
     category: categoryOf(reference),
-    images: imageView(cover ? [cover] : [], url),
+    images: imageView(cover ? [cover] : [], url, reference.name.trim()),
     featured: reference.featuredAt !== null,
     // listPrice and offerEndsOn are the ones of the cheapest variant, whose price the card shows.
     price: { min: cheapest.price.toString(), max: highest.price.toString(), listPrice: money(cheapest.listPrice), offerEndsOn: cheapest.offerEndsOn },
@@ -89,7 +91,7 @@ export function referenceView(reference: StoreReference, variants: StoreVariant[
 function variantView(reference: StoreReference, variant: StoreVariant, day: string, url: SignedUrl) {
   const price = priceOf(variant, day);
   return {
-    id: variant.id, label: variantLabel(variant), images: imageView(variantPhotos(reference, variant).photos, url),
+    id: variant.id, label: variantLabel(variant), images: imageView(variantPhotos(reference, variant).photos, url, orderedName(reference.name, variantLabel(variant))),
     price: price.price.toString(), listPrice: money(price.listPrice), offerEndsOn: price.offerEndsOn,
     availability: publicAvailability(variant.stock, variant.minimumStock),
   };

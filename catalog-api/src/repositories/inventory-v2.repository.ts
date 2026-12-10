@@ -397,6 +397,9 @@ export function makeInventoryV2Repository(database = prisma) {
     };
     if (product.kind !== "QUANTITY" && rows.some(row => row.initialStock > 0)) fail("STOCK_NOT_ALLOWED", { kind: product.kind });
     if (product.kind === "SERVICE" && rows.some(row => row.minimumStock > 0)) fail("STOCK_NOT_ALLOWED", { kind: product.kind });
+    // I-8c (owner's decision of 10/12/2026): a row with initial stock needs its cost (0 is a cost). With every offender, so the form marks each row.
+    const withoutCost = [...new Set(rows.filter(row => row.initialStock > 0 && row.cost == null).map(row => row.sku.toUpperCase()))].sort();
+    if (withoutCost.length) fail("COST_REQUIRED", { skus: withoutCost });
     const names = rows.map(row => checkedName(product.name, row.attributes));
     const existing = new Set(existingNames.map(name => name.toLocaleLowerCase("es")));
     const repeatedNames = [...new Set(names.filter((name, index) => existing.has(name.toLocaleLowerCase("es")) || names.findIndex(other => other.toLocaleLowerCase("es") === name.toLocaleLowerCase("es")) !== index))];

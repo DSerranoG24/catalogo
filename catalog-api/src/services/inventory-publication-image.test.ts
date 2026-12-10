@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { makeInventoryPublicationService } from "./inventory-publication.service";
 
-function fakeDatabase(options: { failCreate?: boolean; missingItem?: boolean } = {}) {
+function fakeDatabase(options: { failCreate?: boolean; missingItem?: boolean; photos?: number } = {}) {
   const calls: string[] = [];
   const tx = {
     $queryRaw: async () => [{ id: "owner" }],
     inventoryItem: { findFirst: async () => options.missingItem ? null : ({ id: "item" }) },
     inventoryItemImage: {
       updateMany: async () => ({ count: 0 }),
+      count: async () => options.photos ?? 0,
       create: async ({ data }: { data: unknown }) => { calls.push("create"); if (options.failCreate) throw new Error("DB_FAIL"); return data; },
     },
   } as any;
@@ -22,6 +23,16 @@ test("inventory image upload authorizes before Storage", async () => {
   await service.uploadImage("owner", "item", { buffer: Buffer.from("x"), mimetype: "image/png" }, { isPrimary: true });
   assert.deepEqual(events, ["upload"]);
   assert.equal(db.calls[0], "create");
+});
+
+test("I-8c: a variant with 8 photos of its own refuses a 9th before Storage; with 7 it takes one", async () => {
+  let uploads = 0;
+  const deps = { uuid: () => "fixed", upload: async () => { uploads++; return { id: "x", path: "x", fullPath: "x" }; }, remove: async () => [] };
+  await assert.rejects(() => makeInventoryPublicationService(fakeDatabase({ photos: 8 }), deps).uploadImage("owner", "item", { buffer: Buffer.from("x"), mimetype: "image/png" }), /IMAGE_LIMIT/);
+  assert.equal(uploads, 0);
+  const db = fakeDatabase({ photos: 7 });
+  await makeInventoryPublicationService(db, deps).uploadImage("owner", "item", { buffer: Buffer.from("x"), mimetype: "image/png" });
+  assert.deepEqual([uploads, db.calls], [1, ["create"]]);
 });
 
 test("foreign inventory item is rejected before Storage upload", async () => {

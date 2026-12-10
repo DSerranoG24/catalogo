@@ -13,7 +13,9 @@ export function makeInventoryPublicationRouter() {
     catch (error) {
       // I-8a: a Spanish message with its code; never the raw code as the message.
       const code = error instanceof Error ? error.message : "UNKNOWN";
-      const known: Record<string, [number, string]> = { NOT_FOUND: [404, "No encontramos esa variante o esa foto."], IMAGE_REQUIRED: [400, "Elige una foto."], VERSION_CONFLICT: [409, "Los datos cambiaron. Recarga antes de continuar."] };
+      const known: Record<string, [number, string]> = { NOT_FOUND: [404, "No encontramos esa variante o esa foto."], IMAGE_REQUIRED: [400, "Elige una foto."], VERSION_CONFLICT: [409, "Los datos cambiaron. Recarga antes de continuar."],
+        // I-8c: up to 8 photos of its own per variant.
+        IMAGE_LIMIT: [409, "Esta variante ya tiene 8 fotos propias. Quita una antes de agregar otra."] };
       const [status, message] = known[code] ?? [400, "No se pudo guardar la foto. Intenta de nuevo."];
       return res.status(status).json({ error: known[code] ? code : "IMAGE_FAILED", message });
     }

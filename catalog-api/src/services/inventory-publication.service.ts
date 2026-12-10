@@ -1,21 +1,25 @@
 import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
 import { uploadInventoryImage, deleteProductImageFile } from "./storage.service";
+import { VARIANT_PHOTOS_MAX } from "./inventory-photos";
 type ImageFile = { buffer: Buffer; mimetype: string };
 type ImageDeps = { upload: typeof uploadInventoryImage; remove: typeof deleteProductImageFile; uuid: () => string };
 const defaultImageDeps: ImageDeps = { upload: uploadInventoryImage, remove: deleteProductImageFile, uuid: () => crypto.randomUUID() };
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+/** I-8c: a variant takes up to 8 photos of its own. Called with the owner lock held, so two uploads at once cannot both pass. */
+async function checkRoom(tx: Tx, itemId: string) { if (await tx.inventoryItemImage.count({ where: { inventoryItemId: itemId } }) >= VARIANT_PHOTOS_MAX) throw new Error("IMAGE_LIMIT"); }
 /** The photos of the variants. «Publicar en catálogo» was retired in C-8 (docs/catalog-contract.md, 9). */
 export function makeInventoryPublicationService(database = prisma, imageDeps: ImageDeps = defaultImageDeps) { return {
   async images(userId: string, itemId: string) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); return tx.inventoryItemImage.findMany({ where: { inventoryItemId: itemId, item: { userId } }, orderBy: [{ isPrimary: "desc" }, { position: "asc" }] }); }); },
-  async registerImage(userId: string, input: { inventoryItemId: string; storagePath: string; alt?: string | null; position?: number; isPrimary?: boolean }) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const item = await tx.inventoryItem.findFirst({ where: { id: input.inventoryItemId, userId } }); if (!item) throw new Error("NOT_FOUND"); if (input.isPrimary) await tx.inventoryItemImage.updateMany({ where: { inventoryItemId: item.id }, data: { isPrimary: false } }); return tx.inventoryItemImage.create({ data: { ...input, inventoryItemId: item.id } }); }); },
+  async registerImage(userId: string, input: { inventoryItemId: string; storagePath: string; alt?: string | null; position?: number; isPrimary?: boolean }) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const item = await tx.inventoryItem.findFirst({ where: { id: input.inventoryItemId, userId } }); if (!item) throw new Error("NOT_FOUND"); await checkRoom(tx, item.id); if (input.isPrimary) await tx.inventoryItemImage.updateMany({ where: { inventoryItemId: item.id }, data: { isPrimary: false } }); return tx.inventoryItemImage.create({ data: { ...input, inventoryItemId: item.id } }); }); },
   async uploadImage(userId: string, itemId: string, file: ImageFile, input: { alt?: string | null; position?: number; isPrimary?: boolean } = {}) {
-    await database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const item = await tx.inventoryItem.findFirst({ where: { id: itemId, userId }, select: { id: true } }); if (!item) throw new Error("NOT_FOUND"); });
+    await database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const item = await tx.inventoryItem.findFirst({ where: { id: itemId, userId }, select: { id: true } }); if (!item) throw new Error("NOT_FOUND"); await checkRoom(tx, item.id); });
     const extension = file.mimetype.split("/")[1];
     const storagePath = `${userId}/inventory/${itemId}/${imageDeps.uuid()}.${extension}`;
     let uploaded = false;
     try {
       await imageDeps.upload(file.buffer, storagePath, file.mimetype); uploaded = true;
-      return await database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const item = await tx.inventoryItem.findFirst({ where: { id: itemId, userId }, select: { id: true } }); if (!item) throw new Error("NOT_FOUND"); if (input.isPrimary) await tx.inventoryItemImage.updateMany({ where: { inventoryItemId: item.id }, data: { isPrimary: false } }); return tx.inventoryItemImage.create({ data: { inventoryItemId: item.id, storagePath, alt: input.alt ?? null, position: input.position ?? 0, isPrimary: input.isPrimary ?? false } }); });
+      return await database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const item = await tx.inventoryItem.findFirst({ where: { id: itemId, userId }, select: { id: true } }); if (!item) throw new Error("NOT_FOUND"); await checkRoom(tx, item.id); if (input.isPrimary) await tx.inventoryItemImage.updateMany({ where: { inventoryItemId: item.id }, data: { isPrimary: false } }); return tx.inventoryItemImage.create({ data: { inventoryItemId: item.id, storagePath, alt: input.alt ?? null, position: input.position ?? 0, isPrimary: input.isPrimary ?? false } }); });
     } catch (error) { if (uploaded) { try { await imageDeps.remove(storagePath); } catch { /* orphan reconciliation remains a fallback */ } } throw error; }
   },
   async deleteImage(userId: string, imageId: string) {

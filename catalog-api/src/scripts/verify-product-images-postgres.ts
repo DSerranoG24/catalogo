@@ -161,12 +161,28 @@ async function main() {
     const general = (await gallery())[0]!, verdePhoto = await db.inventoryItemImage.findFirstOrThrow({ where: { inventoryItemId: verde } });
     assert.deepEqual(page.variants.map(variant => [variant.label, variant.images.map(image => image.id)]), [["Rojo", [general.id]], ["Azul", [general.id]], ["Verde", [verdePhoto.id]]]);
     assert.deepEqual(page.images.map(image => image.id), [general.id], "the card: the main general photo");
-    passed.push("Store: Rojo and Azul show the general photo, Verde its own one; the card is the main general photo");
+    // I-8c: the text of each photo is generated, never typed: «product · variant» (the card, the product name).
+    assert.deepEqual(page.variants.map(variant => variant.images.map(image => image.alt)), [["Forro iPhone 15 · Rojo"], ["Forro iPhone 15 · Azul"], ["Forro iPhone 15 · Verde"]]);
+    assert.deepEqual(page.images.map(image => image.alt), ["Forro iPhone 15"]);
+    passed.push("Store: Rojo and Azul show the general photo, Verde its own one; the card is the main general photo; the alt text is «product · variant»");
 
     // ---- The files of the cleanup: the general photos are in use ----
     const references = await readStorageReferences(db);
     assert.ok(references.used.includes(general.storagePath), "the orphan review counts the general photos as used");
     passed.push("Orphans: the review of Storage counts the general photos as files in use");
+
+    // ---- I-8c: up to 8 photos of its own per variant ----
+    const { makeInventoryPublicationService } = await import("../services/inventory-publication.service.js");
+    const uploads: string[] = [];
+    const photos = makeInventoryPublicationService(db, { uuid: randomUUID, upload: async (_buffer, path) => { uploads.push(path); return { id: path, path, fullPath: path }; }, remove: async path => { uploads.push(`remove ${path}`); return []; } });
+    for (let index = 1; index < 8; index++) assert.ok(await photos.uploadImage(owner, verde!, { buffer: PNG, mimetype: "image/png" }));
+    assert.equal(await db.inventoryItemImage.count({ where: { inventoryItemId: verde } }), 8);
+    const uploadsBefore = uploads.length;
+    await assert.rejects(() => photos.uploadImage(owner, verde!, { buffer: PNG, mimetype: "image/png" }), /IMAGE_LIMIT/);
+    assert.deepEqual([uploads.length, await db.inventoryItemImage.count({ where: { inventoryItemId: verde } })], [uploadsBefore, 8], "refused before Storage; still 8");
+    await photos.deleteImage(owner, verdePhoto.id);
+    assert.ok(await photos.uploadImage(owner, verde!, { buffer: PNG, mimetype: "image/png" }), "after removing one there is room again");
+    passed.push("I-8c: a variant takes 8 photos of its own; the 9th is refused before Storage (IMAGE_LIMIT) and fits again after removing one");
 
     console.log(JSON.stringify({ success: true, stages: passed.length, passed }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }

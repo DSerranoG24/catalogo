@@ -3979,7 +3979,7 @@
             "description": "{result:{result:{product, variantIds, entries:[{variantId, sku, quantity, unitCost}], totals:{variants, stock, valueAtCost, entriesWithoutCost}}, idempotent}}"
           },
           "400": {
-            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, VARIANT_NAME_TOO_LONG"
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, COST_REQUIRED (skus: stock inicial sin costo), VARIANT_NAME_TOO_LONG"
           },
           "401": {
             "description": "AUTH_REQUIRED"
@@ -4032,7 +4032,7 @@
             "description": "{result:{result:{product, variantIds, entries:[{variantId, sku, quantity, unitCost}], totals:{variants, stock, valueAtCost, entriesWithoutCost}}, idempotent}}"
           },
           "400": {
-            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, VARIANT_NAME_TOO_LONG"
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, COST_REQUIRED (skus: stock inicial sin costo), VARIANT_NAME_TOO_LONG"
           },
           "401": {
             "description": "AUTH_REQUIRED"

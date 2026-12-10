@@ -105,6 +105,20 @@ async function main() {
     assert.deepEqual(await counts(), before51);
     passed.push("SKU repeated in the request (400) and taken in the account (409, all of them), same name or barcode twice: nothing created; another owner may use the same SKU");
 
+    // ---- I-8c: initial stock needs its cost ----
+    const noCost = await quick({ name: "Cable" }, [{ sku: "CAB-1", attributes: [{ name: "Largo", value: "1 m" }], price: "12000", initialStock: 3 },
+      { sku: "cab-2", attributes: [{ name: "Largo", value: "2 m" }], price: "15000", initialStock: 1 }, { sku: "CAB-3", attributes: [{ name: "Largo", value: "3 m" }], price: "18000" }]);
+    assert.deepEqual([noCost.status, noCost.body.error, noCost.body.skus], [400, "COST_REQUIRED", ["CAB-1", "CAB-2"]], "every row with stock and no cost; a row without stock may go without cost");
+    assert.deepEqual(await counts(), before51, "nothing created");
+    // On the other account, so the counts of the owner stay as the later stages expect.
+    const zeroCost = await quick({ name: "Cable" }, [{ sku: "CAB-1", attributes: [], price: "12000", cost: "0", initialStock: 3 }], other);
+    assert.equal(zeroCost.status, 200, JSON.stringify(zeroCost.body));
+    assert.deepEqual(zeroCost.body.result.result.totals, { variants: 1, stock: 3, valueAtCost: "0", entriesWithoutCost: 0 }, "a cost of 0 is a cost");
+    const addNoCost = await call("POST", `/products/${forro.id}/variants/bulk`, { ...keys(), variants: [{ sku: "FOR-13P-X", attributes: [{ name: "Diseño", value: "Sin costo" }], price: "35000", initialStock: 1 }] });
+    assert.deepEqual([addNoCost.status, addNoCost.body.error, addNoCost.body.skus], [400, "COST_REQUIRED", ["FOR-13P-X"]]);
+    assert.deepEqual(await counts(), before51);
+    passed.push("I-8c: initial stock without cost refused with every SKU (also in «Agregar variantes»), nothing created; a cost of 0 counts; no stock, no cost needed");
+
     // ---- Idempotency ----
     const replay = await quick({ name: "Forro iPhone 13 Pro" }, rows12, owner, { operationId: operation12.operationId, requestId: randomUUID() });
     assert.deepEqual([replay.status, replay.body.result.idempotent, replay.body.result.result.variantIds], [200, true, created.variantIds]);
