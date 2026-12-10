@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { inventoryItemSchema, type InventoryMovementInput } from "../schemas/inventory.schema";
 import { inventoryBalance } from "../services/inventory-calculation";
 import { currentPriceView } from "../services/current-price";
+import { PHOTO_ORDER, variantPhoto } from "../services/inventory-photos";
 import { randomUUID } from "node:crypto";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 
@@ -76,10 +77,10 @@ export async function listInventory(userId: string, page: number, q: string, dat
   const where = { userId, OR: [{ name: { contains: term, mode: "insensitive" as const } }, { sku: { contains: term, mode: "insensitive" as const } }] };
   return database.$transaction(async tx => ({
     // I-2: imagePath (the variant's main photo, or else its reference's) becomes an optional signed imageUrl in the route.
-    items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { where: { isPrimary: true }, orderBy: [{ position: "asc" }, { id: "asc" }], take: 1, select: { storagePath: true } },
-      product: { select: { kind: true, primaryImage: { select: { storagePath: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
+    items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { orderBy: PHOTO_ORDER, take: 1, select: { storagePath: true } },
+      product: { select: { kind: true, images: { orderBy: PHOTO_ORDER, take: 1, select: { storagePath: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
       // I-5b: kind (new, optional): Vender asks for the phones of a UNIT line before confirming.
-      .map(item => ({ ...pricedInventoryItemView(item), kind: item.product.kind, imagePath: item.images[0]?.storagePath ?? item.product.primaryImage?.storagePath ?? null })),
+      .map(item => ({ ...pricedInventoryItemView(item), kind: item.product.kind, imagePath: variantPhoto(item.product, item)?.storagePath ?? null })),
     total: await tx.inventoryItem.count({ where }), page,
   }), { isolationLevel: "RepeatableRead" });
 }

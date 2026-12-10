@@ -17,6 +17,8 @@ export async function enqueueStoredFiles(tx: Prisma.TransactionClient, paths: st
 /** Whether a row still shows this file. The worker asks right before removing it. Since C-8b the catalog before C-4 (product_images, categories) has no files. */
 export async function isStoredFileInUse(tx: Prisma.TransactionClient, path: string) {
   return Boolean(await tx.inventoryItemImage.findFirst({ where: { storagePath: path }, select: { id: true } })
+    // I-8a: a general photo of a reference (it may share its file with a variant photo).
+    ?? await tx.inventoryProductImage.findFirst({ where: { storagePath: path }, select: { id: true } })
     ?? await tx.catalogBanner.findFirst({ where: { imagePath: path }, select: { id: true } })
     ?? await tx.catalog.findFirst({ where: { logoUrl: path }, select: { id: true } })
     ?? await tx.businessProfile.findFirst({ where: { logoUrl: path }, select: { ownerId: true } }));

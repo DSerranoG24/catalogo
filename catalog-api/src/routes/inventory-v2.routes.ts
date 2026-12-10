@@ -1,14 +1,17 @@
-import express, { Router, type Response } from "express";
+import express, { Router, type NextFunction, type Response } from "express";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
+  photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
-import { createProductImageSignedUrls } from "../services/storage.service";
+import { createProductImageSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
+import { upload } from "../middlewares/upload.middleware";
+import { detectImageMimeType } from "../utils/image-validation";
 
 /**
  * Stable error codes of Inventario v2 (docs/inventory-v2-contract.md, section 9.2), each with a Spanish message. The
@@ -20,7 +23,7 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   CATEGORY_NOT_FOUND: [404, "No encontramos esa categoría."],
   PRODUCT_NOT_FOUND: [404, "No encontramos ese producto."],
   VARIANT_NOT_FOUND: [404, "No encontramos una de las variantes."],
-  IMAGE_NOT_FOUND: [404, "La foto no es de una variante de este producto."],
+  IMAGE_NOT_FOUND: [404, "No encontramos esa foto en este producto. Recarga la ficha."],
   CATEGORY_NAME_TAKEN: [409, "Ya tienes una categoría con ese nombre."],
   CATEGORY_IN_USE: [409, "La categoría tiene productos. Cámbialos de categoría antes de eliminarla."],
   CATEGORY_LIST_CHANGED: [409, "Las categorías cambiaron. Recarga la lista antes de ordenarla."],
@@ -65,6 +68,12 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   BARCODE_REPEATED: [400, "Repetiste un código de barras en la lista."],
   STOCK_NOT_ALLOWED: [400, "Este tipo de producto no lleva stock aquí: los celulares se registran por IMEI y los servicios no tienen existencias."],
   COST_NEEDS_PRICE: [409, "Algunas variantes no tienen precio: el costo necesita un precio de venta. No se aplicó ningún cambio."],
+  // I-8a: photos (contract 9.12).
+  IMAGE_LIMIT: [409, "El producto ya tiene 8 fotos para todas las variantes. Quita una antes de agregar otra."],
+  IMAGE_LIST_CHANGED: [409, "Las fotos cambiaron. Recarga la ficha antes de ordenarlas."],
+  IMAGE_REQUIRED: [400, "Elige una foto."],
+  IMAGE_INVALID: [400, "La foto debe ser JPG, PNG o WebP de hasta 5 MB."],
+  IMAGE_UPLOAD_FAILED: [503, "No se pudo subir la foto. Intenta de nuevo."],
 };
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
@@ -86,14 +95,18 @@ export async function withImageUrls(value: unknown, sign: Signer): Promise<unkno
   return map(value);
 }
 
-export function makeInventoryV2Router(repository: InventoryV2Repository = makeInventoryV2Repository(), authentication = authenticate, sign: Signer = createProductImageSignedUrls) {
+/** I-8a: where the route keeps a file before the receipt is written. Tests replace it. */
+export type PhotoFiles = { upload: (buffer: Buffer, path: string, contentType: string) => Promise<unknown>; remove: (path: string) => Promise<unknown> };
+const storageFiles: PhotoFiles = { upload: uploadInventoryImage, remove: deleteProductImageFile };
+
+export function makeInventoryV2Router(repository: InventoryV2Repository = makeInventoryV2Repository(), authentication = authenticate, sign: Signer = createProductImageSignedUrls, files: PhotoFiles = storageFiles) {
   const router = Router();
   const body = express.json({ limit: "64kb" });
   const route = (work: (owner: string, req: AuthenticatedRequest) => Promise<unknown>, query = false) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.sendStatus(401);
     try {
-      for (const key of ["id"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
+      for (const key of ["id", "imageId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
       const result = await withImageUrls(await work(req.user.id, req), sign);
       return res.json({ result });
     } catch (error) {
@@ -151,5 +164,36 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.get("/variants/:id/units", authentication, route((owner, req) => repository.listUnits(owner, id(req), unitListSchema.parse(req.query)), true));
   router.get("/units/lookup", authentication, route((owner, req) => repository.lookupUnit(owner, unitLookupSchema.parse(req.query).q), true));
   router.get("/units/:id", authentication, route((owner, req) => repository.getUnit(owner, id(req))));
+
+  // I-8a: photos (contract 9.12). A multer error (type, size) answers in Spanish here, not in the general handler.
+  const photo = (req: AuthenticatedRequest, res: Response, next: NextFunction) => upload.single("image")(req, res, error => {
+    if (!error) return next();
+    res.set("Cache-Control", "private, no-store");
+    return res.status(400).json({ error: "IMAGE_INVALID", message: INVENTORY_V2_ERRORS.IMAGE_INVALID![1] });
+  });
+  const imageId = (req: AuthenticatedRequest) => String(req.params.imageId);
+  router.post("/products/:id/images", authentication, photo, route(async (owner, req) => {
+    const input = photoUploadSchema.parse(req.body ?? {});
+    const file = req.file;
+    if (!file) throw new InventoryV2Error("IMAGE_REQUIRED");
+    if (detectImageMimeType(file.buffer) !== file.mimetype) throw new InventoryV2Error("IMAGE_INVALID");
+    // The file goes to Storage first, under the account and the reference; the receipt names it. A replay keeps the first file.
+    const storagePath = `${owner}/inventory/products/${id(req)}/${randomUUID()}.${file.mimetype.split("/")[1]}`;
+    try { await files.upload(file.buffer, storagePath, file.mimetype); } catch { throw new InventoryV2Error("IMAGE_UPLOAD_FAILED"); }
+    let reply: Awaited<ReturnType<InventoryV2Repository["addGeneralPhoto"]>>;
+    try {
+      reply = await repository.addGeneralPhoto(owner, id(req), { operationId: input.operationId, alt: input.alt, fileHash: createHash("sha256").update(file.buffer).digest("hex") }, storagePath);
+    } catch (error) { await files.remove(storagePath).catch(() => undefined); throw error; }
+    if (reply.idempotent) await files.remove(storagePath).catch(() => undefined);
+    return reply;
+  }));
+  router.put("/products/:id/images/order", authentication, body, route((owner, req) => repository.orderGeneralPhotos(owner, id(req), photoOrderSchema.parse(req.body))));
+  router.post("/products/:id/images/:imageId/primary", authentication, body, route((owner, req) => repository.setGeneralPrimary(owner, id(req), imageId(req), photoOperationSchema.parse(req.body))));
+  router.get("/products/:id/images/:imageId/impact", authentication, route((owner, req) => repository.photoImpact(owner, { productId: id(req), imageId: imageId(req) })));
+  router.post("/products/:id/images/:imageId/delete", authentication, body, route((owner, req) => repository.deleteGeneralPhoto(owner, id(req), imageId(req), photoOperationSchema.parse(req.body))));
+  router.get("/variants/:id/images", authentication, route((owner, req) => repository.variantPhotos(owner, id(req))));
+  router.get("/variants/:id/images/:imageId/impact", authentication, route((owner, req) => repository.photoImpact(owner, { variantId: id(req), imageId: imageId(req) })));
+  router.post("/variants/:id/images/:imageId/delete", authentication, body, route((owner, req) => repository.deleteVariantPhoto(owner, id(req), imageId(req), photoOperationSchema.parse(req.body))));
+  router.post("/variants/:id/images/:imageId/promote", authentication, body, route((owner, req) => repository.promoteVariantPhoto(owner, id(req), imageId(req), photoOperationSchema.parse(req.body))));
   return router;
 }

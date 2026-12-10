@@ -114,6 +114,7 @@ model User {
   customerReceipts CustomerReceipt[]
   dueDateChanges ReceivableDueDateChange[]
   inventoryProducts InventoryProduct[]
+  inventoryProductImages InventoryProductImage[]
   inventoryCategories InventoryCategory[]
   inventoryUnits InventoryUnit[]
   inventoryUnitActions InventoryUnitEvent[]
@@ -262,7 +263,8 @@ model InventoryProduct {
   categoryId     String?
   brand          String?                @db.VarChar(80)
   description    String?                @db.VarChar(2000)
-  /// An image of one of the owner's items (trigger inventory_product_guard).
+  /// An image of one of the owner's items (trigger inventory_product_guard). I-8a: no code reads or writes it; the general photos are
+  /// inventory_product_images. Its removal is a pending debt (docs/estado.md).
   primaryImageId String?
   /// C-2 (contract 4.4 and 4.6): hidden in the store, and since when it is highlighted. References created before C-2 are hidden.
   storeHidden    Boolean                @default(false)
@@ -275,6 +277,7 @@ model InventoryProduct {
   owner          User                   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   category       InventoryCategory?     @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   primaryImage   InventoryItemImage?    @relation(fields: [primaryImageId], references: [id], onDelete: SetNull)
+  images         InventoryProductImage[]
   variants       InventoryItem[]
   orderItems     OrderItem[]
 
@@ -373,6 +376,29 @@ model InventoryItemImage {
   primaryOf InventoryProduct[]
   @@unique([inventoryItemId, storagePath])
   @@index([inventoryItemId, isPrimary, position])
+}
+
+/// I-8a (docs/inventory-v2-contract.md, 9.12): the general photos of a reference, for every variant without its own. Up to 8
+/// (trigger inventory_product_images_limit), one main (partial unique index inventory_product_images_one_primary). A file may also be
+/// the photo of a variant: it leaves Storage only when no row names it (product-image-cleanup).
+model InventoryProductImage {
+  id          String           @id @default(uuid())
+  ownerId     String
+  productId   String
+  storagePath String
+  alt         String?          @db.VarChar(200)
+  position    Int              @default(0)
+  isPrimary   Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  owner       User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  product     InventoryProduct @relation(fields: [productId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([productId, storagePath])
+  @@index([productId, isPrimary, position])
+  @@index([ownerId])
+  @@index([storagePath])
+  @@map("inventory_product_images")
 }
 
 model InventoryPublication {

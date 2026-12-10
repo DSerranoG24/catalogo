@@ -273,7 +273,9 @@ async function main() {
     await reference(shown.id, {});
     // Its only priced variant has no photo, but the reference has one: it is shown.
     const byReferencePhoto = await reference(shown.id, {}, [{ price: null }, { photo: false }]);
-    await tx.inventoryProduct.update({ where: { id: byReferencePhoto.id }, data: { primaryImageId: byReferencePhoto.photos[0] } });
+    // I-8a: the photo of the reference is a general photo with the file of the variant's photo.
+    const donorPhoto = await tx.inventoryItemImage.findUniqueOrThrow({ where: { id: byReferencePhoto.photos[0]! } });
+    await tx.inventoryProductImage.create({ data: { ownerId: shown.id, productId: byReferencePhoto.id, storagePath: donorPhoto.storagePath, isPrimary: true } });
     const category = await tx.inventoryCategory.create({ data: { ownerId: shown.id, name: "Oculta" } });
     await tx.storeCategorySettings.create({ data: { ownerId: shown.id, categoryId: category.id, hidden: true } });
     for (const data of [{ status: "ARCHIVED" as const }, { storeHidden: true }, { kind: "SERVICE" as const }, { categoryId: category.id }]) await reference(shown.id, data);

@@ -8,6 +8,7 @@ export async function readStorageReferences(database = prisma) {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     const used = [
       ...(await tx.inventoryItemImage.findMany({ select: { storagePath: true } })).map(row => row.storagePath),
+      ...(await tx.inventoryProductImage.findMany({ select: { storagePath: true } })).map(row => row.storagePath),
       ...(await tx.catalogBanner.findMany({ select: { imagePath: true } })).map(row => row.imagePath),
       ...(await tx.catalog.findMany({ where: { logoUrl: { not: null } }, select: { logoUrl: true } })).map(row => row.logoUrl!),
       ...(await tx.businessProfile.findMany({ where: { logoUrl: { not: null } }, select: { logoUrl: true } })).map(row => row.logoUrl!),

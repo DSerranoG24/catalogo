@@ -71,6 +71,8 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
       await tx.$executeRaw`SET LOCAL app.account_closure_worker = 'on'`;
       // Their files are gone; the items stay, as the history of sales and movements.
       await tx.inventoryItemImage.deleteMany({ where: { item: { userId: job.userId } } });
+      // I-8a: the general photos too (their files were in the same folder of the account).
+      await tx.inventoryProductImage.deleteMany({ where: { ownerId: job.userId } });
       // «Mi negocio» is personal data. Its logo may be the one of a store already deleted, outside the folders above: the queue removes it.
       const business = await tx.businessProfile.findUnique({ where: { ownerId: job.userId }, select: { logoUrl: true } });
       if (business?.logoUrl && isStoredFilePath(business.logoUrl)) await enqueueStoredFiles(tx, [business.logoUrl]);

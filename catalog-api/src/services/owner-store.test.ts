@@ -20,7 +20,7 @@ const variant = (id: string, change: Partial<StoreVariant> = {}): StoreVariant =
   commercialTerms: terms(50_000n), images: [image(id)], ...change,
 });
 const reference = (id: string, change: Partial<StoreReferenceWithVariants> = {}): StoreReferenceWithVariants => ({
-  id, name: id, brand: null, description: null, kind: "QUANTITY", status: "ACTIVE", storeHidden: false, featuredAt: null, category: null, primaryImage: null, variants: [variant(`${id}-v`)], ...change,
+  id, name: id, brand: null, description: null, kind: "QUANTITY", status: "ACTIVE", storeHidden: false, featuredAt: null, category: null, images: [], variants: [variant(`${id}-v`)], ...change,
 });
 const category = (id: string, position: number, setting?: { hidden: boolean; position: number }) => ({ id, name: id, icon: null, position, storeSettings: setting ? [setting] : [] });
 const row = (change: Partial<StoreReferenceWithVariants> = {}) => ownerStoreRow(reference("r", change), DAY);

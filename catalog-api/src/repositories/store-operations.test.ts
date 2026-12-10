@@ -52,7 +52,7 @@ function fake() {
       count: async () => state.featured ? 1 : 0,
       update: async ({ data }: any) => { writing(); state.featured = data.featuredAt; },
     },
-    inventoryItem: { findMany: async () => [] }, itemCommercialTerms: { findMany: async () => [] }, inventoryItemImage: { findMany: async () => [] },
+    inventoryItem: { findMany: async () => [] }, itemCommercialTerms: { findMany: async () => [] }, inventoryItemImage: { findMany: async () => [] }, inventoryProductImage: { findMany: async () => [] },
   };
   const database: typeof prisma = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {

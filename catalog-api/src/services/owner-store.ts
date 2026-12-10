@@ -1,6 +1,7 @@
 import { bestAvailability, publicAvailability } from "./public-availability";
 import { compareStoreCategories, priceOf, referenceView, type SignedUrl, type StoreReferenceWithVariants } from "./public-store";
 import { eligibleVariants, storeState, type StoreExclusion } from "./store-eligibility";
+import { cardPhoto } from "./inventory-photos";
 
 /**
  * What the owner reads in Catálogo (C-6, docs/catalog-contract.md, 4.6 and 5). Nothing is decided here: the store and its prices come
@@ -29,7 +30,8 @@ export function ownerStoreRow(reference: StoreReferenceWithVariants, day: string
   const states = (priced.length ? priced : reference.variants).map(variant => publicAvailability(variant.stock, variant.minimumStock));
   return {
     id: reference.id, name: reference.name, category: reference.category ? { id: reference.category.id, name: reference.category.name } : null,
-    imagePath: reference.primaryImage?.storagePath ?? reference.variants.find(variant => variant.images.length)?.images[0]?.storagePath ?? null,
+    // I-8a: the photo of the card in the store; out of the store, the one it would have (any variant with a photo).
+    imagePath: cardPhoto(reference, eligible.length ? eligible : reference.variants)?.storagePath ?? null,
     featured: reference.featuredAt !== null, storeHidden: reference.storeHidden, store, group: storeGroup(store),
     variantCount: reference.variants.length, visibleVariants: eligible.length,
     price: view?.price ?? null, offerVariants: priced.filter(variant => priceOf(variant, day).offerApplied).length,

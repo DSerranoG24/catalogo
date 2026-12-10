@@ -88,6 +88,8 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "storeOperation") return { deleteMany: async (args: Prisma.StoreOperationDeleteManyArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); actions.push("storeReceipts"); return { count: 2 }; } };
     if (key === "productImageCleanupTask") return { createMany: async (args: { data: { path: string }[] }) => { actions.push(...args.data.map(task => `queue:${task.path}`)); return { count: args.data.length }; } };
     if (key === "inventoryItemImage") return { deleteMany: async (args: Prisma.InventoryItemImageDeleteManyArgs) => { assert.deepEqual(args.where, { item: { userId: "owner" } }); actions.push("inventoryPhotos"); return { count: 1 }; } };
+    // I-8a: the general photos of the account too.
+    if (key === "inventoryProductImage") return { deleteMany: async (args: Prisma.InventoryProductImageDeleteManyArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); actions.push("generalPhotos"); return { count: 1 }; } };
     // C-8b: no delegate of the catalog before C-4 (products, categories, publications); asking one fails here.
     if (key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
     if (key === "catalog") return {
@@ -128,6 +130,7 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   assert.equal(removed.length, 1);
   assert.ok(restarted.actions.includes("deleteEmptyCatalogs"));
   assert.ok(restarted.actions.includes("inventoryPhotos"));
+  assert.ok(restarted.actions.includes("generalPhotos"), "I-8a: the general photos of the account are deleted");
   // The logo of «Mi negocio» can be in the folder of a store deleted before: it is queued by its path.
   assert.deepEqual(restarted.actions.filter(action => action === "business" || action.startsWith("queue:")), [`queue:${businessLogo}`, "business"]);
   assert.ok(restarted.actions.includes("catalogBanner"));

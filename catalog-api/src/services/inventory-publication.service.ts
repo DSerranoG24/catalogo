@@ -19,8 +19,8 @@ export function makeInventoryPublicationService(database = prisma, imageDeps: Im
     } catch (error) { if (uploaded) { try { await imageDeps.remove(storagePath); } catch { /* orphan reconciliation remains a fallback */ } } throw error; }
   },
   async deleteImage(userId: string, imageId: string) {
-    const { deleted, shared } = await database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const image = await tx.inventoryItemImage.findFirst({ where: { id: imageId, item: { userId } } }); if (!image) throw new Error("NOT_FOUND"); const deleted = await tx.inventoryItemImage.delete({ where: { id: imageId } }); return { deleted, shared: await tx.inventoryItemImage.count({ where: { storagePath: deleted.storagePath } }) }; });
-    // After the commit and only its own file. If Storage fails the photo is already gone from the panel; the account closure sweeps the folder.
+    const { deleted, shared } = await database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const image = await tx.inventoryItemImage.findFirst({ where: { id: imageId, item: { userId } } }); if (!image) throw new Error("NOT_FOUND"); const deleted = await tx.inventoryItemImage.delete({ where: { id: imageId } }); return { deleted, shared: await tx.inventoryItemImage.count({ where: { storagePath: deleted.storagePath } }) + await tx.inventoryProductImage.count({ where: { storagePath: deleted.storagePath } }) }; });
+    // After the commit and only its own file, if no variant nor general photo (I-8a) names it. If Storage fails the photo is already gone from the panel; the account closure sweeps the folder.
     if (!shared && deleted.storagePath.startsWith(`${userId}/inventory/`)) { try { await imageDeps.remove(deleted.storagePath); } catch { /* orphan file, without a row */ } }
     return deleted;
   },

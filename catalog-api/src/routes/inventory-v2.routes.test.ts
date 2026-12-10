@@ -341,3 +341,45 @@ test("I-8b quick creation: 1 to 50 rows (51 with its own message), strict rows, 
     assert.deepEqual(calls.map(call => call.method), ["quickCreateProduct", "addVariants", "suggestSkus", "bulkPrice"]);
   } finally { await api.close(); }
 });
+
+test("I-8a: a general photo goes to Storage under the account and the reference; a replay or a failure removes the new file", async () => {
+  // A 1×1 PNG: the route checks the content, not only the declared type.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+  const files: string[] = [];
+  let reply: { result: object; idempotent: boolean } | Error = { result: { product: { id: productId } }, idempotent: false };
+  const { repository, calls } = strictRepository({ addGeneralPhoto: async () => { if (reply instanceof Error) throw reply; return reply; } });
+  const app = express();
+  app.use("/api/inventory", makeInventoryV2Router(repository, async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: owner } as AuthenticatedRequest["user"]; next(); },
+    async () => new Map(), { upload: async (_buffer, path) => { files.push(`upload:${path}`); }, remove: async path => { files.push(`remove:${path}`); } }));
+  const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inventory/products/${productId}/images`;
+  const send = async (file: Buffer, type: string, fields: Record<string, string>) => {
+    const form = new FormData(); for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    form.append("image", new Blob([new Uint8Array(file)], { type }), "foto.png");
+    const response = await fetch(url, { method: "POST", body: form });
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  };
+  try {
+    const operationId = crypto.randomUUID();
+    assert.equal((await send(png, "image/png", { operationId })).status, 200);
+    const [uploaded] = files;
+    assert.match(uploaded!, new RegExp(`^upload:${owner}/inventory/products/${productId}/[0-9a-f-]{36}\.png$`));
+    const args = calls[0]!.args as [string, string, { operationId: string; alt: string | null; fileHash: string }, string];
+    assert.deepEqual([args[0], args[1], args[2].operationId, args[2].alt, args[2].fileHash.length, `upload:${args[3]}`], [owner, productId, operationId, null, 64, uploaded]);
+    // The same operation again: the stored answer, and the second file leaves Storage.
+    reply = { result: { product: { id: productId } }, idempotent: true }; files.length = 0;
+    assert.equal((await send(png, "image/png", { operationId })).status, 200);
+    assert.equal(files[1], files[0]!.replace("upload:", "remove:"));
+    // The limit of 8: the Spanish message, and the file leaves Storage.
+    reply = new InventoryV2Error("IMAGE_LIMIT", { max: 8 }); files.length = 0;
+    const full = await send(png, "image/png", { operationId: crypto.randomUUID() });
+    assert.deepEqual([full.status, full.body.error, full.body.message], [409, "IMAGE_LIMIT", "El producto ya tiene 8 fotos para todas las variantes. Quita una antes de agregar otra."]);
+    assert.equal(files[1], files[0]!.replace("upload:", "remove:"));
+    // A file that is not an image (or a type that is not allowed) never reaches Storage nor the repository.
+    files.length = 0; const before = calls.length;
+    const fake = await send(Buffer.from("no es una imagen"), "image/png", { operationId: crypto.randomUUID() });
+    const gif = await send(png, "image/gif", { operationId: crypto.randomUUID() });
+    assert.deepEqual([fake.status, fake.body.error, gif.status, gif.body.error, gif.body.message], [400, "IMAGE_INVALID", 400, "IMAGE_INVALID", "La foto debe ser JPG, PNG o WebP de hasta 5 MB."]);
+    assert.deepEqual([files, calls.length], [[], before]);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});

@@ -40,7 +40,9 @@ for (const [name, row, shared, storageFails, expected] of [
   const events: string[] = [];
   const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryItemImage: {
     findFirst: async () => ({ id: "image", inventoryItemId: "item" }), count: async () => shared,
-    delete: async () => { events.push("delete"); return { id: "image", storagePath: row }; } } };
+    delete: async () => { events.push("delete"); return { id: "image", storagePath: row }; } },
+    // I-8a: a general photo with the same file counts too (tested with a variant photo here: shared already counts both).
+    inventoryProductImage: { count: async () => 0 } };
   const service = makeInventoryPublicationService({ $transaction: async (fn: any) => fn(tx) } as any, { uuid: () => "x", upload: async () => { throw new Error("unexpected"); },
     remove: async path => { events.push(`remove:${path}`); if (storageFails) throw new Error("STORAGE"); return []; } });
   assert.equal((await service.deleteImage("owner", "image")).id, "image");
@@ -55,3 +57,15 @@ test("inventory image upload compensates Storage when Prisma fails", async () =>
   assert.deepEqual(events, ["upload:owner/inventory/item/fixed.png", "remove:owner/inventory/item/fixed.png"]);
 });
 
+
+test("I-8a: deleting a variant photo keeps its file when the general gallery uses it", async () => {
+  const events: string[] = [];
+  const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryItemImage: {
+    findFirst: async () => ({ id: "image", inventoryItemId: "item" }), count: async () => 0,
+    delete: async () => { events.push("delete"); return { id: "image", storagePath: "owner/inventory/item/a.png" }; } },
+    inventoryProductImage: { count: async () => 1 } };
+  const service = makeInventoryPublicationService({ $transaction: async (fn: any) => fn(tx) } as any, { uuid: () => "x", upload: async () => { throw new Error("unexpected"); },
+    remove: async path => { events.push(`remove:${path}`); return []; } });
+  await service.deleteImage("owner", "image");
+  assert.deepEqual(events, ["delete"]);
+});

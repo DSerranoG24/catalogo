@@ -4,6 +4,7 @@ import { attributesOf } from "./inventory-v2";
 import { bestAvailability, publicAvailability } from "./public-availability";
 import { resolvePublicHighlights } from "./public-catalog-highlights";
 import { eligibleVariants, variantExclusions } from "./store-eligibility";
+import { cardPhoto, PHOTO_ORDER, variantPhotos } from "./inventory-photos";
 
 /**
  * The public store read from the inventory (docs/catalog-contract.md, 4.1). Every answer is built here field by field: a column
@@ -15,12 +16,13 @@ export const storeVariantSelect = {
   id: true, condition: true, stock: true, minimumStock: true,
   attribute1Name: true, attribute1Value: true, attribute2Name: true, attribute2Value: true, attribute3Name: true, attribute3Value: true,
   commercialTerms: { select: pricedTermsSelect },
-  images: { select: imageSelect, orderBy: [{ isPrimary: "desc" }, { position: "asc" }, { id: "asc" }] },
+  images: { select: imageSelect, orderBy: PHOTO_ORDER },
 } satisfies Prisma.InventoryItemSelect;
 export const storeReferenceSelect = {
   id: true, name: true, brand: true, description: true, kind: true, status: true, storeHidden: true, featuredAt: true,
   category: { select: { id: true, name: true, position: true, storeSettings: { select: { hidden: true, position: true } } } },
-  primaryImage: { select: imageSelect },
+  // I-8a: the general photos (inventory-photos.ts chooses).
+  images: { select: imageSelect, orderBy: PHOTO_ORDER },
 } satisfies Prisma.InventoryProductSelect;
 export const storeCatalogSelect = {
   id: true, userId: true, publicId: true, name: true, slug: true, description: true, logoUrl: true,
@@ -54,8 +56,6 @@ export function variantLabel(variant: Parameters<typeof attributesOf>[0] & { con
 export const orderedName = (referenceName: string, label: string | null) => label ? `${referenceName.trim()} · ${label}` : referenceName.trim();
 
 const categoryOf = (reference: StoreReference) => reference.category ? { id: reference.category.id, name: reference.category.name } : { ...OTHER_CATEGORY };
-const photosOf = (reference: StoreReference, variant: StoreVariant): StoreImage[] => variant.images.length ? variant.images : reference.primaryImage ? [reference.primaryImage] : [];
-const coverOf = (reference: StoreReference, variants: StoreVariant[]) => reference.primaryImage ?? variants.find(variant => variant.images.length)?.images[0] ?? null;
 const imageView = (images: StoreImage[], url: SignedUrl) => images.flatMap(image => { const signed = url(image.storagePath); return signed ? [{ id: image.id, url: signed, alt: image.alt }] : []; });
 
 /** The price of an eligible variant. The list price and the last day are only known while the offer is charged. */
@@ -69,7 +69,7 @@ export function referenceView(reference: StoreReference, variants: StoreVariant[
   const prices = variants.map(variant => priceOf(variant, day));
   const cheapest = prices.reduce((best, price) => price.price < best.price ? price : best);
   const highest = prices.reduce((best, price) => price.price > best.price ? price : best);
-  const cover = coverOf(reference, variants);
+  const cover = cardPhoto(reference, variants);
   return {
     id: reference.id, name: reference.name, brand: reference.brand, description: reference.description,
     category: categoryOf(reference),
@@ -89,7 +89,7 @@ export function referenceView(reference: StoreReference, variants: StoreVariant[
 function variantView(reference: StoreReference, variant: StoreVariant, day: string, url: SignedUrl) {
   const price = priceOf(variant, day);
   return {
-    id: variant.id, label: variantLabel(variant), images: imageView(photosOf(reference, variant), url),
+    id: variant.id, label: variantLabel(variant), images: imageView(variantPhotos(reference, variant).photos, url),
     price: price.price.toString(), listPrice: money(price.listPrice), offerEndsOn: price.offerEndsOn,
     availability: publicAvailability(variant.stock, variant.minimumStock),
   };
@@ -121,7 +121,7 @@ function categoriesOf(references: StoreReference[]) {
 /** The files of the whole store: one photo per reference, the banners and the logo. */
 export function storePaths(catalog: StoreCatalog, references: StoreReferenceWithVariants[]) {
   return [
-    ...inStore(references).flatMap(({ reference, variants }) => coverOf(reference, variants)?.storagePath ?? []),
+    ...inStore(references).flatMap(({ reference, variants }) => cardPhoto(reference, variants)?.storagePath ?? []),
     ...catalog.banners.map(banner => banner.imagePath),
     ...(catalog.logoUrl ? [catalog.logoUrl] : []),
   ];
@@ -144,8 +144,7 @@ export function storePage(catalog: StoreCatalog, references: StoreReferenceWithV
 
 export function productPaths(catalog: StoreCatalog, reference: StoreReferenceWithVariants) {
   return [
-    ...(reference.primaryImage ? [reference.primaryImage.storagePath] : []),
-    ...eligibleVariants(reference).flatMap(variant => variant.images.map(image => image.storagePath)),
+    ...eligibleVariants(reference).flatMap(variant => variantPhotos(reference, variant).photos.map(image => image.storagePath)),
     ...(catalog.logoUrl ? [catalog.logoUrl] : []),
   ];
 }
@@ -185,7 +184,7 @@ export function resolveVariantCart(items: VariantCartItem[], variants: CartVaria
 export type ResolvedCart = ReturnType<typeof resolveVariantCart>;
 const cartTotal = (cart: ResolvedCart) => cart.reduce((sum, line) => sum + (line.sale?.subtotal ?? 0n), 0n);
 
-export const cartPaths = (cart: ResolvedCart) => cart.flatMap(({ sale }) => sale ? photosOf(sale.reference, sale.variant).slice(0, 1).map(image => image.storagePath) : []);
+export const cartPaths = (cart: ResolvedCart) => cart.flatMap(({ sale }) => sale ? variantPhotos(sale.reference, sale.variant).photos.slice(0, 1).map(image => image.storagePath) : []);
 
 export function cartQuoteView(cart: ResolvedCart, day: string, url: SignedUrl) {
   return {

@@ -5,7 +5,7 @@ import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVari
 import { datosDelNegocio, withBusiness } from "./business-profile.repository";
 import { visibleReferenceWhere } from "../services/store-eligibility";
 
-type Reader = Pick<Prisma.TransactionClient, "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage">;
+type Reader = Pick<Prisma.TransactionClient, "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage" | "inventoryProductImage">;
 // Reads of the public store from the inventory. They never write nor lock, and always filter by the owner of the catalog.
 const open = (publicId: string) => ({ publicId, active: true, archivedAt: null });
 const withVariants = { ...storeReferenceSelect, variants: { select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
@@ -26,22 +26,25 @@ export async function findStoreCatalog(publicId: string, database = prisma) {
  * columns (variant and owner) Prisma writes one OR per row, and PostgreSQL runs out of stack with thousands of variants.
  */
 export async function findStoreReferences(ownerId: string, database: Reader = prisma, where: Prisma.InventoryProductWhereInput = visibleReferenceWhere): Promise<StoreReferenceWithVariants[]> {
-  const { category: _category, ...columns } = storeReferenceSelect, { commercialTerms, images: photos, ...variantColumns } = storeVariantSelect;
+  const { category: _category, images: generalPhotos, ...columns } = storeReferenceSelect, { commercialTerms, images: photos, ...variantColumns } = storeVariantSelect;
   const inVisible = { userId: ownerId, product: { is: where } };
-  const [references, categories, variants, terms, images] = await Promise.all([
+  const [references, categories, variants, terms, images, general] = await Promise.all([
     database.inventoryProduct.findMany({ where: { ownerId, ...where }, select: { ...columns, categoryId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }),
     database.inventoryCategory.findMany({ where: { ownerId }, select: storeReferenceSelect.category.select }),
     database.inventoryItem.findMany({ where: inVisible, select: { ...variantColumns, productId: true }, orderBy: withVariants.variants.orderBy }),
     database.itemCommercialTerms.findMany({ where: { userId: ownerId }, select: { ...commercialTerms.select, itemId: true } }),
     database.inventoryItemImage.findMany({ where: { item: { is: inVisible } }, select: { ...photos.select, inventoryItemId: true }, orderBy: photos.orderBy }),
+    // I-8a: the general photos, read once by owner too (same reason as the variants).
+    database.inventoryProductImage.findMany({ where: { ownerId, product: { is: where } }, select: { ...generalPhotos.select, productId: true }, orderBy: generalPhotos.orderBy }),
   ]);
   const categoryById = new Map(categories.map(category => [category.id, category])), termsByItem = new Map(terms.map(row => [row.itemId, row]));
   const imagesByItem = groupBy(images, image => image.inventoryItemId), variantsByReference = groupBy(variants, variant => variant.productId);
+  const generalByReference = groupBy(general, image => image.productId);
   return references.flatMap(({ categoryId, ...reference }) => {
     const category = categoryId === null ? null : categoryById.get(categoryId);
     // Moved to a category created between two reads: it is in the next one.
     if (category === undefined) return [];
-    return [{ ...reference, category, variants: (variantsByReference.get(reference.id) ?? []).map(variant => ({ ...variant, commercialTerms: termsByItem.get(variant.id) ?? null, images: imagesByItem.get(variant.id) ?? [] })) }];
+    return [{ ...reference, category, images: (generalByReference.get(reference.id) ?? []).map(({ productId: _productId, ...image }) => image), variants: (variantsByReference.get(reference.id) ?? []).map(variant => ({ ...variant, commercialTerms: termsByItem.get(variant.id) ?? null, images: imagesByItem.get(variant.id) ?? [] })) }];
   });
 }
 

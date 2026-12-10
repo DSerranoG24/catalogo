@@ -54,7 +54,9 @@ async function main() {
       }
       // The main photo of the reference can be of a variant that is no longer in it (grouping): here it is of another reference.
       if (mainPhoto && !last) { const donor = await db.inventoryItem.findFirstOrThrow({ where: { userId: ownerId, images: { some: {} } }, select: { images: { take: 1 } } }); last = donor.images[0]!.id; }
-      if (mainPhoto || archived) await db.inventoryProduct.update({ where: { id: reference.id }, data: { ...(mainPhoto ? { primaryImageId: last } : {}), ...(archived ? { status: "ARCHIVED", archivedAt: new Date() } : {}) } });
+      // I-8a: the main photo of the reference is a general photo with that file.
+      if (mainPhoto) { const source = await db.inventoryItemImage.findUniqueOrThrow({ where: { id: last } }); await db.inventoryProductImage.create({ data: { ownerId, productId: reference.id, storagePath: source.storagePath, isPrimary: true } }); }
+      if (archived) await db.inventoryProduct.update({ where: { id: reference.id }, data: { status: "ARCHIVED", archivedAt: new Date() } });
       return { id: reference.id, variants: ids };
     };
     const post = (productIds: string[], storeHidden: boolean, user = owner, operation = keys()) => call("POST", "/products/store-visibility", { ...operation, productIds, storeHidden }, user);

@@ -99,7 +99,8 @@ async function main() {
     await check("CIERRE_BORRA_LAS_FOTOS_DEL_INVENTARIO", async () => {
       const closing = await account("Se cierra");
       const first = await item(closing, "Uno", 10_000, 1), second = await item(closing, "Dos", 10_000, 1);
-      await db.inventoryProduct.update({ where: { id: first.productId }, data: { primaryImageId: first.image.id } });
+      // I-8a: a general photo with the same file as the variant's: account closure deletes both rows and the file once.
+      await db.inventoryProductImage.create({ data: { ownerId: closing.user.id, productId: first.productId, storagePath: first.image.storagePath, isPrimary: true } });
       storage.objects.add(`${closing.catalog.id}/branding/${randomUUID()}.png`);
       storage.objects.add(`${closing.user.id}/inventory/${second.id}/${randomUUID()}.png`); // an object without a row
       await requestAccountClosure(closing.user.id, {}, undefined, reauthenticated);

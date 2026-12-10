@@ -12,12 +12,15 @@ import {
 import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
 import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
 import { currentPriceView, precioVigente } from "../services/current-price";
-import { storeFilterWhere, storeState } from "../services/store-eligibility";
+import { eligibleVariants, photoRemovalImpact, storeFilterWhere, storeState } from "../services/store-eligibility";
+import { cardPhoto, GENERAL_PHOTOS_MAX, PHOTO_ORDER, variantPhotos } from "../services/inventory-photos";
 import { toDbDate } from "../services/expense-dates";
+import { isStoredFilePath } from "../services/storage-path";
+import { enqueueStoredFiles, isStoredFileInUse } from "./product-image-cleanup.repository";
 import { unitWarranty } from "../services/warranty.service";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
+  photoOperationSchema, photoOrderSchema, ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
 } from "../schemas/inventory-v2.schema";
 
 /**
@@ -42,11 +45,13 @@ export const INITIAL_ENTRY_REASON = "Alta inicial";
 const ACTIVE_COMPATIBILITY = ["PENDING", "VERIFIED"] as const;
 
 // ---- Views (money as strings, dates as ISO; imagePath is turned into a signed imageUrl by the route) ----
-// The photo is the one the store shows first: the main one or, without it, the first (C-5: any photo makes a variant eligible).
-const variantInclude = { commercialTerms: true, images: { orderBy: [{ isPrimary: "desc" as const }, { position: "asc" as const }, { id: "asc" as const }], take: 1, select: { storagePath: true } } } satisfies Prisma.InventoryItemInclude;
+// I-8a: which photo is shown is chosen by inventory-photos.ts. A variant needs only its first own photo here (its own list has its
+// route); the reference brings its whole general gallery (up to 8).
+const variantInclude = { commercialTerms: true, images: { orderBy: PHOTO_ORDER, take: 1, select: { id: true, storagePath: true } } } satisfies Prisma.InventoryItemInclude;
+const generalPhotosSelect = { images: { orderBy: PHOTO_ORDER, select: { id: true, storagePath: true, alt: true, position: true, isPrimary: true } } } as const;
 const productInclude = {
   category: { select: { id: true, name: true, storeSettings: { select: { hidden: true } } } },
-  primaryImage: { select: { id: true, storagePath: true } },
+  ...generalPhotosSelect,
   variants: { include: variantInclude, orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
 } satisfies Prisma.InventoryProductInclude;
 type VariantRow = Prisma.InventoryItemGetPayload<{ include: typeof variantInclude }>;
@@ -54,26 +59,35 @@ type ProductRow = Prisma.InventoryProductGetPayload<{ include: typeof productInc
 
 type UnitCounts = ReturnType<typeof unitCounts>;
 /** I-5a: `units` counts the units of a UNIT variant per status (null for other kinds); stock, damagedStock and atSupplierStock equal its buckets. */
-export function variantView(item: VariantRow, fallbackImage: string | null = null, units: Map<string, UnitCounts> = new Map()) {
+type GeneralPhotos = { images: readonly { id: string; storagePath: string }[] };
+export function variantView(item: VariantRow, reference: GeneralPhotos, units: Map<string, UnitCounts> = new Map()) {
+  const photos = variantPhotos<{ id: string; storagePath: string }>(reference, item);
   return {
     id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition,
     warrantyDays: item.warrantyDays, stock: item.stock, damagedStock: item.damagedStock, atSupplierStock: item.atSupplierStock, minimumStock: item.minimumStock, dataVersion: item.dataVersion, stockVersion: item.stockVersion,
     price: item.commercialTerms?.unitSalePrice.toString() ?? null, cost: item.commercialTerms?.referenceUnitCost?.toString() ?? null,
     // C-3: `price` stays the list price; currentPrice is what is charged today.
     ...currentPriceView(item.commercialTerms),
-    termsVersion: item.commercialTerms?.version ?? null, imagePath: item.images[0]?.storagePath ?? fallbackImage, units: units.get(item.id) ?? null,
+    termsVersion: item.commercialTerms?.version ?? null, imagePath: photos.photos[0]?.storagePath ?? null,
+    // I-8a: VARIANT (its own photos), GENERAL (the ones of the reference) or NONE.
+    photoSource: photos.source, units: units.get(item.id) ?? null,
   };
 }
 export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map()) {
   // C-5: whether the store shows the reference and each variant, and why not.
   const state = storeState(product);
-  const variants = product.variants.map(variant => ({ ...variantView(variant, product.primaryImage?.storagePath ?? null, units), store: state.variants.get(variant.id)! }));
+  const variants = product.variants.map(variant => ({ ...variantView(variant, product, units), store: state.variants.get(variant.id)! }));
+  // I-8a: the photo of the card in the store; while the reference is not in the store, the one it would have.
+  const eligible = eligibleVariants(product), card = cardPhoto<{ id: string; storagePath: string }>(product, eligible.length ? eligible : product.variants);
   const sorted = (key: "price" | "currentPrice") => variants.flatMap(variant => variant[key] === null ? [] : [BigInt(variant[key])]).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   const prices = sorted("price"), current = sorted("currentPrice");
   return {
     id: product.id, name: product.name, kind: product.kind, status: product.status, archivedAt: product.archivedAt?.toISOString() ?? null, version: product.version,
     brand: product.brand, description: product.description, category: product.category ? { id: product.category.id, name: product.category.name } : null,
-    primaryImage: product.primaryImage ? { id: product.primaryImage.id, imagePath: product.primaryImage.storagePath } : null,
+    images: product.images.map(image => ({ id: image.id, imagePath: image.storagePath, alt: image.alt, position: image.position, isPrimary: image.isPrimary })),
+    cardImage: card ? { id: card.id, imagePath: card.storagePath, source: product.images[0]?.id === card.id ? "GENERAL" : "VARIANT" } : null,
+    // Before I-8a the panel read this field: the main general photo.
+    primaryImage: product.images[0] ? { id: product.images[0].id, imagePath: product.images[0].storagePath } : null,
     store: state.store,
     summary: { variantCount: variants.length, stock: variants.reduce((total, variant) => total + variant.stock, 0),
       damagedStock: variants.reduce((total, variant) => total + variant.damagedStock, 0), atSupplierStock: variants.reduce((total, variant) => total + variant.atSupplierStock, 0),
@@ -154,6 +168,43 @@ export function makeInventoryWrite(database = prisma) {
   };
 }
 
+
+// ---- I-8a: general photos (docs/inventory-v2-contract.md, 9.12) ----
+function groupRows<T>(rows: T[], key: (row: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) { const group = groups.get(key(row)); if (group) group.push(row); else groups.set(key(row), [row]); }
+  return groups;
+}
+type GalleryRow = { id: string; storagePath: string; isPrimary: boolean; position: number };
+/** The gallery in the given order: positions 0..n-1 and the first one is the main one (the main photo is always the first). */
+async function renumberGallery(tx: Tx, productId: string, ordered: { id: string }[]) {
+  await tx.inventoryProductImage.updateMany({ where: { productId, isPrimary: true }, data: { isPrimary: false } });
+  for (const [position, image] of ordered.entries()) await tx.inventoryProductImage.update({ where: { id: image.id }, data: { position, isPrimary: position === 0 } });
+}
+const gallery = (tx: Tx, ownerId: string, productId: string): Promise<GalleryRow[]> =>
+  tx.inventoryProductImage.findMany({ where: { ownerId, productId }, orderBy: PHOTO_ORDER, select: { id: true, storagePath: true, isPrimary: true, position: true } });
+/**
+ * A file to the general gallery (a new upload, a variant photo used for all, or the photo of the panel before I-8a). The same file
+ * twice is one photo. `first`: it becomes the main one.
+ */
+async function addToGallery(tx: Tx, ownerId: string, productId: string, storagePath: string, alt: string | null, first: boolean) {
+  const current = await gallery(tx, ownerId, productId);
+  let image = current.find(row => row.storagePath === storagePath);
+  if (!image) {
+    if (current.length >= GENERAL_PHOTOS_MAX) fail("IMAGE_LIMIT", { max: GENERAL_PHOTOS_MAX });
+    image = await tx.inventoryProductImage.create({ data: { ownerId, productId, storagePath, alt: alt?.slice(0, 200) ?? null, position: current.length, isPrimary: current.length === 0 },
+      select: { id: true, storagePath: true, isPrimary: true, position: true } });
+    current.push(image);
+  }
+  if (first) await renumberGallery(tx, productId, [image, ...current.filter(row => row.id !== image!.id)]);
+  return image;
+}
+/** C-1b: a file leaves Storage only when no row names it; the queue checks again right before removing it. */
+async function releaseFile(tx: Tx, storagePath: string) {
+  if (!isStoredFilePath(storagePath) || await isStoredFileInUse(tx, storagePath)) return;
+  await enqueueStoredFiles(tx, [storagePath]);
+}
+
 export function makeInventoryV2Repository(database = prisma) {
   const write = makeInventoryWrite(database);
   const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
@@ -174,8 +225,36 @@ export function makeInventoryV2Repository(database = prisma) {
   }
   const productResult = async (tx: Tx, ownerId: string, id: string) => (await viewProducts(tx, ownerId, [await loadProduct(tx, ownerId, id)]))[0]!;
   async function viewVariant(tx: Tx, ownerId: string, itemId: string) {
-    const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: { ...variantInclude, product: { select: { kind: true, primaryImage: { select: { storagePath: true } } } } } });
-    return variantView(item, item.product.primaryImage?.storagePath ?? null, item.product.kind === "UNIT" ? await unitCountsFor(tx, ownerId, [itemId]) : new Map());
+    const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: { ...variantInclude, product: { select: { kind: true, ...generalPhotosSelect } } } });
+    return variantView(item, item.product, item.product.kind === "UNIT" ? await unitCountsFor(tx, ownerId, [itemId]) : new Map());
+  }
+  // ---- I-8a: photos ----
+  /** The reference of a photo write, locked; another owner's answers as missing. An archived one is read-only. */
+  async function photoProduct(tx: Tx, ownerId: string, productId: string) {
+    const [product] = await lockProducts(tx, ownerId, [productId]);
+    if (!product) fail("PRODUCT_NOT_FOUND");
+    if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
+    return product!;
+  }
+  /** The variant of a photo write: its reference first, then the variant (lock order: reference → item). */
+  async function photoVariant(tx: Tx, ownerId: string, variantId: string) {
+    const item = await tx.inventoryItem.findFirst({ where: { id: variantId, userId: ownerId }, select: { productId: true } });
+    if (!item) fail("VARIANT_NOT_FOUND");
+    await photoProduct(tx, ownerId, item!.productId);
+    const [locked] = await lockItems(tx, ownerId, [variantId]);
+    if (!locked || locked.productId !== item!.productId) fail("VERSION_CONFLICT");
+    return { productId: item!.productId };
+  }
+  /** The reference as it would be without the photo, with every own photo of its variants (not only the first one). */
+  async function removalImpact(tx: Tx, ownerId: string, product: ProductRow, target: { productId: string; imageId: string } | { variantId: string; imageId: string }) {
+    const own = groupRows(await tx.inventoryItemImage.findMany({ where: { item: { userId: ownerId, productId: product.id } }, select: { id: true, storagePath: true, inventoryItemId: true } }), row => row.inventoryItemId);
+    const before = { ...product, variants: product.variants.map(variant => ({ ...variant, images: own.get(variant.id) ?? [] })) };
+    if ("productId" in target && !product.images.some(image => image.id === target.imageId)) fail("IMAGE_NOT_FOUND");
+    if ("variantId" in target && !(own.get(target.variantId) ?? []).some(image => image.id === target.imageId)) fail("IMAGE_NOT_FOUND");
+    const after = "productId" in target
+      ? { ...before, images: before.images.filter(image => image.id !== target.imageId) }
+      : { ...before, variants: before.variants.map(variant => variant.id === target.variantId ? { ...variant, images: variant.images.filter(image => image.id !== target.imageId) } : variant) };
+    return photoRemovalImpact(before, after);
   }
   async function lockProducts(tx: Tx, ownerId: string, ids: string[]) {
     if (!ids.length) return [];
@@ -385,6 +464,100 @@ export function makeInventoryV2Repository(database = prisma) {
       });
     },
 
+    // ---- I-8a: photos (docs/inventory-v2-contract.md, 9.12) ----
+    /** A file already in Storage (uploaded by the route) becomes a general photo. Replayed: the stored answer, and the route removes the new file. */
+    addGeneralPhoto(ownerId: string, productId: string, input: { operationId: string; alt: string | null; fileHash: string }, storagePath: string) {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_IMAGE_UPLOAD", productId, { alt: input.alt, fileHash: input.fileHash }, "standard", async tx => {
+        await photoProduct(tx, ownerId, productId);
+        const image = await addToGallery(tx, ownerId, productId, storagePath, input.alt, false);
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId), imageId: image.id } };
+      });
+    },
+    /** The order of the whole gallery; the first one is the main photo. */
+    orderGeneralPhotos(ownerId: string, productId: string, input: z.infer<typeof photoOrderSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_IMAGE_ORDER", productId, input, "standard", async tx => {
+        await photoProduct(tx, ownerId, productId);
+        const current = await gallery(tx, ownerId, productId);
+        if (current.length !== input.imageIds.length || current.some(row => !input.imageIds.includes(row.id))) fail("IMAGE_LIST_CHANGED");
+        await renumberGallery(tx, productId, input.imageIds.map(id => ({ id })));
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId) } };
+      });
+    },
+    /** The main general photo: it moves to the first place, the others keep their order. */
+    setGeneralPrimary(ownerId: string, productId: string, imageId: string, input: z.infer<typeof photoOperationSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_IMAGE_PRIMARY", imageId, { ...input, productId }, "standard", async tx => {
+        await photoProduct(tx, ownerId, productId);
+        const current = await gallery(tx, ownerId, productId), image = current.find(row => row.id === imageId);
+        if (!image) fail("IMAGE_NOT_FOUND");
+        await renumberGallery(tx, productId, [image!, ...current.filter(row => row.id !== imageId)]);
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId) } };
+      });
+    },
+    /** What removing a general photo or a photo of a variant would do (a read): variants left without a photo and leaving the store. */
+    photoImpact(ownerId: string, target: { productId: string; imageId: string } | { variantId: string; imageId: string }) {
+      return read(async tx => {
+        const product = "productId" in target ? await loadProduct(tx, ownerId, target.productId)
+          : await (async () => { const item = await tx.inventoryItem.findFirst({ where: { id: target.variantId, userId: ownerId }, select: { productId: true } }); if (!item) fail("VARIANT_NOT_FOUND"); return loadProduct(tx, ownerId, item!.productId); })();
+        return { impact: await removalImpact(tx, ownerId, product, target) };
+      });
+    },
+    deleteGeneralPhoto(ownerId: string, productId: string, imageId: string, input: z.infer<typeof photoOperationSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_IMAGE_DELETE", imageId, { ...input, productId }, "standard", async tx => {
+        await photoProduct(tx, ownerId, productId);
+        const current = await gallery(tx, ownerId, productId), image = current.find(row => row.id === imageId);
+        if (!image) fail("IMAGE_NOT_FOUND");
+        const impact = await removalImpact(tx, ownerId, await loadProduct(tx, ownerId, productId), { productId, imageId });
+        await tx.inventoryProductImage.delete({ where: { id: imageId } });
+        await renumberGallery(tx, productId, current.filter(row => row.id !== imageId));
+        await releaseFile(tx, image!.storagePath);
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId), impact } };
+      });
+    },
+    /** The photos of a variant, its own ones (the panel shows them in «Fotos de esta variante»). */
+    variantPhotos(ownerId: string, variantId: string) {
+      return read(async tx => {
+        const item = await tx.inventoryItem.findFirst({ where: { id: variantId, userId: ownerId }, select: { id: true, images: { orderBy: PHOTO_ORDER, select: { id: true, storagePath: true, alt: true, position: true, isPrimary: true } } } });
+        if (!item) fail("VARIANT_NOT_FOUND");
+        return { images: item!.images.map(image => ({ id: image.id, imagePath: image.storagePath, alt: image.alt, position: image.position, isPrimary: image.isPrimary })) };
+      });
+    },
+    deleteVariantPhoto(ownerId: string, variantId: string, imageId: string, input: z.infer<typeof photoOperationSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_VARIANT_IMAGE_DELETE", imageId, { ...input, variantId }, "standard", async tx => {
+        const { productId } = await photoVariant(tx, ownerId, variantId);
+        const image = await tx.inventoryItemImage.findFirst({ where: { id: imageId, inventoryItemId: variantId } });
+        if (!image) fail("IMAGE_NOT_FOUND");
+        const impact = await removalImpact(tx, ownerId, await loadProduct(tx, ownerId, productId), { variantId, imageId });
+        await tx.inventoryItemImage.delete({ where: { id: imageId } });
+        if (image!.isPrimary) {
+          const next = await tx.inventoryItemImage.findFirst({ where: { inventoryItemId: variantId }, orderBy: PHOTO_ORDER, select: { id: true } });
+          if (next) await tx.inventoryItemImage.update({ where: { id: next.id }, data: { isPrimary: true } });
+        }
+        await releaseFile(tx, image!.storagePath);
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId), impact } };
+      });
+    },
+    /** «Usar para todas las variantes»: the photo of a variant moves to the general gallery, with the same file (never a copy). */
+    promoteVariantPhoto(ownerId: string, variantId: string, imageId: string, input: z.infer<typeof photoOperationSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_VARIANT_IMAGE_PROMOTE", imageId, { ...input, variantId }, "standard", async tx => {
+        const { productId } = await photoVariant(tx, ownerId, variantId);
+        const image = await tx.inventoryItemImage.findFirst({ where: { id: imageId, inventoryItemId: variantId } });
+        if (!image) fail("IMAGE_NOT_FOUND");
+        const general = await addToGallery(tx, ownerId, productId, image!.storagePath, image!.alt, false);
+        await tx.inventoryItemImage.delete({ where: { id: imageId } });
+        if (image!.isPrimary) {
+          const next = await tx.inventoryItemImage.findFirst({ where: { inventoryItemId: variantId }, orderBy: PHOTO_ORDER, select: { id: true } });
+          if (next) await tx.inventoryItemImage.update({ where: { id: next.id }, data: { isPrimary: true } });
+        }
+        await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
+        return { result: { product: await productResult(tx, ownerId, productId), imageId: general.id } };
+      });
+    },
+
     // ---- Categories ----
     listCategories(ownerId: string) {
       return read(async tx => {
@@ -505,7 +678,11 @@ export function makeInventoryV2Repository(database = prisma) {
         if (current!.version !== input.expectedVersion) fail("VERSION_CONFLICT");
         if (current!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
         if (input.categoryId !== undefined) await category(tx, ownerId, input.categoryId);
-        if (input.primaryImageId && !await tx.inventoryItemImage.findFirst({ where: { id: input.primaryImageId, item: { userId: ownerId, productId: id } }, select: { id: true } })) fail("IMAGE_NOT_FOUND");
+        // I-8a: the panel before I-8a names a photo of a variant as the photo of the reference. It becomes the main general photo, with
+        // the same file; the column primaryImageId is no longer written. Null changes nothing.
+        const legacyPhoto = input.primaryImageId ? await tx.inventoryItemImage.findFirst({ where: { id: input.primaryImageId, item: { userId: ownerId, productId: id } }, select: { storagePath: true, alt: true } }) : null;
+        if (input.primaryImageId && !legacyPhoto) fail("IMAGE_NOT_FOUND");
+        if (legacyPhoto) await addToGallery(tx, ownerId, id, legacyPhoto.storagePath, legacyPhoto.alt, true);
         const renames: { id: string; name: string }[] = [];
         if (input.name !== undefined && input.name !== current!.name) {
           const variants = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId: id }, orderBy: { id: "asc" } });
@@ -521,7 +698,7 @@ export function makeInventoryV2Repository(database = prisma) {
         await tx.inventoryProduct.update({ where: { id }, data: {
           ...(input.name !== undefined ? { name: input.name } : {}), ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
           ...(input.brand !== undefined ? { brand: input.brand } : {}), ...(input.description !== undefined ? { description: input.description } : {}),
-          ...(input.primaryImageId !== undefined ? { primaryImageId: input.primaryImageId } : {}), version: { increment: 1 },
+          version: { increment: 1 },
         } });
         for (const rename of renames) await tx.inventoryItem.update({ where: { id: rename.id }, data: { name: rename.name } });
         return { result: { product: await productResult(tx, ownerId, id) } };
@@ -733,7 +910,7 @@ export function makeInventoryV2Repository(database = prisma) {
               available: variant.stock, damaged: variant.damagedStock, imagePath: variant.imagePath, exact: matchedBy !== null };
           });
           // I-7: kind tells Vender a service (no stock, editable price) and a phone (its unit).
-          return { id: product.id, name: product.name, kind: product.kind, category: product.category, brand: product.brand, imagePath: product.primaryImage?.imagePath ?? null,
+          return { id: product.id, name: product.name, kind: product.kind, category: product.category, brand: product.brand, imagePath: product.cardImage?.imagePath ?? null,
             exact: hit.exact, relevance: hit.relevance, available: hit.available, variantCount: product.summary.variantCount, variants };
         });
         const unitExact = unit ? { productId: unit.item.productId, variantId: unit.itemId, matchedBy: unit.imei1 === code || unit.imei2 === code ? "IMEI" as const : "SERIAL" as const, unitId: unit.id, unitStatus: unit.status } : null;
@@ -752,7 +929,7 @@ export function makeInventoryV2Repository(database = prisma) {
       return write(ownerId, input.operationId, "INVENTORY_BUCKET_ACTION", itemId, input, "money", async tx => {
         const [locked] = await lockItems(tx, ownerId, [itemId]);
         if (!locked) fail("VARIANT_NOT_FOUND");
-        const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: locked!.productId }, select: { kind: true, status: true, primaryImage: { select: { storagePath: true } } } });
+        const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: locked!.productId }, select: { kind: true, status: true, ...generalPhotosSelect } });
         // I-5a: on a UNIT variant the action takes the chosen units (contract 4, column «Unidad»).
         if (product.kind === "UNIT") return unitBucketAction(tx, ownerId, locked!, input);
         if (product.kind !== "QUANTITY") fail("KIND_NOT_SUPPORTED");
@@ -774,7 +951,7 @@ export function makeInventoryV2Repository(database = prisma) {
         await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: plan.counters.stock, damagedStock: plan.counters.damagedStock, atSupplierStock: plan.counters.atSupplierStock } });
         const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: variantInclude });
         return { result: {
-          variant: variantView(item, product.primaryImage?.storagePath ?? null),
+          variant: variantView(item, product),
           movements: movements.map(movementView),
           loss: plan.loss ? { unitCost: plan.loss.unitCost.toString(), total: plan.loss.total.toString() } : null,
           writeOffWithoutCost: plan.writeOff && !plan.loss,

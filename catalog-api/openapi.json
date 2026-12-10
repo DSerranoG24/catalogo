@@ -4049,6 +4049,511 @@
         }
       }
     },
+    "/api/inventory/products/{id}/images": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Subir una foto general",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a (contrato de Inventario 9.12). Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Bloqueo de la cuenta, identidad, recibo y la referencia FOR UPDATE. La referencia sube de versión. Una referencia o variante ajena o inexistente responde 404; una referencia archivada, 409 PRODUCT_ARCHIVED. El archivo se sube a <cuenta>/inventory/products/<referencia>/<uuid>.<ext> antes de guardar la fila; si la escritura falla o es una repetición, se borra. El hash del recibo incluye el alt y el sha-256 del archivo, nunca la ruta. La primera foto es la principal. Máximo 8.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "image",
+                  "operationId"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPG, PNG o WebP de hasta 5 MB, comprobado por su contenido"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, imageId}, idempotent}}"
+          },
+          "400": {
+            "description": "IMAGE_REQUIRED, IMAGE_INVALID («La foto debe ser JPG, PNG o WebP de hasta 5 MB.»), INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, IMAGE_LIMIT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          },
+          "503": {
+            "description": "IMAGE_UPLOAD_FAILED"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/images/order": {
+      "put": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Ordenar las fotos generales",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a (contrato de Inventario 9.12). Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Bloqueo de la cuenta, identidad, recibo y la referencia FOR UPDATE. La referencia sube de versión. Una referencia o variante ajena o inexistente responde 404; una referencia archivada, 409 PRODUCT_ARCHIVED. La lista completa en el orden nuevo; la primera es la principal.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, imageIds: uuid[] (1 a 8, sin repetir)}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, IMAGE_LIST_CHANGED (la lista no es exactamente la actual), IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/images/{imageId}/primary": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Hacer principal una foto general",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a (contrato de Inventario 9.12). Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Bloqueo de la cuenta, identidad, recibo y la referencia FOR UPDATE. La referencia sube de versión. Una referencia o variante ajena o inexistente responde 404; una referencia archivada, 409 PRODUCT_ARCHIVED. La foto pasa al primer lugar; las demás conservan su orden.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/images/{imageId}/impact": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Qué pasa al quitar una foto general",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a. Lectura, sin recibo. impact: {variantsWithoutPhoto, variantsLeavingStore, referenceLeavesStore}, calculado por el servidor con la regla de fotos (una variante muestra sus fotos o, sin ellas, las generales).",
+        "responses": {
+          "200": {
+            "description": "{result:{impact}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/products/{id}/images/{imageId}/delete": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Quitar una foto general",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a (contrato de Inventario 9.12). Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Bloqueo de la cuenta, identidad, recibo y la referencia FOR UPDATE. La referencia sube de versión. Una referencia o variante ajena o inexistente responde 404; una referencia archivada, 409 PRODUCT_ARCHIVED. Responde el mismo impacto que la lectura. El archivo va a la cola de limpieza solo si ninguna fila lo usa (fotos generales, de variante ni catálogo antiguo).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, impact}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/images": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Fotos propias de una variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a. Lectura. Solo las fotos de la variante, en el orden en que se muestran (las generales vienen en la referencia).",
+        "responses": {
+          "200": {
+            "description": "{result:{images:[{id, imageUrl, alt, position, isPrimary}]}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/images/{imageId}/impact": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Qué pasa al quitar una foto de la variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a. Lectura, sin recibo. impact: {variantsWithoutPhoto, variantsLeavingStore, referenceLeavesStore}, calculado por el servidor con la regla de fotos (una variante muestra sus fotos o, sin ellas, las generales).",
+        "responses": {
+          "200": {
+            "description": "{result:{impact}}"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/images/{imageId}/delete": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Quitar una foto de la variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a (contrato de Inventario 9.12). Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Bloqueo de la cuenta, identidad, recibo y la referencia FOR UPDATE. La referencia sube de versión. Una referencia o variante ajena o inexistente responde 404; una referencia archivada, 409 PRODUCT_ARCHIVED. Si era su principal, la siguiente pasa a serlo. El archivo va a la cola solo si ninguna fila lo usa.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, impact}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/images/{imageId}/promote": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Usar una foto de la variante para todas",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-8a (contrato de Inventario 9.12). Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Bloqueo de la cuenta, identidad, recibo y la referencia FOR UPDATE. La referencia sube de versión. Una referencia o variante ajena o inexistente responde 404; una referencia archivada, 409 PRODUCT_ARCHIVED. Mueve la foto al final de las generales con el mismo archivo (sin subir ni copiar); si es la primera general, queda como principal. Si el archivo ya está entre las generales, no se repite.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, imageId}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND, IMAGE_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_ARCHIVED, IMAGE_LIMIT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
     "/api/inventory/skus/suggest": {
       "post": {
         "security": [

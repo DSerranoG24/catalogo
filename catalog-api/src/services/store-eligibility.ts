@@ -1,5 +1,6 @@
 import type { InventoryProductKind, InventoryProductStatus, Prisma } from "@prisma/client";
 import type { PricedTerms } from "./current-price";
+import { variantPhotos } from "./inventory-photos";
 
 /**
  * What the store shows (docs/catalog-contract.md, 4.4), in one place: the store, the cart and the orders ask here. A variant has no
@@ -10,7 +11,8 @@ export type StoreExclusion = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDE
 type Reference = {
   status: InventoryProductStatus; storeHidden: boolean; kind: InventoryProductKind;
   category: { storeSettings: { hidden: boolean }[] } | null;
-  primaryImage: object | null;
+  /** I-8a: the general photos of the reference (inventory-photos.ts chooses which ones a variant shows). */
+  images: readonly object[];
 };
 type Variant = { commercialTerms: PricedTerms | null; images: readonly object[] };
 
@@ -29,7 +31,7 @@ export function variantExclusions(reference: Reference, variant: Variant): Store
   const reasons = referenceExclusions(reference);
   // It has a price, whatever the day: an offer is always above 0 (CHECK item_commercial_terms_offer_check). What it costs is precioVigente.
   if (!variant.commercialTerms || variant.commercialTerms.unitSalePrice <= 0n) reasons.push("NO_PRICE");
-  if (!variant.images.length && !reference.primaryImage) reasons.push("NO_PHOTO");
+  if (variantPhotos(reference, variant).source === "NONE") reasons.push("NO_PHOTO");
   return reasons;
 }
 
@@ -57,7 +59,7 @@ export const visibleReferenceWhere = {
 /** A reference with one eligible variant, for the database: the same rules as `storeState` (test:store-visibility-postgres compares them). */
 const inStoreWhere = {
   AND: [visibleReferenceWhere, { OR: [
-    { primaryImageId: { not: null }, variants: { some: { commercialTerms: { is: { unitSalePrice: { gt: 0n } } } } } },
+    { images: { some: {} }, variants: { some: { commercialTerms: { is: { unitSalePrice: { gt: 0n } } } } } },
     { variants: { some: { commercialTerms: { is: { unitSalePrice: { gt: 0n } } }, images: { some: {} } } } },
   ] }],
 } satisfies Prisma.InventoryProductWhereInput;
@@ -67,3 +69,14 @@ export const storeFilterWhere = {
   hidden: { kind: { not: "SERVICE" }, storeHidden: true },
   missing: { kind: { not: "SERVICE" }, storeHidden: false, NOT: inStoreWhere },
 } satisfies Record<string, Prisma.InventoryProductWhereInput>;
+
+/**
+ * I-8a: what removing photos would do, before and after (the same rules as `storeState`): the variants that would be left without any
+ * photo, the ones of them the store shows today (they would leave it) and whether the whole reference would leave the store.
+ */
+export function photoRemovalImpact<V extends Variant & { id: string }>(before: Reference & { variants: V[] }, after: Reference & { variants: V[] }) {
+  const now = storeState(before), next = storeState(after);
+  const withoutPhoto = after.variants.filter(variant => variantPhotos(after, variant).source === "NONE" && variantPhotos(before, before.variants.find(other => other.id === variant.id)!).source !== "NONE");
+  const leaving = withoutPhoto.filter(variant => now.variants.get(variant.id)?.eligible);
+  return { variantsWithoutPhoto: withoutPhoto.length, variantsLeavingStore: leaving.length, referenceLeavesStore: now.store.visible && !next.store.visible };
+}

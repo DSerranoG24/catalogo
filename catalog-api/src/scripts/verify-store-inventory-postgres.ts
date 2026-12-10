@@ -92,7 +92,8 @@ async function main() {
     await db.itemCommercialTerms.update({ where: { itemId: paused.variants[0]! }, data: { unitSalePrice: 24_000n } });
     const mainPhoto = await add(shop, "Vidrio", {}, [{ color: "Con foto" }, { color: "Con la foto de la referencia", photo: false }]);
     const photo = await db.inventoryItemImage.findFirstOrThrow({ where: { inventoryItemId: mainPhoto.variants[0]! } });
-    await db.inventoryProduct.update({ where: { id: mainPhoto.id }, data: { primaryImageId: photo.id } });
+    // I-8a: the photo of the reference is a general photo (the same file); the variant without photos shows it.
+    await db.inventoryProductImage.create({ data: { ownerId: shop.user.id, productId: mainPhoto.id, storagePath: photo.storagePath, isPrimary: true } });
     const out = {
       service: await add(shop, "Instalación", { kind: "SERVICE" }, [{}]), archived: await add(shop, "Archivado", { status: "ARCHIVED" }, [{}]), hidden: await add(shop, "Escondido", { storeHidden: true }, [{}]),
       category: await add(shop, "En categoría oculta", { categoryId: hidden.id }, [{}]), noPhoto: await add(shop, "Nunca con foto", {}, [{ photo: false }]), noPrice: await add(shop, "Nunca con precio", {}, [{ price: null }]),
@@ -242,7 +243,8 @@ async function main() {
         const small = await list(id); await list(big.catalog.publicId);
         const large = await list(big.catalog.publicId);
         assert.equal(large.page.products.length, REFERENCES); assert.equal(large.page.products.reduce((sum, row) => sum + row.variantCount, 0), VARIANTS);
-        assert.ok(large.queries <= small.queries && large.queries <= 10, `queries: ${small.queries} → ${large.queries}`);
+        // I-8a: one more query per page (the general photos, read once per account): 11.
+        assert.ok(large.queries <= small.queries && large.queries <= 11, `queries: ${small.queries} → ${large.queries}`);
         Object.assign(performanceReport, { consultas: large.queries, lecturaMs: Math.round(large.readMs), construccionMs: Math.round(large.buildMs) });
       } finally { await counted.$disconnect(); }
 

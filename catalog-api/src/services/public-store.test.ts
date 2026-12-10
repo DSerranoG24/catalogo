@@ -21,7 +21,7 @@ const variant = (id: string, change: Partial<StoreVariant> = {}): StoreVariant =
   commercialTerms: terms(50_000n), images: [image(`photo-${id}`)], ...change,
 });
 const reference = (id: string, change: Partial<StoreReferenceWithVariants> = {}): StoreReferenceWithVariants => ({
-  id, name: `Referencia ${id}`, brand: null, description: null, kind: "QUANTITY", status: "ACTIVE", storeHidden: false, featuredAt: null, category: null, primaryImage: null,
+  id, name: `Referencia ${id}`, brand: null, description: null, kind: "QUANTITY", status: "ACTIVE", storeHidden: false, featuredAt: null, category: null, images: [],
   variants: [variant(`${id}-v`)], ...change,
 });
 const category = (id: string, position: number, setting?: { hidden: boolean; position: number }) => ({ id, name: `Categoría ${id}`, position, storeSettings: setting ? [setting] : [] });
@@ -63,8 +63,8 @@ test("C-5, what the owner reads: one eligible variant is enough; without any, ev
   assert.deepEqual(storeState(reference("r", { storeHidden: true, variants: [] })).store, { visible: false, reasons: ["HIDDEN"] });
 });
 
-test("eligibility: the photo of the reference is enough, a variant without stock stays and a visible category does not hide", () => {
-  const row = reference("r", { primaryImage: image("main"), category: category("c", 0, { hidden: false, position: 3 }), variants: [variant("photo"), variant("no-photo", { images: [] }), variant("no-price", { commercialTerms: null }), variant("out", { stock: 0 })] });
+test("eligibility: a general photo (I-8a) is enough, a variant without stock stays and a visible category does not hide", () => {
+  const row = reference("r", { images: [image("main")], category: category("c", 0, { hidden: false, position: 3 }), variants: [variant("photo"), variant("no-photo", { images: [] }), variant("no-price", { commercialTerms: null }), variant("out", { stock: 0 })] });
   assert.deepEqual(eligibleVariants(row).map(item => item.id), ["photo", "no-photo", "out"]);
   const page = productPage(row, DAY, url)!;
   assert.deepEqual(page.variants.map(item => item.images.map(photo => photo.id)), [["photo-photo"], ["main"], ["photo-out"]]);

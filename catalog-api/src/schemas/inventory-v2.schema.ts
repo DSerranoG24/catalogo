@@ -98,6 +98,11 @@ export const updateProductSchema = z.object({
 }).strict().refine(value => ["name", "categoryId", "brand", "description", "primaryImageId"].some(key => (value as Record<string, unknown>)[key] !== undefined), "Nada que cambiar");
 export const archiveProductSchema = z.object({ ...operation, expectedVersion: version }).strict();
 /** C-5: «Mostrar en tienda» of one or several references. */
+// I-8a: photos (contract 9.12). The upload is multipart: operationId, requestId and alt travel as fields.
+export const photoOperationSchema = z.object({ ...operation }).strict();
+export const photoUploadSchema = z.object({ ...operation, alt: z.string().trim().max(200).optional().transform(value => value || null) }).strict();
+export const photoOrderSchema = z.object({ ...operation, imageIds: z.array(z.uuid()).min(1).max(8) }).strict()
+  .refine(value => new Set(value.imageIds).size === value.imageIds.length, "Fotos repetidas");
 export const storeVisibilitySchema = z.object({ ...operation, productIds: z.array(z.uuid()).min(1).max(100), storeHidden: z.boolean() }).strict()
   .refine(value => new Set(value.productIds).size === value.productIds.length, "Productos repetidos");
 export const groupVariantsSchema = z.object({

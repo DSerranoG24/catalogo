@@ -11,7 +11,7 @@ const path = `${catalogId}/banners/${fileId}.jpeg`;
 const date = new Date("2026-10-28T12:00:00Z");
 function fixture() {
   let tasks: { id: string; path: string; bucket: string; catalogId: string; attempts: number; nextAttemptAt: Date }[] = [];
-  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", catalogBanner: "imagePath", catalog: "logoUrl", businessProfile: "logoUrl" };
+  const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", inventoryProductImage: "storagePath", catalogBanner: "imagePath", catalog: "logoUrl", businessProfile: "logoUrl" };
   let active = false, failEnqueue = false, failCommit = false;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
@@ -36,7 +36,7 @@ function fixture() {
       delete: async () => { assert.ok(active); return tasks.shift(); },
     };
     // The tables that name files: the worker asks them all before removing. C-8b: not the photos nor the categories of the catalog before C-4.
-    if (key === "inventoryItemImage" || key === "catalogBanner" || key === "catalog" || key === "businessProfile") return {
+    if (key === "inventoryItemImage" || key === "inventoryProductImage" || key === "catalogBanner" || key === "catalog" || key === "businessProfile") return {
       findFirst: async (args: { where: Record<string, string> }) => { assert.ok(active); const [column, value] = Object.entries(args.where)[0]!; return used[key] === value && column === columns[key] ? { id: "row" } : null; },
     };
     throw new Error(`Unexpected delegate ${String(key)}`);
@@ -66,9 +66,11 @@ test("remote success followed by failed commit is safely retried without losing 
   await runProductImageCleanupBatch(storage, f.database); assert.equal(removes, 2); assert.equal(f.tasks.length, 0);
 });
 
-test("worker removes logos, banners and inventory photos once no row uses them", async () => {
+test("worker removes logos, banners, inventory photos and general photos (I-8a) once no row uses them", async () => {
   for (const [table, other] of [["catalog", `${catalogId}/branding/${fileId}.jpg`],
     ["catalogBanner", `${catalogId}/banners/${fileId}.jpg`], ["inventoryItemImage", `${catalogId}/inventory/${folderId}/${fileId}.jpg`],
+    // I-8a: a general photo of a reference.
+    ["inventoryProductImage", `${catalogId}/inventory/products/${folderId}/${fileId}.jpg`],
     ["businessProfile", `${catalogId}/business/${fileId}.jpg`]] as const) {
     const f = fixture(); f.queue(); f.tasks[0].path = other; f.used[table] = other;
     const removed: string[] = [], storage = { remove: async (paths: string[]) => { removed.push(...paths); } };
