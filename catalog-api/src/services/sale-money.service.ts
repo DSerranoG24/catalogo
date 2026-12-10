@@ -5,7 +5,8 @@ import { lockAccountForMoney, lockInventoryOwner } from "../repositories/account
 import type { creditRefundSchema, creditRefundVoidSchema, replaceSalePaymentSchema, saleCustomerLinkSchema, salePaymentsSchema, saleRefundSchema, voidSalePaymentSchema } from "../schemas/sales.schema";
 import { captureCustomer } from "./sale-customer";
 import { saleResultInclude } from "./sale.service";
-import { attachPayments, customerCreditBalance, entryKind, ledgerWriter, PaymentError, recordPayments, replaceEntry, reversedIds, saleMoneyState, voidEntry, withMoneyReceipt } from "./sale-payment";
+import { attachPayments, customerCreditBalance, entryKind, ledgerWriter, PaymentError, recordPayments, replaceEntry, reversedIds, saleMoneyState, voidEntry, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec } from "./sale-payment";
+import { refText } from "./receipt-ref";
 
 type Tx = Prisma.TransactionClient;
 const fail = (code: string): never => { throw new PaymentError(code); };
@@ -25,6 +26,9 @@ export function makeSaleMoneyService(database = prisma) {
     const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: saleResultInclude });
     return (await attachPayments(tx, ownerId, [sale], true))[0];
   }
+  /** S-2: the receipt keeps the sale's id; a repetition answers with the sale read again (no customer data in the receipt). */
+  const saleReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Awaited<ReturnType<typeof view>>> => ({
+    toRef: sale => ({ saleId: sale.id }), fromRef: ref => view(tx, ownerId, refText(ref, "saleId")) });
   const bump = (tx: Tx, saleId: string) => tx.sale.update({ where: { id: saleId }, data: { version: { increment: 1 } } });
   /** A TRACKED, non-draft sale at the expected version. */
   function trackedAt(sale: { status: string; paymentMode: string; version: number }, expectedVersion: number) {
@@ -50,7 +54,7 @@ export function makeSaleMoneyService(database = prisma) {
         else if (sale.status !== "CONFIRMED") fail("INVALID_PAYMENT_STATE");
         await recordPayments(tx, ledgerWriter(tx, ownerId, input.operationId), ownerId, saleId, input.payments, input.customerCreditAmount);
         await bump(tx, saleId); return view(tx, ownerId, saleId);
-      }); });
+      }, saleReceipt(tx, ownerId)); });
     },
     /** Void a PAYMENT, CREDIT_USE or SALE_REFUND with a reason (compensating REVERSAL, contract 5.5). */
     voidPayment(ownerId: string, saleId: string, entryId: string, input: z.infer<typeof voidSalePaymentSchema>) {
@@ -60,7 +64,7 @@ export function makeSaleMoneyService(database = prisma) {
         if (sale.status === "DELIVERED" && ["PAYMENT", "CREDIT_USE"].includes(String(await entryKind(tx, ownerId, saleId, entryId)))) fail("VOID_REQUIRES_REPLACEMENT");
         await voidEntry(tx, ledgerWriter(tx, ownerId, input.operationId), ownerId, saleId, entryId, input.reason);
         await bump(tx, saleId); return view(tx, ownerId, saleId);
-      }); });
+      }, saleReceipt(tx, ownerId)); });
     },
     /** «Anular y reemplazar» (F2a-3c): void a payment or credit use and record the right payment for the same amount. */
     replacePayment(ownerId: string, saleId: string, entryId: string, input: z.infer<typeof replaceSalePaymentSchema>) {
@@ -68,7 +72,7 @@ export function makeSaleMoneyService(database = prisma) {
         const sale = await lockSale(tx, ownerId, saleId); trackedAt(sale, input.expectedVersion);
         await replaceEntry(tx, ledgerWriter(tx, ownerId, input.operationId), ownerId, saleId, entryId, input.reason, input.payment);
         await bump(tx, saleId); return view(tx, ownerId, saleId);
-      }); });
+      }, saleReceipt(tx, ownerId)); });
     },
     /** Link or change the customer of a CONFIRMED sale (correction B), copying the customer's data. */
     linkCustomer(ownerId: string, saleId: string, input: z.infer<typeof saleCustomerLinkSchema>) {
@@ -87,7 +91,7 @@ export function makeSaleMoneyService(database = prisma) {
           await tx.sale.update({ where: { id: saleId }, data: { ...snapshot, version: { increment: 1 } } });
         }
         return view(tx, ownerId, saleId);
-      }); });
+      }, saleReceipt(tx, ownerId)); });
     },
     /** «Devolver dinero» of a sale without a customer that has money «por devolver». */
     refundSale(ownerId: string, saleId: string, input: z.infer<typeof saleRefundSchema>) {
@@ -99,7 +103,7 @@ export function makeSaleMoneyService(database = prisma) {
         await ledgerWriter(tx, ownerId, input.operationId).sale(saleId, { kind: "SALE_REFUND", amount: BigInt(input.amount), method: input.method,
           methodNote: input.methodNote ?? null, reference: input.reference ?? null, reason: input.reason });
         await bump(tx, saleId); return view(tx, ownerId, saleId);
-      }); });
+      }, saleReceipt(tx, ownerId)); });
     },
     /** «Devolver dinero» from a customer's credit balance, never below zero. */
     refundCredit(ownerId: string, customerId: string, input: z.infer<typeof creditRefundSchema>) {
@@ -109,7 +113,7 @@ export function makeSaleMoneyService(database = prisma) {
         const entry = await ledgerWriter(tx, ownerId, input.operationId).credit(customerId, { kind: "REFUND", amount: BigInt(input.amount), method: input.method,
           methodNote: input.methodNote ?? null, reference: input.reference ?? null, reason: input.reason });
         return { customerId, entryId: entry.id, balance: await customerCreditBalance(tx, ownerId, customerId) };
-      }); });
+      }, plainMoneyReceipt()); });
     },
     /** Void a credit refund: the money is again in favour of the customer. */
     voidCreditRefund(ownerId: string, customerId: string, entryId: string, input: z.infer<typeof creditRefundVoidSchema>) {
@@ -121,7 +125,7 @@ export function makeSaleMoneyService(database = prisma) {
         if (await tx.customerCreditEntry.findFirst({ where: { reversesEntryId: entryId, ownerId } })) fail("PAYMENT_ALREADY_VOIDED");
         await ledgerWriter(tx, ownerId, input.operationId).credit(customerId, { kind: "REVERSAL", amount: entry!.amount, reversesEntryId: entryId, reason: input.reason });
         return { customerId, entryId, balance: await customerCreditBalance(tx, ownerId, customerId) };
-      }); });
+      }, plainMoneyReceipt()); });
     },
     /** Credit balance of a customer and its movements (read-only). */
     customerCredit(ownerId: string, customerId: string) {

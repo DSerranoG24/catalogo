@@ -210,10 +210,11 @@ test("a retried confirm with a key that already succeeded returns the stored rec
   assert.equal(retry.id, sale); assert.equal(retry.status, "CONFIRMED"); assert.equal(retry.version, first.version);
   assert.equal(retry.total, "200", "the stored receipt is JSON-safe: BigInt saved as a decimal string");
   assert.equal(f.state.movements.length, 1); assert.equal(f.state.items[0].stock, 3); assert.equal(f.state.operations.length, 1);
-  // Even after the sale moved on, the original key still replays the original receipt.
+  // S-2: the receipt keeps ids and states only. After the sale moved on, the original key still replays without repeating
+  // anything, and answers with the sale as it is now (the rule of C-7b).
   await f.service.transition(owner, sale, { ...keys(), expectedVersion: first.version, ...f.pay(sale) });
   const later: any = await f.service.confirm(owner, sale, input);
-  assert.equal(later.status, "CONFIRMED"); assert.equal(f.state.sales[0].status, "DELIVERED"); assert.equal(f.state.movements.length, 1);
+  assert.equal(later.id, sale); assert.equal(later.status, "DELIVERED"); assert.equal(f.state.sales[0].status, "DELIVERED"); assert.equal(f.state.movements.length, 1);
   // Same key with another payload, another sale or another account never replays.
   await assert.rejects(f.service.confirm(owner, sale, { ...input, deliverImmediately: true }), /IDEMPOTENCY_CONFLICT/);
   const otherSale = f.draft([{ itemId, quantity: 1 }]);

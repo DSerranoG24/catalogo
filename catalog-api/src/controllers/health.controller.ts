@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { getHealthStatus } from "../services/health.service";
+import { logServerError } from "../utils/safe-log";
 
 export async function healthController(
   _req: Request,
@@ -13,7 +14,7 @@ export async function healthController(
       ...status,
     });
   } catch (error) {
-    console.error("Database health check failed:", error);
+    logServerError("health_database_failed", error);
 
     res.status(500).json({
       success: false,

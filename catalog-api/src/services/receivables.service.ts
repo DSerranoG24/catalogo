@@ -3,9 +3,10 @@ import type { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
+import { refText, type ReceiptRef } from "./receipt-ref";
 import type { applyCreditSchema, dueDateChangeSchema, openingDebtSchema, openingDebtVoidSchema, paymentTermsSchema, receiptSchema, receiptVoidSchema,
   receivablesListSchema, receivableSettingsSchema } from "../schemas/receivables.schema";
-import { attachPayments, creditBalanceOf, customerCreditBalance, ledgerWriter, netPaid, PaymentError, reversedIds, reverseEntry, settleSale, withMoneyReceipt,
+import { attachPayments, creditBalanceOf, customerCreditBalance, ledgerWriter, netPaid, PaymentError, reversedIds, reverseEntry, settleSale, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec,
   type LedgerWriter } from "./sale-payment";
 import { allocate, bogotaToday, customerStatus, dateText, dateValue, decodeCursor, dueStatus, encodeCursor, oldestFirst, RECEIVABLES_PAGE_SIZE, DUE_SOON_DAYS,
   statementMovements, addDays, type ReceivableDocument } from "./receivables";
@@ -307,6 +308,30 @@ export function makeReceivablesService(database = prisma) {
   }
   const presentChange = (c: Prisma.ReceivableDueDateChangeGetPayload<object>) => ({ id: c.id, previousDueDate: dateText(c.previousDueDate), newDueDate: dateText(c.newDueDate),
     reason: c.reason, createdAt: c.createdAt });
+  // ---- S-2: receipts keep ids and amounts; a repetition reads the receipt, debt, change or sale again by id. ----
+  const readReceipt = async (tx: Tx, ownerId: string, ref: ReceiptRef) => presentReceipt(await tx.customerReceipt.findFirstOrThrow({ where: { id: refText(ref, "receiptId"), ownerId } }));
+  const readDebt = async (tx: Tx, ownerId: string, ref: ReceiptRef) => {
+    const debt = await tx.customerOpeningDebt.findFirstOrThrow({ where: { id: refText(ref, "openingDebtId"), ownerId } });
+    return presentDebt(debt, ref.balance === null ? null : BigInt(refText(ref, "balance")));
+  };
+  type Answer = Record<string, any>;
+  const receiptReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Answer> => ({
+    toRef: r => ({ receiptId: r.receipt.id, allocations: r.allocations, customer: r.customer }),
+    fromRef: async ref => ({ receipt: await readReceipt(tx, ownerId, ref), allocations: ref.allocations, customer: ref.customer }) });
+  const voidedReceiptReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Answer> => ({
+    toRef: r => ({ receiptId: r.receipt.id, customer: r.customer }),
+    fromRef: async ref => ({ receipt: { ...await readReceipt(tx, ownerId, ref), voided: true }, customer: ref.customer }) });
+  const debtReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Answer> => ({
+    toRef: r => ({ openingDebtId: r.id, balance: r.balance }), fromRef: ref => readDebt(tx, ownerId, ref) });
+  const voidedDebtReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Answer> => ({
+    toRef: r => ({ openingDebtId: r.debt.id, balance: r.debt.balance, credit: r.credit }),
+    fromRef: async ref => ({ debt: await readDebt(tx, ownerId, ref), credit: ref.credit }) });
+  const debtDueDateReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Answer> => ({
+    toRef: r => ({ openingDebtId: r.debt.id, balance: r.debt.balance, changeId: r.change.id }),
+    fromRef: async ref => ({ debt: await readDebt(tx, ownerId, ref),
+      change: presentChange(await tx.receivableDueDateChange.findFirstOrThrow({ where: { id: refText(ref, "changeId"), ownerId } })) }) });
+  const saleViewReceipt = (tx: Tx, ownerId: string): MoneyReceiptCodec<Answer> => ({
+    toRef: sale => ({ saleId: sale.id }), fromRef: ref => saleView(tx, ownerId, refText(ref, "saleId")) });
 
   return {
     /** Abono (decision 7): to the chosen document, or oldest first; never above what is owed. */
@@ -329,7 +354,7 @@ export function makeReceivablesService(database = prisma) {
         await bump(tx, parts.map(p => p.document));
         return { receipt: presentReceipt(receipt), allocations: parts.map(p => ({ type: p.document.type, id: p.document.id, amount: p.amount })),
           customer: presentFigures(await customerFigures(tx, ownerId, customerId, today)) };
-      }); });
+      }, receiptReceipt(tx, ownerId)); });
     },
     /** Void an abono with a reason: a REVERSAL of each of its parts, all or nothing (contract 5.5). Never deleted. */
     voidReceipt(ownerId: string, customerId: string, receiptId: string, input: z.infer<typeof receiptVoidSchema>) {
@@ -349,7 +374,7 @@ export function makeReceivablesService(database = prisma) {
         }
         await bump(tx, documents);
         return { receipt: { ...presentReceipt(receipt), voided: true }, customer: presentFigures(await customerFigures(tx, ownerId, customerId, bogotaToday())) };
-      }); });
+      }, voidedReceiptReceipt(tx, ownerId)); });
     },
     /** «Cruzar saldo a favor» (decision F2-2): the customer's credit balance against its debt, by hand, recorded. */
     applyCredit(ownerId: string, customerId: string, input: z.infer<typeof applyCreditSchema>) {
@@ -371,7 +396,7 @@ export function makeReceivablesService(database = prisma) {
         await bump(tx, parts.map(p => p.document));
         return { allocations: parts.map(p => ({ type: p.document.type, id: p.document.id, amount: p.amount })),
           customer: presentFigures(await customerFigures(tx, ownerId, customerId, bogotaToday())) };
-      }); });
+      }, plainMoneyReceipt()); });
     },
     /** Deuda inicial (decision 10): a debt from before the app, paid with abonos like any other. */
     createOpeningDebt(ownerId: string, customerId: string, input: z.infer<typeof openingDebtSchema>) {
@@ -381,7 +406,7 @@ export function makeReceivablesService(database = prisma) {
         const debt = await tx.customerOpeningDebt.create({ data: { ownerId, customerId, amount: BigInt(input.amount), dueDate: dateValue(input.dueDate), note: input.note ?? null,
           operationId: input.operationId } });
         return presentDebt(debt, debt.amount);
-      }); });
+      }, debtReceipt(tx, ownerId)); });
     },
     /** Void an opening debt with a reason (terminal): what was paid on it moves to the customer's credit balance. */
     voidOpeningDebt(ownerId: string, customerId: string, debtId: string, input: z.infer<typeof openingDebtVoidSchema>) {
@@ -393,7 +418,7 @@ export function makeReceivablesService(database = prisma) {
         await tx.customerOpeningDebt.update({ where: { id: debtId }, data: { status: "VOIDED", voidedAt: new Date(), voidReason: input.reason, version: { increment: 1 } } });
         await settleDebt(tx, ledgerWriter(tx, ownerId, input.operationId), ownerId, debtId, input.reason);
         return { debt: await debtView(tx, ownerId, debtId), credit: await customerCreditBalance(tx, ownerId, customerId) };
-      }); });
+      }, voidedDebtReceipt(tx, ownerId)); });
     },
     /** New due date of an active opening debt, with its reason and record (decision 4). */
     changeOpeningDebtDueDate(ownerId: string, customerId: string, debtId: string, input: z.infer<typeof dueDateChangeSchema>) {
@@ -409,7 +434,7 @@ export function makeReceivablesService(database = prisma) {
           reason: input.reason, operationId: input.operationId } });
         await tx.customerOpeningDebt.update({ where: { id: debtId }, data: { dueDate: dateValue(input.dueDate), version: { increment: 1 } } });
         return { debt: await debtView(tx, ownerId, debtId), change: presentChange(change) };
-      }); });
+      }, debtDueDateReceipt(tx, ownerId)); });
     },
     /**
      * New due date of a delivered TRACKED sale, with its reason and record (decision 4). A sale delivered before F2-2
@@ -428,7 +453,7 @@ export function makeReceivablesService(database = prisma) {
           operationId: input.operationId } });
         await tx.sale.update({ where: { id: saleId }, data: { paymentDueDate: dateValue(input.dueDate), version: { increment: 1 } } });
         return saleView(tx, ownerId, saleId);
-      }); });
+      }, saleViewReceipt(tx, ownerId)); });
     },
     /** Payment term of a CONFIRMED TRACKED sale (0 to 365 days); the due date is fixed from it at delivery. */
     changePaymentTerms(ownerId: string, saleId: string, input: z.infer<typeof paymentTermsSchema>) {
@@ -440,7 +465,7 @@ export function makeReceivablesService(database = prisma) {
         if (sale.version !== input.expectedVersion) fail("VERSION_CONFLICT");
         await tx.sale.update({ where: { id: saleId }, data: { paymentTermDays: input.paymentTermDays, version: { increment: 1 } } });
         return saleView(tx, ownerId, saleId);
-      }); });
+      }, saleViewReceipt(tx, ownerId)); });
     },
     /** Business payment term. Without a row: 30 days and version 0; the read never creates the row. C-7: `business`, who signs the reminders and from which country. */
     settings(ownerId: string) {

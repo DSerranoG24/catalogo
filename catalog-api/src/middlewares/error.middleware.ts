@@ -1,10 +1,11 @@
 import { ErrorRequestHandler, RequestHandler } from "express";
+import { logServerError } from "../utils/safe-log";
 
 export const routeNotFound: RequestHandler = (_req, res) => {
   res.status(404).json({ success: false, error: "ROUTE_NOT_FOUND" });
 };
 
-export const apiErrorHandler: ErrorRequestHandler = (error, _req, res, next) => {
+export const apiErrorHandler: ErrorRequestHandler = (error, req, res, next) => {
   if (res.headersSent) return next(error);
 
   const code = typeof error === "object" && error !== null
@@ -31,6 +32,7 @@ export const apiErrorHandler: ErrorRequestHandler = (error, _req, res, next) => 
     return res.status(413).json({ success: false, error: "REQUEST_TOO_LARGE" });
   }
 
-  console.error(error);
+  // S-2: class, code, route and a correlation id only (utils/safe-log.ts); the id also goes back in a header.
+  res.set("X-Error-Id", logServerError("unhandled_error", error, req));
   return res.status(500).json({ success: false, error: "INTERNAL_SERVER_ERROR" });
 };

@@ -6,6 +6,7 @@ import { lockAccountForMoney } from "../repositories/account-lock";
 import { z } from "zod";
 import { createInternalSale, updateInternalSaleDraft, withPriceWarnings, saleCustomerInclude, findActiveSaleCustomer, orderBuyerSnapshots, captureCustomer } from "./sale-customer";
 import { isSameSaleCommand, saleCommandHash } from "./sale-operation-hash";
+import { isReceiptRef, receiptRef, refText, type ReceiptRef } from "./receipt-ref";
 import { createSaleSchema, updateDraftSaleSchema, confirmSaleSchema, deliverSaleSchema, cancelSaleSchema, returnSaleSchema, convertOrderToSaleSchema } from "../schemas/sales.schema";
 import { attachPayments, CREDIT_SALES_ENABLED, ledgerWriter, PaymentError, recordPayments, reversedIds, saleMoneyState, settleSale } from "./sale-payment";
 import { checkCreditLimit, defaultTermDays } from "./receivables.service";
@@ -58,6 +59,8 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
     if (!previous) return { sale, replayed: undefined };
     if (previous.saleId !== saleId || previous.type !== type || !isSameSaleCommand(previous.requestHash, input)) throw new Error("IDEMPOTENCY_CONFLICT");
     if (previous.status !== "SUCCEEDED") return { sale, replayed: undefined };
+    // S-2: a receipt written since S-2 keeps only ids and states; the answer is the sale read again.
+    if (isReceiptRef(previous.responseSnapshot)) return { sale, replayed: jsonSafe(await replaySale(tx, userId, previous.responseSnapshot)) };
     return { sale, replayed: previous.responseSnapshot ?? jsonSafe(sale) };
   }
   async function lockItems(tx: any, userId: string, ids: string[]) {
@@ -96,8 +99,18 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
     if (sale.paymentMode !== "TRACKED") throw new Error("LEGACY_SALE_PAYMENTS_UNSUPPORTED");
     if (sale.customerId) throw new Error("REFUND_NOW_REQUIRES_NO_CUSTOMER");
   }
-  async function succeed(tx: any, op: { id: string }, updated: unknown) {
-    await tx.saleOperation.update({ where: { id: op.id }, data: { status: "SUCCEEDED", completedAt: new Date(), responseSnapshot: jsonSafe(updated) } });
+  /**
+   * S-2: the receipt keeps the sale's id, status and version and whether the answer carried its payments (TRACKED); never
+   * the customer, the units' IMEI or any reason. A repetition answers with the sale read again in the same shape.
+   */
+  async function succeed(tx: any, op: { id: string }, updated: { id: string; status: string; version: number; payments?: unknown }) {
+    const responseSnapshot = receiptRef({ saleId: updated.id, status: updated.status, version: updated.version, payments: "payments" in updated });
+    await tx.saleOperation.update({ where: { id: op.id }, data: { status: "SUCCEEDED", completedAt: new Date(), responseSnapshot } });
+  }
+  async function replaySale(tx: any, userId: string, ref: ReceiptRef) {
+    const saleId = refText(ref, "saleId");
+    if (ref.payments === true) return trackedResult(tx, userId, saleId);
+    return tx.sale.findFirstOrThrow({ where: { id: saleId, userId }, include: saleResultInclude });
   }
   return {
     // Lock order: account money lock -> users FOR SHARE -> order FOR UPDATE -> (new sale) -> items ORDER BY id FOR UPDATE.

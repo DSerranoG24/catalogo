@@ -137,7 +137,7 @@ No hay preparación en dos pasos ni `GET /sale-operations`. Cada mutación lleva
 | Misma `operationId`, otro contenido, otro tipo de operación u otra venta o pedido | `409 IDEMPOTENCY_CONFLICT` |
 | `operationId` nueva sobre una versión superada | No es un reintento: `VERSION_CONFLICT` o `INVALID_TRANSITION`. |
 
-En `confirm`, `deliver`, `cancel` y `returns` el recibo es `responseSnapshot`: el resultado original con líneas y devoluciones e importes como cadenas. Describe el resultado de entonces, no el estado actual. Los recibos guardados antes de la versión 2.1 no incluyen líneas. `POST /sales`, `PATCH /sales/:id` y `convert-to-sale` devuelven la venta actual.
+En `confirm`, `deliver`, `cancel`, `returns` y la conversión el recibo es `responseSnapshot`. **Desde S-2** (10/12/2026) guarda solo `{ receiptFormat: 2, saleId, status, version, payments }` (`payments`: si la respuesta llevaba el bloque de pagos), sin datos del cliente, IMEI ni motivos; al repetir, la respuesta es la venta leída de nuevo con la misma forma, es decir, su estado **actual**. Los recibos anteriores a S-2 guardan el resultado completo de entonces y se siguen devolviendo tal cual; los anteriores a la versión 2.1 no incluyen líneas. `POST /sales`, `PATCH /sales/:id` y `convert-to-sale` devuelven la venta actual.
 
 El registro de la operación se crea dentro de la misma transacción que sus efectos. Si la transacción falla, no queda operación y el mismo `operationId` puede reintentarse. Los estados `REJECTED` y `ABANDONED` existen en el enum pero no se usan. La interfaz reutiliza las claves al reintentar la creación de borradores; para las devoluciones genera claves nuevas en cada clic.
 

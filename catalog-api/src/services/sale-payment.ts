@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { isReceiptRef, jsonSafe, receiptRef, refFields, type ReceiptRef } from "./receipt-ref";
 
 /**
  * Payments of a sale (F2a-2b, docs/sales-payments-cartera-contract.md sections 4–5).
@@ -95,21 +96,29 @@ export function moneyCommandHash(kind: string, resourceId: string, input: object
   const { requestId: _transport, ...command } = input as Record<string, unknown>;
   return createHash("sha256").update(JSON.stringify({ kind, resourceId, command })).digest("hex");
 }
-const jsonSafe = (value: unknown) => JSON.parse(JSON.stringify(value, (_k, v) => typeof v === "bigint" ? v.toString() : v));
+/**
+ * How a money operation keeps its receipt since S-2: `toRef` takes from the answer only identifiers, states and amounts;
+ * `fromRef` rebuilds the answer from them, reading the resources again by id. `plainMoneyReceipt` is for answers that
+ * already hold nothing else.
+ */
+export type MoneyReceiptCodec<T> = { toRef: (result: T) => Record<string, unknown>; fromRef: (ref: ReceiptRef) => Promise<T> };
+export const plainMoneyReceipt = <T>(): MoneyReceiptCodec<T> => ({ toRef: result => result as Record<string, unknown>, fromRef: async ref => refFields(ref) as T });
 
 /**
  * Receipt lookup and storage for money operations. The caller already holds lockAccountForMoney (Agents.md), so a
- * repeated operationId is answered from its receipt before any state or version check.
+ * repeated operationId is answered from its receipt before any state or version check. A receipt stored before S-2
+ * (the whole answer) is replayed as stored; a newer one is rebuilt with the codec.
  */
-export async function withMoneyReceipt<T>(tx: Tx, ownerId: string, input: { operationId: string; requestId: string }, kind: string, resourceId: string, work: () => Promise<T>) {
+export async function withMoneyReceipt<T>(tx: Tx, ownerId: string, input: { operationId: string; requestId: string }, kind: string, resourceId: string, work: () => Promise<T>, codec: MoneyReceiptCodec<T>) {
   const requestHash = moneyCommandHash(kind, resourceId, input);
   const prior = await tx.saleMoneyOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
   if (prior) {
     if (prior.kind !== kind || prior.resourceId !== resourceId || prior.requestHash !== requestHash) fail("IDEMPOTENCY_CONFLICT");
+    if (isReceiptRef(prior.responseSnapshot)) return { result: jsonSafe(await codec.fromRef(prior.responseSnapshot)) as T, idempotent: true };
     return { result: prior.responseSnapshot as unknown as T, idempotent: true };
   }
   const result = await work();
-  await tx.saleMoneyOperation.create({ data: { ownerId, operationId: input.operationId, requestId: input.requestId, kind, resourceId, requestHash, responseSnapshot: jsonSafe(result) } });
+  await tx.saleMoneyOperation.create({ data: { ownerId, operationId: input.operationId, requestId: input.requestId, kind, resourceId, requestHash, responseSnapshot: receiptRef(codec.toRef(result)) as Prisma.InputJsonObject } });
   return { result: jsonSafe(result) as T, idempotent: false };
 }
 

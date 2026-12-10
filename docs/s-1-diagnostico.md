@@ -232,8 +232,46 @@ Una segunda fase, con migración, podría añadir un CHECK como el de `store_ope
 2. **S-3, con migración:** excepciones de cierre en los triggers y limpieza del cierre según la opción elegida; acción «anonimizar cliente» para atender una solicitud de supresión sin cerrar la cuenta (reutiliza la misma limpieza por cliente).
 3. **S-4, opcional:** HMAC y CHECK de forma en los recibos.
 
-## 9. Preguntas para el dueño
+## 9. Decisiones del dueño (10/12/2026)
 
-1. **Política de cierre:** ¿(c) mezcla por tabla, como recomiendo, o prefieres (a) borrar todo o (b) solo anonimizar? Y, relacionado: ¿el vendedor debe poder descargar su historial antes de cerrar, ya que después quedará anónimo?
-2. **IMEI y seriales vendidos:** ¿son dato del cliente que se anonimiza al cerrar (y al anonimizar un cliente), o se conservan para garantías y antifraude? Si se anonimizan, ¿marcador fijo o `null` (que exige cambiar la restricción)?
-3. **Supresión de un cliente sin cerrar la cuenta:** ¿hacemos ya en S-3 la acción «anonimizar cliente» (la ficha, sus copias en ventas y los recibos), o solo el cierre de cuenta por ahora?
+Respuestas a las preguntas de S-1:
+
+1. **Política de cierre: (c), mezcla por tabla.**
+   - Se borran todos los recibos de idempotencia, con sus hashes.
+   - Se anonimizan los textos y los identificadores de los clientes en ventas, abonos, garantías, gastos y unidades.
+   - Se conservan montos, fechas, cantidades e identificadores internos.
+   - Antes de cerrar, la pantalla avisa que el cierre es irreversible. La descarga del historial llega con F5.
+2. **IMEI y seriales al cerrar:** se reemplazan por un código anónimo único por fila (por ejemplo `ANON-<id corto>`). No hay que cambiar ninguna restricción.
+3. **«Anonimizar cliente»: entra en S-3**, sin cerrar la cuenta.
+   - Las ventas y las cifras se conservan y el cliente aparece como «Cliente anónimo».
+   - Si el cliente tiene saldo pendiente en Cartera (por cobrar o a favor), la acción se bloquea hasta que el saldo esté en cero o anulado.
+
+S-3 (migración, limpieza del cierre y anonimizar cliente) y S-4 (HMAC) son fases posteriores.
+
+## 10. S-2: recibos nuevos sin datos personales y logs limpios (implementada, rama `s-2`)
+
+Sin migración, sin cambios visuales. Desde S-2, cada recibo nuevo de Ventas, pagos, abonos de Cartera, Garantías y Gastos es `{ "receiptFormat": 2, … }` con solo identificadores, estados, cantidades e importes. Al repetir la operación (mismo `operationId`), la respuesta se reconstruye leyendo los recursos por id, como en C-7b: tiene la misma forma que antes y muestra el estado **actual**. Los recibos anteriores no se tocan (eso es S-3) y se siguen devolviendo tal cual. `requestHash` se calcula igual (el HMAC es S-4).
+
+| Módulo | Antes guardaba | Ahora guarda | Al repetir |
+| --- | --- | --- | --- |
+| Ventas (`SaleOperation`: confirmar, entregar, cancelar, devolver, convertir pedido) | La venta completa: cliente, líneas con IMEI y serial, devoluciones con motivo, pagos con notas y referencias | `saleId`, `status`, `version` y si la respuesta llevaba pagos | La venta leída de nuevo, con o sin pagos según el recibo |
+| Pagos (`sale_money_operations`: anticipo, anular, reemplazar, vincular cliente, devolver dinero) | La venta completa | `saleId` | La venta con sus pagos |
+| Pagos (devolución de saldo a favor y su anulación) | `customerId`, `entryId`, saldo | Lo mismo (no tenía datos personales) | Lo guardado |
+| Abonos de Cartera (abono y su anulación) | El abono con nota del método y referencia, el reparto y las cifras del cliente | `receiptId`, el reparto (tipo, id, importe) y las cifras (importes) | El abono leído de nuevo, con el reparto y las cifras guardados |
+| Abonos de Cartera (deuda inicial: crear, anular, cambiar vencimiento) | La deuda con su nota y motivo; el cambio con su motivo | `openingDebtId`, saldo, saldo a favor, `changeId` | La deuda y el cambio leídos de nuevo, con el saldo guardado |
+| Abonos de Cartera (vencimiento y plazo de una venta) | La venta completa | `saleId` | La venta con pagos y cambios de vencimiento |
+| Abonos de Cartera (cruzar saldo a favor) | Reparto y cifras | Lo mismo (no tenía datos personales) | Lo guardado |
+| Garantías (`compatibility_operations` `WARRANTY_CLAIM_*`) | El reclamo con el motivo del cliente, los de fuera de garantía y resolución y su historial | `claimId`, `status`, `version` | El reclamo con su historial |
+| Gastos (`expense_operations`) | El gasto, la plantilla o el pago programado con proveedor, descripción, nota, referencia y motivos | `{ id }` en cada vista (`expense`, `voided`, `replacement`, `template`, `payment`); cantidades y categorías como estaban | Cada vista leída de nuevo |
+
+**Logs.** `utils/safe-log.ts` escribe una sola línea JSON con un evento fijo, la clase del error, un código corto (de Prisma, de Node o de la API), el método, el patrón de la ruta (`/api/sales/:id`, nunca la URL) y un id de correlación. Nunca escribe el mensaje, la pila, la consulta ni el cuerpo. Se usa en el manejador de errores de la API, que además devuelve el id en la cabecera `X-Error-Id` (el cuerpo de la respuesta no cambia), en `catalog.controller.ts` (listar y editar catálogos) y en `health.controller.ts`. Los demás `console.*` de la API ya escribían solo códigos.
+
+**Fuera de S-2:** los recibos de Inventario en `compatibility_operations` (por ejemplo, `INVENTORY_UNIT_RECEIVE` guarda los IMEI y seriales que entran) y los historiales (`expense_events`, eventos de garantía y de unidades) siguen igual; los recibos y textos antiguos se limpian en S-3.
+
+**Pruebas.**
+- `test:s-2-receipts-postgres`, en PostgreSQL con todas las migraciones:
+  - guardia por módulo: ningún recibo nuevo contiene los datos marcados;
+  - idempotencia: cada operación de los cinco módulos, repetida, devuelve campo a campo lo que habría guardado un recibo antiguo;
+  - compatibilidad: un recibo con el formato anterior responde tal cual en cada módulo;
+  - logs: un error de validación real de Prisma con los datos del cliente no deja ninguno en la línea escrita.
+- `src/utils/safe-log.test.ts` comprueba lo mismo a través del manejador de errores de Express.

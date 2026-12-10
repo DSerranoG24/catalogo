@@ -120,7 +120,7 @@ Se cobra con abonos y cruces de saldo a favor sobre el mismo libro (`sale_paymen
 - `receivable_settings` (F2a-1): `ownerId` (PK), `defaultTermDays` (0 a 365, por defecto **30**), `version`, `createdAt`, `updatedAt`. Se edita, nunca se borra. Si la cuenta no tiene fila se usa 30 y la lectura no la crea.
 - `customers."creditLimit"` (F2-1): `BIGINT` nulo o de 1 a 1e12, editado con `PATCH /customers/:id`.
 - `receivable_due_date_changes` (F2-1): `id`, `ownerId`, `saleId?` o `openingDebtId?`, `previousDueDate`, `newDueDate`, `reason` (3 a 300), `operationId`, `createdAt`. Solo inserción.
-- `sale_money_operations` (F2a-1): `(ownerId, operationId)` PK, `requestId` con `UNIQUE (ownerId, requestId)`, `kind`, `resourceId`, `requestHash` (SHA-256 sin `requestId`), `responseSnapshot`, `createdAt`. Solo inserción. Los pagos dentro de `confirm`, `deliver`, `cancel`, `returns` y la conversión usan el recibo existente de esa operación de venta.
+- `sale_money_operations` (F2a-1): `(ownerId, operationId)` PK, `requestId` con `UNIQUE (ownerId, requestId)`, `kind`, `resourceId`, `requestHash` (SHA-256 sin `requestId`), `responseSnapshot`, `createdAt`. Solo inserción. **Desde S-2** (10/12/2026) `responseSnapshot` es `{ receiptFormat: 2, … }` con solo identificadores, estados e importes (la venta, el abono, la deuda inicial o el cambio de vencimiento se guardan por id; las cifras del cliente y los repartos, como importes); al repetir, esos recursos se leen de nuevo. Los recibos anteriores se devuelven tal cual. Los pagos dentro de `confirm`, `deliver`, `cancel`, `returns` y la conversión usan el recibo existente de esa operación de venta.
 
 ## 4. Estados de la venta y efecto de los pagos
 

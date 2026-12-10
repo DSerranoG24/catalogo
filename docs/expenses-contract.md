@@ -239,7 +239,7 @@ Los mensajes se presentan legibles en español en la interfaz.
 
 | Situación | Resultado |
 | --- | --- |
-| Misma `operationId`, mismo contenido, cualquier `requestId` | Devuelve el recibo guardado (`responseSnapshot`) con `idempotent: true`, sin repetir efectos. Se comprueba tras los bloqueos de la sección 10 y **antes** de estado o versión. |
+| Misma `operationId`, mismo contenido, cualquier `requestId` | Devuelve el recibo guardado (`responseSnapshot`) con `idempotent: true`, sin repetir efectos. Desde S-2 el recibo guarda el gasto, la plantilla y el pago programado solo por id (proveedor, descripción, notas y motivos no se guardan) y al repetir se leen de nuevo; cantidades y categorías se guardan como estaban. Los recibos anteriores se devuelven tal cual. Se comprueba tras los bloqueos de la sección 10 y **antes** de estado o versión. |
 | Misma `operationId`, otro contenido, otro tipo de operación u otro recurso | `409 IDEMPOTENCY_CONFLICT` |
 | `requestId` reutilizada en otra operación | `409 IDEMPOTENCY_CONFLICT` (por la unicidad) |
 | `operationId` nueva sobre una versión superada | No es un reintento: `VERSION_CONFLICT` o `INVALID_EXPENSE_TRANSITION`. |

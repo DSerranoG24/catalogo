@@ -7,6 +7,7 @@ import { incompleteMessage, StoreIncompleteError } from "../services/owner-store
 import { signCatalogLogo } from "../services/catalog.service";
 import { AuthenticatedRequest } from "../types/auth.types";
 import { updateCatalogSchema } from "../schemas/catalog.schema";
+import { logServerError } from "../utils/safe-log";
 import { getCatalogsService, updateCatalogService } from "../services/catalog.service";
 
 export async function getCatalogsController(
@@ -21,7 +22,7 @@ export async function getCatalogsController(
       catalogs: await Promise.all(catalogs.map(signCatalogLogo)),
     });
   } catch (error) {
-    console.error(error);
+    logServerError("catalogs_list_failed", error, req);
 
     return res.status(500).json({
       success: false,
@@ -71,7 +72,7 @@ return async function updateCatalogController(
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return res.status(409).json({ success: false, message: "Ya existe un catálogo con ese nombre o dirección." });
     }
-    console.error("No se pudo actualizar el catálogo:", error);
+    logServerError("catalog_update_failed", error, req);
 
     return res.status(500).json({
       success: false,

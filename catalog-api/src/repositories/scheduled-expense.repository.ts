@@ -1,7 +1,7 @@
 import { Prisma, type ExpenseCategory, type RecurringExpenseTemplate, type ScheduledExpensePayment } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "./account-lock";
-import { activeCategory, ExpenseError, expenseView, insertExpense, makeExpenseMutation, type EventDraft, type Tx } from "./expense.repository";
+import { activeCategory, ExpenseError, expenseReceiptViews, expenseView, insertExpense, makeExpenseMutation, type EventDraft, type Tx } from "./expense.repository";
 import { bogotaToday, fromDbDate, minExpenseDate, toDbDate } from "../services/expense-dates";
 import { addDays, nextOccurrence, syncPlan, type ScheduleRule } from "../services/schedule-dates";
 import type { CreateRecurringInput, CreateScheduledInput, PayScheduledInput, ScheduledListQuery, UpdateRecurringInput, UpdateScheduledInput } from "../schemas/scheduled-expense.schema";
@@ -72,7 +72,10 @@ async function cancelFuture(tx: Tx, ownerId: string, templateId: string, today: 
 }
 
 export function makeScheduledExpenseRepository(database: typeof prisma = prisma, clock: () => Date = () => new Date()) {
-  const mutation = makeExpenseMutation(database, clock);
+  // S-2: receipts keep the ids of the template, payment and expense of an answer; a repetition reads them again.
+  const mutation = makeExpenseMutation(database, clock, { ...expenseReceiptViews,
+    template: async (tx, ownerId, id, now) => recurringView(await reloadTemplate(tx, ownerId, id), bogotaToday(now)),
+    payment: async (tx, ownerId, id, now) => scheduledView(await reloadPayment(tx, ownerId, id), bogotaToday(now)) });
   async function lockedTemplate(tx: Tx, ownerId: string, id: string) {
     await tx.$queryRaw`SELECT id FROM recurring_expense_templates WHERE id = ${id} AND "ownerId" = ${ownerId} FOR UPDATE`;
     const row = await tx.recurringExpenseTemplate.findFirst({ where: { id, ownerId }, include: templateInclude });

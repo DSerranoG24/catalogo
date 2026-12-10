@@ -5,6 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { lockUnits, moveUnit, type LockedUnit } from "../repositories/inventory-units";
 import { canonicalRequest } from "./inventory-v2";
+import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { bogotaToday } from "./receivables";
 import { dateValue } from "./receivables";
 import { dayText, inWarranty, warrantyDates } from "./warranties";
@@ -62,18 +63,21 @@ export async function claimsOfSale(tx: Tx, userId: string, saleId: string) {
 
 export function makeWarrantyService(database = prisma) {
   /** One idempotent write with its receipt; replays the stored answer for the same operationId and body. */
-  async function write<T extends object>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, work: (tx: Tx) => Promise<T>) {
+  // S-2: the receipt keeps the claim's id, status and version, never the customer's reasons; a repetition reads the claim again.
+  async function write<T extends { claim: { id: string; status: string; version: number } }>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, work: (tx: Tx) => Promise<T>) {
     const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind, resourceId, input })).digest("hex");
     return database.$transaction(async tx => {
       await lockAccountForMoney(tx, ownerId);
       const prior = await tx.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId } } });
       if (prior) {
         if (prior.requestHash !== requestHash || prior.resourceKind !== resourceKind || prior.resourceId !== resourceId) fail("IDEMPOTENCY_CONFLICT");
+        if (isReceiptRef(prior.responseSnapshot)) return { result: jsonSafe<T>(await result(tx, ownerId, refText(prior.responseSnapshot, "claimId"))), idempotent: true };
         return { result: prior.responseSnapshot as T, idempotent: true };
       }
-      const result = JSON.parse(JSON.stringify(await work(tx))) as T;
-      await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot: result as Prisma.InputJsonObject } });
-      return { result, idempotent: false };
+      const answer = jsonSafe<T>(await work(tx));
+      const responseSnapshot = receiptRef({ claimId: answer.claim.id, status: answer.claim.status, version: answer.claim.version }) as Prisma.InputJsonObject;
+      await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot } });
+      return { result: answer, idempotent: false };
     }, { timeout: 30000 });
   }
   /** The sale FOR UPDATE (after the money lock and the receipt), with its lines, their open units and returned quantities. */

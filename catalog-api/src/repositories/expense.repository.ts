@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type Expense, type ExpenseCategory } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "./account-lock";
+import { isReceiptRef, receiptRef, refFields, type ReceiptRef } from "../services/receipt-ref";
 import { isAllowedExpenseDate, toDbDate, fromDbDate } from "../services/expense-dates";
 import { normalizeCategoryName, type CreateExpenseInput, type ExpenseInput, type ExpenseListQuery, type ExpenseSummaryQuery,
   type ReclassifyExpenseInput, type VoidExpenseInput } from "../schemas/expense.schema";
@@ -28,7 +29,7 @@ export function expenseCommandHash(kind: string, resourceId: string, input: obje
   const { requestId: _transport, ...command } = input as Record<string, unknown>;
   return sha256(JSON.stringify({ kind, resourceId, command }));
 }
-const jsonSafe = (value: unknown): Prisma.InputJsonObject => JSON.parse(JSON.stringify(value, (_key, v) => typeof v === "bigint" ? v.toString() : v));
+const jsonSafe = <T = Prisma.InputJsonObject>(value: unknown): T => JSON.parse(JSON.stringify(value, (_key, v) => typeof v === "bigint" ? v.toString() : v));
 
 type ExpenseRow = Expense & { category?: Pick<ExpenseCategory, "name" | "archivedAt"> | null; replacedBy?: { id: string }[]; scheduledPayment?: { templateId: string | null } | null };
 export const categoryView = (c: ExpenseCategory) => ({ id: c.id, name: c.name, seedKey: c.seedKey, position: c.position, archivedAt: c.archivedAt?.toISOString() ?? null, version: c.version });
@@ -57,10 +58,44 @@ function decodeCursor(cursor: string) {
 }
 
 /**
+ * S-2: how a receipt of Gastos keeps an answer. A key listed here (expense, voided, replacement, template, payment) holds
+ * a view with supplier, description, notes or reasons: the receipt keeps only its id, and a repetition reads it again.
+ * Every other key (counts, categories, which are the business's own labels) is kept as it was.
+ */
+export type ExpenseReceiptViews = Record<string, (tx: Tx, ownerId: string, id: string, now: Date) => Promise<unknown>>;
+export const expenseReceiptViews: ExpenseReceiptViews = {
+  expense: async (tx, ownerId, id) => {
+    const row = await tx.expense.findFirst({ where: { id, ownerId }, include: withCategory });
+    if (!row) throw new ExpenseError("EXPENSE_NOT_FOUND");
+    return expenseView(row, true);
+  },
+};
+expenseReceiptViews.voided = expenseReceiptViews.expense;
+expenseReceiptViews.replacement = expenseReceiptViews.expense;
+
+function expenseReceipt(result: object, views: ExpenseReceiptViews): Prisma.InputJsonObject {
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(result)) {
+    const viewed = views[key] && value !== null && typeof value === "object" && typeof (value as { id?: unknown }).id === "string";
+    fields[key] = viewed ? { id: (value as { id: string }).id } : value;
+  }
+  return receiptRef(fields) as Prisma.InputJsonObject;
+}
+async function replayExpenseReceipt(tx: Tx, ownerId: string, ref: ReceiptRef, views: ExpenseReceiptViews, now: Date) {
+  const answer: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(refFields(ref))) {
+    const id = views[key] && value !== null && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
+    answer[key] = typeof id === "string" ? await views[key](tx, ownerId, id, now) : value;
+  }
+  return jsonSafe<Record<string, unknown>>(answer);
+}
+
+/**
  * Idempotent mutation (contract §9–10): account money lock 'account-money-v1' (replaces 'expenses-v1') -> users FOR SHARE ->
  * receipt by (owner, operationId) whose hash excludes requestId -> work -> receipt and events. Shared by F1a and F1b.
+ * Since S-2 the receipt keeps ids, states and amounts only (`views`); a receipt from before is replayed as stored.
  */
-export function makeExpenseMutation(database: typeof prisma = prisma, clock: () => Date = () => new Date()) {
+export function makeExpenseMutation(database: typeof prisma = prisma, clock: () => Date = () => new Date(), views: ExpenseReceiptViews = expenseReceiptViews) {
   return async function mutation<T extends object>(ownerId: string, input: Keys, kind: string, resourceId: string, work: (tx: Tx, now: Date) => Promise<{ result: T; events: EventDraft[] }>) {
     const requestHash = expenseCommandHash(kind, resourceId, input);
     return database.$transaction(async tx => {
@@ -68,11 +103,12 @@ export function makeExpenseMutation(database: typeof prisma = prisma, clock: () 
       const prior = await tx.expenseOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
       if (prior) {
         if (prior.kind !== kind || prior.resourceId !== resourceId || prior.requestHash !== requestHash) throw new ExpenseError("IDEMPOTENCY_CONFLICT");
+        if (isReceiptRef(prior.responseSnapshot)) return { ...await replayExpenseReceipt(tx, ownerId, prior.responseSnapshot, views, clock()), idempotent: true };
         return { ...(prior.responseSnapshot as Record<string, unknown>), idempotent: true };
       }
       const { result, events } = await work(tx, clock());
       const snapshot = jsonSafe(result);
-      await tx.expenseOperation.create({ data: { ownerId, operationId: input.operationId, requestId: input.requestId, kind, resourceId, requestHash, responseSnapshot: snapshot } });
+      await tx.expenseOperation.create({ data: { ownerId, operationId: input.operationId, requestId: input.requestId, kind, resourceId, requestHash, responseSnapshot: expenseReceipt(snapshot, views) } });
       for (const event of events) await tx.expenseEvent.create({ data: { ownerId, operationId: input.operationId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
         before: event.before === undefined ? Prisma.DbNull : jsonSafe(event.before), after: jsonSafe(event.after) } });
       return { ...(snapshot as Record<string, unknown>), idempotent: false };

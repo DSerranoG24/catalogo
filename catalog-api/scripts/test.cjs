@@ -57,6 +57,7 @@ const testFiles = [
   "src/schemas/order.schema.test.ts",
   "src/repositories/order-idempotency.test.ts",
   "src/utils/image-validation.test.ts",
+  "src/utils/safe-log.test.ts",
   "src/services/quotation-pdf.test.ts",
   "src/repositories/order-quotation.test.ts",
   "src/controllers/quotation.controller.test.ts",
