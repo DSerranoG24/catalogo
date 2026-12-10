@@ -1,6 +1,6 @@
 # Contrato del Catálogo (tienda) — v1
 
-Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 (`6980c9a`, sin migración) y C-7b (`96841aa`) están publicadas; C-7b, con su migración aplicada por el dueño el 09/12/2026 ([runbook](despliegue-c-7b.md)).
+Estado: **aprobado por el dueño** (2026-12-07). C-1 (`74dfc4d`), C-1b (`79d0283`), C-2 (`bd6261b`, con la migración aplicada), C-3 (`9879561`, sin migración), C-4 (`1fa4c7f`, sin migración), C-5 (`02a1b8d`, sin migración) y C-6 (`da57b98`, sin migración) están publicadas. C-7 (`6980c9a`, sin migración) y C-7b (`96841aa`) están publicadas; C-7b, con su migración aplicada por el dueño el 09/12/2026 ([runbook](despliegue-c-7b.md)). C-8 (`b2a2b27`) y C-8b (despliegue 1 en `3dbab4b`; despliegue 2 en `2110340`, con la migración `20261210200000_drop_legacy_catalog` aplicada por el dueño el 10/12/2026, [runbook](despliegue-c-8b.md)) están publicadas. **El bloque Catálogo está cerrado** (10/12/2026, decisión del dueño).
 Sustituye el funcionamiento actual del catálogo como «segundo inventario». Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md` (sección 15, rebajas) y `docs/catalog-diagnosis.md` (C-0).
 
 ## 1. Propósito
@@ -262,7 +262,7 @@ Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con
 
 ## 10. Criterios de salida del bloque
 
-**El bloque Catálogo queda cerrado cuando C-8b esté aplicada y publicada.** Hasta entonces las tablas antiguas siguen en la base, sin código que las escriba.
+**Cerrado el 10/12/2026.** C-8b está aplicada (migración `20261210200000_drop_legacy_catalog`, aplicada por el dueño) y publicada (`main` en `2110340`): las tablas antiguas ya no existen y ningún código las nombra. El dueño da el bloque por cerrado.
 
 
 - La tienda pública muestra solo referencias elegibles del inventario, con precio vigente y estado de existencias, sin números de stock.
