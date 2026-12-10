@@ -13,6 +13,11 @@ import { SALE_UNIT_ERRORS } from "../services/sale-units";
 type ConversionService = Pick<ReturnType<typeof makeSaleService>, "convertOrderToSale">;
 
 /** Built with its service so the HTTP answers can be tested without a database. */
+/** The lines of an order that cannot become a sale: no variant of the inventory, or a variant without a price. */
+export const CONVERSION_LINE_MESSAGES: Record<string, string> = {
+  ORDER_ITEM_NOT_INVENTORY: "Uno o más productos del pedido no están vinculados al inventario. No se creó la venta.",
+  PRICE_REQUIRED: "Un producto del pedido no tiene precio configurado en Inventario. No se creó la venta.",
+};
 export function createConvertOrderToSaleController(saleService: ConversionService) { return async function convertOrderToSaleController(req: AuthenticatedRequest, res: Response) {
   const parsed = convertOrderToSaleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, message: "Datos de conversión inválidos" });
@@ -33,7 +38,8 @@ export function createConvertOrderToSaleController(saleService: ConversionServic
     if (error instanceof OrderPriceDifferenceError) return res.status(409).json({ success: false, error: code, message: "El precio de un producto cambió desde que se hizo el pedido. Confirma que la venta conserva el precio del pedido.", lines: error.lines });
     if (code === "ORDER_CONVERSION_DELIVERY_REMOVED") return res.status(409).json({ success: false, error: code, message: "Un pedido ya no se convierte y entrega en un paso: conviértelo en venta confirmada y cóbrala y entrégala desde su detalle en Historial." });
     if (code === "ORDER_BUYER_PHONE_TOO_LONG") return res.status(409).json({ success: false, error: code, message: "El teléfono del pedido supera la capacidad del snapshot de la venta. No se creó la venta ni se recortó el teléfono." });
-    if (["ORDER_ITEM_NOT_INVENTORY", "PRICE_REQUIRED"].includes(code)) return res.status(400).json({ success: false, error: code, message: code });
+    // C-8b (despliegue 2): a sentence in Spanish in `message`; `error` keeps the code the panel reads.
+    if (code in CONVERSION_LINE_MESSAGES) return res.status(400).json({ success: false, error: code, message: CONVERSION_LINE_MESSAGES[code] });
     if (code === "ACCOUNT_CLOSED") return res.status(401).json({ success: false, message: "Sesión no disponible" });
     return res.status(500).json({ success: false, error: "CONVERSION_FAILED", message: "No se pudo convertir el pedido." });
   }

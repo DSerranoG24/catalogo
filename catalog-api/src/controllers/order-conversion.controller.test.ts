@@ -43,6 +43,18 @@ test("other conversion errors carry no saleId, and another account gets a plain 
   } finally { await api.close(); }
 });
 
+test("C-8b: a line without a variant or without a price answers a sentence in Spanish; error keeps the code", async () => {
+  for (const [code, words] of [["ORDER_ITEM_NOT_INVENTORY", /no están vinculados al inventario/], ["PRICE_REQUIRED", /no tiene precio configurado/]] as const) {
+    const api = await serve(async () => { throw new Error(code); });
+    try {
+      const { status, body } = await api.post();
+      assert.deepEqual([status, body.success, body.error], [400, false, code]);
+      assert.match(body.message, words);
+      assert.doesNotMatch(body.message, /[A-Z]{3,}_[A-Z_]+/, "no code in the message");
+    } finally { await api.close(); }
+  }
+});
+
 test("C-5: a different price answers with the price of the order and today's, as text", async () => {
   const lines = [{ productName: "Forro · Negro", quantity: 2, orderPrice: "40000", currentPrice: "50000" }];
   const api = await serve(async () => { throw new OrderPriceDifferenceError(lines); });
