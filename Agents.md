@@ -49,6 +49,7 @@ Este proyecto está en producción.
 - Los datos personales no deben aparecer en logs.
 - Los recibos de idempotencia guardan identificadores, estados y cantidades, nunca datos personales.
 - Las pruebas nunca deben usar producción.
+- Toda tabla o columna nueva con datos personales (nombres, teléfonos, correos, direcciones, documentos, notas, motivos escritos por el cliente, proveedores, referencias de pago, IMEI o seriales; por ejemplo, las de F4) debe entrar en la fase de privacidad del cierre de cuenta (`ACCOUNT_PRIVACY_STEPS` en `catalog-api/src/services/privacy-cleanup.ts`), en «Anonimizar cliente» (`customer-privacy.service.ts`) si guarda datos de un cliente, y, si la tabla es inmutable, en `privacy_update_ok` / `privacy_delete_ok` de una migración nueva. Siémbrala en `src/scripts/privacy-fixture.ts` para que `test:s-3-migration-postgres` la compruebe. Detalle: [diagnóstico S-1, 11](docs/s-1-diagnostico.md#11-s-3-limpieza-de-privacidad-al-cerrar-y-anonimizar-cliente-implementada-rama-s-3).
 
 ## Orden de bloqueo (dinero y existencias)
 

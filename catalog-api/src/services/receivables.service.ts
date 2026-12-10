@@ -175,7 +175,7 @@ async function openDocuments(tx: Tx, ownerId: string, customerId: string) {
 }
 
 /** Debt, overdue, orders to collect, credit and exposure of one customer (contract 5.2). */
-async function customerFigures(tx: Tx, ownerId: string, customerId: string, today: string) {
+export async function customerFigures(tx: Tx, ownerId: string, customerId: string, today: string) {
   const documents = await openDocuments(tx, ownerId, customerId);
   const [pending] = await tx.$queryRaw<{ pending: bigint }[]>`SELECT "pending" FROM (${pendingSql(ownerId, customerId)}) p`;
   const debt = documents.reduce((sum, d) => sum + d.balance, 0n);

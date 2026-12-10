@@ -110,6 +110,8 @@ model User {
   warrantyClaimsOpened WarrantyClaim[] @relation("WarrantyClaimOpenedBy")
   warrantyClaimsResolved WarrantyClaim[] @relation("WarrantyClaimResolvedBy")
   warrantyClaimActions WarrantyClaimEvent[]
+  customerPrivacyEvents CustomerPrivacyEvent[] @relation("CustomerPrivacyEventOwner")
+  customerPrivacyActions CustomerPrivacyEvent[] @relation("CustomerPrivacyEventActor")
 
   @@index([createdAt])
 
@@ -125,6 +127,9 @@ model Customer {
   address String? @db.VarChar(300)
   notes String? @db.VarChar(2000)
   archivedAt DateTime?
+  /// S-3 (migration 20261211100000_privacy_cleanup): set once by «Anonimizar cliente» or the closure of the account, with
+  /// «Cliente anónimo», the phone ANON-<id corto> and the rest null. From then on the row never changes (trigger customer_privacy_guard).
+  anonymizedAt DateTime?
   /// F2-1: credit limit (cupo) in COP, 0 to 1e12; NULL = no limit. Exceeding it only warns. Omitted from every read by
   /// default (src/config/prisma.ts): responses that return whole customer rows must not carry a BigInt.
   creditLimit BigInt?
@@ -137,11 +142,27 @@ model Customer {
   creditEntries CustomerCreditEntry[]
   openingDebts CustomerOpeningDebt[]
   receipts CustomerReceipt[]
+  privacyEvents CustomerPrivacyEvent[]
 
   @@unique([id, ownerId])
   @@index([ownerId, phone])
   @@index([ownerId, archivedAt, createdAt, id])
   @@map("customers")
+}
+
+/// S-3: record of an «Anonimizar cliente», without personal data: customer, date and actor. Append-only (customer_privacy_event_guard).
+model CustomerPrivacyEvent {
+  id String @id @default(uuid())
+  ownerId String
+  customerId String @unique
+  actorId String
+  createdAt DateTime @default(now())
+  owner User @relation("CustomerPrivacyEventOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  actor User @relation("CustomerPrivacyEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([ownerId, createdAt])
+  @@map("customer_privacy_events")
 }
 
 model InventoryWorkbook {

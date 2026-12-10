@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowUpRight, CalendarClock, FilePlus2, Heart, MessageCircle, Pencil, Plus, Receipt as ReceiptIcon, X } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
+import CustomerAnonymize from "@/components/cartera/CustomerAnonymize";
 import { useSafeCommand, type SafeCommand } from "@/components/common/useSafeCommand";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import { focus } from "@/components/sell/CustomerField";
@@ -343,6 +344,8 @@ export default function CustomerPanel({ customerId, signer, startReceipt, onClos
         {!r.voided && !mode && <button type="button" disabled={busy} onClick={() => setMode({ voidReceipt: r.id })} aria-label={`Anular abono de ${formatPesos(r.amount)} del ${formatDay(r.receivedOn)}`} className={`min-h-10 rounded-lg px-2 font-semibold text-[#B42318] hover:bg-[#FEF3F2] ${focus}`}>Anular</button>}
       </li>)}</ul>
     </section>}
+
+    {!mode && <CustomerAnonymize customerId={customer.id} revision={revision} disabled={busy} onDone={() => { setMessage("Cliente anonimizado. Sus datos personales se borraron."); reload(); onChanged(); }} />}
   </section>;
 }
 

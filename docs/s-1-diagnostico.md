@@ -280,3 +280,94 @@ Los demás recibos de Inventario no guardan IMEI ni serial y siguen igual (decis
   - compatibilidad: un recibo con el formato anterior responde tal cual en cada módulo;
   - logs: un error de validación real de Prisma con los datos del cliente no deja ninguno en la línea escrita.
 - `src/utils/safe-log.test.ts` comprueba lo mismo a través del manejador de errores de Express.
+
+## 11. S-3: limpieza de privacidad al cerrar y «Anonimizar cliente» (implementada, rama `s-3`)
+
+Migración `20261211100000_privacy_cleanup` y código. Runbook: [despliegue de S-3](despliegue-s-3.md).
+
+### 11.1 Mecanismo: ámbito de privacidad en la transacción
+
+Los triggers de inmutabilidad (recibos, abonos, garantías, unidades, movimientos, gastos) **no cambian de cuerpo**. Se recrean con una condición `WHEN` que solo los salta cuando una operación de privacidad autorizada lo pide:
+
+1. La operación fija, dentro de su transacción, `SET LOCAL app.privacy_scope` (en el código, `set_config(..., true)`):
+   - `account:<ownerId>`: solo vale si la cuenta está cerrada (`users.closedAt` no nulo). Lo usa el trabajo de cierre.
+   - `customer:<ownerId>:<customerId>`: solo vale para filas de ese cliente y una vez fijado `customers.anonymizedAt`. Lo usa «Anonimizar cliente».
+2. `privacy_update_ok(tabla, OLD, NEW)` permite un UPDATE solo si, con un ámbito válido para la fila, **todas** las columnas que cambian están en la lista de esa tabla y cada una pasa a su valor anónimo (NULL, «Cliente anónimo», `ANON-<id corto>` o el IMEI anónimo). Si cambia un monto, una fecha, un estado, un id o una versión, la fila llega al cuerpo original del trigger y se rechaza como antes.
+3. `privacy_delete_ok(tabla, OLD)` permite un DELETE solo de recibos de idempotencia y de los eventos que cuelgan de ellos (ámbito de cuenta), o de recibos antiguos (anteriores a S-2, `receiptFormat` distinto de 2) de recursos del propio cliente (ámbito de cliente).
+
+**Por qué así y no otra cosa:**
+- Un `SET LOCAL` muere con la transacción: no puede quedarse activo en una conexión del pool ni afectar a otra petición.
+- Una variable sola no basta (cualquier código podría fijarla): por eso la base comprueba además que la cuenta esté cerrada o el cliente anonimizado, y que el cambio sea exactamente el anónimo. Un error de código no puede borrar una venta ni cambiar un importe aunque fije el ámbito.
+- Desactivar triggers (`ALTER TABLE … DISABLE TRIGGER`, `session_replication_role`) exige privilegios de dueño, bloquea la tabla y desprotege a todas las cuentas mientras dura.
+- Ninguna restricción `UNIQUE` ni `CHECK` cambia, y no se copia ningún dato.
+
+**Valores anónimos** (deterministas: repetir la limpieza escribe lo mismo):
+
+| Dato | Valor |
+| --- | --- |
+| Nombre del cliente (ficha y copias) | `Cliente anónimo` |
+| Teléfono de la ficha | `ANON-<8 primeros caracteres del id>` (la columna es obligatoria) |
+| Textos opcionales (correo, dirección, notas, motivos, referencias, proveedores) | NULL si lo admite la columna; si no, `ANON-<id corto>` |
+| Serial | `ANON-<uuid sin guiones>`: único por fila y cabe en el CHECK |
+| IMEI | `00` y 14 dígitos derivados del id y de la ranura. El CHECK exige 14 a 16 dígitos, así que `ANON-` no cabe; `00` es el identificador de IMEI de prueba, que ningún teléfono real lleva. La consulta previa 3 comprueba que ninguno existente choca |
+
+### 11.2 Cierre de cuenta: fase de privacidad
+
+El trabajo de cierre (cada 30 s, una cuenta por vuelta) ejecuta, antes de su limpieza final, `runAccountPrivacyBatch`: en una transacción toma el bloqueo de dinero de la cuenta, fija el ámbito de cuenta y aplica cada paso sobre como mucho 200 filas. Si cambió algo, confirma y sigue en la vuelta siguiente; cuando no queda nada, hace la limpieza final de siempre. Cada paso elige solo lo que aún no es anónimo, así que la fase:
+- se puede cortar en cualquier punto (un lote es todo o nada) y retomar;
+- corre también en las cuentas cerradas **antes** de S-3: la reconciliación periódica vuelve a pasar por los trabajos `COMPLETE`.
+
+**Recibos que se borran (con sus hashes):** `"SaleOperation"`, `sale_money_operations`, `order_customer_operations`, `expense_operations` con `expense_events`, `compatibility_operations` (Compatibilidades, Garantías e Inventario) con `compatibility_events`, `inventory_batch_chunk_receipts`, `inventory_workbook_saves` e `inventory_workbooks`. Los eventos van antes que su recibo, y un recibo solo se borra cuando ya no le quedan eventos.
+
+**Columnas que se anonimizan:**
+
+| Tabla | Columnas |
+| --- | --- |
+| `customers` | `fullName`, `phone`, `email`, `address`, `notes` (queda archivado y con `anonymizedAt`) |
+| `"Sale"` | `customerName`, `customerPhone`, `customerNameSnapshot`, `customerPhoneSnapshot`, `customerEmailSnapshot` |
+| `"SaleLine"` | `discountReason` |
+| `"SaleReturn"` | `reason` |
+| `sale_payment_entries`, `customer_credit_entries` | `methodNote`, `reference`, `reason` |
+| `customer_receipts` | `methodNote`, `reference` |
+| `customer_opening_debts` | `note`, `voidReason` |
+| `receivable_due_date_changes` | `reason` |
+| `warranty_claims` | `customerReason`, `outOfWarrantyReason`, `resolutionReason` |
+| `warranty_claim_events`, `inventory_unit_events` | `reason` |
+| `expenses` | `supplierName`, `paymentReference`, `paymentMethodNote` |
+| `scheduled_expense_payments`, `recurring_expense_templates` | `supplierName`, `paymentMethodNote` |
+| `inventory_movements` | `supplierName`, `supplierNote`; `reason` solo en los de origen venta o garantía (lo escribe el cliente) |
+| `inventory_units` | `imei1`, `imei2`, `serial`, `note` |
+| `sale_line_units` | `imei1`, `imei2`, `serial` (las mismas que su unidad) |
+| `inventory_batches` | `plan`, `receipt`, `reason`, `inputHash`, `planHash` |
+| `inventory_batch_rows` | `values` (la fila de la hoja importada) |
+
+Los pedidos no entran en esta fase: el cierre ya exige resolverlos y revisar la anonimización de los completados y cancelados antes de cerrar (sin cambios).
+
+**Se conservan:** importes, fechas, cantidades, estados, versiones e ids internos; la descripción de cada gasto, los motivos de omitir, anular o cancelar gastos y los motivos de los movimientos manuales (son textos del negocio, no de terceros).
+
+### 11.3 «Anonimizar cliente»
+
+- `GET /api/customers/:id/anonymization`: vista previa de solo lectura (saldo que debe, a favor y por cobrar de pedidos; pedidos y ventas abiertos; motivos de bloqueo).
+- `POST /api/customers/:id/anonymize` con `{ "confirmation": "ANONIMIZAR" }` (cuerpo estricto). Solo el dueño: otro recibe 404.
+- **Bloqueos (409):** `CUSTOMER_HAS_BALANCE` si debe, tiene saldo a favor o saldo por cobrar de pedidos (con las cifras en `details`), y `CUSTOMER_HAS_OPEN_DOCUMENTS` si tiene pedidos pendientes o confirmados o ventas en borrador o confirmadas: esos documentos volverían a copiar sus datos al avanzar (decisión propia de S-3, a confirmar por el dueño).
+- **Orden de bloqueo:** bloqueo de dinero de la cuenta → pedidos → cliente → ventas → reclamos, cada uno `FOR UPDATE` por id.
+- **Qué anonimiza:** la ficha (queda archivada) y sus copias en pedidos, ventas (nombre, teléfono, correo, motivo de descuento, motivo de devolución), abonos, pagos y saldo a favor (nota, referencia, motivo), deudas iniciales, cambios de vencimiento, reclamos de garantía y sus eventos, eventos de unidades y movimientos de sus ventas y garantías. Borra sus recibos antiguos (anteriores a S-2) y los de pedido-cliente; los recibos de S-2 no tienen datos personales y se quedan.
+- **Registro:** `customer_privacy_events` (`customerId` único, `ownerId`, `actorId`, `createdAt`), sin datos personales; no se puede cambiar ni borrar.
+- **Idempotente:** repetirla devuelve `idempotent: true` y no escribe nada.
+- **No se edita ni se reactiva:** el trigger `customer_privacy_guard` lo impide en la base, y la API responde 409 `CUSTOMER_ANONYMIZED` con un mensaje en español. Una compra nueva con el mismo teléfono crea otro cliente (la ficha anónima ya no tiene ese teléfono).
+- **Panel:** en la ficha del cliente de Cartera, al final. Con saldo o documentos abiertos, el botón está deshabilitado con el motivo y las cifras. Sin ellos, muestra el aviso (irreversible, qué se conserva) y pide escribir ANONIMIZAR. Con una API anterior (404) la sección no aparece.
+
+### 11.4 Pendiente de decisión: IMEI de los equipos vendidos a un cliente anonimizado
+
+Hoy «Anonimizar cliente» **no** toca el IMEI ni el serial de los equipos que se le vendieron (al cerrar la cuenta sí se anonimizan todos). El ámbito de cliente no puede cambiarlos: la base solo lo permite con el ámbito de cuenta.
+
+| Opción | A favor | En contra |
+| --- | --- | --- |
+| **A. Conservarlos** | Garantías y devoluciones siguen funcionando: el IMEI identifica el equipo que vuelve. Sirve contra fraude (equipo robado, cambio de equipo en garantía). El IMEI identifica un aparato, no a una persona, una vez quitado el nombre y el teléfono. | Quien tenga el teléfono físico y acceso a la cuenta podría relacionarlo con una venta de cierta fecha. |
+| **B. Pasarlos a ANON** | No queda ningún identificador ligado a esa venta. | La garantía de ese equipo deja de poder verificarse. Hay que ampliar la excepción de la base al ámbito de cliente, y decidir qué pasa con un equipo vendido, devuelto y vuelto a vender a otro cliente (su IMEI es del equipo, no de la venta). |
+
+**Recomendación: A (conservarlos).** El dato personal es el nombre y el teléfono, y esos se borran; el IMEI es del aparato y lo necesita la garantía. Al cerrar la cuenta sí desaparece. No se implementa nada hasta que el dueño responda.
+
+### 11.5 Regla para tablas nuevas
+
+Toda tabla nueva con datos personales (por ejemplo, las de F4) debe entrar en la fase de privacidad del cierre (`ACCOUNT_PRIVACY_STEPS`), en «Anonimizar cliente» y en las listas de `privacy_update_ok` / `privacy_delete_ok` de una migración nueva. La regla está en `Agents.md`. `test:s-3-migration-postgres` busca los datos marcados en **todas** las tablas después de la limpieza; para que cubra una tabla nueva, hay que sembrarla en `src/scripts/privacy-fixture.ts`.

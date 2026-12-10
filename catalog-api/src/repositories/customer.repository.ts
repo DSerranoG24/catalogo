@@ -66,7 +66,10 @@ export function makeCustomerRepository(database = prisma) {
     async update(ownerId: string, id: string, input: UpdateCustomerInput) {
       return database.$transaction(async tx => {
         await lockOwner(tx, ownerId);
-        if (!await tx.customer.findFirst({ where: { id, ownerId }, select: { id: true } })) throw new Error("CUSTOMER_NOT_FOUND");
+        const current = await tx.customer.findFirst({ where: { id, ownerId }, select: { id: true, anonymizedAt: true } });
+        if (!current) throw new Error("CUSTOMER_NOT_FOUND");
+        // S-3: an anonymized customer is never edited again (trigger customer_privacy_guard).
+        if (current.anonymizedAt) throw new Error("CUSTOMER_ANONYMIZED");
         const duplicatePhone = input.phone === undefined ? false : await phoneMatch(tx, ownerId, input.phone, id);
         const updated = await tx.customer.updateMany({ where: { id, ownerId }, data: {
           fullName: input.fullName, phone: input.phone, email: input.email, address: input.address, notes: input.notes, creditLimit: input.creditLimit,
@@ -79,7 +82,8 @@ export function makeCustomerRepository(database = prisma) {
     async setArchived(ownerId: string, id: string, archived: boolean) {
       return database.$transaction(async tx => {
         await lockOwner(tx, ownerId);
-        // Repeated archive/reactivate calls keep the original state timestamp.
+        // Repeated archive/reactivate calls keep the original state timestamp. S-3: an anonymized customer stays archived.
+        if ((await tx.customer.findFirst({ where: { id, ownerId }, select: { anonymizedAt: true } }))?.anonymizedAt) throw new Error("CUSTOMER_ANONYMIZED");
         await tx.customer.updateMany({
           where: { id, ownerId, archivedAt: archived ? null : { not: null } },
           data: { archivedAt: archived ? new Date() : null },

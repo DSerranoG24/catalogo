@@ -46,7 +46,7 @@ async function main() {
   const root = path.resolve("prisma/migrations");
   const names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
   const index = names.indexOf(MIGRATION);
-  assert.ok(index > 0 && index === names.length - 1, "C-8b is the last migration");
+  assert.ok(index > 0, "C-8b is among the migrations"); // later ones (S-3) are applied before the drift check
   const copy = (name: string) => cp(path.join(root, name), path.join(work, "migrations", name), { recursive: true });
   for (const name of ["migration_lock.toml", ...names.slice(0, index)]) await copy(name);
   // Prisma's output may carry connection details: only its code is kept.
@@ -165,10 +165,13 @@ async function main() {
   passed("The guard of a closed account still refuses writes on its store, orders and lines; an open account writes");
 
   stage = "NO_DRIFT";
+  // schema.prisma is the current one: the migrations after C-8b (S-3) go in first, so the comparison is against all of them.
+  for (const name of names.slice(index + 1)) await copy(name);
+  applied(deploy());
   const drift = cli("migrate", "diff", "--from-url", target.toString(), "--to-schema-datamodel", path.join(work, "schema.prisma"), "--script", "--exit-code");
   assert.equal(drift.status, 0, `DRIFT ${drift.code}`);
   applied(deploy());
-  passed("No drift between the database and schema.prisma (without the old models); a second deploy has nothing to do");
+  passed(`No drift between the database and schema.prisma (without the old models), with the ${names.length - index - 1} later migrations applied; a second deploy has nothing to do`);
 
   console.log(JSON.stringify({ success: true, migration: MIGRATION, seconds, results }, null, 2));
 }

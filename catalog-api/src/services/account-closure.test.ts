@@ -81,6 +81,8 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray) => { assert.match(sql.join(""), /FOR UPDATE SKIP LOCKED/); return job.phase === "COMPLETE" && !reconcileComplete ? [] : [{ id: job.id }]; };
     if (key === "$executeRaw") return async () => 0;
+    // S-3: the privacy phase runs its steps before the final cleanup; with nothing left to anonymize it changes 0 rows.
+    if (key === "$executeRawUnsafe") return async (sql: string, owner: string) => { assert.equal(owner, "owner"); if (!actions.includes("privacy")) actions.push("privacy"); return 0; };
     if (key === "accountClosureJob") return { findUniqueOrThrow: async () => structuredClone(job), update,
       updateMany: async (args: Prisma.AccountClosureJobUpdateArgs) => { update(args); return { count: 1 }; } };
     if (key === "businessProfile") return { findUnique: async (args: Prisma.BusinessProfileFindUniqueArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); return { logoUrl: businessLogo }; },
@@ -136,6 +138,7 @@ test("cleanup manifest survives restart; failed removal remains pending and is s
   assert.ok(restarted.actions.includes("catalogBanner"));
   // C-7b: no receipt of the store nor of «Mi negocio» outlives the account.
   assert.deepEqual(restarted.actions.filter(action => action === "storeReceipts"), ["storeReceipts"]);
+  assert.equal(restarted.actions[0], "privacy", "S-3: the privacy phase runs before the final cleanup");
 });
 
 test("cleanup refuses arbitrary bucket paths and keeps the job pending", async () => {

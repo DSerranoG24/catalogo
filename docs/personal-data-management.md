@@ -78,6 +78,19 @@ Una compra nueva requiere una clave nueva. Sin clave no puede distinguirse un
 reintento de una compra nueva: se conserva el contrato anterior por solicitud.
 La marca dura mientras exista su catálogo; no hay purga por antigüedad.
 
+## Anonimizar un cliente (S-3)
+
+Desde la ficha del cliente en Cartera. `GET /api/customers/:id/anonymization`
+(vista previa, solo lectura) y `POST /api/customers/:id/anonymize` con
+`{ "confirmation": "ANONIMIZAR" }`. Se bloquea (409) si el cliente tiene saldo en
+Cartera (debe, a favor o por cobrar de pedidos) o pedidos o ventas sin terminar.
+Anonimiza la ficha y sus copias en pedidos, ventas, abonos, pagos, deudas
+iniciales y garantías; conserva importes, fechas, cantidades y estados; deja un
+registro sin datos personales (`customer_privacy_events`). Es idempotente,
+irreversible y la base impide editar o reactivar la ficha. Los IMEI de los
+equipos vendidos se conservan hasta que el dueño decida. Detalle:
+[diagnóstico S-1, 11.3](s-1-diagnostico.md#113-anonimizar-cliente).
+
 ## Cerrar una cuenta
 
 `POST /api/auth/close`, con sesión, límite de intentos, confirmación
@@ -144,14 +157,22 @@ procesamiento, no una política de retención. Cada lote:
 2. CLEANING: elimina hasta 100 rutas persistidas y confirma su retirada del
    manifiesto después del éxito. Si falla Storage, siguen pendientes. Si falla
    el commit después de eliminar, repetir la eliminación es seguro.
-3. Sin rutas pendientes, elimina las publicaciones de inventario (desde C-1b,
+3. Desde S-3, sin rutas pendientes, la **fase de privacidad** (`privacy-cleanup.ts`): en
+   lotes de hasta 200 filas por paso, borra todos los recibos de idempotencia y
+   anonimiza los datos de clientes y terceros (nombres, teléfonos, correos,
+   direcciones, notas, motivos del cliente, proveedores, referencias de pago, IMEI y
+   seriales). Conserva importes, fechas, cantidades y estados. Cada lote confirma y
+   el siguiente sigue; cuando no queda nada, pasa al paso 4. Corre también en las
+   cuentas cerradas antes de S-3, por la reconciliación de COMPLETE. Detalle y
+   listas: [diagnóstico S-1, 11](s-1-diagnostico.md#11-s-3-limpieza-de-privacidad-al-cerrar-y-anonimizar-cliente-implementada-rama-s-3).
+4. Terminada la fase de privacidad, elimina las publicaciones de inventario (desde C-1b,
    antes que nada: si no, atascaban el cierre), productos/categorías/banners y catálogos SIN
    pedidos, y las filas de fotos del inventario (`InventoryItemImage`). Los
    artículos se conservan. Conserva los catálogos técnicos con pedidos y las líneas históricas;
    productId pasa a null por la FK existente. Limpia el perfil actual de los
    catálogos y el usuario: email técnico `id@closed.invalid`, sin nombre,
    contraseña ni Google. Conserva closedAt e historial autorizado.
-4. COMPLETE significa que terminó ese ciclo. Se reabre el escaneo tras cinco
+5. COMPLETE significa que terminó ese ciclo. Se reabre el escaneo tras cinco
    minutos para recoger finalizaciones remotas tardías de subidas o huérfanos
    que aparezcan tras un timeout o reinicio. Ese mismo ciclo limpia las fotos
    del inventario de las cuentas cerradas antes de C-1. No certifica la eliminación de

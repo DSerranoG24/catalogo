@@ -133,6 +133,11 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('[data-account-back-link]').length`), 1);
   assert.ok(await evaluate(`window.__firstAccountBackLink===document.querySelector('[data-account-back-link]')&&window.__firstAccountBackLink.isConnected`));
   checks.push('Option B keeps the form on /dashboard/cuenta; one back link survives hydration without remounting');
+  const privacyText = await evaluate(`document.querySelector('[data-closure-privacy]')?.textContent.replace(/\\s+/g,' ')??''`);
+  for (const part of ['no se puede deshacer', 'Se conserva:', 'importes, fechas, cantidades y estados', 'Se borra o anonimiza:', 'teléfonos', 'proveedores', 'IMEI y seriales', 'comprobantes internos'])
+    assert.ok(privacyText.includes(part), `Closure privacy notice lacks «${part}»: ${privacyText}`);
+  assert.ok((await evaluate(`document.querySelector('form label input[type=checkbox]')?.parentElement.textContent`)).includes('sin vuelta atrás'));
+  checks.push('S-3: the closure screen says it is irreversible, what is kept (amounts, dates, quantities, states) and what is deleted or anonymized (customers, suppliers, IMEI and serials, receipts)');
   for (const width of [320, 390, 1024, 1440]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Account form overflow at ' + width);

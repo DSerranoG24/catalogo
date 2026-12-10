@@ -68,7 +68,7 @@ function fixture() {
         assert.ok(ownerId);
         const row: Customer = { id: randomUUID(), ownerId, fullName: args.data.fullName, phone: args.data.phone,
           email: args.data.email ?? null, address: args.data.address ?? null, notes: args.data.notes ?? null,
-          archivedAt: null, creditLimit: null, createdAt: new Date(rows.length * 1000), updatedAt: new Date(rows.length * 1000) };
+          archivedAt: null, anonymizedAt: null, creditLimit: null, createdAt: new Date(rows.length * 1000), updatedAt: new Date(rows.length * 1000) };
         rows.push(row); return structuredClone(row);
       },
       findMany: async (args: Prisma.CustomerFindManyArgs) => {

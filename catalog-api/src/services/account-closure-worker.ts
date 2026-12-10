@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
 import { isStoredFilePath } from "./storage-path";
+import { runAccountPrivacyBatch } from "./privacy-cleanup";
 
 export type ClosureStorage = {
   list(prefix: string, offset: number): Promise<{ name: string; folder: boolean }[]>;
@@ -66,6 +67,12 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
         await storage.remove(batch);
         // If the DB commit fails after Storage succeeds, retrying removal is safe.
         await tx.accountClosureJob.update({ where: { id: job.id }, data: { pendingPaths: job.pendingPaths.slice(batch.length), attempts: { increment: 1 } } });
+        return true;
+      }
+      // S-3: the privacy phase, in batches (each one commits; the next tick continues). Its steps only pick what is not anonymous yet,
+      // so it is resumable and also runs on accounts closed before S-3, which reach this point through the reconciliation of COMPLETE.
+      if (await runAccountPrivacyBatch(tx, job.userId) > 0) {
+        await tx.accountClosureJob.update({ where: { id: job.id }, data: { attempts: { increment: 1 } } });
         return true;
       }
       await tx.$executeRaw`SET LOCAL app.account_closure_worker = 'on'`;

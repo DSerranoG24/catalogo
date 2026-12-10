@@ -14,9 +14,9 @@ import { addDays, bogotaToday, formatDay } from "../lib/fiado-ui.mjs";
 const today = bogotaToday(), day = n => addDays(today, n), now = () => new Date().toISOString();
 const checks = [], mutations = [], unknown = [];
 const PAGE = 3; // the real API pages by 25; a small page exercises «Ver más clientes»
-let empty = true, dropNext = null, settings = { defaultTermDays: 30, version: 0 }, summaryOverride = null;
+let empty = true, anonymizationApi = true, dropNext = null, settings = { defaultTermDays: 30, version: 0 }, summaryOverride = null;
 class Fail extends Error { constructor(status, code, details = {}) { super(code); this.status = status; this.code = code; this.details = details; } }
-const person = (fullName, phone, creditLimit = null, credit = 0n) => ({ id: randomUUID(), fullName, phone, creditLimit, credit, archivedAt: null });
+const person = (fullName, phone, creditLimit = null, credit = 0n) => ({ id: randomUUID(), fullName, phone, creditLimit, credit, archivedAt: null, anonymizedAt: null });
 const andrea = person("Andrea López", "3005550142", 500000n), carlos = person("Carlos Pérez", "3104440001", 500000n), diego = person("Diego Torres", "3125550003");
 const luisa = person("Luisa Gómez", "6015550142"), marta = person("Marta Cárdenas", "3001112222", null, 30000n);
 const nora = person("Nora Ruiz", "3015550099"); // owes nothing: only in GET /customers (F2-4c)
@@ -55,7 +55,7 @@ const statementOf = c => {
   }
   moves.sort((a, b) => a.at.localeCompare(b.at));
   let running = 0n;
-  return { asOf: today, customer: { id: c.id, fullName: c.fullName, phone: c.phone, archivedAt: null, creditLimit: c.creditLimit === null ? null : c.creditLimit.toString() },
+  return { asOf: today, customer: { id: c.id, fullName: c.fullName, phone: c.phone, archivedAt: c.archivedAt, creditLimit: c.creditLimit === null ? null : c.creditLimit.toString() },
     debt: debt.toString(), overdue: open.filter(d => d.dueDate < today).reduce((t, d) => t + balanceOf(d), 0n).toString(), pendingOrderBalance: "0", credit: c.credit.toString(), exposure: debt.toString(),
     creditLimit: c.creditLimit === null ? null : c.creditLimit.toString(), creditLimitExceeded: c.creditLimit !== null && debt > c.creditLimit, creditBalance: c.credit.toString(),
     documents: open.map(d => ({ type: d.type, id: d.id, dueDate: d.dueDate, status: d.dueDate < today ? "OVERDUE" : diff(today, d.dueDate) <= 7 ? "DUE_SOON" : "CURRENT",
@@ -158,6 +158,16 @@ function mutate(method, url, body) {
     c.creditLimit = body.creditLimit === "" ? null : BigInt(body.creditLimit);
     return { status: 200, body: { success: true, customer: { id: c.id, fullName: c.fullName, phone: c.phone, creditLimit: c.creditLimit === null ? null : c.creditLimit.toString() }, warnings: [] } };
   }
+  m = p.match(/^\/api\/customers\/([^/]+)\/anonymize$/);
+  if (method === "POST" && m) { // S-3: strict body, typed word, blocked by balance, idempotent.
+    const c = customerOf(m[1]); if (!c) throw new Fail(404, "CUSTOMER_NOT_FOUND");
+    if (Object.keys(body).some(k => k !== "confirmation") || body.confirmation !== "ANONIMIZAR") throw new Fail(400, "ANONYMIZE_CONFIRMATION_REQUIRED");
+    if (c.anonymizedAt) return { status: 200, body: { success: true, idempotent: true } };
+    const v = anonymizationOf(c);
+    if (v.blockers.length) throw new Fail(409, v.blockers[0], { details: { debt: v.debt, credit: v.credit, pendingOrderBalance: "0" } });
+    Object.assign(c, { fullName: "Cliente anónimo", phone: `ANON-${c.id.slice(0, 8)}`, archivedAt: now(), anonymizedAt: now() });
+    return { status: 200, body: { success: true, idempotent: false } };
+  }
   if (method === "PUT" && p === "/api/receivables/settings") {
     if (Object.keys(body).some(k => !["expectedVersion", "defaultTermDays"].includes(k))) throw new Fail(400, "INVALID_PAYMENT_INPUT");
     if (body.expectedVersion !== undefined && body.expectedVersion !== settings.version) throw new Fail(409, "VERSION_CONFLICT");
@@ -167,6 +177,9 @@ function mutate(method, url, body) {
   if (method === "POST" && p === "/api/expenses/scheduled/sync") return { status: 200, body: { success: true, result: { generated: 0, pendingCount: 0 } } };
   return null;
 }
+const anonymizationOf = c => { const debt = debtOf(c), credit = empty ? 0n : c.credit, blocked = !c.anonymizedAt && (debt !== 0n || credit !== 0n);
+  return { customerId: c.id, anonymizedAt: c.anonymizedAt, debt: debt.toString(), credit: credit.toString(), pendingOrderBalance: "0", openOrders: 0, openSales: 0,
+    blockers: blocked ? ["CUSTOMER_HAS_BALANCE"] : [], canAnonymize: !c.anonymizedAt && !blocked }; };
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } };
@@ -200,6 +213,8 @@ function read(url) {
   }
   let m = p.match(/^\/api\/customers\/([^/]+)\/receivables$/);
   if (m) { const c = customerOf(m[1]); if (!c) throw new Fail(404, "CUSTOMER_NOT_FOUND"); return { result: statementOf(c) }; }
+  m = p.match(/^\/api\/customers\/([^/]+)\/anonymization$/);
+  if (m) { if (!anonymizationApi) throw new Fail(404, "NOT_FOUND"); const c = customerOf(m[1]); if (!c) throw new Fail(404, "CUSTOMER_NOT_FOUND"); return { success: true, preview: anonymizationOf(c) }; }
   if (p === "/api/sales") return { result: [saleView(andreaSale)] };
   m = p.match(/^\/api\/sales\/([^/]+)$/);
   if (m) { const d = docs.find(x => x.id === m[1] && x.type === "SALE"); if (!d) throw new Fail(404, "NOT_FOUND"); return { result: saleView(d) }; }
@@ -602,6 +617,45 @@ try {
     await waitDebt(0);
     await shot("375-sin-deuda");
     checks.push("Mobile 375 px (F2-4c): rows without overlaps; «pedro» shows «Otros clientes» and his $ 0 account opens in the bottom sheet");
+
+    // 19. S-3 «Anonimizar cliente» (1440 px): disabled with the reason and the balance; typed ANONIMIZAR; a previous API hides it.
+    await viewport(1440);
+    await go("/dashboard/cartera");
+    await waitFor(`document.querySelector('[data-cartera-row]')`, "lista");
+    await openCustomer(andrea);
+    await waitFor(inPanel('[data-customer-anonymize="blocked"]'), "anonimizar bloqueado");
+    const blocked = await evaluate(`${inPanel("[data-customer-anonymize]")}.innerText.replace(/\\s+/g," ")`);
+    assert.ok(blocked.includes("tiene saldo en Cartera") && blocked.includes(`Te debe ${money(debtOf(andrea))}`), blocked);
+    assert.equal(await evaluate(`${inPanel("[data-open-anonymize]")}.disabled`), true, "button disabled with a balance");
+    await shot("1440-anonimizar-bloqueado");
+    await setValue("#cartera-search", "pedro");
+    await waitFor(`document.querySelector('[data-other-customer="${pedro.id}"]')`, "Pedro en «Otros clientes»");
+    await click(`document.querySelector('[data-other-customer="${pedro.id}"] button')`, "Pedro");
+    await waitFor(`${panelRoot}?.dataset.carteraCustomer===${JSON.stringify(pedro.id)}&&${inPanel('[data-customer-anonymize="ready"]')}`, "anonimizar disponible");
+    const warning = await evaluate(`${inPanel("[data-customer-anonymize]")}.innerText.replace(/\\s+/g," ")`);
+    assert.ok(warning.includes("No se puede deshacer") && warning.includes("Se conservan importes, fechas, cantidades y estados"), warning);
+    await click(inPanel("[data-open-anonymize]"), "Anonimizar cliente");
+    await waitFor(inPanel("#anonymize-confirmation"), "confirmación");
+    await fill("#anonymize-confirmation", "anonimizar");
+    assert.equal(await evaluate(`${inPanel("[data-submit-anonymize]")}.disabled`), true, "only the exact word");
+    await fill("#anonymize-confirmation", "ANONIMIZAR");
+    await shot("1440-anonimizar-confirmar");
+    await click(inPanel("[data-submit-anonymize]"), "Sí, anonimizar");
+    await waitFor(inPanel("[data-customer-anonymized]"), "cliente anonimizado");
+    await waitText("Cliente anonimizado. Sus datos personales se borraron.");
+    await waitFor(`document.querySelector('#cartera-customer-title')?.textContent==="Cliente anónimo"`, "nombre anónimo");
+    assert.deepEqual(last(`/customers/${pedro.id}/anonymize`).body, { confirmation: "ANONIMIZAR" });
+    assert.equal(mutations.filter(m => m.path.endsWith("/anonymize")).length, 1, "one request");
+    assert.ok(!(await evaluate(`Boolean(${inPanel("[data-open-anonymize]")})`)), "no button once anonymized");
+    assert.ok(!(await evaluate(`${panelRoot}.innerText`)).includes("Pedro Nuevo"), "the old name is gone from the card");
+    anonymizationApi = false; // a previous API (without S-3) answers 404: the section is not shown
+    await go("/dashboard/cartera");
+    await waitFor(`document.querySelector('[data-cartera-row]')`, "lista");
+    await openCustomer(andrea);
+    await new Promise(r => setTimeout(r, 400));
+    assert.ok(!(await evaluate(`Boolean(${inPanel("[data-customer-anonymize]")})`)), "hidden with a previous API");
+    anonymizationApi = true;
+    checks.push("S-3 «Anonimizar cliente»: with a balance the button is disabled with the reason and «Te debe $ …»; at $ 0 the warning (irreversible, what is kept), the exact typed ANONIMIZAR, one POST with { confirmation }, then «Cliente anónimo» without the button; a previous API (404) hides the section");
 
     await noRawCodes();
     assert.deepEqual(unknown, [], "every request was expected");

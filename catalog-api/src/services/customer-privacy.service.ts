@@ -1,0 +1,130 @@
+import { Prisma } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { prisma } from "../config/prisma";
+import { lockAccountForMoney } from "../repositories/account-lock";
+import { presentCustomer } from "../repositories/customer.repository";
+import { bogotaToday } from "./receivables";
+import { customerFigures } from "./receivables.service";
+
+type Tx = Prisma.TransactionClient;
+
+export const ANONYMIZE_CONFIRMATION = "ANONIMIZAR";
+
+export class CustomerPrivacyError extends Error {
+  constructor(readonly code: string, readonly status: number, readonly details?: Record<string, string | number>) { super(code); }
+}
+
+/**
+ * «Anonimizar cliente» (S-3, docs/s-1-diagnostico.md 9.3 y 11): atiende una solicitud de supresión sin cerrar la cuenta.
+ *
+ * Una transacción, en el orden de bloqueo de Agents.md: lockAccountForMoney -> pedidos del cliente -> cliente -> sus ventas ->
+ * sus reclamos (FOR UPDATE, por id). No tiene recibo de idempotencia: repetirla sobre un cliente ya anonimizado responde el mismo
+ * cliente con idempotent: true y no escribe nada.
+ *
+ * Se bloquea si el cliente tiene saldo en Cartera (por cobrar, a favor o por cobrar de pedidos: CUSTOMER_HAS_BALANCE) o documentos
+ * abiertos que todavía copiarían sus datos (pedidos pendientes o confirmados, ventas en borrador o confirmadas:
+ * CUSTOMER_HAS_OPEN_DOCUMENTS).
+ *
+ * Con el ámbito de privacidad del cliente (SET LOCAL app.privacy_scope), anonimiza la ficha (que queda archivada y ya no cambia) y
+ * sus copias en ventas, pedidos, abonos, deudas iniciales, cambios de vencimiento y garantías; borra sus recibos antiguos (anteriores
+ * a S-2) y los de pedido-cliente; y deja un registro sin datos personales (cliente, fecha y actor). Los IMEI y seriales de los
+ * equipos vendidos no se tocan hasta que el dueño decida (docs/s-1-diagnostico.md 11).
+ */
+export function makeCustomerPrivacyService(database = prisma) {
+  async function preview(tx: Tx, ownerId: string, customerId: string) {
+    const customer = await tx.customer.findFirst({ where: { id: customerId, ownerId } });
+    if (!customer) throw new CustomerPrivacyError("CUSTOMER_NOT_FOUND", 404);
+    const figures = await customerFigures(tx, ownerId, customerId, bogotaToday(new Date()));
+    const [open] = await tx.$queryRaw<{ orders: number; sales: number }[]>`
+      SELECT (SELECT COUNT(*) FROM orders o JOIN catalogs c ON c.id = o."catalogId"
+               WHERE o."customerId" = ${customerId} AND c."userId" = ${ownerId} AND o.status IN ('PENDING', 'CONFIRMED'))::int AS orders,
+             (SELECT COUNT(*) FROM "Sale" s WHERE s."customerId" = ${customerId} AND s."userId" = ${ownerId} AND s.status IN ('DRAFT', 'CONFIRMED'))::int AS sales`;
+    const balance = { debt: figures.debt, credit: figures.credit, pendingOrderBalance: figures.pendingOrderBalance };
+    const blockers = [
+      ...(balance.debt !== 0n || balance.credit !== 0n || balance.pendingOrderBalance !== 0n ? ["CUSTOMER_HAS_BALANCE"] : []),
+      ...(open!.orders || open!.sales ? ["CUSTOMER_HAS_OPEN_DOCUMENTS"] : []),
+    ];
+    return { customer, balance, openOrders: open!.orders, openSales: open!.sales, blockers };
+  }
+  const money = (b: { debt: bigint; credit: bigint; pendingOrderBalance: bigint }) =>
+    ({ debt: b.debt.toString(), credit: b.credit.toString(), pendingOrderBalance: b.pendingOrderBalance.toString() });
+
+  return {
+    /** What the card shows before the button: whether it can be anonymized, and why not (balance, open documents). Read-only. */
+    async preview(ownerId: string, customerId: string) {
+      return database.$transaction(async tx => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        if (!await tx.user.findFirst({ where: { id: ownerId, closedAt: null }, select: { id: true } })) throw new CustomerPrivacyError("ACCOUNT_CLOSED", 401);
+        const p = await preview(tx, ownerId, customerId);
+        const anonymized = p.customer.anonymizedAt !== null;
+        return { customerId, anonymizedAt: p.customer.anonymizedAt, ...money(p.balance), openOrders: p.openOrders, openSales: p.openSales,
+          blockers: anonymized ? [] : p.blockers, canAnonymize: !anonymized && p.blockers.length === 0 };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    },
+
+    async anonymize(ownerId: string, customerId: string, input: { confirmation: string }) {
+      if (input.confirmation !== ANONYMIZE_CONFIRMATION) throw new CustomerPrivacyError("ANONYMIZE_CONFIRMATION_REQUIRED", 400);
+      return database.$transaction(async tx => {
+        await lockAccountForMoney(tx, ownerId);
+        if (!await tx.customer.findFirst({ where: { id: customerId, ownerId }, select: { id: true } })) throw new CustomerPrivacyError("CUSTOMER_NOT_FOUND", 404);
+        // Order -> customer -> sales -> claims, each by id.
+        await tx.$queryRaw`SELECT o.id FROM orders o JOIN catalogs c ON c.id = o."catalogId" WHERE o."customerId" = ${customerId} AND c."userId" = ${ownerId} ORDER BY o.id FOR UPDATE OF o`;
+        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} AND "ownerId" = ${ownerId} FOR UPDATE`;
+        const sales = (await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Sale" WHERE "customerId" = ${customerId} AND "userId" = ${ownerId} ORDER BY id FOR UPDATE`).map(r => r.id);
+        const claims = sales.length ? (await tx.$queryRaw<{ id: string }[]>`SELECT id FROM warranty_claims WHERE "ownerId" = ${ownerId} AND "saleId" IN (${Prisma.join(sales)}) ORDER BY id FOR UPDATE`).map(r => r.id) : [];
+
+        const p = await preview(tx, ownerId, customerId);
+        if (p.customer.anonymizedAt) return { customer: presentCustomer(p.customer), idempotent: true };
+        if (p.blockers.includes("CUSTOMER_HAS_BALANCE")) throw new CustomerPrivacyError("CUSTOMER_HAS_BALANCE", 409, money(p.balance));
+        if (p.blockers.includes("CUSTOMER_HAS_OPEN_DOCUMENTS")) throw new CustomerPrivacyError("CUSTOMER_HAS_OPEN_DOCUMENTS", 409, { openOrders: p.openOrders, openSales: p.openSales });
+
+        await tx.$executeRaw`SELECT set_config('app.privacy_scope', ${`customer:${ownerId}:${customerId}`}, true)`;
+        const debts = (await tx.customerOpeningDebt.findMany({ where: { ownerId, customerId }, select: { id: true } })).map(d => d.id);
+        const receipts = (await tx.customerReceipt.findMany({ where: { ownerId, customerId }, select: { id: true } })).map(r => r.id);
+        const inList = (ids: string[]) => ids.length ? Prisma.join(ids) : Prisma.sql`NULL`;
+        const anon = (column: string) => Prisma.raw(`"${column}" = CASE WHEN "${column}" IS NULL THEN NULL ELSE privacy_text(id) END`);
+
+        // The customer first: the triggers let its copies change only once it is anonymized.
+        await tx.$executeRaw`UPDATE customers SET "fullName" = privacy_name(), phone = privacy_text(id), email = NULL, address = NULL, notes = NULL,
+          "archivedAt" = COALESCE("archivedAt", CURRENT_TIMESTAMP), "anonymizedAt" = CURRENT_TIMESTAMP WHERE id = ${customerId} AND "ownerId" = ${ownerId}`;
+        await tx.$executeRaw`UPDATE orders SET "customerName" = privacy_name(), "customerPhone" = '', "customerEmail" = NULL, "customerAddress" = NULL, notes = NULL,
+          "anonymizedAt" = COALESCE("anonymizedAt", CURRENT_TIMESTAMP)
+          WHERE "customerId" = ${customerId} AND "catalogId" IN (SELECT id FROM catalogs WHERE "userId" = ${ownerId})`;
+        if (sales.length) {
+          await tx.$executeRaw`UPDATE "Sale" SET "customerName" = CASE WHEN "customerName" IS NULL THEN NULL ELSE privacy_name() END, "customerPhone" = NULL,
+            "customerNameSnapshot" = CASE WHEN "customerNameSnapshot" IS NULL THEN NULL ELSE privacy_name() END, "customerPhoneSnapshot" = NULL, "customerEmailSnapshot" = NULL
+            WHERE id IN (${Prisma.join(sales)})`;
+          await tx.$executeRaw`UPDATE "SaleLine" SET ${anon("discountReason")} WHERE "saleId" IN (${Prisma.join(sales)})`;
+          await tx.$executeRaw`UPDATE "SaleReturn" SET ${anon("reason")} WHERE "saleId" IN (${Prisma.join(sales)})`;
+          await tx.$executeRaw`UPDATE inventory_unit_events SET ${anon("reason")} WHERE "ownerId" = ${ownerId} AND "saleId" IN (${Prisma.join(sales)})`;
+          await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'SALE' AND "saleId" IN (${Prisma.join(sales)})`;
+        }
+        await tx.$executeRaw`UPDATE sale_payment_entries SET ${anon("methodNote")}, ${anon("reference")}, ${anon("reason")}
+          WHERE "ownerId" = ${ownerId} AND ("saleId" IN (${inList(sales)}) OR "openingDebtId" IN (${inList(debts)}))`;
+        await tx.$executeRaw`UPDATE customer_credit_entries SET ${anon("methodNote")}, ${anon("reference")}, ${anon("reason")} WHERE "ownerId" = ${ownerId} AND "customerId" = ${customerId}`;
+        await tx.$executeRaw`UPDATE customer_receipts SET ${anon("methodNote")}, ${anon("reference")} WHERE "ownerId" = ${ownerId} AND "customerId" = ${customerId}`;
+        await tx.$executeRaw`UPDATE customer_opening_debts SET ${anon("note")}, ${anon("voidReason")} WHERE "ownerId" = ${ownerId} AND "customerId" = ${customerId}`;
+        await tx.$executeRaw`UPDATE receivable_due_date_changes SET ${anon("reason")}
+          WHERE "ownerId" = ${ownerId} AND ("saleId" IN (${inList(sales)}) OR "openingDebtId" IN (${inList(debts)}))`;
+        if (claims.length) {
+          await tx.$executeRaw`UPDATE warranty_claims SET ${anon("customerReason")}, ${anon("outOfWarrantyReason")}, ${anon("resolutionReason")} WHERE id IN (${Prisma.join(claims)})`;
+          await tx.$executeRaw`UPDATE warranty_claim_events SET ${anon("reason")} WHERE "claimId" IN (${Prisma.join(claims)})`;
+          await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'WARRANTY' AND "warrantyClaimId" IN (${Prisma.join(claims)})`;
+        }
+
+        // Receipts: those of order-customer links, and the old ones (before S-2, with the whole answer) of its own resources.
+        const legacy = Prisma.sql`("responseSnapshot" ->> 'receiptFormat') IS DISTINCT FROM '2'`;
+        await tx.$executeRaw`DELETE FROM order_customer_operations WHERE "ownerId" = ${ownerId} AND "customerId" = ${customerId}`;
+        if (sales.length) await tx.$executeRaw`DELETE FROM "SaleOperation" WHERE "userId" = ${ownerId} AND "saleId" IN (${Prisma.join(sales)}) AND "responseSnapshot" IS NOT NULL AND ${legacy}`;
+        await tx.$executeRaw`DELETE FROM sale_money_operations WHERE "ownerId" = ${ownerId} AND ${legacy}
+          AND "resourceId" IN (${Prisma.join([customerId, ...sales, ...debts, ...receipts])})`;
+        if (claims.length) await tx.$executeRaw`DELETE FROM compatibility_operations WHERE "ownerId" = ${ownerId} AND "resourceKind" LIKE 'WARRANTY_CLAIM%' AND ${legacy}
+          AND "resourceId" IN (${Prisma.join(claims)})`;
+        await tx.$executeRaw`SELECT set_config('app.privacy_scope', '', true)`;
+
+        await tx.customerPrivacyEvent.create({ data: { id: randomUUID(), ownerId, customerId, actorId: ownerId } });
+        return { customer: presentCustomer(await tx.customer.findFirstOrThrow({ where: { id: customerId, ownerId } })), idempotent: false };
+      }, { timeout: 30000 });
+    },
+  };
+}

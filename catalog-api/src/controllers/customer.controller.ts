@@ -20,6 +20,7 @@ export function makeCustomerController(service = makeCustomerService()) {
       } catch (error) {
         if (error instanceof z.ZodError) return res.status(400).json({ success: false, error: "INVALID_CUSTOMER_INPUT", message: "Revisa el nombre, teléfono, correo y los demás campos ingresados." });
         if (error instanceof Error && error.message === "CUSTOMER_NOT_FOUND") return res.status(404).json({ success: false, error: "CUSTOMER_NOT_FOUND", message: "Cliente no encontrado" });
+        if (error instanceof Error && error.message === "CUSTOMER_ANONYMIZED") return res.status(409).json({ success: false, error: "CUSTOMER_ANONYMIZED", message: "Este cliente fue anonimizado: ya no se puede editar ni reactivar." });
         if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ success: false, error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
         return res.status(500).json({ success: false, error: "CUSTOMER_OPERATION_FAILED", message: "No se pudo completar la operación de clientes. Puedes reintentar." });
       }

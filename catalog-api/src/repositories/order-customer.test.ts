@@ -14,7 +14,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 const owner = randomUUID(), other = randomUUID();
 const fields = { fullName: "Comprador", phone: "3000000000", email: "buyer@example.invalid", address: "Dirección de prueba", notes: "Nota del pedido" };
 function customer(ownerId = owner, phone = fields.phone): Customer {
-  return { id: randomUUID(), ownerId, fullName: "Ficha existente", phone, email: null, address: null, notes: null, archivedAt: null, creditLimit: null, createdAt: new Date(0), updatedAt: new Date(0) };
+  return { id: randomUUID(), ownerId, fullName: "Ficha existente", phone, email: null, address: null, notes: null, archivedAt: null, anonymizedAt: null, creditLimit: null, createdAt: new Date(0), updatedAt: new Date(0) };
 }
 type Source = Pick<Order, "id" | "customerId" | "status" | "anonymizedAt" | "customerName" | "customerPhone" | "customerEmail" | "customerAddress" | "notes"> & { ownerId: string };
 type LinkedSale = Pick<Sale, "id" | "sourceOrderId" | "userId" | "customerId" | "customerNameSnapshot" | "customerPhoneSnapshot" | "customerEmailSnapshot" | "status" | "version" | "total">;
@@ -71,7 +71,7 @@ function fixture() {
       },
       create: async (args: Prisma.CustomerCreateArgs) => {
         const data = args.data; assert.ok(data.ownerId);
-        const row: Customer = { id: randomUUID(), ownerId: data.ownerId, fullName: data.fullName, phone: data.phone, email: data.email ?? null, address: data.address ?? null, notes: data.notes ?? null, archivedAt: null, creditLimit: null, createdAt: new Date(), updatedAt: new Date() };
+        const row: Customer = { id: randomUUID(), ownerId: data.ownerId, fullName: data.fullName, phone: data.phone, email: data.email ?? null, address: data.address ?? null, notes: data.notes ?? null, archivedAt: null, anonymizedAt: null, creditLimit: null, createdAt: new Date(), updatedAt: new Date() };
         customers.push(row); writes++; return structuredClone(row);
       },
     };
