@@ -84,6 +84,14 @@ function takeUnits(s, picks, deliver) {
 
 function mutate(method, p, body) {
   let m;
+  // I-8b: «Nuevo producto» sends the quick creation (contract 9.11); a phone is created without stock.
+  if (method === "POST" && p === "/api/inventory/skus/suggest") return { status: 200, body: { result: { rows: body.rows.map((r, i) => ({ sku: r.sku ?? `SAM-A15${i ? `-${i + 1}` : ""}`, generated: !r.sku, available: true, reason: null })) } } };
+  if (method === "POST" && p === "/api/inventory/products/quick") return writeOnce(body, () => {
+    assert.ok(body.variants.every(v => v.initialStock === 0), "a phone starts without stock");
+    const created = product(body.product.name, body.product.kind, { brand: body.product.brand ?? null });
+    const made = body.variants.map(row => item(created, row.sku.toUpperCase(), { price: row.price ?? "0", cost: row.cost ?? null, condition: row.condition, attributes: row.attributes, warrantyDays: row.warrantyDays }));
+    return { product: view(created), variantIds: made.map(v => v.id), entries: [], totals: { variants: made.length, stock: 0, valueAtCost: "0", entriesWithoutCost: 0 } };
+  });
   if (method === "POST" && p === "/api/inventory/products") return writeOnce(body, () => {
     const created = product(body.name, body.kind ?? "QUANTITY", { brand: body.brand ?? null });
     const v = item(created, body.variant.sku.toUpperCase(), { price: body.variant.price ?? "0", cost: body.variant.cost ?? null, condition: body.variant.condition, attributes: body.variant.attributes ?? [],
@@ -275,16 +283,21 @@ try {
 
     // 2. Agregar producto «Por unidad (IMEI)»: the warranty follows the condition.
     await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
-    await waitFor(`${dialog}?.querySelector('[data-new-product]')`, "diálogo");
-    await evaluate(`${dialog}.querySelector('[data-kind-option="UNIT"] input').click()`);
-    await waitText("Garantía: 180 días (nuevo)");
-    await setValue("#new-product-name", "Samsung A15"); await setValue("#new-product-sku", "SAM-A15-U"); await setValue("#new-product-condition", "USED");
-    await waitText("Garantía: 30 días (usado o reacondicionado)");
-    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear producto");
-    await waitText("Registra sus equipos con el IMEI en la pestaña Equipos.");
-    assert.equal(last("/inventory/products").body.kind, "UNIT");
-    assert.equal(items.at(-1).warrantyDays, 30, "used: 30 days");
-    checks.push("Agregar producto: «Por cantidad» or «Por unidad (IMEI)»; a phone shows its warranty from the condition (180 new, 30 used) and is created with kind UNIT");
+    await waitFor(`document.querySelector('[data-new-product]')`, "formulario");
+    await evaluate(`document.querySelector('[data-kind-option="UNIT"] input').click()`);
+    await waitFor(`document.querySelector('#common-warranty')?.value==="180"`, "garantía de un equipo nuevo");
+    await waitText("Los celulares se crean sin existencias. Después de guardar, usa «Registrar IMEI» para cargar cada equipo.");
+    assert.equal(await evaluate(`Boolean(document.querySelector('#common-initial'))`), false, "a phone has no initial stock");
+    await setValue("#new-product-name", "Samsung A15"); await setValue("#common-condition", "USED");
+    await waitFor(`document.querySelector('#common-warranty').value==="30"`, "garantía de usado");
+    await setValue("#attribute-0-name", "Capacidad"); await setValue("#attribute-0-values", "128 GB, 256 GB");
+    await waitFor(`document.querySelector('#row-1-sku')?.value==="SAM-A15-2"`, "SKU sugeridos");
+    await click(`document.querySelector('[data-submit-product]')`, "Crear producto");
+    await waitText("Producto creado con 2 variantes. Registra los IMEI de cada equipo en la pestaña Equipos.");
+    await waitFor(`location.search.includes("variante=")&&${panel}?.querySelector('#inventory-product-title')?.textContent==="Samsung A15"`, "ficha del celular en Equipos");
+    assert.equal(last("/products/quick").body.product.kind, "UNIT");
+    assert.deepEqual(items.slice(-2).map(v => [v.warrantyDays, v.condition]), [[30, "USED"], [30, "USED"]], "used: 30 days");
+    checks.push("Agregar producto (I-8b form): «Por unidad (IMEI)» hides the initial stock and says to use «Registrar IMEI»; the warranty follows the condition (180 new, 30 used); two capacities create two variants with kind UNIT, no stock, and the ficha opens on the first one");
 
     // 3. Registrar equipos: a scan per Enter, a repeated IMEI marked before sending, the Luhn warning, an IMEI taken in the account.
     await go(`/dashboard/inventario?producto=${iphoneP.id}`);

@@ -13,7 +13,8 @@ import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, pars
 import { inBusiness, parseLookup, UNIT_STATUS } from "@/lib/inventory-units-ui.mjs";
 import { formatDay } from "@/lib/fiado-ui.mjs";
 import ProductPanel from "./ProductPanel";
-import { CategoriesDialog, GroupDialog, NewProductDialog, QuickAdjustDialog } from "./dialogs";
+import { CategoriesDialog, GroupDialog, QuickAdjustDialog } from "./dialogs";
+import { QuickProductSheet } from "./quick";
 import { Notice, Pill, Thumb, focus, primary, secondary, useInventoryCommand } from "./shared";
 import { STORE_VISIBILITY_PATH, StoreTag } from "./store";
 
@@ -276,7 +277,9 @@ export default function InventoryPage() {
     </div>
 
     <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title="Ficha del producto">{!desktop && panel}</Sheet>
-    <NewProductDialog open={dialog === "new"} onOpenChange={value => setDialog(value ? "new" : null)} categories={categories} onCreated={(id, kind) => { setDialog(null); changed(kind === "UNIT" ? "Producto creado. Registra sus equipos con el IMEI en la pestaña Equipos." : kind === "SERVICE" ? "Servicio creado. Ya aparece en Vender con su precio de lista." : "Producto creado. Registra una entrada para cargar existencias."); open(id); }} />
+    {/* I-8b: «Nuevo producto» with quick variants. A UNIT product opens on its first variant, where «Registrar IMEI» loads the phones. */}
+    {dialog === "new" && <QuickProductSheet open onOpenChange={value => setDialog(value ? "new" : null)} categories={categories}
+      onDone={(id, kind, message, firstVariantId) => { setDialog(null); changed(message); open(id, kind === "UNIT" ? firstVariantId : null); }} />}
     <CategoriesDialog open={dialog === "categories"} onOpenChange={value => setDialog(value ? "categories" : null)} onChanged={refresh} />
     {dialog && typeof dialog === "object" && <GroupDialog key={dialog.group} open onOpenChange={value => { if (!value) setDialog(null); }} products={[...selected.values()].map(product => products.find(row => row.id === product.id) ?? product)}
       onDone={(id, message) => { setDialog(null); setSelected(new Map()); changed(message); open(id); }} />}

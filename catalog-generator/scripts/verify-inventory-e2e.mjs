@@ -69,11 +69,13 @@ async function openProduct(name, tab) {
   await poll(() => evaluate(`document.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(name)}`));
   await press(`#tab-${tab}`);
 }
-async function newProduct(name, sku, minimum = "0") {
+// I-8b: «Nuevo producto» is the quick form; one row without attributes. The SKU the API suggests is replaced by the one given.
+async function newProduct(name, sku, minimum = "0", submit = true) {
   if (!await evaluate("Boolean(document.querySelector('[data-new-product]'))")) await press("[data-new-product-open]");
   await poll(() => evaluate("Boolean(document.querySelector('[data-new-product]'))"));
-  await fillSelector("#new-product-name", name); await fillSelector("#new-product-sku", sku); await fillSelector("#new-product-minimum", minimum);
-  await press("[data-submit-product]");
+  await fillSelector("#new-product-name", name); await fillSelector("#common-minimum", minimum);
+  if (sku !== null) { await poll(() => evaluate("Boolean(document.querySelector('#row-0-sku'))")); await fillSelector("#row-0-sku", sku); }
+  if (submit) await press("[data-submit-product]");
 }
 async function signIn(account, register = false) {
   await command("Page.navigate", { url: `${base}/login` });
@@ -185,15 +187,15 @@ try {
   assert.equal(await evaluate("'token' in JSON.parse(localStorage.getItem('catalogo-session'))"), false); pass();
 
   stage = "SKU_VALID_INVALID_DUPLICATE_AND_MINIMUM";
-  await newProduct("Artículo E2E", "   ");
-  await poll(() => evaluate("document.querySelector('[data-new-product] [role=alert]')?.textContent.includes('Escribe el SKU')"));
+  await newProduct("Artículo E2E", null, "0", false);
+  await poll(() => evaluate("document.querySelector('#row-0-sku')?.value==='ARTE2E'")); // suggested by POST /inventory/skus/suggest
   assert.equal(await db.inventoryItem.count(), 0);
   await newProduct("Artículo E2E", "e2e-%_\\", "3");
   await poll(async () => (await text()).includes("SKU E2E-%_\\"));
   const item = await db.inventoryItem.findFirstOrThrow({ where: { userId: ownerA.id, sku: "E2E-%_\\" } }); assert.equal(item.minimumStock, 3);
   await poll(() => evaluate("document.querySelector('[data-inventory-figure=\"Stock bajo\"]')?.textContent.includes('1 agotado')"));
   await newProduct("Duplicado E2E", "e2e-%_\\");
-  await poll(() => evaluate("document.querySelector('[data-new-product] [role=alert]')?.textContent.includes('Ese SKU ya está en uso')"));
+  await poll(() => evaluate("/Ese SKU ya (existe en tu inventario|está en uso)/.test(document.querySelector('[data-new-product]')?.innerText??'')"));
   assert.equal(await db.inventoryItem.count(), 1);
   assert.equal((await request("/inventory/items", "POST", { id: randomUUID(), name: "Invalid SKU", sku: "ß".repeat(80), minimumStock: 0 })).status, 400); pass();
 

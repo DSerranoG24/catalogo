@@ -3,144 +3,86 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Layers, Minus, Plus, Tag, Trash2 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
-import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
-import { parseAmountText, formatPesos } from "@/lib/pos-ui.mjs";
-import { BUCKETS, BUCKET_ACTIONS, CONDITIONS, bucketAvailable, lossPreview, offerPausedBy, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
-  type BucketAction, type Category, type Condition, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { AmountInput, Sheet } from "@/components/expenses/Sheet";
+import { formatPesos } from "@/lib/pos-ui.mjs";
+import { bulkEditRequest } from "@/lib/inventory-quick-ui.mjs";
+import { BUCKETS, BUCKET_ACTIONS, bucketAvailable, lossPreview, offerPausedBy, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
+  type BucketAction, type Category, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { field, focus, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
-import { unitWarranty } from "@/lib/inventory-units-ui.mjs";
 
-const money = (text: string) => { const value = parseAmountText(text); return value === null ? null : value.toString(); };
-const errorsView = (errors: string[]) => errors.length ? <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul> : null;
 
-// ---- Variant fields, shared by «Agregar producto» and «Agregar variante» ----
-export type VariantDraft = { attributeName: string; attributeValue: string; sku: string; barcode: string; condition: Condition; price: string; cost: string; minimumStock: string };
-export const emptyVariant = (): VariantDraft => ({ attributeName: "Diseño", attributeValue: "", sku: "", barcode: "", condition: "NEW", price: "", cost: "", minimumStock: "0" });
-/** The variant body of the API, or the errors to show. */
-export function variantBody(draft: VariantDraft): { body?: Record<string, unknown>; errors: string[] } {
-  const errors: string[] = [];
-  if (!draft.sku.trim()) errors.push("Escribe el SKU o código de la variante.");
-  if (draft.attributeValue.trim() && !draft.attributeName.trim()) errors.push("Escribe el nombre del atributo (por ejemplo, Diseño).");
-  if (draft.barcode.trim() && !/^[!-~]{1,64}$/.test(draft.barcode.trim())) errors.push("El código de barras va sin espacios, hasta 64 caracteres.");
-  const price = draft.price.trim() ? money(draft.price) : null, cost = draft.cost.trim() ? money(draft.cost) : null;
-  if (draft.price.trim() && price === null) errors.push("Escribe el precio en pesos.");
-  if (draft.cost.trim() && cost === null) errors.push("Escribe el costo en pesos.");
-  if (cost !== null && price === null) errors.push("El costo necesita un precio de venta.");
-  if (!/^\d{1,9}$/.test(draft.minimumStock.trim())) errors.push("El mínimo es un número entero, 0 o más.");
-  if (errors.length) return { errors };
-  return { errors, body: { sku: draft.sku.trim(), ...(draft.barcode.trim() ? { barcode: draft.barcode.trim() } : {}),
-    attributes: draft.attributeValue.trim() ? [{ name: draft.attributeName.trim(), value: draft.attributeValue.trim() }] : [], condition: draft.condition,
-    minimumStock: Number(draft.minimumStock.trim()), ...(price !== null ? { price } : {}), ...(cost !== null ? { cost } : {}) } };
-}
-export function VariantFields({ id, draft, onChange }: { id: string; draft: VariantDraft; onChange: (draft: VariantDraft) => void }) {
-  const set = (patch: Partial<VariantDraft>) => onChange({ ...draft, ...patch });
-  return <div className="grid gap-3 sm:grid-cols-2">
-    <label htmlFor={`${id}-attribute-name`} className={label}>Atributo<input id={`${id}-attribute-name`} maxLength={40} value={draft.attributeName} onChange={e => set({ attributeName: e.target.value })} className={field} /></label>
-    <label htmlFor={`${id}-attribute-value`} className={label}>Valor (diseño, color…)<input id={`${id}-attribute-value`} maxLength={80} value={draft.attributeValue} onChange={e => set({ attributeValue: e.target.value })} placeholder="Mármol negro" className={field} /></label>
-    <label htmlFor={`${id}-sku`} className={label}>SKU o código<input id={`${id}-sku`} maxLength={80} value={draft.sku} onChange={e => set({ sku: e.target.value })} className={field} /></label>
-    <label htmlFor={`${id}-barcode`} className={label}>Código de barras (opcional)<input id={`${id}-barcode`} maxLength={64} value={draft.barcode} onChange={e => set({ barcode: e.target.value })} className={field} /></label>
-    <label htmlFor={`${id}-price`} className={label}>Precio de venta<AmountInput id={`${id}-price`} value={draft.price} onChange={price => set({ price })} placeholder="35.000" /></label>
-    <label htmlFor={`${id}-cost`} className={label}>Costo (opcional)<AmountInput id={`${id}-cost`} value={draft.cost} onChange={cost => set({ cost })} placeholder="17.000" /></label>
-    <label htmlFor={`${id}-condition`} className={label}>Condición<select id={`${id}-condition`} value={draft.condition} onChange={e => set({ condition: e.target.value as Condition })} className={panelSelect}>
-      {Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
-    <label htmlFor={`${id}-minimum`} className={label}>Stock mínimo<input id={`${id}-minimum`} inputMode="numeric" maxLength={9} value={draft.minimumStock} onChange={e => set({ minimumStock: e.target.value })} className={field} /></label>
-  </div>;
-}
-
-// ---- Agregar producto ----
-export function NewProductDialog({ open, onOpenChange, categories, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; categories: Category[]; onCreated: (productId: string, kind: "QUANTITY" | "UNIT" | "SERVICE") => void }) {
-  const [name, setName] = useState(""), [categoryId, setCategoryId] = useState(""), [brand, setBrand] = useState(""), [draft, setDraft] = useState(emptyVariant), [errors, setErrors] = useState<string[]>([]);
-  // I-5b: «Por cantidad» (accessories) or «Por unidad (IMEI)» (phones). The warranty of a UNIT variant comes from its condition.
-  // I-7: «Servicio» (no stock, never out of stock; its price is a list price, editable when selling).
-  const [kind, setKind] = useState<"QUANTITY" | "UNIT" | "SERVICE">("QUANTITY");
-  const command = useInventoryCommand();
-  function submit() {
-    const variant = variantBody(draft), problems = [...(name.trim() ? [] : ["Escribe el nombre del producto."]), ...variant.errors];
-    setErrors(problems);
-    if (problems.length || !variant.body) return;
-    void command.send({ action: "productCreate", resourceId: "new", path: "/inventory/products", label: "Creando producto…",
-      body: { name: name.trim(), ...(kind !== "QUANTITY" ? { kind } : {}), categoryId: categoryId || null, brand: brand.trim() || null, variant: variant.body } }, reply => {
-      const result = writeResult(reply) as { product: { id: string } };
-      setName(""); setCategoryId(""); setBrand(""); setDraft(emptyVariant()); setKind("QUANTITY"); onCreated(result.product.id, kind);
-    });
-  }
-  return <Sheet open={open} onOpenChange={onOpenChange} title="Agregar producto" description="Un producto con su primera variante. Después puedes agregar más diseños, colores o capacidades.">
-    <form data-new-product onSubmit={event => { event.preventDefault(); submit(); }} className="space-y-4">
-      <fieldset className="grid gap-2 sm:grid-cols-3"><legend className="mb-1 text-sm font-bold">¿Cómo se controla?</legend>
-        {([["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."],
-          ["SERVICE", "Servicio", "Reparaciones o instalaciones: sin existencias."]] as const).map(([value, title, hint]) =>
-          <label key={value} data-kind-option={value} className={`flex min-h-14 cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm ${kind === value ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : "border-[var(--vy-border)] bg-white"}`}>
-            <input type="radio" name="new-product-kind" value={value} checked={kind === value} onChange={() => setKind(value)} className="mt-0.5 size-4" />
-            <span><span className="block font-semibold">{title}</span><span className="block text-[var(--vy-text-muted)]">{hint}</span></span></label>)}
-      </fieldset>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label htmlFor="new-product-name" className={`${label} sm:col-span-2`}>Nombre del producto<input id="new-product-name" maxLength={160} value={name} onChange={e => setName(e.target.value)} placeholder="Forro iPhone 13 Pro" className={field} /></label>
-        <label htmlFor="new-product-category" className={label}>Categoría<select id="new-product-category" value={categoryId} onChange={e => setCategoryId(e.target.value)} className={panelSelect}>
-          <option value="">Sin categoría</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-        <label htmlFor="new-product-brand" className={label}>Marca (opcional)<input id="new-product-brand" maxLength={80} value={brand} onChange={e => setBrand(e.target.value)} className={field} /></label>
-      </div>
-      <fieldset className="space-y-3 rounded-2xl border border-[var(--vy-border)] p-3 sm:p-4"><legend className="px-1 text-sm font-bold">Primera variante</legend>
-        <VariantFields id="new-product" draft={draft} onChange={setDraft} /></fieldset>
-      <p data-new-product-hint className="text-sm text-[var(--vy-text-muted)]">{kind === "UNIT"
-        ? `Garantía: ${unitWarranty(draft.condition)} días (${draft.condition === "NEW" ? "nuevo" : "usado o reacondicionado"}); puedes cambiarla en la ficha. Se crea sin equipos: regístralos después con su IMEI.`
-        : kind === "SERVICE" ? "Un servicio no lleva existencias ni se agota. Su precio es el de lista: al vender puedes cobrar otro."
-        : "Se crea por cantidad, sin existencias. Cárgalas después con una entrada."}</p>
-      {errorsView(errors)}{command.failureView}
-      {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
-      <button type="submit" data-submit-product disabled={Boolean(command.busy)} className={`${primary} w-full`}><Plus aria-hidden="true" className="size-5" />Crear producto</button>
-    </form>
-  </Sheet>;
-}
-
-// ---- Cambiar precio (varias variantes) ----
+// ---- Editar varias variantes: precio, costo y stock mínimo (I-8b amplía el cambio de precio) ----
 const MODES: { id: PriceChange["mode"]; text: string; hint: string }[] = [
   { id: "SET", text: "Precio fijo", hint: "35.000" }, { id: "ADD", text: "Sumar o restar pesos", hint: "-2.000" }, { id: "PERCENT", text: "Porcentaje", hint: "10 o -15,5" },
 ];
+/** Each part is optional: an empty field does not change. The preview shows now and after; nothing is applied until «Confirmar». */
 export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone, onReload }: { open: boolean; onOpenChange: (open: boolean) => void; product: Product; variants: Variant[]; onDone: (message: string) => void; onReload: () => void }) {
-  const [mode, setMode] = useState<PriceChange["mode"]>("SET"), [value, setValue] = useState(""), [preview, setPreview] = useState<PriceChange | null>(null), [error, setError] = useState("");
+  const [mode, setMode] = useState<PriceChange["mode"]>("SET"), [value, setValue] = useState(""), [cost, setCost] = useState(""), [minimum, setMinimum] = useState("");
+  const [preview, setPreview] = useState<{ change: PriceChange | null; body: Record<string, unknown>; cost: string | null; minimum: number | null } | null>(null), [errors, setErrors] = useState<string[]>([]);
   const command = useInventoryCommand(() => { onOpenChange(false); onReload(); });
+  const service = product.kind === "SERVICE";
   // C-5: an offer the new price would pause is said per row and above, before confirming.
-  const rows = preview ? variants.map(variant => { const next = previewPrice(variant.price, preview); return { variant, next, paused: offerPausedBy(variant, next) }; }) : [];
+  const rows = preview ? variants.map(variant => { const next = preview.change ? previewPrice(variant.price, preview.change) : variant.price; return { variant, next, paused: preview.change ? offerPausedBy(variant, next) : null }; }) : [];
   const pausedCount = rows.filter(row => row.paused).length;
-  const blocked = rows.some(row => row.next === null || row.next === "PRICE_REQUIRED");
+  const blocked = rows.some(row => preview?.change && (row.next === null || row.next === "PRICE_REQUIRED"));
+  const reset = () => { setPreview(null); setErrors([]); };
   function review() {
-    const parsed = mode === "SET" ? priceChange(mode, value.replace(/\./g, "")) : priceChange(mode, value);
-    if (parsed.error) { setError(parsed.error); setPreview(null); return; }
-    setError(""); setPreview(parsed.change!);
+    const problems: string[] = [];
+    let change: PriceChange | null = null;
+    if (value.trim()) {
+      const parsed = mode === "SET" ? priceChange(mode, value.replace(/\./g, "")) : priceChange(mode, value);
+      if (parsed.error) problems.push(parsed.error); else change = parsed.change!;
+    }
+    const request = bulkEditRequest(variants, { change, cost, minimumStock: minimum }, product.kind);
+    if (problems.length || !request.body) { setErrors([...problems, ...request.errors]); setPreview(null); return; }
+    setErrors([]);
+    setPreview({ change, body: request.body, cost: typeof request.body.cost === "string" ? request.body.cost : null, minimum: typeof request.body.minimumStock === "number" ? request.body.minimumStock : null });
   }
   function confirm() {
     if (!preview || blocked) return;
-    void command.send({ action: "bulkPrice", resourceId: product.id, path: "/inventory/prices", label: "Cambiando precios…",
-      body: { items: variants.map(variant => ({ itemId: variant.id, expectedTermsVersion: variant.termsVersion })), change: preview } }, reply => {
+    const priceOnly = preview.cost === null && preview.minimum === null;
+    void command.send({ action: "bulkPrice", resourceId: product.id, path: "/inventory/prices", label: priceOnly ? "Cambiando precios…" : "Guardando cambios…", body: preview.body }, reply => {
       const result = writeResult(reply) as { changed: number };
-      setPreview(null); setValue(""); onDone(`Precio cambiado en ${result.changed} ${result.changed === 1 ? "variante" : "variantes"}.`);
+      const count = `${result.changed} ${result.changed === 1 ? "variante" : "variantes"}`;
+      reset(); setValue(""); setCost(""); setMinimum(""); onDone(priceOnly ? `Precio cambiado en ${count}.` : `Cambios guardados en ${count}.`);
     });
   }
-  return <Sheet open={open} onOpenChange={onOpenChange} title={`Cambiar precio · ${variants.length} ${variants.length === 1 ? "variante" : "variantes"}`} description="Revisa la vista previa antes de confirmar. Si el precio de alguna cambió mientras tanto, no se aplica nada.">
+  return <Sheet open={open} onOpenChange={onOpenChange} title={`Editar ${variants.length} ${variants.length === 1 ? "variante" : "variantes"}`} description="Deja vacío lo que no quieras cambiar. Revisa la vista previa antes de confirmar: si algo cambió mientras tanto, no se aplica nada.">
     <div data-bulk-price className="space-y-4">
-      <fieldset className="flex flex-wrap gap-2"><legend className="sr-only">Tipo de cambio</legend>
-        {MODES.map(option => <label key={option.id} className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${mode === option.id ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white"}`}>
-          <input type="radio" name="bulk-mode" value={option.id} checked={mode === option.id} onChange={() => { setMode(option.id); setPreview(null); setError(""); }} className="size-4" />{option.text}</label>)}
+      <fieldset className="space-y-2"><legend className="mb-1 text-sm font-bold">Precio de venta</legend>
+        <div className="flex flex-wrap gap-2">
+          {MODES.map(option => <label key={option.id} className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${mode === option.id ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white"}`}>
+            <input type="radio" name="bulk-mode" value={option.id} checked={mode === option.id} onChange={() => { setMode(option.id); reset(); }} className="size-4" />{option.text}</label>)}
+        </div>
+        <label htmlFor="bulk-value" className={label}>{mode === "SET" ? "Precio nuevo (vacío: no cambia)" : mode === "ADD" ? "Pesos a sumar (o restar con -)" : "Porcentaje (o descuento con -)"}
+          {mode === "SET" ? <AmountInput id="bulk-value" value={value} onChange={next => { setValue(next); reset(); }} placeholder="Sin cambio" />
+            : <input id="bulk-value" inputMode="decimal" maxLength={16} value={value} onChange={e => { setValue(e.target.value); reset(); }} placeholder={MODES.find(option => option.id === mode)!.hint} className={field} />}</label>
       </fieldset>
-      <label htmlFor="bulk-value" className={label}>{mode === "SET" ? "Precio nuevo" : mode === "ADD" ? "Pesos a sumar (o restar con -)" : "Porcentaje (o descuento con -)"}
-        {mode === "SET" ? <AmountInput id="bulk-value" value={value} onChange={next => { setValue(next); setPreview(null); }} placeholder={MODES[0]!.hint} />
-          : <input id="bulk-value" inputMode="decimal" maxLength={16} value={value} onChange={e => { setValue(e.target.value); setPreview(null); }} placeholder={MODES.find(option => option.id === mode)!.hint} className={field} />}</label>
-      {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label htmlFor="bulk-cost" className={label}>Costo nuevo (vacío: no cambia)<AmountInput id="bulk-cost" value={cost} onChange={next => { setCost(next); reset(); }} placeholder="Sin cambio" /></label>
+        {!service && <label htmlFor="bulk-minimum" className={label}>Stock mínimo nuevo (vacío: no cambia)<input id="bulk-minimum" inputMode="numeric" maxLength={9} value={minimum} onChange={e => { setMinimum(e.target.value); reset(); }} placeholder="Sin cambio" className={field} /></label>}
+      </div>
+      {errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
       {!preview && <button type="button" data-bulk-review onClick={review} className={`${secondary} w-full`}>Ver vista previa</button>}
       {preview && <>
         {pausedCount > 0 && <p role="status" data-bulk-pause className="flex items-start gap-1.5 rounded-xl border border-[#F9DBAF] bg-[#FFF6ED] px-3 py-2 text-sm font-medium text-[#B93815]"><AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           {pausedCount === 1 ? "1 oferta quedará en pausa" : `${pausedCount} ofertas quedarán en pausa`}: el precio nuevo es igual o menor que la oferta. No se borran: vuelven a aplicar si subes el precio y siguen en fecha.</p>}
-        <table className="w-full text-sm" aria-label="Vista previa de precios"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]"><th className="py-2 font-semibold">Variante</th><th className="py-2 text-right font-semibold">Ahora</th><th className="py-2 text-right font-semibold">Nuevo</th></tr></thead>
+        <div className="overflow-x-auto"><table className="w-full min-w-[22rem] text-sm" aria-label="Vista previa de los cambios"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]">
+          <th className="py-2 font-semibold">Variante</th><th className="py-2 text-right font-semibold">Precio</th>{preview.cost !== null && <th className="py-2 pl-3 text-right font-semibold">Costo</th>}{preview.minimum !== null && <th className="py-2 pl-3 text-right font-semibold">Mínimo</th>}</tr></thead>
           <tbody>{rows.map(({ variant, next, paused }) => <tr key={variant.id} data-preview-row={variant.id} className="border-t border-[var(--vy-border)]">
-            <td className="py-2 pr-2">{variantLabel(variant, product)}</td><td className="py-2 text-right text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</td>
-            <td className="py-2 pl-3 text-right font-bold">{next === "PRICE_REQUIRED" ? <span className="text-[#B42318]">Necesita precio</span> : next === null ? <span className="text-[#B42318]">Quedaría negativo</span> : formatPesos(next)}
-              {paused && <span data-row-pause className="block text-xs font-semibold text-[#B93815]">La oferta de {formatPesos(paused.price)} quedará en pausa</span>}</td></tr>)}</tbody></table>
+            <td className="py-2 pr-2">{variantLabel(variant, product)}</td>
+            <td className="py-2 text-right">{!preview.change ? <span className="text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</span>
+              : <><span className="block text-xs text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</span>
+                <span className="font-bold">{next === "PRICE_REQUIRED" ? <span className="text-[#B42318]">Necesita precio</span> : next === null ? <span className="text-[#B42318]">Quedaría negativo</span> : formatPesos(next)}</span></>}
+              {paused && <span data-row-pause className="block text-xs font-semibold text-[#B93815]">La oferta de {formatPesos(paused.price)} quedará en pausa</span>}</td>
+            {preview.cost !== null && <td className="py-2 pl-3 text-right"><span className="block text-xs text-[var(--vy-text-muted)]">{variant.cost ? formatPesos(variant.cost) : "Sin costo"}</span><span className="font-bold">{formatPesos(preview.cost)}</span></td>}
+            {preview.minimum !== null && <td className="py-2 pl-3 text-right"><span className="block text-xs text-[var(--vy-text-muted)]">{variant.minimumStock}</span><span className="font-bold">{preview.minimum}</span></td>}</tr>)}</tbody></table></div>
         {blocked && <p role="alert" className="text-sm text-[#B42318]">Corrige el ajuste: alguna variante no tiene precio o quedaría por debajo de cero.</p>}
         {command.failureView}
         {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
         <div className="grid gap-2 sm:grid-cols-2">
-          <button type="button" onClick={() => setPreview(null)} className={secondary}>Cambiar el ajuste</button>
-          <button type="button" data-bulk-confirm disabled={blocked || Boolean(command.busy)} onClick={confirm} className={primary}><Tag aria-hidden="true" className="size-5" />Confirmar precios</button>
+          <button type="button" onClick={reset} className={secondary}>Cambiar los valores</button>
+          <button type="button" data-bulk-confirm disabled={blocked || Boolean(command.busy)} onClick={confirm} className={primary}><Tag aria-hidden="true" className="size-5" />{preview.cost === null && preview.minimum === null ? "Confirmar precios" : "Confirmar cambios"}</button>
         </div>
       </>}
     </div>

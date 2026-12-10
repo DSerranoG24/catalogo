@@ -692,6 +692,61 @@ Reglas en el [contrato del Catálogo, 4.4](catalog-contract.md). Sin migración.
 
 Pruebas: `npm.cmd run test:store-visibility-postgres` (API) y `npm.cmd run test:store-offers-browser` (frontend).
 
+### 9.11 I-8b implementada (alta rápida con variantes, SKU automático y edición masiva)
+
+Implementada el 09/12/2026 en la rama `i-8b`, sobre `c-8b-docs` (`6fc7916`, sobre `main` en `3dbab4b`). **Sin migración.** Las fotos generales de la referencia (I-8a) quedan para la fase siguiente. Ensayo: `npm.cmd run test:quick-create-postgres`.
+
+Código: `src/services/inventory-sku.ts` (SKU automático), `src/schemas/inventory-v2.schema.ts`, `src/repositories/inventory-v2.repository.ts` (`insertQuickVariants`, `quickCreateProduct`, `addVariants`, `suggestSkus`, `bulkPrice`) y `src/routes/inventory-v2.routes.ts`; en el frontend `components/inventory-v2/quick.tsx`, `lib/inventory-quick-ui.mjs` y el diálogo de edición masiva de `components/inventory-v2/dialogs.tsx`.
+
+#### Rutas
+
+| Ruta | Cuerpo | Respuesta (`result`) | Errores propios |
+| --- | --- | --- | --- |
+| `POST /inventory/products/quick` (nueva) | `operationId`, `requestId?`, `product` (`name`, `kind` = `QUANTITY` por defecto, `UNIT` o `SERVICE`, `categoryId?`, `brand?`, `description?`) y `variants` (1 a 50): los campos de una variante (`sku`, `barcode?`, `attributes`, `condition`, `minimumStock`, `warrantyDays?`, `price?`, `cost?`) más `initialStock` (entero, 0 por defecto) | `product` (la ficha completa), `variantIds` (en el orden enviado), `entries` (`variantId`, `sku`, `quantity`, `unitCost`) y `totals` (`variants`, `stock`, `valueAtCost`, `entriesWithoutCost`) | 400 `VARIANT_LIMIT` (`max: 50`), `VARIANT_REPEATED` (`names`), `SKU_REPEATED` (`skus`), `BARCODE_REPEATED` (`barcodes`), `STOCK_NOT_ALLOWED`; 404 `CATEGORY_NOT_FOUND`; 409 `SKU_TAKEN` (`skus`), `BARCODE_TAKEN` (`barcodes`), `IDEMPOTENCY_CONFLICT` |
+| `POST /inventory/products/:id/variants/bulk` (nueva) | `operationId`, `requestId?` y `variants` (1 a 50), como la anterior | Igual | Los mismos, más 404 `PRODUCT_NOT_FOUND` (también si la referencia es de otra cuenta) y 409 `PRODUCT_ARCHIVED` |
+| `POST /inventory/skus/suggest` (nueva, lectura) | `name` y `rows` (1 a 50): `attributes` y `sku` (nulo para pedir uno) | `rows[]`: `sku`, `generated`, `available` y `reason` (`TAKEN`, `REPEATED` o nulo) | 400 con un cuerpo no válido |
+| `POST /inventory/prices` (ampliada) | Como en 9.2, más `cost` (cadena o nulo) y `minimumStock` opcionales; `change` pasa a ser opcional; cada elemento de `items` acepta `expectedDataVersion`, obligatorio en todos si se envía `minimumStock` | Cada elemento añade `previousCost`, `cost`, `minimumStock` y `dataVersion`; `changed` cuenta las variantes con precio, costo o mínimo distintos | 400 sin ningún cambio, o un mínimo para un servicio (`STOCK_NOT_ALLOWED`); 409 `VERSION_CONFLICT` (`itemIds`), `COST_NEEDS_PRICE` (`itemIds`) |
+
+- **Todo o nada.** Las dos rutas de creación hacen todo en una transacción con el orden de [Agents.md](../Agents.md): bloqueo de dinero de la cuenta, identidad, recibo (`INVENTORY_PRODUCT_QUICK_CREATE` o `INVENTORY_VARIANTS_QUICK_CREATE`), la referencia `FOR UPDATE` (al agregar) y las filas nuevas. Si una fila falla, no queda nada. Repetir la operación devuelve la respuesta guardada.
+- **El servidor recalcula.** Los precios y costos son enteros válidos; el costo necesita precio; el nombre de cada variante sale de la referencia y sus atributos, y dos variantes con el mismo nombre se rechazan, también frente a las que ya tiene la referencia. Las ofertas no se tocan.
+- **Por tipo.** `QUANTITY`: cada fila con `initialStock` > 0 crea un movimiento `IN` con motivo «Alta inicial» (uno por variante, con su clave). `UNIT`: sin stock inicial; los equipos se registran después con «Registrar IMEI» (9.5). `SERVICE`: sin stock ni mínimo. Lo contrario da `STOCK_NOT_ALLOWED`.
+- **Costo del stock inicial (decisión del dueño, opción A, 09/12/2026).** Sin migración: el costo es el de referencia de la variante (`item_commercial_terms.cost`) y el recibo guarda por entrada la cantidad y ese costo (`entries`). El movimiento no guarda costo: `inventory_movements` no tiene columna para eso y `lossUnitCost` está limitado a las bajas. Queda como deuda de F2c (ver [estado](estado.md)).
+- **Edición masiva.** Cambiar precio, costo o ambos crea una versión nueva de los términos por variante (`termsVersion`), como el precio masivo de 9.2; el mínimo sube `dataVersion`. Con la versión vieja de alguna variante no se aplica nada. El aviso de ofertas en pausa (C-5, 9.10) sigue igual. Un cuerpo con solo `change` responde como antes.
+
+#### SKU automático
+
+- **Base:** el código del nombre y el de cada valor, unidos con guiones, sin tildes y en mayúsculas, hasta 80 caracteres.
+  - **Nombre:** 3 letras de la primera palabra y 2 de las demás; una palabra con cifras va entera (hasta 5); 12 como máximo. Sin letras queda `SKU`.
+  - **Valor:** si es una palabra, sus 4 primeras letras; si son varias, 3 de la primera y 1 de cada una de las demás; las palabras con cifras van enteras; 6 como máximo.
+  - Ejemplos: «Vidrio templado 9H» con «iPhone 13» y «Mate» da `VIDTE9H-IPH13-MATE`; «Funda silicona» con «Verde» da `FUNSI-VERD`.
+- **Único por cuenta:** si la base ya existe (sin distinguir mayúsculas) o se repite en la lista, se añade `-2`, `-3`… La consulta usa una sola lectura de los SKU de la cuenta que pueden chocar.
+- **Editable:** un SKU escrito a mano se respeta; la sugerencia lo marca si ya existe (`TAKEN`) o se repite (`REPEATED`). Al guardar, el servidor lo comprueba otra vez dentro de la transacción.
+
+#### Pantalla
+
+- **«Agregar producto»** abre «Nuevo producto»:
+  - tipo, nombre, categoría, marca, descripción y fotos;
+  - valores para todas: precio, costo, stock mínimo, stock inicial, garantía y condición;
+  - variantes rápidas: hasta 3 atributos con valores separados por coma o por línea, con todas las combinaciones (hasta 50);
+  - tabla editable por fila (precio, costo, mínimo, stock inicial, SKU y código de barras), con la opción de quitar filas y volver a mostrarlas;
+  - resumen: variantes, unidades que entran, filas sin costo y valor a costo.
+- **Valores comunes (opción A: se copian, no se heredan).** Un cambio va a las filas que no se tocaron en ese campo. Si alguna fila tiene otro valor escrito a mano, pregunta «A todas las filas» o «Solo a las que no toqué».
+- **Fotos sin I-8a.** Se suben a la primera variante y la primera queda como foto de la referencia (`primaryImageId`, con `PATCH /inventory/products/:id`), que la tienda usa para todas las variantes sin foto propia. El formulario avisa: «Las fotos generales para todas las variantes llegan en la próxima fase». Si la subida falla, el producto queda creado y el mensaje lo dice.
+- **«Agregar variantes»** en la ficha: el mismo formulario con los atributos de la referencia y «Copiar valores de…» (precio, costo, mínimo, garantía y condición de la variante elegida; stock inicial 0). Sustituye al formulario de una sola variante.
+- **«Editar precio, costo o mínimo»** sustituye a «Cambiar precio»: campos vacíos no cambian, y la vista previa muestra cada columna que cambia.
+
+#### Despliegue simultáneo
+
+- **API nueva con el panel anterior:** sin cambios. Las rutas de antes (`POST /products`, `POST /products/:id/variants` y `POST /prices` con solo `change`) siguen iguales.
+- **Panel nuevo con la API anterior (mientras Render termina):**
+  - crear o agregar variantes responde 404, que el panel muestra en español sin crear nada;
+  - la sugerencia de SKU falla en silencio y el SKU se escribe a mano;
+  - una edición masiva con costo o mínimo responde 400; solo con precio funciona.
+
+  Es transitorio: dura hasta que la API nueva esté publicada.
+
+Pruebas: `npm.cmd run test:quick-create-postgres` (API, 11 etapas), `src/services/inventory-sku.test.ts`, `scripts/verify-inventory-quick-ui.mjs` (en `npm test` del frontend), `test:inventory-browser`, `test:units-browser` y `test:inventory-e2e`.
+
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
 - Ventas, Cartera, lotes y publicaciones existentes siguen igual tras I-1 (mismas pruebas en verde).

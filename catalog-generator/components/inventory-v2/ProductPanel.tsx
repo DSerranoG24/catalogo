@@ -8,7 +8,8 @@ import InventoryCompatibilities from "@/components/inventory/InventoryCompatibil
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
   type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
-import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog, VariantFields, emptyVariant, variantBody, type VariantDraft } from "./dialogs";
+import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog } from "./dialogs";
+import { QuickProductSheet } from "./quick";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 import { ConvertDialog, UnitsTab } from "./units";
 import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
@@ -72,7 +73,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const [currentId, setCurrentId] = useState<string | null>(variantId);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
-  const [adding, setAdding] = useState(false), [draft, setDraft] = useState<VariantDraft>(emptyVariant), [errors, setErrors] = useState<string[]>([]);
+  // I-8b: «Agregar variantes» opens the quick form with the values of a variant to copy; a key per opening starts it clean.
+  const [adding, setAdding] = useState<number | null>(null), [errors, setErrors] = useState<string[]>([]);
   const [bulk, setBulk] = useState(false);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
@@ -112,12 +114,6 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
     const target = (next + TABS.length) % TABS.length;
     setTab(TABS[target]!.id); tabs.current[target]?.focus();
   }
-  function addVariant() {
-    const parsed = variantBody(draft); setErrors(parsed.errors);
-    if (!parsed.body) return;
-    void command.send({ action: "variantCreate", resourceId: product!.id, path: `/inventory/products/${product!.id}/variants`, label: "Agregando variante…", body: { variant: parsed.body } },
-      () => { setAdding(false); setDraft(emptyVariant()); changed("Variante agregada."); });
-  }
   function saveMovement() {
     if (!variant) return;
     const quantity = Number(movement.quantity);
@@ -152,13 +148,10 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
     {tab === "variants" && <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">{product.variants.length} {product.variants.length === 1 ? "variante" : "variantes"}</h3>
-        {!archived && <button type="button" data-add-variant onClick={() => { setAdding(value => !value); setErrors([]); }} aria-expanded={adding} className={ghost}><Plus aria-hidden="true" className="size-4" />Agregar variante</button>}
+        {!archived && <button type="button" data-add-variant onClick={() => setAdding(Date.now())} className={ghost}><Plus aria-hidden="true" className="size-4" />Agregar variantes</button>}
       </div>
-      {adding && <form data-variant-form onSubmit={event => { event.preventDefault(); addVariant(); }} className="space-y-3 rounded-2xl border border-[var(--vy-border)] bg-[var(--vy-surface-soft)] p-3">
-        <VariantFields id="add-variant" draft={draft} onChange={setDraft} />
-        {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
-        <button type="submit" data-submit-variant disabled={Boolean(command.busy)} className={`${primary} w-full`}>Agregar variante</button>
-      </form>}
+      {adding !== null && <QuickProductSheet key={adding} open onOpenChange={value => { if (!value) setAdding(null); }} categories={categories} product={product}
+        onDone={(_id, _kind, text) => { setAdding(null); changed(text); }} />}
       <table className="w-full text-sm" aria-label="Variantes"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]">
         <th className="w-10 py-2"><span className="sr-only">Seleccionar</span></th><th className="py-2 font-semibold">Diseño · código</th><th className="py-2 text-right font-semibold">Precio / costo</th><th className="py-2 pl-3 text-right font-semibold">Stock</th></tr></thead>
         <tbody>{product.variants.map(row => <tr key={row.id} data-variant-row={row.id} aria-current={row.id === variant?.id ? "true" : undefined} className={`border-t border-[var(--vy-border)] ${row.id === variant?.id ? "bg-[#F5F8FF]" : ""}`}>
@@ -172,7 +165,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
           {service ? <td className="py-2 pl-3 text-right text-[var(--vy-text-muted)]">—</td> : <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td>}</tr>)}</tbody></table>
       {selected.length > 0 && <div data-selection-bar className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E8EFFE] p-3">
         <span className="flex items-center gap-2 font-semibold text-[var(--vy-blue-700)]"><Tag aria-hidden="true" className="size-5" />{selected.length} {selected.length === 1 ? "seleccionada" : "seleccionadas"}</span>
-        <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Cambiar precio</button>
+        <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Editar precio, costo o mínimo</button>
       </div>}
       {bulk && <BulkPriceDialog open onOpenChange={setBulk} product={product} variants={selected} onReload={reload} onDone={text => { setBulk(false); setChecked(new Set()); changed(text); }} />}
     </div>}

@@ -372,6 +372,13 @@ const ERRORS = {
   CONVERSION_HAS_DAMAGED: { title: "Hay unidades averiadas o en el proveedor", detail: "Repáralas, recíbelas o dalas de baja (pestaña Existencias) antes de pasar a por unidad.", action: null },
   VARIANT_HAS_OPEN_SALES: { title: "Hay ventas por entregar con este producto", detail: "Entrégalas o cancélalas en Historial antes de pasar a por unidad: al cancelarlas no habría equipo que devolver.", action: null },
   UNIT_TRACKED: { title: "Este producto es por unidad", detail: "Sus existencias cambian al registrar, vender o marcar equipos, no con entradas o salidas.", action: "reload" },
+  // I-8b: quick creation and bulk edit.
+  VARIANT_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes crear hasta 50 variantes a la vez. Quita valores o crea el resto después.", action: null },
+  VARIANT_REPEATED: { title: "Dos variantes quedan con el mismo nombre", detail: "Cambia sus atributos o quita una. Si agregas a un producto, puede que ya tenga ese diseño.", action: null },
+  SKU_REPEATED: { title: "Hay un SKU repetido en la lista", detail: "Cada variante necesita un SKU distinto. Las filas repetidas están marcadas.", action: null },
+  BARCODE_REPEATED: { title: "Hay un código de barras repetido en la lista", detail: "Cada variante lleva su propio código de barras.", action: null },
+  STOCK_NOT_ALLOWED: { title: "Este tipo de producto no lleva ese stock", detail: "Los celulares se registran por IMEI y los servicios no tienen existencias ni stock mínimo.", action: null },
+  COST_NEEDS_PRICE: { title: "Algunas variantes no tienen precio", detail: "El costo necesita un precio de venta: pon también un precio fijo. No se aplicó ningún cambio.", action: null },
   INVALID_INVENTORY_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },
   INVENTORY_UNAVAILABLE: { title: "El servidor no pudo completar la acción", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },
 };

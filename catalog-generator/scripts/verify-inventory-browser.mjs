@@ -3,11 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
+import { PHOTO_NOTICE } from "../lib/inventory-quick-ui.mjs";
 
 // Inventario v2 (I-3, docs/inventory-v2-contract.md section 9.3): real Chromium and Next proxy against a simulated API with
 // the rules of the I-2 API (section 9.2) and the published movements route. Covers the empty and loaded list, the search by
 // model and by barcode reader (Enter), filters, the ficha and its tabs, a new reference and variant, grouping with a
-// compatibility conflict, the bulk price with its version conflict, categories, stock in and count, a lost reply, mobile
+// compatibility conflict, the bulk price with its version conflict, I-8b quick creation with variants, «Agregar variantes» and the
+// bulk edit of cost and minimum (section 9.11), categories, stock in and count, a lost reply, mobile
 // at 375 px and widths of 1024, 1280 and 1440 px. Optional screenshots: INVENTORY_SCREENSHOTS=<folder outside the repo>.
 const checks = [], mutations = [], unknown = [];
 const PAGE = 3; // the API pages by 24; a small page exercises «Siguiente»
@@ -69,6 +71,44 @@ const free = (sku, barcode, except) => {
 };
 const newVariant = (p, body) => { free(body.sku, body.barcode); return item(p, body.sku, { attributes: body.attributes ?? [], price: body.price ?? null, cost: body.cost ?? null, minimumStock: body.minimumStock ?? 0, condition: body.condition ?? "NEW", barcode: body.barcode ?? null }); };
 
+// I-8b (contract 9.11): quick creation with the rules of the API: all or nothing, SKU unique per account, «Alta inicial» per row.
+const quickKey = attributes => attributes.map(a => a.value.toLowerCase()).join("|");
+const quickCheck = (kind, rows, existing) => {
+  if (rows.length > 50) throw new Fail(400, "VARIANT_LIMIT", { max: 50 });
+  if (rows.some(r => (r.initialStock > 0 && kind !== "QUANTITY") || (r.minimumStock > 0 && kind === "SERVICE"))) throw new Fail(400, "STOCK_NOT_ALLOWED");
+  const names = rows.map(r => quickKey(r.attributes));
+  if (new Set(names).size !== names.length || names.some(n => existing.includes(n))) throw new Fail(400, "VARIANT_REPEATED");
+  const skus = rows.map(r => r.sku.toUpperCase()), repeated = skus.filter((s, i) => skus.indexOf(s) !== i);
+  if (repeated.length) throw new Fail(400, "SKU_REPEATED", { skus: [...new Set(repeated)] });
+  const taken = skus.filter(s => items.some(v => v.sku === s));
+  if (taken.length) throw new Fail(409, "SKU_TAKEN", { skus: taken });
+};
+const insertQuick = (p, rows) => {
+  const variantIds = [], entries = []; let stock = 0, value = 0n, withoutCost = 0;
+  for (const r of rows) {
+    const v = item(p, r.sku, { attributes: r.attributes, price: r.price ?? null, cost: r.cost ?? null, minimumStock: r.minimumStock ?? 0, condition: r.condition ?? "NEW", barcode: r.barcode ?? null });
+    v.warrantyDays = r.warrantyDays ?? 0; variantIds.push(v.id);
+    if (r.initialStock > 0) {
+      movements.unshift({ id: randomUUID(), itemId: v.id, key: randomUUID(), type: "IN", bucket: "AVAILABLE", transferId: null, lossTotal: null, quantity: r.initialStock, previousStock: 0, resultingStock: r.initialStock, reason: "Alta inicial", createdAt: now() });
+      v.stock = r.initialStock; v.stockVersion++;
+      entries.push({ variantId: v.id, sku: v.sku, quantity: r.initialStock, unitCost: v.cost });
+      stock += r.initialStock; if (v.cost) value += BigInt(v.cost) * BigInt(r.initialStock); else withoutCost++;
+    }
+  }
+  return { variantIds, entries, totals: { variants: rows.length, stock, valueAtCost: value.toString(), entriesWithoutCost: withoutCost } };
+};
+const skuWords = text => [...text].map(c => { const i = FROM.indexOf(c); return i < 0 ? c : TO[i]; }).join("").toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+const skuCode = (words, first, rest, max) => words.map((w, i) => /\d/.test(w) ? w.slice(0, 5) : w.slice(0, i ? rest : first)).join("").slice(0, max);
+const suggestSkus = body => {
+  const taken = new Set(items.map(v => v.sku)), used = new Set();
+  return body.rows.map(r => {
+    if (r.sku) { const s = r.sku.toUpperCase(), reason = used.has(s) ? "REPEATED" : taken.has(s) ? "TAKEN" : null; used.add(s); return { sku: r.sku, generated: false, available: !reason, reason }; }
+    const base = [skuCode(skuWords(body.name), 3, 2, 12), ...r.attributes.map(a => { const w = skuWords(a.value); return w.length === 1 ? skuCode(w, 4, 4, 6) : skuCode(w, 3, 1, 6); })].join("-");
+    let s = base, n = 1; while (taken.has(s) || used.has(s)) s = `${base}-${++n}`;
+    used.add(s); return { sku: s, generated: true, available: true, reason: null };
+  });
+};
+
 function mutate(method, url, body) {
   const p = url.pathname;
   let m;
@@ -89,6 +129,18 @@ function mutate(method, url, body) {
     const c = categories.find(x => x.id === m[1]); const count = products.filter(x => x.categoryId === c.id).length;
     if (count) throw new Fail(409, "CATEGORY_IN_USE", { productCount: count });
     categories.splice(categories.indexOf(c), 1); return { deleted: { id: c.id } };
+  });
+  if (method === "POST" && p === "/api/inventory/skus/suggest") return { status: 200, body: { result: { rows: suggestSkus(body) } } };
+  if (method === "POST" && p === "/api/inventory/products/quick") return writeOnce(body, () => {
+    if (body.product.categoryId && !categories.some(c => c.id === body.product.categoryId)) throw new Fail(404, "CATEGORY_NOT_FOUND");
+    quickCheck(body.product.kind, body.variants, []);
+    const created = product(body.product.name, { kind: body.product.kind, brand: body.product.brand, description: body.product.description, categoryId: body.product.categoryId });
+    const result = insertQuick(created, body.variants); return { product: view(created), ...result };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/variants\/bulk$/)) && method === "POST") return writeOnce(body, () => {
+    const target = ownedProduct(m[1]); if (target.status === "ARCHIVED") throw new Fail(409, "PRODUCT_ARCHIVED");
+    quickCheck(target.kind, body.variants, variantsOf(target).map(v => quickKey(v.attributes)));
+    const result = insertQuick(target, body.variants); target.version++; return { product: view(target), ...result };
   });
   if (method === "POST" && p === "/api/inventory/products") return writeOnce(body, () => {
     // I-3 sends no kind for a product by quantity; I-7 sends kind SERVICE for a service.
@@ -149,16 +201,25 @@ function mutate(method, url, body) {
     const list = body.items.map(entry => ({ entry, v: owned(entry.itemId) }));
     const stale = list.filter(({ entry, v }) => v.termsVersion !== entry.expectedTermsVersion).map(({ v }) => v.id).sort();
     if (stale.length) throw new Fail(409, "PRICE_VERSION_CONFLICT", { itemIds: stale });
+    // I-8b: cost and minimum stock too; the minimum checks the data version of each variant.
+    if ("minimumStock" in body) { const staleData = list.filter(({ entry, v }) => v.dataVersion !== entry.expectedDataVersion).map(({ v }) => v.id).sort(); if (staleData.length) throw new Fail(409, "VERSION_CONFLICT", { itemIds: staleData }); }
+    if ("cost" in body && !body.change && list.some(({ v }) => v.price === null)) throw new Fail(409, "COST_NEEDS_PRICE", { itemIds: list.filter(({ v }) => v.price === null).map(({ v }) => v.id) });
     const next = list.map(({ v }) => {
       const current = v.price === null ? null : BigInt(v.price), c = body.change;
+      if (!c) return current;
       if (c.mode !== "SET" && current === null) throw new Fail(409, "PRICE_REQUIRED", { itemIds: [v.id] });
       if (c.mode === "SET") return BigInt(c.price);
       if (c.mode === "ADD") return current + BigInt(c.amount);
       const [w, f = ""] = c.percent.replace(/^-/, "").split("."), bp = BigInt(`${w}${f.padEnd(2, "0")}`) * (c.percent.startsWith("-") ? -1n : 1n);
       const s = current * (10000n + bp), q = s / 10000n; return s % 10000n * 2n >= 10000n ? q + 1n : q;
     });
-    const results = list.map(({ v }, i) => { const previous = v.price, changed = previous !== next[i].toString(); if (changed) { v.price = next[i].toString(); v.termsVersion = (v.termsVersion ?? 0) + 1; }
-      return { itemId: v.id, previousPrice: previous, price: v.price, termsVersion: v.termsVersion, changed }; });
+    const results = list.map(({ v }, i) => {
+      const previous = v.price, previousCost = v.cost, price = next[i] === null ? null : next[i].toString(), cost = "cost" in body ? body.cost : v.cost;
+      const terms = previous !== price || previousCost !== cost;
+      if (terms) { v.price = price; v.cost = cost; v.termsVersion = (v.termsVersion ?? 0) + 1; }
+      const minimum = "minimumStock" in body && v.minimumStock !== body.minimumStock;
+      if (minimum) { v.minimumStock = body.minimumStock; v.dataVersion++; }
+      return { itemId: v.id, previousPrice: previous, price: v.price, previousCost, cost: v.cost, minimumStock: v.minimumStock, termsVersion: v.termsVersion, dataVersion: v.dataVersion, changed: terms || minimum }; });
     return { items: results, changed: results.filter(r => r.changed).length };
   });
   // I-4: one action on the buckets (contract 4), with the rules of the API.
@@ -277,7 +338,7 @@ try {
     const openProduct = async (name) => { await click(`[...document.querySelectorAll('[data-product-row] button')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`, name); await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(name)}`, `ficha de ${name}`); };
     const last = suffix => mutations.filter(m => m.path.endsWith(suffix)).at(-1);
     const noOverflow = async label => assert.ok(await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`) <= 0, `no horizontal overflow: ${label}`);
-    const noRawCodes = async () => { const page = await text(); for (const code of ["PRICE_VERSION_CONFLICT", "CATEGORY_IN_USE", "VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT", "INVALID_INVENTORY", "SKU_TAKEN"]) assert.ok(!page.includes(code), `raw ${code}`); };
+    const noRawCodes = async () => { const page = await text(); for (const code of ["PRICE_VERSION_CONFLICT", "CATEGORY_IN_USE", "VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT", "INVALID_INVENTORY", "SKU_TAKEN", "SKU_REPEATED", "VARIANT_REPEATED", "VARIANT_LIMIT", "STOCK_NOT_ALLOWED", "COST_NEEDS_PRICE"]) assert.ok(!page.includes(code), `raw ${code}`); };
 
     // 1. Empty inventory.
     await viewport(1440);
@@ -489,36 +550,110 @@ try {
     await openProduct("Forro iPhone 13 Pro");
     checks.push("I-4 in Existencias: «Existencias por estado» (Disponibles, Averiados, En proveedor) with the six actions; «Marcar averiado» requires a reason; «Dar de baja» shows «Pérdida: $ 24.000» before confirming; «Enviar al proveedor» sends the supplier; an amount above the bucket is refused before sending; the history joins each transfer and shows the loss; the «Averiados» card (units, at supplier, losses of the month) and the «Averiados» chip with «n averiados» in the row");
 
-    // 9. New reference and a new variant.
+    // 9. I-8b: «Nuevo producto» with quick variants, the common values and the question, a row edited and removed, the summary.
     await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
-    await waitFor(`${dialog}?.querySelector('[data-new-product]')`, "diálogo nuevo");
-    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear producto");
-    await waitFor(`${dialog}.innerText.includes("Escribe el nombre del producto.")`, "validación");
-    await fill("#new-product-name", "Vidrio templado 9H"); await fill("#new-product-attribute-value", "iPhone 13"); await fill("#new-product-sku", "VID-9H-13");
-    await fill("#new-product-price", "15000"); await fill("#new-product-cost", "4000"); await setValue("#new-product-minimum", "5");
-    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear producto");
+    await waitFor(`document.querySelector('[data-new-product]')`, "formulario nuevo");
+    await click(`document.querySelector('[data-submit-product]')`, "Crear producto");
+    await waitText("Escribe el nombre del producto.");
+    assert.ok((await text()).includes(PHOTO_NOTICE), "the photos notice of I-8a");
+    await fill("#new-product-name", "Vidrio templado 9H");
+    await waitFor(`!document.body.innerText.includes("Escribe el nombre del producto.")`, "el error se va al corregir");
+    await setValue("#attribute-0-values", "iPhone 13, iPhone 14, iPhone 15");
+    await click(`document.querySelector('[data-add-attribute]')`, "Agregar atributo");
+    await fill("#attribute-1-name", "Acabado"); await setValue("#attribute-1-values", "Mate\nBrillante");
+    await waitFor(`document.querySelectorAll('[data-variant-draft]').length===6`, "seis combinaciones");
+    await waitFor(`document.querySelector('#row-0-sku').value==="VIDTE9H-IPH13-MATE"&&document.querySelector('#row-5-sku').value==="VIDTE9H-IPH15-BRIL"`, "SKU sugeridos");
+    await fill("#common-price", "15000"); await fill("#common-cost", "4000"); await fill("#common-minimum", "5"); await fill("#common-initial", "10");
+    await waitFor(`[...document.querySelectorAll('[id^="row-"][id$="-price"]')].every(i=>i.value==="15.000")`, "precio común en las filas");
+    await fill("#row-1-price", "18000");
+    await fill("#common-price", "16000");
+    await waitFor(`document.querySelector('[data-common-question]')?.innerText.includes("1 fila tiene otro valor que escribiste a mano")`, "pregunta del valor común");
+    await shot("1440-alta-rapida-pregunta");
+    await click(`document.querySelector('[data-apply-untouched]')`, "Solo a las que no toqué");
+    assert.deepEqual(await evaluate(`[0,1,2].map(i=>document.querySelector('#row-'+i+'-price').value)`), ["16.000", "18.000", "16.000"]);
+    await fill("#row-0-minimumStock", "2"); await fill("#common-minimum", "6");
+    await click(`document.querySelector('[data-apply-all]')`, "A todas las filas");
+    assert.ok(await evaluate(`[...document.querySelectorAll('[id$="-minimumStock"]')].every(i=>i.value==="6")`), "applied to every row");
+    await fill("#row-2-initialStock", "4");
+    await click(`document.querySelector('[data-remove-row="5"]')`, "Quitar fila");
+    await waitFor(`document.querySelectorAll('[data-variant-draft]').length===5&&document.querySelector('[data-restore-rows]')`, "fila quitada");
+    await fill("#row-3-sku", "CRG-20W");
+    await waitFor(`document.querySelector('[data-variant-draft="3"] [data-sku-problem]')?.textContent==="Ya existe en tu inventario."`, "SKU ocupado al escribir");
+    await fill("#row-3-sku", "VID-9H-14-BR");
+    await waitFor(`!document.querySelector('[data-sku-problem]')`, "SKU libre");
+    const summaryNow = await evaluate(`document.querySelector('[data-quick-summary]').innerText.replace(/\\s+/g," ")`);
+    assert.ok(summaryNow.includes("Se crean 5 variantes. Entran 44 unidades.") && summaryNow.includes("Valor a costo: $ 176.000"), summaryNow);
+    await evaluate(`document.querySelector('[data-quick-rows]').scrollIntoView({block:"start"})`);
+    await shot("1440-alta-rapida");
+    await click(`document.querySelector('[data-submit-product]')`, "Crear producto con 5 variantes");
     await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Vidrio templado 9H"`, "ficha del nuevo");
-    const created = last("/inventory/products").body;
-    assert.deepEqual([created.name, created.variant.sku, created.variant.price, created.variant.cost, created.variant.minimumStock, created.variant.attributes], ["Vidrio templado 9H", "VID-9H-13", "15000", "4000", 5, [{ name: "Diseño", value: "iPhone 13" }]]);
-    await click(inPanel("[data-add-variant]"), "Agregar variante");
-    await fill("#add-variant-attribute-value", "iPhone 14"); await fill("#add-variant-sku", "vid-9h-13");
-    await click(inPanel("[data-submit-variant]"), "Agregar variante");
-    await waitFor(`${panel}.innerText.includes("Ese SKU ya está en uso")`, "SKU repetido");
-    await setValue("#add-variant-sku", "VID-9H-14"); await fill("#add-variant-price", "16000");
-    await click(inPanel("[data-submit-variant]"), "Agregar variante");
-    await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===2`, "segunda variante");
-    checks.push("New reference «Vidrio templado 9H» with its first variant (design, SKU, price, cost, minimum) opens in the ficha; «Agregar variante» refuses a repeated SKU in Spanish and adds «iPhone 14»");
+    await waitText("Producto creado con 5 variantes y 44 unidades en existencia.");
+    const created = last("/products/quick").body;
+    assert.deepEqual(created.product, { name: "Vidrio templado 9H", kind: "QUANTITY", categoryId: null, brand: null, description: null });
+    assert.deepEqual(created.variants.map(v => [v.sku, v.price, v.cost, v.minimumStock, v.initialStock, v.attributes.map(a => `${a.name}=${a.value}`).join()]), [
+      ["VIDTE9H-IPH13-MATE", "16000", "4000", 6, 10, "Diseño=iPhone 13,Acabado=Mate"], ["VIDTE9H-IPH13-BRIL", "18000", "4000", 6, 10, "Diseño=iPhone 13,Acabado=Brillante"],
+      ["VIDTE9H-IPH14-MATE", "16000", "4000", 6, 4, "Diseño=iPhone 14,Acabado=Mate"], ["VID-9H-14-BR", "16000", "4000", 6, 10, "Diseño=iPhone 14,Acabado=Brillante"],
+      ["VIDTE9H-IPH15-MATE", "16000", "4000", 6, 10, "Diseño=iPhone 15,Acabado=Mate"]]);
+    assert.equal(movements.filter(x => x.reason === "Alta inicial").length, 5, "one «Alta inicial» per row with stock");
+    await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===5`, "cinco variantes en la ficha");
+    checks.push("I-8b «Nuevo producto» at 1440 px: two attributes (3 designs × 2 finishes) give 6 rows with SKU suggested by the API (VIDTE9H-IPH13-MATE…); the common price, cost, minimum and initial stock go to every row; a row typed by hand makes the change ask «¿Dónde lo aplico?» (only untouched keeps 18.000; «A todas las filas» overrides); a removed row can come back; a SKU taken in the account is marked while typing; the summary says «Se crean 5 variantes. Entran 44 unidades» and «Valor a costo: $ 176.000»; one POST /inventory/products/quick creates everything and each row with stock enters as «Alta inicial»");
 
-    // 9b. I-7: a service (kind SERVICE): no stock, never out of stock; the «Servicios» chip lists it.
+    // 9a. «Agregar variantes» to the new product with the same form and «Copiar valores de…».
+    const vidrio = products.find(x => x.name === "Vidrio templado 9H"), brillo13 = variantsOf(vidrio)[1];
+    await click(inPanel("[data-add-variant]"), "Agregar variantes");
+    await waitFor(`document.querySelector('[data-add-variants]')`, "formulario de variantes");
+    assert.deepEqual(await evaluate(`[0,1].map(i=>document.querySelector('#attribute-'+i+'-name').value)`), ["Diseño", "Acabado"], "the attributes of the reference");
+    await setValue("#attribute-0-values", "iPhone 16"); await setValue("#attribute-1-values", "Mate");
+    await waitFor(`document.querySelector('#row-0-sku')?.value==="VIDTE9H-IPH16-MATE"`, "SKU sugerido");
+    await setValue("#copy-from", brillo13.id);
+    await waitFor(`document.querySelector('#row-0-price').value==="18.000"`, "valores copiados");
+    await fill("#row-0-sku", "VIDTE9H-IPH13-MATE");
+    await waitFor(`document.querySelector('[data-sku-problem]')`, "SKU ocupado");
+    await click(`document.querySelector('[data-add-variants] [data-submit-product]')`, "Agregar 1 variante");
+    await waitText("Ese SKU ya existe en tu inventario.");
+    await setValue("#row-0-sku", "");
+    await waitFor(`document.querySelector('#row-0-sku').value==="VIDTE9H-IPH16-MATE"&&!document.querySelector('[data-sku-problem]')`, "SKU sugerido otra vez");
+    await shot("1440-agregar-variantes");
+    await click(`document.querySelector('[data-add-variants] [data-submit-product]')`, "Agregar 1 variante");
+    await waitText("Variante agregada con 1 variante. Registra una entrada para cargar existencias.");
+    await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===6`, "sexta variante");
+    const addedBody = last("/variants/bulk").body;
+    assert.ok(!("product" in addedBody));
+    assert.deepEqual([addedBody.variants[0].price, addedBody.variants[0].cost, addedBody.variants[0].minimumStock, addedBody.variants[0].initialStock], ["18000", "4000", 6, 0]);
+    checks.push("I-8b «Agregar variantes»: the same form with the attributes of the reference; «Copiar valores de…» takes price, cost and minimum of the chosen variant (initial stock 0); a SKU taken is refused in Spanish before sending; POST /inventory/products/:id/variants/bulk adds «iPhone 16 · Mate»");
+
+    // 9b. I-8b bulk edit: cost and minimum stock without touching the price; each variant a new terms version.
+    const [mate13, , mate14] = variantsOf(vidrio);
+    for (const v of [mate13, mate14]) await click(`${panel}.querySelector('[data-variant-row="${v.id}"] input[type="checkbox"]')`, v.sku);
+    await click(inPanel("[data-open-bulk]"), "Editar precio, costo o mínimo");
+    await waitFor(`document.querySelector('[data-bulk-price]')`, "edición masiva");
+    await fill("#bulk-cost", "4500"); await fill("#bulk-minimum", "8");
+    await click(`document.querySelector('[data-bulk-review]')`, "Ver vista previa");
+    await waitFor(`document.querySelector('[data-preview-row="${mate13.id}"]')`, "vista previa");
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-preview-row]')].map(r=>r.innerText.replace(/\\s+/g," ").trim())`), ["iPhone 13 · Mate $ 16.000 $ 4.000 $ 4.500 6 8", "iPhone 14 · Mate $ 16.000 $ 4.000 $ 4.500 6 8"]);
+    await shot("1440-editar-varias");
+    await click(`document.querySelector('[data-bulk-confirm]')`, "Confirmar cambios");
+    await waitText("Cambios guardados en 2 variantes.");
+    const bulkBody = last("/prices").body;
+    assert.ok(!("change" in bulkBody)); assert.deepEqual([bulkBody.cost, bulkBody.minimumStock], ["4500", 8]);
+    assert.deepEqual(bulkBody.items, [{ itemId: mate13.id, expectedTermsVersion: 1, expectedDataVersion: 1 }, { itemId: mate14.id, expectedTermsVersion: 1, expectedDataVersion: 1 }]);
+    assert.deepEqual([mate13.cost, mate13.minimumStock, mate13.termsVersion, mate14.termsVersion, mate13.price], ["4500", 8, 2, 2, "16000"]);
+    checks.push("I-8b bulk edit «Editar precio, costo o mínimo»: price empty (unchanged), cost 4.500 and minimum 8 with a preview per column; POST /inventory/prices without change, with expectedDataVersion per variant; each variant a new terms version; «Cambios guardados en 2 variantes.»");
+
+    // 9c. I-7 and I-8b: a service (kind SERVICE): no stock and no minimum; the «Servicios» chip lists it.
     await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
-    await waitFor(`${dialog}?.querySelector('[data-kind-option="SERVICE"]')`, "opción Servicio");
-    await click(`${dialog}.querySelector('[data-kind-option="SERVICE"] input')`, "Servicio");
-    await waitFor(`${dialog}.querySelector('[data-new-product-hint]').textContent.includes("no lleva existencias")`, "nota del servicio");
-    await fill("#new-product-name", "Cambio de pantalla"); await fill("#new-product-sku", "SERV-PANT"); await fill("#new-product-price", "80000");
-    await click(`${dialog}.querySelector('[data-submit-product]')`, "Crear servicio");
+    await waitFor(`document.querySelector('[data-kind-option="SERVICE"]')`, "opción Servicio");
+    await click(`document.querySelector('[data-kind-option="SERVICE"] input')`, "Servicio");
+    await waitText("Un servicio no lleva existencias ni stock mínimo.");
+    assert.equal(await evaluate(`Boolean(document.querySelector('#common-minimum, #common-initial, #row-0-minimumStock, #row-0-initialStock'))`), false, "no stock fields for a service");
+    await fill("#new-product-name", "Cambio de pantalla"); await fill("#common-price", "80000");
+    await waitFor(`document.querySelector('#row-0-sku')?.value==="CAMDEPA"`, "SKU sugerido del servicio");
+    await waitText("Se crea 1 variante, sin existencias.");
+    await click(`document.querySelector('[data-submit-product]')`, "Crear producto");
     await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Cambio de pantalla"`, "ficha del servicio");
-    assert.equal(last("/inventory/products").body.kind, "SERVICE");
-    await waitText("Servicio creado. Ya aparece en Vender con su precio de lista.");
+    const serviceBody = last("/products/quick").body;
+    assert.deepEqual([serviceBody.product.kind, serviceBody.variants[0].attributes, serviceBody.variants[0].minimumStock, serviceBody.variants[0].initialStock, serviceBody.variants[0].price], ["SERVICE", [], 0, 0, "80000"]);
+    await waitText("Producto creado con 1 variante. Ya aparece en Vender con su precio de lista.");
     await tab("Existencias");
     await waitFor(`${panel}.querySelector('[data-service-stock]')`, "un servicio no lleva existencias");
     assert.equal(await evaluate(`Boolean(${panel}.querySelector('[data-movement-form], [data-quick]'))`), false, "no stock actions for a service");
@@ -527,7 +662,7 @@ try {
     const serviceRow = (await evaluate(`document.querySelector('[data-product-row]').innerText`)).replace(/\s+/g, " ");
     assert.ok(serviceRow.includes("Sin existencias") && serviceRow.includes("Servicio") && !serviceRow.includes("Agotado"), serviceRow);
     await click(`document.querySelector('[data-chip="all"]')`, "chip Todos");
-    checks.push("I-7: «Agregar producto» › «Servicio» sends kind SERVICE with the list price; its Existencias tab says it has no stock (no movements or quick ±); the «Servicios» chip (kind=SERVICE) lists it with «Sin existencias» and «Servicio», never «Agotado»");
+    checks.push("I-7 with the I-8b form: «Servicio» hides minimum and initial stock, one row without attributes (SKU CAMDEPA suggested) and kind SERVICE with the list price; its Existencias tab says it has no stock; the «Servicios» chip lists it with «Sin existencias», never «Agotado»");
 
     // 10. Group three products into one reference, with a compatibility conflict.
     await click(button("Cerrar la ficha del producto") + `??document.querySelector('[aria-label="Cerrar la ficha del producto"]')`, "Cerrar");
@@ -593,6 +728,33 @@ try {
     await shot("375-precio-masivo");
     checks.push("Mobile 375 px: cards without overflow; + on a single-variant card asks to confirm «2 → 3» with «Conteo rápido» (editable, required) and sends IN 1; the ficha opens as a bottom sheet; the bulk price preview fits");
 
+    // 12c. I-8b at 375 px: «Nuevo producto» with quick variants and «Agregar variantes», no horizontal overflow.
+    await go("/dashboard/inventario");
+    await waitFor(`document.querySelector('[data-product-row]')`, "lista móvil");
+    await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
+    await waitFor(`document.querySelector('[data-new-product]')`, "formulario móvil");
+    await fill("#new-product-name", "Funda silicona"); await setValue("#attribute-0-values", "Rojo, Azul, Verde");
+    await fill("#common-price", "20000"); await fill("#common-cost", "7000"); await fill("#common-initial", "3");
+    await waitFor(`document.querySelectorAll('[data-variant-draft]').length===3&&document.querySelector('#row-2-sku').value==="FUNSI-VERD"`, "filas móviles");
+    await fill("#row-1-initialStock", "5");
+    await noOverflow("375 px quick form");
+    await evaluate(`document.querySelector('[data-quick-rows]').scrollIntoView({block:"start"})`);
+    await shot("375-alta-rapida");
+    await waitText("Se crean 3 variantes. Entran 11 unidades.");
+    await click(`document.querySelector('[data-submit-product]')`, "Crear producto con 3 variantes");
+    await waitText("Producto creado con 3 variantes y 11 unidades en existencia.");
+    await waitFor(`document.querySelector('[role="dialog"] [data-inventory-product]')&&${panel}.querySelectorAll('[data-variant-row]').length===3`, "ficha móvil del nuevo");
+    await click(inPanel("[data-add-variant]"), "Agregar variantes");
+    await waitFor(`document.querySelector('[data-add-variants]')`, "agregar variantes en móvil");
+    await setValue("#attribute-0-values", "Negro, Rosa");
+    await waitFor(`document.querySelectorAll('[data-add-variants] [data-variant-draft]').length===2&&document.querySelector('#row-1-sku').value==="FUNSI-ROSA"`, "dos filas nuevas");
+    await noOverflow("375 px add variants");
+    await shot("375-agregar-variantes");
+    await click(`document.querySelector('[data-add-variants] [data-submit-product]')`, "Agregar 2 variantes");
+    await waitText("Variantes agregadas con 2 variantes. Registra una entrada para cargar existencias.");
+    await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===5`, "cinco variantes");
+    checks.push("I-8b at 375 px: «Nuevo producto» with 3 colours, a row changed (11 units in the summary), saved; «Agregar variantes» from the bottom sheet adds 2; the form fits without horizontal overflow");
+
     // 12b. The ficha with damaged units at 375 px.
     await go(`/dashboard/inventario?producto=${forro.id}&variante=${tr.id}`);
     await waitFor(`document.querySelector('[role="dialog"] [data-buckets]')`, "existencias por estado en móvil");
@@ -618,7 +780,7 @@ try {
 
     await noRawCodes();
     assert.deepEqual(unknown, [], "every request was expected");
-    assert.ok(mutations.filter(m => !m.path.endsWith("/movements")).every(m => m.body.operationId && m.body.requestId), "v2 writes carry operationId and requestId");
+    assert.ok(mutations.filter(m => !m.path.endsWith("/movements") && !m.path.endsWith("/skus/suggest")).every(m => m.body.operationId && m.body.requestId), "v2 writes carry operationId and requestId");
   });
   console.log(JSON.stringify({ success: true, checks, productionAccess: false }, null, 2));
 } catch (error) {

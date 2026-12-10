@@ -8,11 +8,12 @@ import { formatAmountInput } from "@/lib/expenses-ui.mjs";
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--vy-blue-600)]";
 
 /** Modal of the Gastos page (Radix: focus trap, Escape, focus return). Bottom sheet on mobile, centered from sm. */
-export function Sheet({ open, onOpenChange, title, description, children }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode }) {
+/** `wide`: a larger window from the tablet up (I-8b: the table of variants). */
+export function Sheet({ open, onOpenChange, title, description, children, wide = false }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode; wide?: boolean }) {
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
       <Dialog.Overlay className="vy-theme fixed inset-0 z-50 bg-[#011C4F]/40" />
-      <Dialog.Content {...(description ? {} : { "aria-describedby": undefined })} className="vy-theme fixed inset-x-0 bottom-0 z-50 max-h-[92vh] overflow-y-auto rounded-t-3xl bg-white p-5 text-[var(--vy-text)] shadow-[0_-20px_60px_-30px_rgba(1,28,79,0.5)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-[min(42rem,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-7"
+      <Dialog.Content {...(description ? {} : { "aria-describedby": undefined })} className={`vy-theme fixed inset-x-0 bottom-0 z-50 max-h-[92vh] overflow-y-auto rounded-t-3xl bg-white p-5 text-[var(--vy-text)] shadow-[0_-20px_60px_-30px_rgba(1,28,79,0.5)] sm:inset-auto sm:left-1/2 sm:top-1/2 ${wide ? "sm:w-[min(76rem,calc(100vw-2rem))]" : "sm:w-[min(42rem,calc(100vw-2rem))]"} sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-7`}
         style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))" }}>
         <div className="mb-4 flex items-start justify-between gap-3">
           <div><Dialog.Title className="text-xl font-semibold">{title}</Dialog.Title>{description && <Dialog.Description className="mt-1 text-sm text-[var(--vy-text-muted)]">{description}</Dialog.Description>}</div>
