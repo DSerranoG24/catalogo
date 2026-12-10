@@ -174,7 +174,7 @@ async function main() {
       await assert.rejects(createPublicOrder(id, { ...data, idempotencyKey: randomUUID(), items: [{ productId: marble, quantity: 1 }] }, db), { code: "STORE_UPDATED" });
       assert.equal(await db.order.count(), 1);
       // Without productId (the catalog before C-4): the column leaves the database in C-8b.
-      const saved = await db.orderItem.findMany({ where: { orderId }, orderBy: { unitPrice: "asc" }, omit: { id: true, orderId: true, productId: true } });
+      const saved = await db.orderItem.findMany({ where: { orderId }, orderBy: { unitPrice: "asc" }, omit: { id: true, orderId: true } });
       assert.deepEqual(saved, [
         { productName: "Forro iPhone 13 · Mármol negro", quantity: 2, unitPrice: 40_000n, subtotal: 80_000n, inventoryItemId: marble, productRefId: cover.id, variantLabel: "Mármol negro", offerApplied: true },
         { productName: "Forro iPhone 13 · Azul", quantity: 1, unitPrice: 60_000n, subtotal: 60_000n, inventoryItemId: blue, productRefId: cover.id, variantLabel: "Azul", offerApplied: false },

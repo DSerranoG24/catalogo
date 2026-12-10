@@ -4,8 +4,8 @@ import path from "node:path";
 import test from "node:test";
 
 /**
- * C-8b (docs/despliegue-c-8b.md): no code of the API uses the catalog before C-4. Its models stay in schema.prisma until the migration
- * of the second deployment drops them; until then nothing may read or write them, so the API keeps working when they are gone.
+ * C-8b (docs/despliegue-c-8b.md): no code of the API uses the catalog before C-4. The second deployment drops its tables (migration
+ * 20261210200000_drop_legacy_catalog) and its models from schema.prisma; this keeps them from coming back.
  */
 const MODELS = ["product", "productImage", "productReview", "category", "inventoryPublication"];
 const METHODS = "findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany|count|aggregate|groupBy";
@@ -20,7 +20,7 @@ const RULES: [string, RegExp][] = [
   ["an order line of a catalog product", /\bproductId\s*:\s*[^,}]+,\s*productName\s*:\s*[^,}]+,\s*quantity\b/],
 ];
 /** Rehearsals of migrations of the past: they write rows of that time with SQL, before the migration they check, and delete them. */
-const HISTORICAL_SQL = new Set(["scripts/verify-inventory-postgres.ts", "scripts/verify-catalog-highlights-postgres.ts", "scripts/verify-c-8b-code-postgres.ts"]);
+const HISTORICAL_SQL = new Set(["scripts/verify-inventory-postgres.ts", "scripts/verify-catalog-highlights-postgres.ts", "scripts/verify-c-8b-code-postgres.ts", "scripts/verify-c-8b-migration-postgres.ts"]);
 const SELF = "legacy-catalog-models.test.ts";
 
 function files(dir: string): string[] {

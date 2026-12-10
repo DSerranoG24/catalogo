@@ -27,7 +27,7 @@ export async function inventoryTestTarget(value: string) {
  * creates a schema of its own with every migration and points DATABASE_URL at it. Import the application afterwards.
  * `close` drops exactly that schema.
  */
-export async function createMigratedSchema(prefix: string) {
+export async function createMigratedSchema(prefix: string, options: { holdBack?: string[] } = {}) {
   let input = "";
   for await (const chunk of process.stdin) { input += String(chunk); assert.ok(input.length <= 8192); }
   const target = await inventoryTestTarget(input); input = "";
@@ -36,7 +36,7 @@ export async function createMigratedSchema(prefix: string) {
   target.search = ""; target.searchParams.set("schema", schema); target.searchParams.set("connect_timeout", "5");
   process.env.DATABASE_URL = target.toString(); process.env.NODE_ENV = "test";
   const db = new PrismaClient({ datasources: { db: { url: target.toString() } }, log: [] });
-  let folder: string | undefined, created = false;
+  let folder: string | undefined, created = false, lastCode = "", lastOutput = "";
   const close = async () => {
     if (created) await db.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`);
     await db.$disconnect();
@@ -49,11 +49,25 @@ export async function createMigratedSchema(prefix: string) {
     // A folder without prisma.config.ts, so the CLI uses exactly this copy of the migrations.
     folder = await mkdtemp(path.join(tmpdir(), "local-migrated-schema-"));
     await cp("prisma/schema.prisma", path.join(folder, "schema.prisma"));
-    await cp("prisma/migrations", path.join(folder, "migrations"), { recursive: true });
-    const result = spawnSync(process.execPath, [createRequire(__filename).resolve("prisma/build/index.js"), "migrate", "deploy", "--schema", path.join(folder, "schema.prisma")],
-      { cwd: folder, env: process.env, encoding: "utf8", timeout: 300000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-    // Prisma's output may carry connection details: only its code is reported.
-    assert.equal(result.status, 0, `MIGRATION_DEPLOY_FAILED ${`${result.stdout}${result.stderr}`.match(/\bP\d{4}\b/)?.[0] ?? ""}`);
+    // A migration held back (C-8b) is applied later with deploy(), so the rehearsal can check the database before and after it.
+    await cp("prisma/migrations", path.join(folder, "migrations"), { recursive: true, filter: source => !(options.holdBack ?? []).includes(path.basename(source)) });
+    assert.equal(deploy().status, 0, `MIGRATION_DEPLOY_FAILED ${lastCode}`);
   } catch (error) { await close().catch(() => undefined); throw error; }
-  return { db, close };
+  /** Runs the Prisma CLI on the copy of the migrations. Prisma's output may carry connection details: only its code (P1234) is kept. */
+  function prismaCli(args: string[]) {
+    const result = spawnSync(process.execPath, [createRequire(__filename).resolve("prisma/build/index.js"), ...args, "--schema", path.join(folder!, "schema.prisma")],
+      { cwd: folder, env: process.env, encoding: "utf8", timeout: 300000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    lastCode = `${result.stdout}${result.stderr}`.match(/\bP\d{4}\b/)?.[0] ?? "";
+    lastOutput = `${result.stdout}${result.stderr}`.replace(/\w+:\/\/\S+/g, "[url]");
+    return { status: result.status };
+  }
+  function deploy() { return prismaCli(["migrate", "deploy"]); }
+  /** Copies the migrations held back and deploys them; its status (0 = applied). */
+  async function release(names = options.holdBack ?? []) {
+    for (const name of names) await cp(path.join("prisma/migrations", name), path.join(folder!, "migrations", name), { recursive: true });
+    return deploy();
+  }
+  /** After a failed migration: `prisma migrate resolve --rolled-back`, as the runbook says. */
+  const rolledBack = (name: string) => prismaCli(["migrate", "resolve", "--rolled-back", name]);
+  return { db, close, release, deploy, rolledBack, output: () => ({ code: lastCode, text: lastOutput }) };
 }

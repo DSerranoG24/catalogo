@@ -89,7 +89,7 @@ async function main() {
 
   /** Every row of the tables the migration touches, as text, without the new columns. */
   const added: Record<string, string[]> = { inventory_products: ["storeHidden", "featuredAt"], item_commercial_terms: ["offerPrice", "offerStartsOn", "offerEndsOn"], '"SaleLine"': ["offerApplied"],
-    '"Sale"': [], inventory_items: [], catalogs: [], orders: [], order_items: ["inventoryItemId", "productRefId", "variantLabel", "offerApplied"] };
+    '"Sale"': [], inventory_items: [], catalogs: [], orders: [], order_items: ["inventoryItemId", "productRefId", "variantLabel", "offerApplied", "productId"] }; // productId: dropped by C-8b, applied after it
   const snapshot = async () => {
     const out: Record<string, string> = {};
     for (const [table, columns] of Object.entries(added)) {
@@ -143,10 +143,10 @@ async function main() {
   const started = process.hrtime.bigint();
   applied(deploy());
   observations.migrationMs = Number((process.hrtime.bigint() - started) / 1_000_000n);
-  if (names.length > index + 1) { for (const name of names.slice(index + 1)) await copy(name); applied(deploy()); }
-  const drift = cli("migrate", "diff", "--from-url", target.toString(), "--to-schema-datamodel", path.join(work, "schema.prisma"), "--script", "--exit-code");
-  assert.equal(drift.status, 0, `schema.prisma and the migrated database differ:\n${drift.stdout}`.slice(0, 2000));
-  passed(`Migration in ${observations.migrationMs} ms (prisma migrate deploy, process included); no drift against schema.prisma`);
+  // C-8b drops the tables of the old catalog that the preflight of C-2 counts: it is applied after the existing data is checked.
+  const C8B = "20261210200000_drop_legacy_catalog";
+  if (names.length > index + 1) { for (const name of names.slice(index + 1).filter(name => name !== C8B)) await copy(name); applied(deploy()); }
+  passed(`Migration in ${observations.migrationMs} ms (prisma migrate deploy, process included)`);
 
   stage = "EXISTING_DATA";
   assert.deepEqual(await snapshot(), before, "no old value, version nor date changed");
@@ -162,6 +162,10 @@ async function main() {
   const kept = await db.order.findUniqueOrThrow({ where: { id: maxOrder }, include: { items: true } });
   assert.deepEqual([kept.total, kept.items[0]!.unitPrice, kept.items[0]!.subtotal, kept.items[0]!.offerApplied], [BigInt(MAX_INT), BigInt(MAX_INT), BigInt(MAX_INT), false]);
   passed("Existing data: identical rows in 8 tables (versions and dates included), 5,001 hidden references, no offer, empty new tables, amounts kept up to 2,147,483,647");
+  if (names.includes(C8B)) { await copy(C8B); applied(deploy()); }
+  const drift = cli("migrate", "diff", "--from-url", target.toString(), "--to-schema-datamodel", path.join(work, "schema.prisma"), "--script", "--exit-code");
+  assert.equal(drift.status, 0, `schema.prisma and the migrated database differ:\n${drift.stdout}`.slice(0, 2000));
+  passed("Every later migration applied (C-8b included): no drift against schema.prisma");
 
   stage = "NEW_DEFAULTS_AND_OLD_INSERTS";
   // What the published API sends while it is replaced: an item without its reference, a price, a sale line and an order.

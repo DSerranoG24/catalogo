@@ -45,6 +45,7 @@
     "test:c-2-migration-postgres": "node dist/scripts/verify-c-2-migration-postgres.js",
     "test:c-7b-migration-postgres": "node dist/scripts/verify-c-7b-migration-postgres.js",
     "test:c-8b-code-postgres": "node dist/scripts/verify-c-8b-code-postgres.js",
+    "test:c-8b-migration-postgres": "node dist/scripts/verify-c-8b-migration-postgres.js",
     "test:quick-create-postgres": "node dist/scripts/verify-quick-create-postgres.js",
     "test:i-8a-migration-postgres": "node dist/scripts/verify-i-8a-migration-postgres.js",
     "test:product-images-postgres": "node dist/scripts/verify-product-images-postgres.js",

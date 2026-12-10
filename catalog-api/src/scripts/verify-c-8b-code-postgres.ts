@@ -7,24 +7,15 @@ import { storageDouble } from "./local-storage-double";
 /**
  * Catálogo C-8b, first deployment (docs/despliegue-c-8b.md): the code that no longer needs the tables of the catalog before C-4. On real
  * PostgreSQL with every migration, the flows that read or wrote them run twice: with the tables present, as production is before the
- * migration, and after dropping them as the migration of the second deployment will (InventoryPublication, product_reviews,
- * product_images, products, categories, order_items.productId and their enums). Every flow must answer the same in both.
+ * migration, and after the migration of the second deployment (20261210200000_drop_legacy_catalog) drops them (InventoryPublication,
+ * product_reviews, product_images, products, categories, order_items.productId and their enums). Every flow must answer the same in both.
  */
-const DROP_OLD_CATALOG = [
-  `ALTER TABLE order_items DROP CONSTRAINT "order_items_productId_fkey"`,
-  `ALTER TABLE order_items DROP COLUMN "productId"`,
-  `DROP TABLE "InventoryPublication"`,
-  `DROP TABLE product_reviews`,
-  `DROP TABLE product_images`,
-  `DROP TABLE products`,
-  `DROP TABLE categories`,
-  `DROP TYPE "ReviewStatus"`,
-  `DROP TYPE "InventoryPublicationStatus"`,
-];
+/** The migration of the second deployment, held back until the flows ran with the tables present. */
+const C8B_MIGRATION = "20261210200000_drop_legacy_catalog";
 
 async function main() {
   const storage = await storageDouble();
-  const { db, close } = await createMigratedSchema("c_eight_b_code").catch(error => { storage.server.close(); throw error; });
+  const { db, close, release, output } = await createMigratedSchema("c_eight_b_code", { holdBack: [C8B_MIGRATION] }).catch(error => { storage.server.close(); throw error; });
   // Before importing the API, which opens its clients at import.
   process.env.SUPABASE_URL = storage.url;
   let disconnect = async () => {};
@@ -167,9 +158,9 @@ async function main() {
       assert.equal(Number((await db.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM ${table}`))[0]!.n), 0, `${table} without rows`);
     }
     assert.equal(Number((await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM order_items WHERE "productId" IS NOT NULL`)[0]!.n), 0);
-    for (const statement of DROP_OLD_CATALOG) await db.$executeRawUnsafe(statement);
+    assert.equal((await release()).status, 0, `C8B_MIGRATION_FAILED ${output().code}`);
     assert.equal(Number(await exists()), 0);
-    passed.push("SIN_LAS_TABLAS_ANTIGUAS: dropped as the migration of the second deployment will");
+    passed.push("SIN_LAS_TABLAS_ANTIGUAS: dropped by the migration of the second deployment");
     await flows("SIN_TABLAS");
   } finally {
     await disconnect();

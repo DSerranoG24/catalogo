@@ -45,7 +45,7 @@ async function main() {
   const root = path.resolve("prisma/migrations");
   const names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
   const index = names.indexOf(MIGRATION);
-  assert.ok(index > 0 && index === names.length - 1, "I-8a is the last migration");
+  assert.ok(index > 0, "I-8a is among the migrations"); // C-8b comes after it and is not needed here
   const copy = (name: string) => cp(path.join(root, name), path.join(work, "migrations", name), { recursive: true });
   for (const name of ["migration_lock.toml", ...names.slice(0, index)]) await copy(name);
   // Prisma's output may carry connection details: only its code is reported.
