@@ -263,14 +263,19 @@ Sin migración, sin cambios visuales. Desde S-2, cada recibo nuevo de Ventas, pa
 | Abonos de Cartera (cruzar saldo a favor) | Reparto y cifras | Lo mismo (no tenía datos personales) | Lo guardado |
 | Garantías (`compatibility_operations` `WARRANTY_CLAIM_*`) | El reclamo con el motivo del cliente, los de fuera de garantía y resolución y su historial | `claimId`, `status`, `version` | El reclamo con su historial |
 | Gastos (`expense_operations`) | El gasto, la plantilla o el pago programado con proveedor, descripción, nota, referencia y motivos | `{ id }` en cada vista (`expense`, `voided`, `replacement`, `template`, `payment`); cantidades y categorías como estaban | Cada vista leída de nuevo |
+| Inventario: recibir equipos (`INVENTORY_UNIT_RECEIVE`) | La variante, cada equipo con IMEI, serial y nota, los movimientos y los avisos de dígito de control con el IMEI | `itemId`, ids de los equipos, los movimientos (ids y cantidades) y cada aviso como equipo y posición del IMEI | Variante y equipos leídos de nuevo; el IMEI del aviso se toma del equipo |
+| Inventario: acción por equipo (`INVENTORY_BUCKET_ACTION`) | La variante, los movimientos, la pérdida, los equipos (id, estado) y el equipo de reemplazo del proveedor con IMEI, serial y nota | `itemId`, movimientos, pérdida, equipos (id, estado), id del reemplazo y avisos como en la fila anterior | Variante y reemplazo leídos de nuevo |
+| Inventario: convertir a equipos con IMEI (`INVENTORY_PRODUCT_CONVERT`) | La referencia y los avisos con el IMEI | `productId` y avisos como equipo y posición | Referencia leída de nuevo |
 
 **Logs.** `utils/safe-log.ts` escribe una sola línea JSON con un evento fijo, la clase del error, un código corto (de Prisma, de Node o de la API), el método, el patrón de la ruta (`/api/sales/:id`, nunca la URL) y un id de correlación. Nunca escribe el mensaje, la pila, la consulta ni el cuerpo. Se usa en el manejador de errores de la API, que además devuelve el id en la cabecera `X-Error-Id` (el cuerpo de la respuesta no cambia), en `catalog.controller.ts` (listar y editar catálogos) y en `health.controller.ts`. Los demás `console.*` de la API ya escribían solo códigos.
 
-**Fuera de S-2:** los recibos de Inventario en `compatibility_operations` (por ejemplo, `INVENTORY_UNIT_RECEIVE` guarda los IMEI y seriales que entran) y los historiales (`expense_events`, eventos de garantía y de unidades) siguen igual; los recibos y textos antiguos se limpian en S-3.
+Los demás recibos de Inventario no guardan IMEI ni serial y siguen igual (decisión del dueño del 10/12/2026: en S-2 entran los que los guardan).
+
+**Fuera de S-2:** los historiales (`expense_events`, eventos de garantía y de unidades) siguen igual; los recibos y textos antiguos se limpian en S-3.
 
 **Pruebas.**
 - `test:s-2-receipts-postgres`, en PostgreSQL con todas las migraciones:
-  - guardia por módulo: ningún recibo nuevo contiene los datos marcados;
+  - guardia por módulo, Inventario incluido: ningún recibo nuevo contiene los datos marcados;
   - idempotencia: cada operación de los cinco módulos, repetida, devuelve campo a campo lo que habría guardado un recibo antiguo;
   - compatibilidad: un recibo con el formato anterior responde tal cual en cada módulo;
   - logs: un error de validación real de Prisma con los datos del cliente no deja ninguno en la línea escrita.

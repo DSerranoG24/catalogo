@@ -50,9 +50,12 @@ async function main() {
     const tag = `Q${randomBytes(4).toString("hex").toUpperCase()}Z`;
     const digits = (n: number) => Array.from(randomBytes(n), b => String(b % 10)).join("");
     const imei = () => { const body = `35${digits(12)}`; return `${body}${[...Array(10).keys()].find(d => imeiCheckDigitValid(`${body}${d}`))}`; };
+    // A 15-digit IMEI whose check digit fails: accepted with a warning that names it.
+    const badImei = () => { const good = imei(); return `${good.slice(0, 14)}${(Number(good[14]) + 1) % 10}`; };
     const marked = {
       name: `Ana ${tag} Pérez`, phone: `3${digits(9)}`, email: `ana.${tag.toLowerCase()}@correo-test.invalid`, address: `Calle ${tag} # 1-2`, notes: `Nota ${tag} cliente`,
       manualName: `Beto ${tag} Ruiz`, manualPhone: `3${digits(9)}`, imei: imei(), serial: `SN${tag}`,
+      badImei: badImei(), unitNote: `Rayón ${tag}`, replacementImei: imei(), replacementSerial: `SR${tag}`, convertedImei: badImei(), convertedSerial: `SC${tag}`,
       methodNote: `Nequi ${tag}`, reference: `REF-${tag}`, reason: `Motivo ${tag} del cliente`, claimReason: `No enciende ${tag}`, debtNote: `Fiado ${tag}`,
       supplier: `Proveedor ${tag}`, description: `Arriendo ${tag}`,
     };
@@ -71,8 +74,6 @@ async function main() {
       await tx.inventoryMovement.create({ data: { itemId: charger, key: randomUUID(), type: "IN", quantity: 10, previousStock: row.stock, resultingStock: row.stock + 10, delta: 10, reason: "Compra", actorUserId: owner, origin: "MANUAL" } });
       await tx.inventoryItem.update({ where: { id: charger }, data: { stock: row.stock + 10 } });
     });
-    const received = await v2.receiveUnits(owner, phone, { ...op(), units: [{ imei1: marked.imei, serial: marked.serial }, { imei1: imei() }] } as never);
-    const [unit] = received.result.units.map((row: { id: string }) => row.id);
 
     // ---- Every operation, run once and repeated with the same operationId and a new requestId ----
     type Repeat = { module: string; kind: string; first: unknown; again: unknown };
@@ -89,6 +90,26 @@ async function main() {
       return json(await sales.updateDraft(owner, created.id, { operationId: randomUUID(), expectedVersion: created.version, lines: lines.map(line => ({ ...line, unitDiscount: "0" })) } as never));
     };
     const lineOf = (sale: any, item: string) => sale.lines.find((line: { inventoryItemId: string }) => line.inventoryItemId === item).id as string;
+
+    // Inventario: phones received (one IMEI fails its check digit, one unit with a note); one sent to the supplier and replaced by a
+    // new phone; a QUANTITY reference converted to phones with IMEI.
+    const plainImei = imei();
+    const received = await twice("Inventario", "INVENTORY_UNIT_RECEIVE", keys => v2.receiveUnits(owner, phone, { ...keys,
+      units: [{ imei1: marked.imei, serial: marked.serial }, { imei1: plainImei }, { imei1: marked.badImei, note: marked.unitNote }] } as never));
+    assert.equal(received.result.warnings.length, 1, "the bad check digit is warned");
+    const [unit, toSupplier] = received.result.units.map((row: { id: string }) => row.id);
+    await v2.bucketAction(owner, phone, { ...op(), action: "DAMAGE", quantity: 1, unitIds: [toSupplier], reason: "Pantalla rota" } as never);
+    await v2.bucketAction(owner, phone, { ...op(), action: "SEND_TO_SUPPLIER", quantity: 1, unitIds: [toSupplier], reason: "Garantía de fábrica" } as never);
+    await twice("Inventario", "INVENTORY_BUCKET_ACTION", keys => v2.bucketAction(owner, phone, { ...keys, action: "RETURN_FROM_SUPPLIER", quantity: 1, unitIds: [toSupplier], reason: "Cambio del proveedor",
+      replacement: { imei1: marked.replacementImei, serial: marked.replacementSerial, note: marked.unitNote } } as never));
+    const cable = await product("Cable", "CBL-S2", "QUANTITY", "18000", 30);
+    await db.$transaction(async tx => {
+      await tx.inventoryMovement.create({ data: { itemId: cable, key: randomUUID(), type: "IN", quantity: 1, previousStock: 0, resultingStock: 1, delta: 1, reason: "Compra", actorUserId: owner, origin: "MANUAL" } });
+      await tx.inventoryItem.update({ where: { id: cable }, data: { stock: 1 } });
+    });
+    const cableItem = await db.inventoryItem.findUniqueOrThrow({ where: { id: cable }, include: { product: true } });
+    await twice("Inventario", "INVENTORY_PRODUCT_CONVERT", keys => v2.convertProduct(owner, cableItem.productId, { ...keys, expectedVersion: cableItem.product.version, kind: "UNIT",
+      variants: [{ itemId: cable, expectedStockVersion: cableItem.stockVersion, units: [{ imei1: marked.convertedImei, serial: marked.convertedSerial }] }] } as never));
 
     // Sale 1: the customer, a phone by IMEI and two chargers; paid in part with a note and a reference, the rest on credit.
     const sale1Draft = await draft([{ inventoryItemId: phone, quantity: 1 }, { inventoryItemId: charger, quantity: 2 }], { customerId: customer });
@@ -167,10 +188,13 @@ async function main() {
       "Pagos y abonos": (await db.saleMoneyOperation.findMany({ where: { ownerId: owner } })).map(row => ({ kind: row.kind, snapshot: row.responseSnapshot })),
       Garantías: (await db.compatibilityOperation.findMany({ where: { ownerId: owner, resourceKind: { startsWith: "WARRANTY_CLAIM" } } })).map(row => ({ kind: row.resourceKind, snapshot: row.responseSnapshot })),
       Gastos: (await db.expenseOperation.findMany({ where: { ownerId: owner } })).map(row => ({ kind: row.kind, snapshot: row.responseSnapshot })),
+      Inventario: (await db.compatibilityOperation.findMany({ where: { ownerId: owner, resourceKind: { in: ["INVENTORY_UNIT_RECEIVE", "INVENTORY_BUCKET_ACTION", "INVENTORY_PRODUCT_CONVERT"] } } }))
+        .map(row => ({ kind: row.resourceKind, snapshot: row.responseSnapshot })),
     };
     for (const [module, rows] of Object.entries(receipts)) {
       await check(`Guard ${module}: ${rows.length} receipts, none with a name, phone, email, address, notes, reason, note, reference, IMEI, serial, supplier or description`, async () => {
         assert.ok(rows.length >= 3, `${module}: receipts written`);
+        if (module === "Inventario") assert.deepEqual(new Set(rows.map(row => row.kind)).size, 3, "the three kinds with units");
         for (const row of rows) {
           assert.deepEqual(leaks(row.snapshot), [], `${module} ${row.kind}: personal data in the receipt`);
           assert.equal((row.snapshot as { receiptFormat?: unknown }).receiptFormat, 2, `${module} ${row.kind}: S-2 format`);
@@ -179,12 +203,13 @@ async function main() {
     }
     await check("Guard has teeth: the answers themselves carry the marked data the receipts leave out", async () => {
       const answers = repeats.map(r => r.first);
-      for (const value of [marked.name, marked.manualName, marked.imei, marked.serial, marked.claimReason, marked.methodNote, marked.supplier, marked.description, marked.reason])
+      for (const value of [marked.name, marked.manualName, marked.imei, marked.serial, marked.claimReason, marked.methodNote, marked.supplier, marked.description, marked.reason,
+        marked.badImei, marked.unitNote, marked.replacementImei, marked.replacementSerial, marked.convertedImei])
         assert.ok(answers.some(answer => leaks(answer).includes(value.toLowerCase())), `an answer shows ${value.slice(0, 3)}…`);
     });
 
     // ---- 2. Idempotency: the repetition equals, field by field, the answer a pre-S-2 receipt stored ----
-    for (const module of ["Ventas", "Pagos", "Abonos", "Garantías", "Gastos"]) {
+    for (const module of ["Ventas", "Pagos", "Abonos", "Garantías", "Gastos", "Inventario"]) {
       const rows = repeats.filter(r => r.module === module);
       await check(`Idempotency ${module}: ${rows.map(r => r.kind).join(", ")} repeat field by field`, async () => {
         assert.ok(rows.length);
@@ -200,6 +225,8 @@ async function main() {
       const count = (modules: string[]) => repeats.filter(r => modules.includes(r.module)).length;
       assert.equal(await db.saleMoneyOperation.count({ where: { ownerId: owner } }), count(["Pagos", "Abonos"]));
       assert.equal(await db.compatibilityOperation.count({ where: { ownerId: owner, resourceKind: { startsWith: "WARRANTY_CLAIM" } } }), count(["Garantías"]));
+      assert.equal(await db.compatibilityOperation.count({ where: { ownerId: owner, resourceKind: { in: ["INVENTORY_UNIT_RECEIVE", "INVENTORY_BUCKET_ACTION", "INVENTORY_PRODUCT_CONVERT"] } } }), count(["Inventario"]) + 2, "plus DAMAGE and SEND_TO_SUPPLIER, run once");
+      assert.equal(await db.inventoryUnit.count({ where: { ownerId: owner } }), 5, "3 received, 1 replacement, 1 converted");
       // Plus the category seed and the scheduled payment created once to be cancelled.
       assert.equal(await db.expenseOperation.count({ where: { ownerId: owner } }), count(["Gastos"]) + 2);
       assert.equal(await db.saleOperation.count({ where: { userId: owner, type: { in: ["CONFIRM", "DELIVER", "RETURN", "CANCEL"] } } }), 7);
@@ -243,6 +270,17 @@ async function main() {
         requestHash: expenseCommandHash("EXPENSE_RECLASSIFY", expense.expense.id, input), responseSnapshot: legacy } });
       const replay = json(await expenses.reclassifyExpense(owner, expense.expense.id, { ...input, requestId: randomUUID() } as never));
       assert.equal(replay.idempotent, true); assert.deepEqual(withoutFlag(replay), legacy);
+    });
+
+    await check("Compatibility Inventario: a pre-S-2 INVENTORY_UNIT_RECEIVE receipt (with the IMEI) answers exactly what it stored", async () => {
+      const input = { ...op(), units: [{ imei1: imei() }] };
+      const legacy = json(received.result);
+      const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind: "INVENTORY_UNIT_RECEIVE", resourceId: phone, input })).digest("hex");
+      await db.compatibilityOperation.create({ data: { ownerId: owner, operationId: input.operationId, resourceKind: "INVENTORY_UNIT_RECEIVE", resourceId: phone, requestHash, responseSnapshot: legacy } });
+      const units = await db.inventoryUnit.count({ where: { ownerId: owner } });
+      const replay = json(await v2.receiveUnits(owner, phone, { ...input, requestId: randomUUID() } as never));
+      assert.equal(replay.idempotent, true); assert.deepEqual(replay.result, legacy);
+      assert.equal(await db.inventoryUnit.count({ where: { ownerId: owner } }), units, "nothing received again");
     });
 
     // ---- 4. Logs ----

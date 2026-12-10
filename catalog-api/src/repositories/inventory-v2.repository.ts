@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { applyInventoryMovement, lockInventoryIdentity } from "./inventory.repository";
+import { isReceiptRef, receiptRef, refText, type ReceiptRef } from "../services/receipt-ref";
 import { skuBases, suggestSkus } from "../services/inventory-sku";
 import {
   adjustPrice, attributeColumns, attributesOf, BUCKET_ACTIONS, BUCKET_COLUMN, canonicalRequest, defaultWarrantyDays, planBucketAction, planCompatibilityCopies, PRICE_MAX, searchTerms, variantName, VARIANT_NAME_MAX,
@@ -143,22 +144,31 @@ export async function lockInventoryWrite(tx: Tx, ownerId: string, kind: Locks) {
   await lockInventoryIdentity(tx, ownerId);
   if (kind === "group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
 }
+/**
+ * S-2: how a receipt of Inventario keeps an answer that carries IMEI or serial numbers (units received, a supplier's replacement,
+ * check-digit warnings): `toRef` keeps ids, counts and amounts only, `fromRef` reads the units again by id. Other writes keep
+ * their whole answer, which holds no personal data.
+ */
+export type InventoryReceiptCodec<T> = { toRef: (tx: Tx, result: T) => Promise<Record<string, unknown>>; fromRef: (tx: Tx, ref: ReceiptRef) => Promise<T> };
 /** The idempotent write of Inventario v2. */
 export function makeInventoryWrite(database = prisma) {
   const lock = lockInventoryWrite;
   /** One idempotent write: locks, receipt (replayed when the same operationId comes back with the same body), work, events. */
   return async function write<T extends object>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, locks: Locks,
-    work: (tx: Tx) => Promise<{ result: T; events?: EventDraft[] }>): Promise<{ result: T; idempotent: boolean }> {
+    work: (tx: Tx) => Promise<{ result: T; events?: EventDraft[] }>,
+    codec?: InventoryReceiptCodec<any>): Promise<{ result: T; idempotent: boolean }> {
     const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind, resourceId, input })).digest("hex");
     return database.$transaction(async tx => {
       await lock(tx, ownerId, locks);
       const prior = await tx.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId } } });
       if (prior) {
         if (prior.requestHash !== requestHash || prior.resourceKind !== resourceKind || prior.resourceId !== resourceId) fail("IDEMPOTENCY_CONFLICT");
+        if (codec && isReceiptRef(prior.responseSnapshot)) return { result: JSON.parse(JSON.stringify(await codec.fromRef(tx, prior.responseSnapshot))) as T, idempotent: true };
         return { result: prior.responseSnapshot as T, idempotent: true };
       }
       const { result, events = [] } = await work(tx);
-      await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot: json(result) } });
+      const responseSnapshot = codec ? receiptRef(await codec.toRef(tx, result)) as Prisma.InputJsonObject : json(result);
+      await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot } });
       for (const event of events) await tx.compatibilityEvent.create({ data: {
         ownerId, operationId, setId: event.setId, actorId: ownerId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
         before: event.before === undefined ? Prisma.DbNull : json(event.before), after: json(event.after),
@@ -302,6 +312,45 @@ export function makeInventoryV2Repository(database = prisma) {
   type MovementRow = Awaited<ReturnType<Tx["inventoryMovement"]["create"]>>;
   const movementView = (movement: MovementRow) => ({ id: movement.id, type: movement.type, bucket: movement.bucket, quantity: movement.quantity, previousStock: movement.previousStock,
     resultingStock: movement.resultingStock, transferId: movement.transferId, unitId: movement.unitId, createdAt: movement.createdAt.toISOString() });
+
+  // ---- S-2: receipts with units keep their ids; IMEI, serial and note are read again from the unit ----
+  type UnitAnswer = ReturnType<typeof unitView>;
+  type Warning = { imei: string; code: "IMEI_CHECK_DIGIT" };
+  /** A check-digit warning as the unit and slot of its IMEI (IMEI are unique per account). */
+  async function warningRefs(tx: Tx, ownerId: string, warnings: Warning[]) {
+    if (!warnings.length) return [];
+    const imeis = [...new Set(warnings.map(warning => warning.imei))];
+    const units = await tx.inventoryUnit.findMany({ where: { ownerId, OR: [{ imei1: { in: imeis } }, { imei2: { in: imeis } }] }, select: { id: true, imei1: true, imei2: true } });
+    return warnings.map(warning => {
+      const unit = units.find(row => row.imei1 === warning.imei || row.imei2 === warning.imei);
+      if (!unit) throw new Error("RECEIPT_UNIT_MISSING");
+      return { unitId: unit.id, slot: unit.imei1 === warning.imei ? 1 : 2, code: warning.code };
+    });
+  }
+  async function unitsByIds(tx: Tx, ownerId: string, ids: string[]) {
+    const rows = await tx.inventoryUnit.findMany({ where: { ownerId, id: { in: ids } } });
+    return ids.map(id => { const row = rows.find(unit => unit.id === id); if (!row) throw new Error("RECEIPT_UNIT_MISSING"); return row; });
+  }
+  async function warningsOf(tx: Tx, ownerId: string, refs: unknown): Promise<Warning[]> {
+    const list = refs as { unitId: string; slot: 1 | 2; code: "IMEI_CHECK_DIGIT" }[];
+    const units = await unitsByIds(tx, ownerId, [...new Set(list.map(ref => ref.unitId))]);
+    return list.map(ref => { const unit = units.find(row => row.id === ref.unitId)!; return { imei: (ref.slot === 1 ? unit.imei1 : unit.imei2)!, code: ref.code }; });
+  }
+  const unitReceiveReceipt = (ownerId: string): InventoryReceiptCodec<{ variant: { id: string }; units: UnitAnswer[]; movements: unknown[]; warnings: Warning[] }> => ({
+    toRef: async (tx, r) => ({ itemId: r.variant.id, unitIds: r.units.map(unit => unit.id), movements: r.movements, warnings: await warningRefs(tx, ownerId, r.warnings) }),
+    fromRef: async (tx, ref) => ({ variant: await viewVariant(tx, ownerId, refText(ref, "itemId")), units: (await unitsByIds(tx, ownerId, ref.unitIds as string[])).map(unitView),
+      movements: ref.movements as unknown[], warnings: await warningsOf(tx, ownerId, ref.warnings) }) });
+  type BucketAnswer = { variant: { id: string }; movements: unknown[]; loss: unknown; writeOffWithoutCost: boolean; units: unknown[]; replacement: UnitAnswer | null; warnings: Warning[] };
+  const bucketActionReceipt = (ownerId: string): InventoryReceiptCodec<BucketAnswer> => ({
+    toRef: async (tx, r) => ({ itemId: r.variant.id, movements: r.movements, loss: r.loss, writeOffWithoutCost: r.writeOffWithoutCost, units: r.units,
+      replacementId: r.replacement?.id ?? null, warnings: await warningRefs(tx, ownerId, r.warnings) }),
+    fromRef: async (tx, ref) => ({ variant: await viewVariant(tx, ownerId, refText(ref, "itemId")), movements: ref.movements as unknown[], loss: ref.loss,
+      writeOffWithoutCost: ref.writeOffWithoutCost === true, units: ref.units as unknown[],
+      replacement: typeof ref.replacementId === "string" ? unitView((await unitsByIds(tx, ownerId, [ref.replacementId]))[0]!) : null,
+      warnings: await warningsOf(tx, ownerId, ref.warnings) }) });
+  const productConvertReceipt = (ownerId: string): InventoryReceiptCodec<{ product: { id: string }; warnings: Warning[] }> => ({
+    toRef: async (tx, r) => ({ productId: r.product.id, warnings: await warningRefs(tx, ownerId, r.warnings) }),
+    fromRef: async (tx, ref) => ({ product: await productResult(tx, ownerId, refText(ref, "productId")), warnings: await warningsOf(tx, ownerId, ref.warnings) }) });
 
   /**
    * I-5a: one action of section 4 on chosen units of a UNIT variant (the «Unidad» column). Each unit moves alone: a TRANSFER of two
@@ -961,7 +1010,7 @@ export function makeInventoryV2Repository(database = prisma) {
           // I-5a: the same shape as an action by unit (no units on a QUANTITY variant).
           units: [] as { id: string; status: string; loss: string | null; replacedBy: string | null }[], replacement: null as ReturnType<typeof unitView> | null, warnings: [] as ReturnType<typeof imeiWarnings>,
         } };
-      });
+      }, bucketActionReceipt(ownerId));
     },
 
     // ---- I-5a: units with IMEI (contract 3.4, 8 and 9.5) ----
@@ -991,7 +1040,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const rows = await tx.inventoryUnit.findMany({ where: { ownerId, id: { in: created.map(unit => unit.id) } } });
         const byId = new Map(rows.map(row => [row.id, row]));
         return { result: { variant: await viewVariant(tx, ownerId, itemId), units: created.map(unit => unitView(byId.get(unit.id)!)), movements: movements.map(movementView), warnings: imeiWarnings(input.units) } };
-      });
+      }, unitReceiveReceipt(ownerId));
     },
     /**
      * Converts a QUANTITY reference to UNIT (contract 8): every variant listed with its stockVersion and as many IMEIs as its available
@@ -1043,7 +1092,7 @@ export function makeInventoryV2Repository(database = prisma) {
           warnings.push(...imeiWarnings(variant.units));
         }
         return { result: { product: await productResult(tx, ownerId, productId), warnings } };
-      });
+      }, productConvertReceipt(ownerId));
     },
     /** Units of a variant (GET, never writes), newest first, 50 a page, with an optional status filter and the counts per status. */
     listUnits(ownerId: string, itemId: string, query: z.infer<typeof unitListSchema>) {
