@@ -134,3 +134,30 @@ console.log("PASS buckets: available per action, loss preview, older APIs, histo
   assert.deepEqual([priced.price, priced.currentPrice, priced.offerApplied, priced.offer], ["25000", "20000", true, offer("ACTIVE")]);
 }
 console.log("PASS store labels and messages, offer states, pause warning and offer form");
+
+// I-8a: general photos, the card's photo and what deleting a photo does.
+{
+  const { parseProduct, cardPhoto, photoImpactText } = ui;
+  const general = [{ id: "g1", imageUrl: "https://signed.invalid/g1", alt: null, position: 0, isPrimary: true }, { id: "g2", imageUrl: "https://signed.invalid/g2", alt: "Detrás", position: 1, isPrimary: false }];
+  const next = parseProduct(product([variant({ imageUrl: "https://signed.invalid/g1", photoSource: "GENERAL" }), variant({ id: "v2", imageUrl: "https://signed.invalid/own", photoSource: "VARIANT" })],
+    { images: general, cardImage: { id: "g1", imageUrl: "https://signed.invalid/g1", source: "GENERAL" }, primaryImage: { id: "g1", imageUrl: "https://signed.invalid/g1" } }));
+  assert.deepEqual(next.images, [{ id: "g1", imageUrl: "https://signed.invalid/g1", alt: null }, { id: "g2", imageUrl: "https://signed.invalid/g2", alt: "Detrás" }]);
+  assert.deepEqual(next.variants.map(v => v.photoSource), ["GENERAL", "VARIANT"]);
+  assert.deepEqual(cardPhoto(next), { imageUrl: "https://signed.invalid/g1", source: "GENERAL" });
+  // An API before I-8a: primaryImage is the general photo; without it, the first variant with a photo; no photo at all is null.
+  const old = parseProduct(product([variant({ imageUrl: "https://signed.invalid/own" })], { primaryImage: { id: "i1", imageUrl: "https://signed.invalid/i1" } }));
+  assert.deepEqual([old.images.map(image => image.id), old.cardImage, old.variants[0].photoSource], [["i1"], null, null]);
+  assert.deepEqual(cardPhoto(old), { imageUrl: "https://signed.invalid/i1", source: "GENERAL" });
+  assert.deepEqual(cardPhoto(parseProduct(product([variant(), variant({ id: "v2", imageUrl: "https://signed.invalid/own" })]))), { imageUrl: "https://signed.invalid/own", source: "VARIANT" });
+  assert.equal(cardPhoto(parseProduct(product([variant()]))), null);
+  assert.equal(photoImpactText({ variantsWithoutPhoto: 0, variantsLeavingStore: 0, referenceLeavesStore: false }), "Ninguna variante se queda sin foto.");
+  assert.equal(photoImpactText({ variantsWithoutPhoto: 1, variantsLeavingStore: 0, referenceLeavesStore: false }), "1 variante se queda sin foto.");
+  assert.equal(photoImpactText({ variantsWithoutPhoto: 3, variantsLeavingStore: 2, referenceLeavesStore: false }), "3 variantes se quedan sin foto; 2 salen de la tienda.");
+  assert.equal(photoImpactText({ variantsWithoutPhoto: 2, variantsLeavingStore: 2, referenceLeavesStore: true }), "2 variantes se quedan sin foto y el producto sale de la tienda.");
+  assert.equal(photoImpactText(null), "Ninguna variante se queda sin foto.");
+  for (const code of ["IMAGE_LIMIT", "IMAGE_LIST_CHANGED", "IMAGE_REQUIRED", "IMAGE_INVALID", "IMAGE_UPLOAD_FAILED", "IMAGE_NOT_FOUND"]) {
+    const failure = inventoryFailure({ status: 409, code });
+    assert.ok(failure.title && !/IMAGE_/.test(JSON.stringify(failure)), code);
+  }
+}
+console.log("PASS I-8a: general photos, the card's photo (also with an API before it), the impact of deleting a photo and its failures in Spanish");

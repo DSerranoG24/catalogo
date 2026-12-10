@@ -9,7 +9,7 @@ import { Sheet } from "@/components/expenses/Sheet";
 import FitAmount from "@/components/common/FitAmount";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
 import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, parseStoreVisibility, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel, visibilityMessage,
-  type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+  cardPhoto, type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { inBusiness, parseLookup, UNIT_STATUS } from "@/lib/inventory-units-ui.mjs";
 import { formatDay } from "@/lib/fiado-ui.mjs";
 import ProductPanel from "./ProductPanel";
@@ -219,7 +219,8 @@ export default function InventoryPage() {
           onChange={event => { const all = event.target.checked; select(next => { for (const product of products) { if (all) next.set(product.id, product); else next.delete(product.id); } }); }} className="size-5" />Seleccionar esta página</label>}
         {products.length > 0 && <ul aria-label="Productos" className="space-y-2">{products.map(product => {
           const status = productStatus(product), bar = stockBar(product), margin = marginRange(product), active = product.id === openId, single = product.variants.length === 1 ? product.variants[0]! : null;
-          const photo = product.primaryImage?.imageUrl ?? product.variants.find(variant => variant.imageUrl)?.imageUrl ?? null;
+          // I-8a: the photo the store shows on the card.
+          const photo = cardPhoto(product)?.imageUrl ?? null;
           return <li key={product.id} data-product-row={product.id} className={`grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-2xl border p-3 @3xl:grid-cols-[2.25rem_minmax(0,1fr)_9rem_9rem_7rem] @3xl:items-center ${active ? "border-2 border-[var(--vy-blue-600)] bg-[#F5F8FF]" : "border-[var(--vy-border)] bg-white"}`}>
             <input type="checkbox" aria-label={`Seleccionar ${product.name}`} checked={selected.has(product.id)} onChange={() => toggle(product)} className="mt-4 size-5 justify-self-center @3xl:mt-0" />
             <div className="flex min-w-0 items-start gap-3">

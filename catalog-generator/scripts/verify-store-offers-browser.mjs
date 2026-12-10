@@ -123,6 +123,7 @@ function read(url) {
   }
   if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)$/))) { const found = products.find(x => x.id === m[1]); if (!found) throw new Fail(404, "PRODUCT_NOT_FOUND"); return { result: { product: productView(found), compatibleModels: [] } }; }
   if (/^\/api\/inventory\/items\/[^/]+\/(images|compatibilities)$/.test(p)) return { result: [] };
+  if (/^\/api\/inventory\/variants\/[^/]+\/images$/.test(p)) return { result: { images: [] } }; // I-8a: «Fotos de esta variante»
   if (p === "/api/inventory/items") return { result: { page: 1, total: 1, items: items.filter(i => i.sku === q.get("q")).map(i => ({ id: i.id, name: i.name, sku: i.sku, stock: i.stock, minimumStock: 0, kind: productOf(i).kind,
     commercialTerms: i.price ? { unitSalePrice: i.price } : null, ...priced(i), imageUrl: null })) } };
   if ((m = p.match(/^\/api\/sales\/([^/]+)$/))) { const s = sales.get(m[1]); if (!s) throw new Fail(404, "NOT_FOUND"); return { result: saleView(s) }; }

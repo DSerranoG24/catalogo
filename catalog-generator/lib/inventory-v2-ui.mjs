@@ -29,6 +29,9 @@ export function parseCurrentPrice(raw, listPrice) {
   return { currentPrice: digits(raw.currentPrice) ? raw.currentPrice : listPrice, offerApplied: raw.offerApplied === true, offer };
 }
 
+const PHOTO_SOURCES = ["VARIANT", "GENERAL", "NONE"];
+/** I-8a: a general photo of a product; the main one is the first. */
+const parsePhoto = raw => object(raw) && text(raw.id) ? { id: raw.id, imageUrl: text(raw.imageUrl) ? raw.imageUrl : null, alt: text(raw.alt) ? raw.alt : null } : null;
 function parseVariant(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !text(raw.sku) || !nullable(raw.barcode, text) || !Array.isArray(raw.attributes)
     || !raw.attributes.every(pair => object(pair) && text(pair.name) && text(pair.value)) || !(raw.condition in CONDITIONS) || !int(raw.warrantyDays)
@@ -39,6 +42,8 @@ function parseVariant(raw) {
     // I-4 buckets; an API before I-4 has none (0).
     damagedStock: int(raw.damagedStock) ? raw.damagedStock : 0, atSupplierStock: int(raw.atSupplierStock) ? raw.atSupplierStock : 0, dataVersion: raw.dataVersion, stockVersion: raw.stockVersion,
     price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null, units: parseUnitCounts(raw.units),
+    // I-8a: VARIANT (its own photos), GENERAL (those of the product) or NONE; null with an API before I-8a.
+    photoSource: PHOTO_SOURCES.includes(raw.photoSource) ? raw.photoSource : null,
     ...parseCurrentPrice(raw, raw.price), store: parseStore(raw.store, "eligible") };
 }
 export function parseProduct(raw) {
@@ -50,6 +55,10 @@ export function parseProduct(raw) {
   return { id: raw.id, name: raw.name, kind: raw.kind, status: raw.status, archivedAt: raw.archivedAt ?? null, version: raw.version, brand: raw.brand, description: raw.description,
     category: raw.category ? { id: raw.category.id, name: raw.category.name } : null,
     primaryImage: raw.primaryImage ? { id: raw.primaryImage.id, imageUrl: text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null } : null,
+    // I-8a: the general photos (the first is the main one) and the photo of the card in the store. An API before I-8a has neither:
+    // the general photo is primaryImage and the card falls back to it or to the first variant with a photo.
+    images: Array.isArray(raw.images) ? raw.images.map(parsePhoto).filter(Boolean) : (raw.primaryImage ? [{ id: raw.primaryImage.id, imageUrl: text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null, alt: null }] : []),
+    cardImage: object(raw.cardImage) && text(raw.cardImage.id) ? { id: raw.cardImage.id, imageUrl: text(raw.cardImage.imageUrl) ? raw.cardImage.imageUrl : null, source: raw.cardImage.source === "VARIANT" ? "VARIANT" : "GENERAL" } : null,
     summary: { variantCount: summary.variantCount, stock: summary.stock, minPrice: summary.minPrice, maxPrice: summary.maxPrice, withoutPrice: summary.withoutPrice,
       damagedStock: int(summary.damagedStock) ? summary.damagedStock : 0, atSupplierStock: int(summary.atSupplierStock) ? summary.atSupplierStock : 0,
       reservedUnits: int(summary.reservedUnits) ? summary.reservedUnits : 0 },
@@ -339,7 +348,13 @@ const ERRORS = {
   CATEGORY_NOT_FOUND: { title: "No encontramos esa categoría", detail: "Recarga la lista de categorías.", action: "reload" },
   PRODUCT_NOT_FOUND: { title: "No encontramos ese producto", detail: "Puede que se haya archivado o agrupado. Recarga la lista.", action: "reload" },
   VARIANT_NOT_FOUND: { title: "No encontramos una de las variantes", detail: "Recarga el producto y vuelve a intentarlo.", action: "reload" },
-  IMAGE_NOT_FOUND: { title: "Esa foto no es de este producto", detail: "Elige una foto de una de sus variantes.", action: null },
+  IMAGE_NOT_FOUND: { title: "No encontramos esa foto", detail: "Puede que ya se haya quitado. Recarga el producto.", action: "reload" },
+  // I-8a: photos for all the variants.
+  IMAGE_LIMIT: { title: "Ya tiene 8 fotos generales", detail: "Quita una antes de subir otra.", action: null },
+  IMAGE_LIST_CHANGED: { title: "Las fotos cambiaron", detail: "Otra pestaña las modificó. Recarga el producto y vuelve a ordenarlas.", action: "reload" },
+  IMAGE_REQUIRED: { title: "Elige una foto", detail: "No llegó ninguna foto.", action: null },
+  IMAGE_INVALID: { title: "Esa foto no sirve", detail: "La foto debe ser JPG, PNG o WebP de hasta 5 MB.", action: null },
+  IMAGE_UPLOAD_FAILED: { title: "No se pudo subir la foto", detail: "Reintenta en un momento: no se guardó nada.", action: "retry" },
   SKU_TAKEN: { title: "Ese SKU ya está en uso", detail: "Cada variante necesita un SKU distinto en tu inventario.", action: null },
   BARCODE_TAKEN: { title: "Ese código de barras ya está en uso", detail: "Otro producto de tu inventario ya lo tiene.", action: null },
   VERSION_CONFLICT: { title: "Los datos cambiaron", detail: "Otra pestaña o persona los modificó. Recarga y revisa antes de seguir.", action: "reload" },
@@ -382,6 +397,23 @@ const ERRORS = {
   INVALID_INVENTORY_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },
   INVENTORY_UNAVAILABLE: { title: "El servidor no pudo completar la acción", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },
 };
+/** I-8a: what deleting a photo would do; the server counts it. */
+export function photoImpactText(impact) {
+  if (!object(impact) || !int(impact.variantsWithoutPhoto) || impact.variantsWithoutPhoto === 0) return "Ninguna variante se queda sin foto.";
+  const n = impact.variantsWithoutPhoto, leaving = int(impact.variantsLeavingStore) ? impact.variantsLeavingStore : 0;
+  const without = n === 1 ? "1 variante se queda sin foto" : `${n} variantes se quedan sin foto`;
+  if (impact.referenceLeavesStore === true) return `${without} y el producto sale de la tienda.`;
+  if (leaving > 0) return `${without}; ${leaving === 1 ? "1 sale" : `${leaving} salen`} de la tienda.`;
+  return `${without}.`;
+}
+/** I-8a: the photo the store shows on the card, as the server chose it. An API before I-8a: the general one or the first variant with a photo. */
+export function cardPhoto(product) {
+  if (product.cardImage) return { imageUrl: product.cardImage.imageUrl, source: product.cardImage.source };
+  const general = product.images?.[0]?.imageUrl ?? product.primaryImage?.imageUrl ?? null;
+  if (general) return { imageUrl: general, source: "GENERAL" };
+  const variant = product.variants.find(item => item.imageUrl)?.imageUrl ?? null;
+  return variant ? { imageUrl: variant, source: "VARIANT" } : null;
+}
 /**
  * Failure of an inventory action, never a raw code. The published movements route answers 409 without a code when the
  * movement exceeds the stock.

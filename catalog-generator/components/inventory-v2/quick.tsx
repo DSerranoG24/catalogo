@@ -6,8 +6,8 @@ import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { formatAmountInput } from "@/lib/expenses-ui.mjs";
-import { CONDITIONS, variantLabel, writeResult, type Category, type Condition, type Kind, type Product } from "@/lib/inventory-v2-ui.mjs";
-import { ATTRIBUTES_MAX, PHOTO_NOTICE, QUICK_MAX, applyCommonToAll, applySkuSuggestions, buildRows, commonFromVariant, createdMessage, defaultWarranty, editRow,
+import { CONDITIONS, variantLabel, type Category, type Condition, type Kind, type Product } from "@/lib/inventory-v2-ui.mjs";
+import { ATTRIBUTES_MAX, PHOTO_NOTICE, PHOTOS_MAX, QUICK_MAX, applyCommonToAll, applySkuSuggestions, buildRows, commonFromVariant, createdMessage, defaultWarranty, editRow,
   parseQuickResult, quickRequest, quickSummary, setCommon, skuRows, summaryText, type AttributeDraft, type Common, type CommonField, type QuickRow } from "@/lib/inventory-quick-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 
@@ -99,24 +99,23 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     return { skus: new Set(list), reason: failure?.code === "SKU_REPEATED" ? "REPEATED" : "TAKEN" };
   }, [failure]);
 
-  async function attachPhotos(productId: string, version: number, variantId: string) {
-    let mainImage: string | null = null;
-    for (const [index, file] of files.entries()) {
-      const body = new FormData(); body.append("image", file); body.append("position", String(index)); if (index === 0) body.append("isPrimary", "true");
-      const reply = await apiRequest<{ result?: { id?: string } }>(`/inventory/items/${variantId}/images`, { method: "POST", body });
-      if (index === 0) mainImage = typeof reply.result?.id === "string" ? reply.result.id : null;
+  // I-8a: the photos go to «Fotos para todas las variantes», in the order chosen (the first is the main one). Each file has its own
+  // operation: a retry does not duplicate it.
+  async function attachPhotos(productId: string) {
+    for (const file of files) {
+      const body = new FormData(); body.append("operationId", crypto.randomUUID()); body.append("requestId", crypto.randomUUID()); body.append("image", file);
+      await apiRequest(`/inventory/products/${productId}/images`, { method: "POST", body });
     }
-    if (mainImage) await apiRequest(`/inventory/products/${productId}`, { method: "PATCH", body: JSON.stringify({ operationId: crypto.randomUUID(), requestId: crypto.randomUUID(), expectedVersion: version, primaryImageId: mainImage }) });
   }
   function submit() {
     setTried(true);
     if (!request.body) return;
     void command.send({ action: mode === "new" ? "quickCreate" : "variantsBulk", resourceId: product?.id ?? "new", path: mode === "new" ? "/inventory/products/quick" : `/inventory/products/${product!.id}/variants/bulk`,
       label: mode === "new" ? "Creando producto…" : "Agregando variantes…", body: request.body }, async reply => {
-      const created = parseQuickResult(reply), version = (writeResult(reply) as { product: { version: number } }).product.version;
+      const created = parseQuickResult(reply);
       let message = createdMessage(kind, created.totals, mode);
-      if (files.length && created.variantIds[0]) {
-        try { await attachPhotos(created.productId, version, created.variantIds[0]); }
+      if (files.length) {
+        try { await attachPhotos(created.productId); }
         catch { message = `${message} No se pudo subir la foto: súbela desde la ficha del producto.`; }
       }
       onDone(created.productId, kind, message, created.variantIds[0] ?? null);
@@ -149,11 +148,11 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
           <label className={`${secondary} cursor-pointer`}><ImagePlus aria-hidden="true" className="size-4" />Elegir fotos
             <input id="new-product-photos" type="file" multiple accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={e => {
               const picked = [...(e.target.files ?? [])]; e.currentTarget.value = "";
-              setPhotoError(picked.length + files.length > 6 ? "Elige hasta 6 fotos." : ""); setFiles(current => [...current, ...picked].slice(0, 6)); }} /></label>
+              setPhotoError(picked.length + files.length > PHOTOS_MAX ? `Elige hasta ${PHOTOS_MAX} fotos.` : ""); setFiles(current => [...current, ...picked].slice(0, PHOTOS_MAX)); }} /></label>
           {files.length > 0 && <ul className="flex flex-wrap gap-2">{files.map((file, index) => <li key={`${file.name}-${index}`} className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[var(--vy-surface-soft)] pl-3 text-sm">
             <span className="max-w-[12rem] truncate">{file.name}</span>
             <button type="button" aria-label={`Quitar ${file.name}`} onClick={() => setFiles(current => current.filter((_, other) => other !== index))} className={`grid size-9 place-items-center rounded-full ${focus}`}><X aria-hidden="true" className="size-4" /></button></li>)}</ul>}
-          <p data-photo-notice className="text-sm text-[var(--vy-text-muted)]">Las fotos se guardan en la primera variante y la primera queda como foto del producto, así que la tienda la muestra en todas. {PHOTO_NOTICE}.</p>
+          <p data-photo-notice className="text-sm text-[var(--vy-text-muted)]">{PHOTO_NOTICE}</p>
           {photoError && <p role="alert" className="text-sm text-[#B42318]">{photoError}</p>}
         </section>
       </>}

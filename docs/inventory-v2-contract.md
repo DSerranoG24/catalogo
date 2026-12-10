@@ -731,7 +731,7 @@ Código: `src/services/inventory-sku.ts` (SKU automático), `src/schemas/invento
   - tabla editable por fila (precio, costo, mínimo, stock inicial, SKU y código de barras), con la opción de quitar filas y volver a mostrarlas;
   - resumen: variantes, unidades que entran, filas sin costo y valor a costo.
 - **Valores comunes (opción A: se copian, no se heredan).** Un cambio va a las filas que no se tocaron en ese campo. Si alguna fila tiene otro valor escrito a mano, pregunta «A todas las filas» o «Solo a las que no toqué».
-- **Fotos sin I-8a.** Se suben a la primera variante y la primera queda como foto de la referencia (`primaryImageId`, con `PATCH /inventory/products/:id`), que la tienda usa para todas las variantes sin foto propia. El formulario avisa: «Las fotos generales para todas las variantes llegan en la próxima fase». Si la subida falla, el producto queda creado y el mensaje lo dice.
+- **Fotos sin I-8a** (sustituido por I-8a, 9.12). Se suben a la primera variante y la primera queda como foto de la referencia (`primaryImageId`, con `PATCH /inventory/products/:id`), que la tienda usa para todas las variantes sin foto propia. El formulario avisa: «Las fotos generales para todas las variantes llegan en la próxima fase». Si la subida falla, el producto queda creado y el mensaje lo dice.
 - **«Agregar variantes»** en la ficha: el mismo formulario con los atributos de la referencia y «Copiar valores de…» (precio, costo, mínimo, garantía y condición de la variante elegida; stock inicial 0). Sustituye al formulario de una sola variante.
 - **«Editar precio, costo o mínimo»** sustituye a «Cambiar precio»: campos vacíos no cambian, y la vista previa muestra cada columna que cambia.
 
@@ -746,6 +746,80 @@ Código: `src/services/inventory-sku.ts` (SKU automático), `src/schemas/invento
   Es transitorio: dura hasta que la API nueva esté publicada.
 
 Pruebas: `npm.cmd run test:quick-create-postgres` (API, 11 etapas), `src/services/inventory-sku.test.ts`, `scripts/verify-inventory-quick-ui.mjs` (en `npm test` del frontend), `test:inventory-browser`, `test:units-browser` y `test:inventory-e2e`.
+
+### 9.12 I-8a implementada (fotos para todas las variantes)
+
+Implementada el 10/12/2026 en la rama `i-8a`, sobre `main` (`299b33e`, con I-8b publicada). **Con migración aditiva** `20261210100000_inventory_product_images`: runbook en [`despliegue-i-8a.md`](despliegue-i-8a.md) y consulta previa de solo lectura en [`sql/verify-i-8a-preflight.sql`](sql/verify-i-8a-preflight.sql). Ensayos: `test:i-8a-migration-postgres` y `test:product-images-postgres`.
+
+Código: `src/services/inventory-photos.ts` (la regla única), `src/services/store-eligibility.ts`, `src/repositories/inventory-v2.repository.ts` y `src/routes/inventory-v2.routes.ts`; en el frontend `components/inventory-v2/photos.tsx` y `lib/inventory-v2-ui.mjs` (`cardPhoto`, `photoImpactText`).
+
+#### Modelo
+
+- **`inventory_product_images`:** las fotos generales de una referencia, hasta **8**, con orden (`position` 0 a 7). **La principal es siempre la primera**: ordenar y «Hacer principal» son la misma operación.
+- La base lo garantiza: una sola principal por referencia (índice único parcial), el mismo archivo una sola vez por referencia, la novena foto rechazada (trigger) y la referencia siempre de la misma cuenta (FK por `(productId, ownerId)`).
+- Las fotos de cada variante siguen en `InventoryItemImage`, sin límite nuevo.
+- **`inventory_products.primaryImageId`** se queda en la base, pero ningún código lo lee ni lo escribe. La migración copió cada una a una foto general principal con el mismo archivo. Retirarla es deuda (runbook, «Deuda»).
+
+#### Regla de las fotos (una sola función, `inventory-photos.ts`)
+
+- `variantPhotos(referencia, variante)`: las fotos propias de la variante; si no tiene, las generales. **Nunca se mezclan.** Devuelve también el origen: `VARIANT`, `GENERAL` o `NONE`.
+- `cardPhoto(referencia, variantes)`: la principal general; si no hay, la principal de la primera variante (de las que están en la tienda) con foto.
+- La usan la elegibilidad de la tienda (`NO_PHOTO` = origen `NONE`), la API pública (fotos de cada variante y de la tarjeta), la lista y la ficha de Inventario, la búsqueda de Vender y la vista previa de Catálogo.
+- Consecuencia: **una variante sin fotos propias entra en la tienda si la referencia tiene una foto general**, y sale al quitar la última.
+
+#### Rutas (todas filtradas por la cuenta; una referencia o variante de otra cuenta responde 404)
+
+Las escrituras llevan `operationId` (y `requestId?`), guardan recibo con el orden de [Agents.md](../Agents.md) (bloqueo de la cuenta, identidad, recibo y la referencia `FOR UPDATE`), suben la `version` de la referencia y responden `{ result: { result, idempotent } }` con la referencia completa. Una referencia archivada responde 409 `PRODUCT_ARCHIVED`.
+
+| Ruta | Cuerpo | `result` | Errores propios |
+| --- | --- | --- | --- |
+| `POST /inventory/products/:id/images` | `multipart/form-data`: `image` (JPG, PNG o WebP de hasta 5 MB, comprobado por su contenido), `operationId`, `requestId?`, `alt?` (hasta 200) | `product`, `imageId` | 400 `IMAGE_REQUIRED`, 400 `IMAGE_INVALID`, 409 `IMAGE_LIMIT`, 503 `IMAGE_UPLOAD_FAILED` |
+| `PUT /inventory/products/:id/images/order` | `imageIds`: la lista completa en el orden nuevo (la primera es la principal) | `product` | 409 `IMAGE_LIST_CHANGED` si la lista no es exactamente la actual |
+| `POST /inventory/products/:id/images/:imageId/primary` | — | `product` | 404 `IMAGE_NOT_FOUND` |
+| `GET /inventory/products/:id/images/:imageId/impact` (lectura) | — | `impact` | 404 `IMAGE_NOT_FOUND` |
+| `POST /inventory/products/:id/images/:imageId/delete` | — | `product`, `impact` | 404 `IMAGE_NOT_FOUND` |
+| `GET /inventory/variants/:id/images` (lectura) | — | `images[]`: `id`, `imageUrl`, `alt`, `position`, `isPrimary` (solo las propias) | 404 `VARIANT_NOT_FOUND` |
+| `GET /inventory/variants/:id/images/:imageId/impact` (lectura) | — | `impact` | 404 `IMAGE_NOT_FOUND` |
+| `POST /inventory/variants/:id/images/:imageId/delete` | — | `product`, `impact` | 404 `IMAGE_NOT_FOUND` |
+| `POST /inventory/variants/:id/images/:imageId/promote` («Usar para todas») | — | `product`, `imageId` (la foto general) | 404 `IMAGE_NOT_FOUND`, 409 `IMAGE_LIMIT` |
+
+- **`impact`:** `variantsWithoutPhoto` (variantes que se quedarían sin ninguna foto), `variantsLeavingStore` (de esas, las que hoy están en la tienda) y `referenceLeavesStore`. Lo calcula el servidor con la regla de arriba; el panel lo muestra antes de confirmar («2 variantes se quedan sin foto y el producto sale de la tienda.»).
+- **Subir:** la ruta sube el archivo a `<cuenta>/inventory/products/<referencia>/<uuid>.<ext>` y después guarda la fila. El hash del recibo incluye el `alt` y el sha-256 del archivo, nunca la ruta. Si la escritura falla, o si es una repetición (misma operación y mismo archivo), la ruta borra el archivo nuevo; la repetición responde la foto guardada la primera vez. La misma operación con otro archivo da 409 `IDEMPOTENCY_CONFLICT`.
+- **«Usar para todas»** mueve la foto de la variante al final de las generales **con el mismo archivo**, sin subir ni copiar nada. Si es la primera general, queda como principal. Si el archivo ya estaba entre las generales, no se repite.
+- **Borrar y archivos compartidos (regla de C-1b):** al quitar una foto, general o de variante, el archivo solo va a la cola de limpieza si **ninguna** fila lo usa (fotos generales, fotos de variante ni catálogo antiguo). La cola lo vuelve a comprobar antes de borrarlo.
+- **Subir u ordenar fotos de una variante** sigue con las rutas publicadas (`POST /inventory/items/:id/images`, `PATCH /inventory/images/:id/primary`), que no cambian.
+- **Errores en español:** `IMAGE_LIMIT` «Ya tiene 8 fotos generales», `IMAGE_LIST_CHANGED` «Las fotos cambiaron», `IMAGE_INVALID` «La foto debe ser JPG, PNG o WebP de hasta 5 MB.», `IMAGE_UPLOAD_FAILED` «No se pudo subir la foto»… Ningún código llega a la pantalla.
+
+#### Lo que cambia en las respuestas
+
+- **Referencia** (`GET /inventory/products`, `/:id` y toda escritura): `images[]` (generales, en orden, con `imageUrl` firmada), `cardImage` (`id`, `imageUrl`, `source` `GENERAL` o `VARIANT`) y `primaryImage` = la principal general (para el panel anterior).
+- **Variante:** `imageUrl` es la primera foto que muestra (propia o general) y `photoSource` dice de dónde viene.
+- **Búsqueda de Vender:** la foto del grupo es la de la tarjeta; la de cada variante, la que muestra.
+- **API pública:** sin campos nuevos. Cada variante trae sus fotos (propias o generales) y la tarjeta la de `cardPhoto`. Solo viajan las URL de las fotos.
+- **Compatibilidad:** `PATCH /inventory/products/:id` con `primaryImageId` (panel anterior) pone esa foto de la variante como foto general principal, con el mismo archivo; no escribe la columna. `null` no cambia nada.
+
+#### Pantalla (Inventario → ficha → Ficha)
+
+- **«Fotos para todas las variantes»:** «n de 8», la principal marcada, flechas para ordenar, «Hacer principal», «Quitar» con el aviso del servidor y «Subir fotos» (varias a la vez, una operación por archivo).
+- **«Foto de la tarjeta en la tienda»:** la que usará la tienda y por qué («La foto principal de arriba», «La de la primera variante con foto» o «Sin foto: el producto no sale en la tienda»).
+- **«Fotos de esta variante · <diseño>»:** sus fotos propias con «Usar para todas» y «Quitar» con aviso, y «Subir fotos de esta variante». Sin fotos propias dice que muestra las generales.
+- **Lista de Inventario:** la miniatura es la de la tarjeta de la tienda.
+- **Alta rápida (I-8b):** las fotos del formulario (hasta 8) se suben como fotos generales, en el orden elegido. Desaparece el aviso «Las fotos generales llegan en la próxima fase» y el `PATCH` de `primaryImageId`.
+- Una referencia archivada muestra las fotos sin botones.
+
+#### Cierre de cuenta y limpieza
+
+- El cierre borra las fotos generales de la cuenta (`ownerId`) con el resto de su inventario; los archivos ya estaban dentro de `<cuenta>/inventory`, que el cierre recorre entero.
+- La revisión de huérfanos de Storage cuenta las fotos generales como archivos en uso, y la ruta `inventory/products/<uuid>/…` es una ruta válida de la cola.
+
+#### Despliegue simultáneo
+
+Ver el runbook: **migración → push inmediato → API *Live***. La API nueva no funciona sin la tabla; la anterior convive con ella. Con el panel anterior y la API nueva todo sigue funcionando (shim de `primaryImageId`); con el panel nuevo y la API anterior, las rutas nuevas responden 404 y el panel lo explica sin cambiar nada.
+
+Pruebas:
+- API: `src/services/inventory-photos.test.ts` (la regla, la elegibilidad y el impacto) y `src/routes/inventory-v2.routes.test.ts` (subida, repetición y límite borran el archivo nuevo; contenido falso o GIF).
+- PostgreSQL: `test:product-images-postgres` (10 etapas: subir, idempotencia, límite de 8, orden y principal, borrar con impacto y cola, «Usar para todas» sin copiar, archivo compartido, otra cuenta 404, la tienda, huérfanos) y `test:i-8a-migration-postgres`.
+- Frontend: `scripts/verify-inventory-v2-ui.mjs`, `test:inventory-browser` (las dos secciones a 1440 y 375 px), `test:sell-v2-browser` (la foto propia de la variante en el ticket) y la comprobación de la tienda pública en `verify-ui-pilot.mjs --public-store` (la foto principal cambia con la variante).
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

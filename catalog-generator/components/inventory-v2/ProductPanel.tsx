@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, Minus, Plus, Smartphone, Tag, Upload, X } from "lucide-react";
+import { Archive, Minus, Plus, Smartphone, Tag, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
@@ -10,6 +10,7 @@ import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, m
   type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog } from "./dialogs";
 import { QuickProductSheet } from "./quick";
+import { GeneralPhotos, VariantPhotos } from "./photos";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 import { ConvertDialog, UnitsTab } from "./units";
 import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
@@ -217,12 +218,13 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
 
     {tab === "card" && variant && <div role="tabpanel" id="panel-card" aria-labelledby="tab-card" className="space-y-5">
       <ReferenceForm key={`${product.id}:${product.version}`} product={product} categories={categories} command={command} onSaved={changed} />
+      <GeneralPhotos product={product} command={command} onSaved={changed} />
       {product.variants.length > 1 && <label htmlFor="card-variant" className={label}>Variante<select id="card-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       {/* Keyed by what each form edits: saving the offer does not clear an unsaved change of the variant, nor the other way round. */}
       <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.price}:${variant.cost}`} product={product} variant={variant} command={command} onSaved={changed} />
       {product.store && <OfferSection key={`offer-${variant.id}:${variant.offer ? `${variant.offer.price}:${variant.offer.startsOn}:${variant.offer.endsOn}` : ""}`} product={product} variant={variant} command={command} onSaved={changed} />}
-      <Photos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
+      <VariantPhotos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       <section aria-labelledby="compatible-title" className="space-y-2">
         <h3 id="compatible-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Compatible con</h3>
         {state!.models.length ? <p className="flex flex-wrap gap-1.5">{state!.models.map(model => <span key={model.modelId} className="rounded-full bg-[#F4F3FF] px-3 py-1 text-sm font-semibold text-[#5925DC]">{model.name}</span>)}</p>
@@ -313,33 +315,4 @@ function VariantForm({ product, variant, command, onSaved }: { product: Product;
       {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318] sm:col-span-2">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
       <button type="submit" data-save-variant disabled={Boolean(command.busy)} className={`${primary} sm:col-span-2`}>Guardar variante</button>
     </fieldset></form>;
-}
-/** Photos of the variant (published image routes) and the reference's main photo (PATCH primaryImageId). */
-function Photos({ product, variant, command, onSaved }: { product: Product; variant: Variant; command: Command; onSaved: (text: string) => void }) {
-  const [images, setImages] = useState<{ id: string; isPrimary: boolean }[] | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [revision, setRevision] = useState(0);
-  useEffect(() => {
-    let active = true;
-    apiRequest<{ result?: { id: string; isPrimary: boolean }[] }>(`/inventory/items/${variant.id}/images`).then(reply => { if (active) setImages(Array.isArray(reply.result) ? reply.result : []); }, () => { if (active) setImages([]); });
-    return () => { active = false; };
-  }, [variant.id, revision]);
-  const main = images?.find(image => image.isPrimary) ?? null;
-  async function upload(file: File) {
-    const body = new FormData(); body.append("image", file); body.append("isPrimary", "true");
-    setBusy(true); setError("");
-    try { await apiRequest(`/inventory/items/${variant.id}/images`, { method: "POST", body }); setRevision(value => value + 1); onSaved("Foto guardada."); }
-    catch (cause) { const failure = inventoryFailure(cause); setError(`${failure.title}. ${failure.detail}`); }
-    finally { setBusy(false); }
-  }
-  return <section aria-labelledby="photos-title" className="space-y-2">
-    <h3 id="photos-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Fotos</h3>
-    <div className="flex flex-wrap items-center gap-3">
-      <Thumb url={variant.imageUrl} size="size-20" alt={`Foto de ${variant.name}`} />
-      <div className="space-y-2">
-        <label className={`${secondary} cursor-pointer`}><Upload aria-hidden="true" className="size-4" />Subir foto<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} className="sr-only" onChange={e => { const file = e.target.files?.[0]; if (file) void upload(file); e.currentTarget.value = ""; }} /></label>
-        {main && product.primaryImage?.id !== main.id && product.status === "ACTIVE" && <button type="button" data-use-photo onClick={() => void command.send({ action: "productPhoto", resourceId: product.id, path: `/inventory/products/${product.id}`, method: "PATCH", label: "Guardando foto…", body: { expectedVersion: product.version, primaryImageId: main.id } }, () => onSaved("Foto del producto actualizada."))} className={`${ghost} block`}>Usar como foto del producto</button>}
-        {product.primaryImage?.id === main?.id && main && <p className="text-sm text-[var(--vy-text-muted)]">Es la foto del producto.</p>}
-      </div>
-    </div>
-    {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
-  </section>;
 }

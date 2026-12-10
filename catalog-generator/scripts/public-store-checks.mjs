@@ -109,15 +109,16 @@ export async function verifyPublicStore({ command, evaluate, poll, pause, base, 
 
     // Detail: the variant decides price, offer, state and photos; with the keyboard too.
     await go(`/c/${template}/producto/${CASE}`, "document.querySelectorAll('[data-variant-picker] input').length===3");
-    const shown = () => evaluate(`({checked:document.querySelector('[data-variant-picker] input:checked').value,state:document.querySelector('[data-product-availability]').textContent,text:document.querySelector('h1').parentElement.textContent,photos:document.querySelectorAll('button[aria-label^="Ver fotografía"]').length})`);
+    const shown = () => evaluate(`({checked:document.querySelector('[data-variant-picker] input:checked').value,state:document.querySelector('[data-product-availability]').textContent,text:document.querySelector('h1').parentElement.textContent,photos:document.querySelectorAll('button[aria-label^="Ver fotografía"]').length,main:[...document.querySelectorAll('img')].find(i=>i.getBoundingClientRect().width>200)?.getAttribute('src')})`);
     let detail = await shown();
-    assert.deepEqual([detail.checked, detail.state, detail.photos], [MARBLE, "Disponible", 2]);
+    assert.deepEqual([detail.checked, detail.state, detail.photos, detail.main], [MARBLE, "Disponible", 2, "/images/img_60.png"]);
     for (const part of ["$40.000", "$50.000", "-20%", "Oferta válida hasta el 10 de diciembre de 2026"]) assert.ok(detail.text.includes(part), part);
     await evaluate("document.querySelector('[data-variant-picker] input:checked').focus()");
     await command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 }); await command("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
     await poll(async () => (await shown()).checked === RED);
     detail = await shown();
-    assert.deepEqual([detail.state, detail.photos, detail.text.includes("Oferta válida")], ["Últimas unidades", 0, false]);
+    // I-8a: each variant brings its photos (its own, or the general ones of the product); the main photo changes with it.
+    assert.deepEqual([detail.state, detail.photos, detail.text.includes("Oferta válida"), detail.main], ["Últimas unidades", 0, false, "/card-test-portrait.svg"]);
     assert.ok(await evaluate("parseFloat(getComputedStyle(document.activeElement.parentElement).outlineWidth)>=2"), "visible focus");
     await evaluate(`document.querySelector('[data-variant-picker] input[value="${BLUE}"]').click()`); await poll(async () => (await shown()).state === "Agotado");
     await clickText("Añadir al pedido+"); await poll(() => evaluate(`location.pathname===${JSON.stringify(cart)}`));

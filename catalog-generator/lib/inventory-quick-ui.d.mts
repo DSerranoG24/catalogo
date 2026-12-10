@@ -4,6 +4,7 @@ export const ATTRIBUTES_MAX: number;
 export type CommonField = "price" | "cost" | "minimumStock" | "initialStock";
 export const COMMON_FIELDS: CommonField[];
 export const PHOTO_NOTICE: string;
+export const PHOTOS_MAX: number;
 export type AttributeDraft = { name: string; values: string };
 export type Common = { price: string; cost: string; minimumStock: string; initialStock: string; warrantyDays: string; condition: Condition };
 export type SkuState = { available: boolean; reason: "TAKEN" | "REPEATED" | null } | null;

@@ -31,6 +31,26 @@ Para un clúster desechable en Windows: `initdb -D <carpeta temporal> -U postgre
 
 **Desde I-2 (02/12/2026, rama `i-2`):** `test:inventory-v2-api-postgres` (API de Inventario v2, 12 etapas): categorías, referencias con variantes, agrupar con compatibilidades copiadas, búsqueda por modelo, diseño, SKU y código de barras, precio masivo con conflicto de versión sin aplicación parcial, reintentos idempotentes, aislamiento entre cuentas, rutas publicadas y `EXPLAIN ANALYZE` de la búsqueda con 10 000 variantes. Las 13 suites anteriores siguen pasando.
 
+**Desde I-8a (10/12/2026, rama `i-8a`):** 37 suites `test:*-postgres`. Se ejecutaron todas en un clúster local de PostgreSQL 17 (`initdb --locale=C`): pasan 35. Fallan `test:scheduled-postgres` (etapa `FIGURES_SUMMARY`, `setup.hasPublishedCatalog`) y `test:inventory-v2-schema-postgres` (etapa `SEARCH_KEY`, «Ñ without accent», probablemente por el `--locale=C` del clúster), **igual en `main` (`299b33e`)**: no los causa I-8a y quedan sin investigar.
+- **Nueva `test:i-8a-migration-postgres`:** ensayo de la migración con la consulta previa del runbook antes y después (2.001 referencias, 1.501 con foto principal). Comprueba la copia con el mismo archivo y que ventas, existencias, precios y fotos de variante no cambian. También que la base rechaza una segunda principal, una novena foto, la posición 8, otra cuenta y el mismo archivo dos veces. Por último, que la consulta 3b detecta una foto principal cambiada por la API anterior después de migrar.
+- **Nueva `test:product-images-postgres` (10 etapas):** las rutas de 9.12 contra PostgreSQL con un Storage simulado. Cubre:
+  - subir, con el archivo bajo la referencia;
+  - idempotencia: la repetición borra el archivo nuevo;
+  - límite de 8 en la API y en la base;
+  - ordenar y elegir la principal;
+  - borrar con impacto y la cola de limpieza;
+  - «Usar para todas» sin tocar Storage;
+  - archivo compartido;
+  - 404 para otra cuenta;
+  - fotos por variante en la tienda;
+  - huérfanos.
+- **Adaptadas:** `store-inventory`, `store-visibility`, `public-store` y `platform-metrics` crean fotos generales en lugar de escribir `primaryImageId`. `store-inventory` admite 11 consultas por página: una más, fija, para las fotos generales.
+- **Frontend:**
+  - `verify-inventory-v2-ui.mjs`: la foto de la tarjeta, también con una API anterior; el texto del impacto; los errores nuevos en español.
+  - `test:inventory-browser`: las dos secciones de fotos a 1440 y 375 px, con ordenar, principal, subir, quitar con aviso y «Usar para todas».
+  - `test:sell-v2-browser`: la foto propia de la variante en el ticket.
+  - `verify-ui-pilot.mjs --public-store`: la foto principal cambia con la variante. Esta suite no se podía ejecutar porque pasaba una `fill` sin definir; ya está definida. Ahora pasa la ficha y se agota después, en el carrito (`LOCAL_BROWSER_TIMEOUT`): es un problema anterior y queda sin investigar.
+
 **Desde I-8b (09/12/2026, rama `i-8b`):** 35 suites `test:*-postgres`. Se ejecutaron y pasan la nueva y las 16 de inventario, ventas y tienda: `quick-create`, `inventory`, `inventory-v2-api`, `inventory-v2-schema`, `inventory-damaged`, `inventory-units`, `services`, `price-cut`, `offers`, `store-inventory`, `public-store`, `owner-store`, `store-visibility`, `sales`, `sale-payments-api` y `account-lock`.
 - **Nueva `test:quick-create-postgres` (11 etapas):** crea 1, 12 y 50 variantes y rechaza 51. Comprueba el movimiento «Alta inicial» y su libro, los SKU y códigos repetidos o ya usados, la idempotencia y que no quede nada si falla una fila (con un trigger temporal). También: `UNIT` y `SERVICE` sin stock, agregar variantes (404 para otra cuenta), la edición masiva con versiones nuevas, la aparición en la tienda con la foto de la referencia y las sugerencias de SKU.
 - **Frontend:** `scripts/verify-inventory-quick-ui.mjs` entra en `npm test`. `test:inventory-browser` cubre a 1440 y 375 px el formulario nuevo: variantes rápidas, la pregunta del valor común, editar y quitar filas, el resumen, guardar, «Agregar variantes» y la edición de costo y mínimo. `test:units-browser` y `test:inventory-e2e` usan el formulario nuevo; el E2E prueba la sugerencia de SKU contra la API real.

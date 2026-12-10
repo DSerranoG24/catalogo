@@ -223,6 +223,7 @@ function read(url) {
   }
   if ((m = p.match(/^\/api\/inventory\/items\/([^/]+)\/movements$/))) return { success: true, result: { movements: [], total: 0, page: 1 } };
   if (p.match(/^\/api\/inventory\/items\/[^/]+\/images$/)) return { success: true, result: [] };
+  if (p.match(/^\/api\/inventory\/variants\/[^/]+\/images$/)) return { result: { images: [] } }; // I-8a: «Fotos de esta variante»
   if ((m = p.match(/^\/api\/inventory\/items\/([^/]+)\/compatibilities$/))) return { success: true, source: { kind: "INVENTORY_ITEM", id: m[1] }, set: null, compatibilities: [], page: 1, pageSize: 25, hasMore: false };
   return null;
 }

@@ -7,7 +7,9 @@ export const QUICK_MAX = 50;
 export const ATTRIBUTES_MAX = 3;
 /** Fields of a row that the common values fill. */
 export const COMMON_FIELDS = ["price", "cost", "minimumStock", "initialStock"];
-export const PHOTO_NOTICE = "Las fotos generales para todas las variantes llegan en la próxima fase";
+// I-8a: the photos of the quick form are the general ones of the product.
+export const PHOTO_NOTICE = "Son las fotos para todas las variantes: la primera es la principal y la tienda la muestra en la tarjeta. Cada variante puede tener las suyas desde la ficha.";
+export const PHOTOS_MAX = 8;
 
 /** «Transparente, Mármol negro» or one per line → the values, trimmed, without repeats (case and accents count as typed). */
 export function splitValues(text) {

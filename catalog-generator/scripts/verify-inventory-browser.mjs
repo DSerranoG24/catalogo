@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
 import { PHOTO_NOTICE } from "../lib/inventory-quick-ui.mjs";
@@ -47,13 +48,35 @@ const variantsOf = p => items.filter(v => v.productId === p.id).sort((a, b) => a
 const keyOf = v => { const p = products.find(x => x.id === v.productId); return `|${[v.name, v.sku, v.barcode, ...v.attributes.map(a => a.value), p.name, p.brand,
   ...compat.filter(c => c.itemId === v.id && ["PENDING", "VERIFIED"].includes(c.status)).flatMap(c => { const m = models.find(x => x.id === c.modelId); return [m.name, m.alias]; })].map(normalize).filter(Boolean).join("|")}|`; };
 const matches = (v, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const key = keyOf(v); return key.includes(compact) || (words.length > 1 && words.every(w => key.includes(w))); };
+// I-8a (contract 9.12): general photos per product (the first is the main one) and photos per variant. A variant shows its own photos or,
+// without them, the general ones; the card shows the main general photo or that of the first variant with a photo.
+const generalPhotos = new Map(), ownPhotos = new Map();
+const swatch = color => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="${color}"/></svg>`)}`;
+const COLORS = ["#7F56D9", "#12B76A", "#F79009", "#2E90FA", "#EE46BC", "#667085", "#F04438", "#15B79E", "#6172F3", "#FDB022"];
+let photoSequence = 0;
+const newPhoto = () => { const n = photoSequence++; return { id: randomUUID(), imageUrl: swatch(COLORS[n % COLORS.length]), alt: null }; };
+const generalOf = p => generalPhotos.get(p.id) ?? [], ownOf = v => ownPhotos.get(v.id) ?? [];
+const shownOf = (p, v) => ownOf(v).length ? ownOf(v) : generalOf(p);
+/** What the variants show if `change` is applied: the counts of the API's impact. */
+const photoImpact = (p, change) => {
+  const before = variantsOf(p).map(v => [v, shownOf(p, v).length > 0]);
+  const saved = [new Map(generalPhotos), new Map(ownPhotos)]; change();
+  const after = variantsOf(p).map(v => [v, shownOf(p, v).length > 0]);
+  generalPhotos.clear(); ownPhotos.clear(); for (const [k, x] of saved[0]) generalPhotos.set(k, x); for (const [k, x] of saved[1]) ownPhotos.set(k, x);
+  const lost = before.filter(([, had], i) => had && !after[i][1]).map(([v]) => v), inStore = v => v.price !== null;
+  return { variantsWithoutPhoto: lost.length, variantsLeavingStore: lost.filter(inStore).length,
+    referenceLeavesStore: before.some(([v, had]) => had && inStore(v)) && !after.some(([v, has]) => has && inStore(v)) };
+};
 const view = p => {
   const variants = variantsOf(p).map(v => ({ id: v.id, productId: v.productId, name: v.name, sku: v.sku, barcode: v.barcode, attributes: v.attributes, condition: v.condition, warrantyDays: v.warrantyDays,
-    stock: v.stock, damagedStock: v.damagedStock, atSupplierStock: v.atSupplierStock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: null }));
+    stock: v.stock, damagedStock: v.damagedStock, atSupplierStock: v.atSupplierStock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: shownOf(p, v)[0]?.imageUrl ?? null,
+    photoSource: ownOf(v).length ? "VARIANT" : generalOf(p).length ? "GENERAL" : "NONE" }));
   const prices = variants.map(v => v.price).filter(Boolean).map(BigInt).sort((a, b) => (a < b ? -1 : 1));
   const category = categories.find(c => c.id === p.categoryId);
   return { id: p.id, name: p.name, kind: p.kind, status: p.status, archivedAt: p.archivedAt, version: p.version, brand: p.brand, description: p.description,
-    category: category ? { id: category.id, name: category.name } : null, primaryImage: null,
+    category: category ? { id: category.id, name: category.name } : null, primaryImage: generalOf(p)[0] ? { id: generalOf(p)[0].id, imageUrl: generalOf(p)[0].imageUrl } : null,
+    images: generalOf(p).map((photo, position) => ({ ...photo, position, isPrimary: position === 0 })),
+    cardImage: (() => { const g = generalOf(p)[0], v = variantsOf(p).find(x => ownOf(x).length); return g ? { ...g, source: "GENERAL" } : v ? { ...ownOf(v)[0], source: "VARIANT" } : null; })(),
     summary: { variantCount: variants.length, stock: variants.reduce((t, v) => t + v.stock, 0), damagedStock: variants.reduce((t, v) => t + v.damagedStock, 0), atSupplierStock: variants.reduce((t, v) => t + v.atSupplierStock, 0), minPrice: prices[0]?.toString() ?? null, maxPrice: prices.at(-1)?.toString() ?? null, withoutPrice: variants.filter(v => !v.price).length }, variants };
 };
 const categoryView = c => ({ id: c.id, name: c.name, icon: null, position: c.position, version: c.version, productCount: products.filter(p => p.categoryId === c.id).length });
@@ -112,6 +135,35 @@ const suggestSkus = body => {
 function mutate(method, url, body) {
   const p = url.pathname;
   let m;
+  // I-8a: photos.
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/images$/)) && method === "POST") {
+    assert.ok(body.image && body.operationId, "multipart with the file and its operation");
+    const fields = Object.fromEntries(Object.entries(body).filter(([key]) => key !== "image"));
+    return writeOnce(fields, () => { const x = ownedProduct(m[1]); if (generalOf(x).length >= 8) throw new Fail(409, "IMAGE_LIMIT"); const photo = newPhoto(); generalPhotos.set(x.id, [...generalOf(x), photo]); x.version++; return { product: view(x), imageId: photo.id }; });
+  }
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/images\/order$/)) && method === "PUT") return writeOnce(body, () => {
+    const x = ownedProduct(m[1]), list = generalOf(x);
+    if (body.imageIds.length !== list.length || !list.every(photo => body.imageIds.includes(photo.id))) throw new Fail(409, "IMAGE_LIST_CHANGED");
+    generalPhotos.set(x.id, body.imageIds.map(id => list.find(photo => photo.id === id))); x.version++; return { product: view(x) };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/images\/([^/]+)\/primary$/)) && method === "POST") return writeOnce(body, () => {
+    const x = ownedProduct(m[1]), list = generalOf(x), photo = list.find(y => y.id === m[2]); if (!photo) throw new Fail(404, "IMAGE_NOT_FOUND");
+    generalPhotos.set(x.id, [photo, ...list.filter(y => y !== photo)]); x.version++; return { product: view(x) };
+  });
+  if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/images\/([^/]+)\/delete$/)) && method === "POST") return writeOnce(body, () => {
+    const x = ownedProduct(m[1]), id = m[2]; if (!generalOf(x).some(y => y.id === id)) throw new Fail(404, "IMAGE_NOT_FOUND");
+    const change = () => generalPhotos.set(x.id, generalOf(x).filter(y => y.id !== id)), impact = photoImpact(x, change); change(); x.version++; return { product: view(x), impact };
+  });
+  if ((m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/images\/([^/]+)\/(delete|promote)$/)) && method === "POST") return writeOnce(body, () => {
+    const v = owned(m[1]), x = products.find(y => y.id === v.productId), photo = ownOf(v).find(y => y.id === m[2]); if (!photo) throw new Fail(404, "IMAGE_NOT_FOUND");
+    // «Usar para todas» moves the photo to the end of the general ones, with the same file.
+    if (m[3] === "promote") { if (generalOf(x).length >= 8) throw new Fail(409, "IMAGE_LIMIT"); const general = { ...photo, id: randomUUID() }; generalPhotos.set(x.id, [...generalOf(x), general]); ownPhotos.set(v.id, ownOf(v).filter(y => y !== photo)); x.version++; return { product: view(x), imageId: general.id }; }
+    const change = () => ownPhotos.set(v.id, ownOf(v).filter(y => y !== photo)), impact = photoImpact(x, change); change(); x.version++; return { product: view(x), impact };
+  });
+  if ((m = p.match(/^\/api\/inventory\/items\/([^/]+)\/images$/)) && method === "POST") {
+    assert.ok(body.image, "the published route: multipart with the file");
+    const v = owned(m[1]), photo = newPhoto(); ownPhotos.set(v.id, [...ownOf(v), photo]); return { status: 201, body: { success: true, result: { id: photo.id } } };
+  }
   if (method === "POST" && p === "/api/inventory/categories") return writeOnce(body, () => {
     if (categories.some(c => c.name.trim().toLowerCase() === body.name.trim().toLowerCase())) throw new Fail(409, "CATEGORY_NAME_TAKEN");
     const c = { id: randomUUID(), name: body.name, position: categories.length, version: 1 }; categories.push(c); return { category: categoryView(c) };
@@ -291,6 +343,13 @@ function read(url) {
   m = p.match(/^\/api\/inventory\/items\/([^/]+)\/movements$/);
   if (m) { const rows = movements.filter(x => x.itemId === m[1]); return { success: true, result: { movements: rows, total: rows.length, page: 1 } }; }
   if (p.match(/^\/api\/inventory\/items\/[^/]+\/images$/)) return { success: true, result: [] };
+  // I-8a: photos of a variant and what deleting one does.
+  m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/images$/);
+  if (m) return { result: { images: ownOf(owned(m[1])).map((photo, position) => ({ ...photo, position, isPrimary: position === 0 })) } };
+  m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/images\/([^/]+)\/impact$/);
+  if (m) { const v = owned(m[1]), x = products.find(y => y.id === v.productId); return { result: { impact: photoImpact(x, () => ownPhotos.set(v.id, ownOf(v).filter(y => y.id !== m[2]))) } }; }
+  m = p.match(/^\/api\/inventory\/products\/([^/]+)\/images\/([^/]+)\/impact$/);
+  if (m) { const x = ownedProduct(m[1]); return { result: { impact: photoImpact(x, () => generalPhotos.set(x.id, generalOf(x).filter(y => y.id !== m[2]))) } }; }
   if (p === "/api/inventory/publications") return { success: true, result: [] };
   m = p.match(/^\/api\/inventory\/items\/([^/]+)\/compatibilities$/);
   if (m) return { success: true, source: { kind: "INVENTORY_ITEM", id: m[1] }, set: null, compatibilities: [], page: 1, pageSize: 25, hasMore: false };
@@ -302,10 +361,11 @@ function read(url) {
 async function api(req, res) {
   const url = new URL(req.url, "https://127.0.0.1:4339");
   const reply = (body, status = 200) => { res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "private, no-store" }); res.end(JSON.stringify(body)); };
-  let raw = ""; for await (const chunk of req) raw += chunk;
+  const chunks = []; for await (const chunk of req) chunks.push(chunk);
+  const bytes = Buffer.concat(chunks), raw = bytes.toString("utf8"), type = req.headers["content-type"] ?? "";
   try {
     if (req.method === "GET") { const result = read(url); if (!result) { unknown.push(`GET ${url.pathname}`); return reply({}, 404); } return reply(result); }
-    const body = raw ? JSON.parse(raw) : {};
+    const body = type.startsWith("multipart/") ? Object.fromEntries(await new Request("http://localhost", { method: "POST", headers: { "Content-Type": type }, body: bytes }).formData()) : raw ? JSON.parse(raw) : {};
     mutations.push({ method: req.method, path: url.pathname, body });
     const result = mutate(req.method, url, body);
     if (!result) { unknown.push(`${req.method} ${url.pathname}`); return reply({}, 404); }
@@ -698,6 +758,69 @@ try {
     for (const width of [1024, 1280]) { await viewport(width); await noOverflow(`${width} px`); }
     checks.push("Widths 1024, 1280 and 1440 px with and without the ficha: no horizontal overflow");
 
+    // 11b. I-8a: «Fotos para todas las variantes» and «Fotos de esta variante» in the ficha (contract 9.12).
+    generalPhotos.set(forro.id, [newPhoto(), newPhoto()]); ownPhotos.set(tr.id, [newPhoto(), newPhoto()]);
+    const [g1, g2] = generalOf(forro), [trPhoto, trSecond] = ownOf(tr);
+    const pngFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "i-8a-photo-")), "foto.png");
+    fs.writeFileSync(pngFile, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+    const pickFile = async selector => { const { root } = await command("DOM.getDocument", { depth: -1, pierce: true }); const { nodeId } = await command("DOM.querySelector", { nodeId: root.nodeId, selector }); await command("DOM.setFileInputFiles", { nodeId, files: [pngFile] }); };
+    const generalIds = () => evaluate(`[...${panel}.querySelectorAll('[data-general-photo]')].map(e=>e.dataset.generalPhoto)`);
+    const photosTab = async () => { await tab("Ficha"); await waitFor(`${panel}?.querySelector('[data-general-photos]')&&${panel}.querySelector('[data-variant-photos] [data-variant-photo-source]')`, "secciones de fotos"); };
+    await viewport(1440);
+    await go(`/dashboard/inventario?producto=${forro.id}`);
+    await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Forro iPhone 13 Pro"`, "ficha del forro");
+    await photosTab();
+    assert.deepEqual(await generalIds(), [g1.id, g2.id]);
+    let photoText = await evaluate(`${panel}.querySelector('[data-general-photos]').textContent.replace(/\\s+/g," ")`);
+    for (const part of ["Fotos para todas las variantes", "2 de 8", "La primera es la principal", "Principal", "Foto de la tarjeta en la tienda", "La foto principal de arriba."]) assert.ok(photoText.includes(part), `${part} in «${photoText}»`);
+    assert.equal(await evaluate(`${panel}.querySelectorAll('[data-general-photo] [data-photo-main]').length`), 1);
+    assert.ok((await evaluate(`${panel}.querySelector('[data-variant-photos]').textContent`)).includes("Fotos de esta variante · Transparente"));
+    assert.ok((await evaluate(`${panel}.querySelector('[data-variant-photo-source]').textContent`)).includes("Muestra sus propias fotos"));
+    await evaluate(`${panel}.querySelector('[data-general-photos]').scrollIntoView({block:"start"})`);
+    await shot("1440-fotos-ficha");
+    // Order: the second photo moves first and becomes the main one; «Hacer principal» moves it back.
+    await click(`${panel}.querySelector('[data-general-photo="${g1.id}"] [data-photo-right]')`, "Mover después");
+    await waitFor(`${panel}.querySelector('[data-general-photo]')?.dataset.generalPhoto===${JSON.stringify(g2.id)}`, "la segunda queda primera");
+    assert.deepEqual(last("/images/order").body.imageIds, [g2.id, g1.id]);
+    await click(`${panel}.querySelector('[data-general-photo="${g1.id}"] [data-photo-make-main]')`, "Hacer principal");
+    await waitText("Foto principal actualizada.");
+    assert.deepEqual(await generalIds(), [g1.id, g2.id]);
+    // Upload: the file with its own operation; then delete with the impact the server counted.
+    await pickFile("[data-general-upload]");
+    await waitFor(`${panel}.querySelectorAll('[data-general-photo]').length===3`, "tercera foto");
+    const upload = mutations.filter(x => x.path === `/api/inventory/products/${forro.id}/images`).at(-1);
+    assert.ok(upload.body.operationId && upload.body.image, "multipart with operationId and the file");
+    await click(`${panel}.querySelector('[data-general-photo="${g2.id}"] [data-photo-remove]')`, "Quitar foto 2");
+    await waitFor(`${panel}.querySelector('[data-photo-impact]')?.textContent==="Ninguna variante se queda sin foto."`, "impacto de quitar");
+    await click(`${panel}.querySelector('[data-photo-confirm-remove]')`, "Quitar foto");
+    await waitFor(`${panel}.querySelectorAll('[data-general-photo]').length===2&&!${panel}.querySelector('[data-general-photo="${g2.id}"]')`, "foto quitada");
+    // Another variant without photos of its own shows the general ones.
+    await setValue("#card-variant", mn.id);
+    await waitFor(`${panel}.querySelector('[data-variant-photo-source]')?.textContent==="Sin fotos propias: muestra las fotos para todas las variantes."`, "Mármol negro usa las generales");
+    await setValue("#card-variant", tr.id);
+    await waitFor(`${panel}.querySelector('[data-variant-photo="${trPhoto.id}"]')`, "foto de Transparente");
+    // «Usar para todas»: the variant's photo moves to the end of the general ones, with the same file.
+    await click(`${panel}.querySelector('[data-variant-photo="${trPhoto.id}"] [data-photo-promote]')`, "Usar para todas");
+    await waitText("La foto pasó a «Fotos para todas las variantes».");
+    await waitFor(`${panel}.querySelectorAll('[data-general-photo]').length===3&&!${panel}.querySelector('[data-variant-photo="${trPhoto.id}"]')`, "tres generales");
+    assert.equal(generalOf(forro).at(-1).imageUrl, trPhoto.imageUrl, "the same file, last");
+    // Deleting the last photo of the variant: it falls back to the general ones.
+    await click(`${panel}.querySelector('[data-variant-photo="${trSecond.id}"] [data-variant-photo-remove]')`, "Quitar foto de la variante");
+    await waitFor(`${panel}.querySelector('[data-photo-impact]')?.textContent==="Ninguna variante se queda sin foto."`, "impacto de la variante");
+    await click(`${panel}.querySelector('[data-photo-confirm-remove]')`, "Quitar foto");
+    await waitFor(`${panel}.querySelector('[data-variant-photo-source]')?.textContent==="Sin fotos propias: muestra las fotos para todas las variantes."`, "Transparente usa las generales");
+    // Without general photos, deleting the only photo says what leaves the store.
+    generalPhotos.set(cargador.id, [newPhoto()]);
+    await go(`/dashboard/inventario?producto=${cargador.id}`);
+    await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Cargador 20 W USB-C"`, "ficha del cargador");
+    await photosTab();
+    await click(`${panel}.querySelector('[data-general-photo] [data-photo-remove]')`, "Quitar única foto");
+    await waitFor(`${panel}.querySelector('[data-photo-impact]')?.textContent==="1 variante se queda sin foto y el producto sale de la tienda."`, "impacto: sale de la tienda");
+    await click(button("Cancelar", panel), "Cancelar");
+    await waitFor(`!${panel}.querySelector('[data-photo-impact]')`, "cancelado");
+    await noRawCodes(); await noOverflow("1440 px photos");
+    checks.push("I-8a ficha at 1440 px: «Fotos para todas las variantes» (2 de 8, «Principal» on the first, «Foto de la tarjeta en la tienda»), order with arrows (PUT with the whole list) and «Hacer principal»; upload by multipart with its operation; «Quitar» shows the server's impact before confirming («1 variante se queda sin foto y el producto sale de la tienda»); «Fotos de esta variante» with its own photos, «Usar para todas» (moves the photo to the end of the general ones) and the fallback text");
+
     // 12. Mobile 375: cards, quick − / + with «Conteo rápido», the ficha as a bottom sheet.
     await viewport(375);
     await go("/dashboard/inventario");
@@ -726,6 +849,13 @@ try {
     await fill("#bulk-value", "48.000"); await click(`[...document.querySelectorAll('[data-bulk-review]')].at(-1)`, "Vista previa");
     await waitFor(`document.querySelector('[data-preview-row="${crg.id}"]')`, "vista previa móvil");
     await shot("375-precio-masivo");
+    await go(`/dashboard/inventario?producto=${forro.id}`);
+    await waitFor(`document.querySelector('[role="dialog"] [data-inventory-product]')`, "ficha móvil del forro");
+    await photosTab();
+    await evaluate(`${panel}.querySelector('[data-general-photos]').scrollIntoView({block:"start"})`);
+    await noOverflow("375 px photos");
+    await shot("375-fotos-ficha");
+    checks.push("I-8a at 375 px: both photo sections fit in the bottom sheet");
     checks.push("Mobile 375 px: cards without overflow; + on a single-variant card asks to confirm «2 → 3» with «Conteo rápido» (editable, required) and sends IN 1; the ficha opens as a bottom sheet; the bulk price preview fits");
 
     // 12c. I-8b at 375 px: «Nuevo producto» with quick variants and «Agregar variantes», no horizontal overflow.

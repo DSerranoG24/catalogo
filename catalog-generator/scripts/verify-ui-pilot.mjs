@@ -110,6 +110,12 @@ async function checkTrap(role) {
 async function clickText(text) {
   await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
 }
+// The checks of the public store type into the order form (it was passed without being defined).
+async function fill(selector, text) {
+  await poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+  await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();e.select()})()`);
+  await command("Input.insertText", { text });
+}
 async function fits(label) {
   assert.ok(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), label + " document overflow");
   // The panel shell (menu, avatar) has its own sizes; this rule is for the buttons of the page.

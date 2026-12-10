@@ -14,17 +14,20 @@ class Fail extends Error { constructor(status, code, details) { super(code); thi
 const categories = [{ id: randomUUID(), name: "Forros" }, { id: randomUUID(), name: "Cargadores" }, { id: randomUUID(), name: "Celulares" }, { id: randomUUID(), name: "Servicios" }];
 const cat = name => categories.find(c => c.name === name);
 const PHOTO = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#c7d7fe"/></svg>');
+// I-8a: a variant with photos of its own shows them; the others, the general photo of the product (the API sends it as the variant's imageUrl).
+const OWN_PHOTO = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#12b76a"/></svg>');
+const photoOf = i => i.photo ?? productOf(i).photo;
 const products = [], items = [], units = [];
 function addProduct(name, kind, category, variants, photo = null) {
   const product = { id: randomUUID(), name, kind, category: cat(category), photo };
   products.push(product);
   for (const v of variants) items.push({ id: randomUUID(), productId: product.id, name: v.label ? `${name} · ${v.label}` : name, label: v.label ?? null, sku: v.sku, barcode: v.barcode ?? null,
-    price: v.price, stock: v.stock ?? 0, minimumStock: v.minimumStock ?? 0, condition: v.condition ?? "NEW" });
+    price: v.price, stock: v.stock ?? 0, minimumStock: v.minimumStock ?? 0, condition: v.condition ?? "NEW", photo: v.photo ?? null });
   return product;
 }
 const forro = addProduct("Forro iPhone 13 Pro", "QUANTITY", "Forros", [
   { label: "Mármol negro", sku: "FOR-13P-MAR", price: "35000", stock: 2, minimumStock: 3, barcode: "7701234567890" },
-  { label: "Carbono", sku: "FOR-13P-CAR", price: "30000", stock: 0 }, { label: "Transparente", sku: "FOR-13P-TRA", price: "25000", stock: 12 }], PHOTO);
+  { label: "Carbono", sku: "FOR-13P-CAR", price: "30000", stock: 0 }, { label: "Transparente", sku: "FOR-13P-TRA", price: "25000", stock: 12, photo: OWN_PHOTO }], PHOTO);
 addProduct("Cargador 20W", "QUANTITY", "Cargadores", [{ sku: "CARG-20W", price: "45000", stock: 25 }]);
 const iphone = addProduct("iPhone 13 Pro 128 GB", "UNIT", "Celulares", [{ sku: "IP13P-128", price: "2100000", stock: 2, condition: "USED" }]);
 const pantalla = addProduct("Cambio de pantalla", "SERVICE", "Servicios", [{ sku: "SERV-PANT", price: "80000" }]);
@@ -36,11 +39,11 @@ const byId = id => items.find(i => i.id === id);
 const sales = new Map(), receipts = new Map();
 
 const variantView = i => ({ id: i.id, productId: i.productId, name: i.name, sku: i.sku, barcode: i.barcode, attributes: i.label ? [{ name: "Diseño", value: i.label }] : [], condition: i.condition,
-  warrantyDays: 0, stock: i.stock, damagedStock: 0, atSupplierStock: 0, minimumStock: i.minimumStock, dataVersion: 1, stockVersion: 1, price: i.price, cost: null, termsVersion: 1, imageUrl: productOf(i).photo, units: null });
+  warrantyDays: 0, stock: i.stock, damagedStock: 0, atSupplierStock: 0, minimumStock: i.minimumStock, dataVersion: 1, stockVersion: 1, price: i.price, cost: null, termsVersion: 1, imageUrl: photoOf(i), units: null });
 const productView = p => { const vs = items.filter(i => i.productId === p.id).map(variantView);
   return { id: p.id, name: p.name, kind: p.kind, status: "ACTIVE", archivedAt: null, version: 1, brand: null, description: null, category: p.category, primaryImage: p.photo ? { id: "img", imageUrl: p.photo } : null,
     summary: { variantCount: vs.length, stock: vs.reduce((t, v) => t + v.stock, 0) }, variants: vs }; };
-const searchVariant = i => ({ id: i.id, name: i.name, sku: i.sku, attributes: variantView(i).attributes, condition: i.condition, price: i.price, minimumStock: i.minimumStock, available: i.stock, damaged: 0, imageUrl: productOf(i).photo, exact: false });
+const searchVariant = i => ({ id: i.id, name: i.name, sku: i.sku, attributes: variantView(i).attributes, condition: i.condition, price: i.price, minimumStock: i.minimumStock, available: i.stock, damaged: 0, imageUrl: photoOf(i), exact: false });
 const compact = value => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 
 function totals(s) {
@@ -226,6 +229,7 @@ try {
     await evaluate(`document.querySelector('[data-variant-chip="FOR-13P-TRA"]').click()`);
     await waitTotal("$ 25.000"); await saved();
     assert.equal(lastSale().lines[0].sku, "FOR-13P-TRA");
+    assert.equal(await evaluate(`document.querySelector('[data-ticket-line="FOR-13P-TRA"] img')?.getAttribute('src')`), OWN_PHOTO, "I-8a: the ticket shows the variant's own photo, not the general one");
     // A single-variant reference adds directly.
     await tap("Agregar Cargador 20W al ticket");
     await waitTotal("$ 70.000");
