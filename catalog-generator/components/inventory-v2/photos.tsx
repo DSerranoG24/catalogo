@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Star, Trash2, Upload } from "lucide-react";
 import { apiRequest } from "@/lib/api";
-import { cardPhoto, inventoryFailure, photoImpactText, variantLabel, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { cardPhoto, inventoryFailure, photoAlt, photoImpactText, variantLabel, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { Thumb, ghost, secondary, type useInventoryCommand } from "./shared";
 
 // I-8a (docs/inventory-v2-contract.md 9.12): the general photos of a product and the photos of one variant. A variant with photos of
@@ -11,6 +11,8 @@ import { Thumb, ghost, secondary, type useInventoryCommand } from "./shared";
 type Command = ReturnType<typeof useInventoryCommand>;
 type Photo = { id: string; imageUrl: string | null; alt: string | null };
 const GENERAL_MAX = 8;
+// I-8c: up to 8 photos of its own per variant (the API checks it again: IMAGE_LIMIT).
+const VARIANT_MAX = 8;
 const heading = "text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]";
 const ACCEPT = "image/jpeg,image/png,image/webp";
 const errorText = (cause: unknown) => { const failure = inventoryFailure(cause); return `${failure.title}. ${failure.detail}`; };
@@ -76,7 +78,7 @@ export function GeneralPhotos({ product, command, onSaved }: { product: Product;
     </div>
     <p className="text-sm text-[var(--vy-text-muted)]">Las variantes sin fotos propias muestran estas. La primera es la principal.</p>
     {photos.length > 0 && <ol className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">{photos.map((photo, index) => <li key={photo.id} data-general-photo={photo.id} className="min-w-0 space-y-1.5 rounded-2xl border border-[var(--vy-border)] p-2">
-      <div className="relative"><Thumb url={photo.imageUrl} size="aspect-square w-full" alt={photo.alt ?? `Foto ${index + 1} de ${product.name}`} />
+      <div className="relative"><Thumb url={photo.imageUrl} size="aspect-square w-full" alt={photoAlt(product)} />
         {index === 0 && <span data-photo-main className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-xs font-semibold text-[var(--vy-blue-700)]"><Star aria-hidden="true" className="size-3" />Principal</span>}</div>
       {!archived && <div className="flex flex-wrap items-center gap-1">
         <button type="button" data-photo-left disabled={index === 0 || Boolean(command.busy)} onClick={() => move(index, -1)} aria-label={`Mover la foto ${index + 1} antes`} className={`${ghost} size-11 justify-center p-0`}><ArrowLeft aria-hidden="true" className="size-4" /></button>
@@ -112,9 +114,11 @@ export function VariantPhotos({ product, variant, command, onSaved }: { product:
   }, [variant.id, key]);
   const current = state?.key === key ? state : null, archived = product.status === "ARCHIVED", label = variantLabel(variant, product);
   const full = product.images.length >= GENERAL_MAX;
+  const own = current?.photos.length ?? 0, room = VARIANT_MAX - own, loaded = Boolean(current && !current.error);
   async function upload(list: FileList | null) {
     const files = Array.from(list ?? []);
     if (!files.length) return;
+    if (files.length > room) { setError(room <= 0 ? `Esta variante ya tiene ${VARIANT_MAX} fotos propias. Quita una antes de agregar otra.` : `Puedes subir ${room === 1 ? "1 foto más" : `${room} fotos más`} a esta variante: el máximo es ${VARIANT_MAX}.`); return; }
     setBusy(true); setError("");
     // The published route: the first photo of a variant without photos is its main one.
     try { await uploadAll(files, `/inventory/items/${variant.id}/images`, (index): Record<string, string> => (index === 0 && !current?.photos.length ? { isPrimary: "true" } : {}), false); onSaved(files.length === 1 ? "Foto de la variante guardada." : `${files.length} fotos de la variante guardadas.`); }
@@ -125,7 +129,10 @@ export function VariantPhotos({ product, variant, command, onSaved }: { product:
   const remove = (id: string) => void command.send({ action: "variantPhotoDelete", resourceId: id, path: `/inventory/variants/${variant.id}/images/${id}/delete`, label: "Quitando foto…", body: {} }, () => { removal.cancel(); onSaved("Foto quitada."); });
 
   return <section aria-labelledby="variant-photos-title" data-variant-photos className="space-y-3">
-    <h3 id="variant-photos-title" className={heading}>Fotos de esta variante · {label}</h3>
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h3 id="variant-photos-title" className={heading}>Fotos de esta variante · {label}</h3>
+      {loaded && <span data-variant-photo-count className="text-sm text-[var(--vy-text-muted)]">{own} de {VARIANT_MAX}</span>}
+    </div>
     {!current && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando fotos…</p>}
     {current?.error && <p role="alert" className="text-sm text-[#B42318]">{current.error}</p>}
     {current && !current.error && current.photos.length === 0 && <p data-variant-photo-source className="text-sm text-[var(--vy-text-muted)]">
@@ -133,15 +140,15 @@ export function VariantPhotos({ product, variant, command, onSaved }: { product:
     {current && current.photos.length > 0 && <>
       <p data-variant-photo-source className="text-sm text-[var(--vy-text-muted)]">Muestra sus propias fotos, no las generales.</p>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">{current.photos.map((photo, index) => <li key={photo.id} data-variant-photo={photo.id} className="min-w-0 space-y-1.5 rounded-2xl border border-[var(--vy-border)] p-2">
-        <Thumb url={photo.imageUrl} size="aspect-square w-full" alt={photo.alt ?? `Foto ${index + 1} de ${label}`} />
+        <Thumb url={photo.imageUrl} size="aspect-square w-full" alt={photoAlt(product, variant)} />
         {!archived && <div className="flex flex-wrap items-center gap-1">
           <button type="button" data-photo-promote disabled={full || Boolean(command.busy)} title={full ? "Ya hay 8 fotos generales" : undefined} onClick={() => promote(photo)} className={`${ghost} min-h-11 text-sm`}>Usar para todas</button>
           <button type="button" data-variant-photo-remove disabled={Boolean(command.busy)} onClick={() => void removal.ask(photo.id)} aria-label={`Quitar la foto ${index + 1} de ${label}`} className={`${ghost} size-11 justify-center p-0 text-[#B42318]`}><Trash2 aria-hidden="true" className="size-4" /></button>
         </div>}
       </li>)}</ul></>}
     {removal.pending && <RemoveConfirm text={removal.pending.text} busy={Boolean(command.busy)} onConfirm={() => remove(removal.pending!.id)} onCancel={removal.cancel} />}
-    {!archived && <label className={`${secondary} ${busy ? "pointer-events-none opacity-50" : "cursor-pointer"}`}><Upload aria-hidden="true" className="size-4" />{busy ? "Subiendo fotos…" : "Subir fotos de esta variante"}
-      <input type="file" multiple accept={ACCEPT} data-variant-upload disabled={busy} className="sr-only" onChange={event => { void upload(event.target.files); event.currentTarget.value = ""; }} /></label>}
+    {!archived && <label className={`${secondary} ${busy || room <= 0 ? "pointer-events-none opacity-50" : "cursor-pointer"}`}><Upload aria-hidden="true" className="size-4" />{busy ? "Subiendo fotos…" : room <= 0 ? `Ya tiene ${VARIANT_MAX} fotos` : "Subir fotos de esta variante"}
+      <input type="file" multiple accept={ACCEPT} data-variant-upload disabled={busy || room <= 0} className="sr-only" onChange={event => { void upload(event.target.files); event.currentTarget.value = ""; }} /></label>}
     {(error || removal.error) && <p role="alert" className="text-sm text-[#B42318]">{error || removal.error}</p>}
   </section>;
 }

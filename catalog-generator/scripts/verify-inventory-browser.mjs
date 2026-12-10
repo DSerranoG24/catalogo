@@ -99,6 +99,8 @@ const quickKey = attributes => attributes.map(a => a.value.toLowerCase()).join("
 const quickCheck = (kind, rows, existing) => {
   if (rows.length > 50) throw new Fail(400, "VARIANT_LIMIT", { max: 50 });
   if (rows.some(r => (r.initialStock > 0 && kind !== "QUANTITY") || (r.minimumStock > 0 && kind === "SERVICE"))) throw new Fail(400, "STOCK_NOT_ALLOWED");
+  // I-8c: the API refuses initial stock without cost.
+  if (kind === "QUANTITY" && rows.some(r => r.initialStock > 0 && r.cost == null)) throw new Fail(400, "COST_REQUIRED");
   const names = rows.map(r => quickKey(r.attributes));
   if (new Set(names).size !== names.length || names.some(n => existing.includes(n))) throw new Fail(400, "VARIANT_REPEATED");
   const skus = rows.map(r => r.sku.toUpperCase()), repeated = skus.filter((s, i) => skus.indexOf(s) !== i);

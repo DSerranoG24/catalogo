@@ -48,7 +48,7 @@ assert.deepEqual(quickSummary(suggested, "UNIT"), { variants: 4, stock: 0, value
 assert.equal(summaryText({ variants: 1, stock: 0, valueAtCost: "0", withoutCost: 0 }, "UNIT"), "Se crea 1 variante, sin existencias: registra los IMEI después.");
 const noCost = editRow(suggested, suggested[0].key, "cost", "");
 assert.equal(quickSummary(noCost, "QUANTITY").withoutCost, 1);
-assert.equal(summaryText(quickSummary(noCost, "QUANTITY"), "QUANTITY"), "Se crean 4 variantes. Entran 12 unidades (1 fila sin costo).");
+assert.equal(summaryText(quickSummary(noCost, "QUANTITY"), "QUANTITY"), "Se crean 4 variantes. Entran 12 unidades (1 fila sin costo: escríbelo para guardar).");
 const form = { kind: "QUANTITY", name: "Forro iPhone 13 Pro", attributes: [{ name: "Diseño", values: `${designs.values}, Flores` }], common };
 let request = quickRequest({ ...form, rows: suggested });
 assert.deepEqual([request.body, Object.keys(request.rowErrors)], [null, [suggested[2].key]], "a SKU taken in the account marks its row");
@@ -69,6 +69,12 @@ assert.ok(quickRequest({ ...form, attributes: [{ name: "", values: "Negro" }], r
 assert.ok(quickRequest({ ...form, attributes: [{ name: "Diseño", values: "a" }, { name: "diseño", values: "b" }], rows: fixed }).errors.includes("Dos atributos tienen el mismo nombre."));
 assert.ok(quickRequest({ ...form, attributes: [{ name: "A", values: Array.from({ length: 60 }, (_, i) => i).join(",") }], rows: [] }).errors[0].startsWith("Son 60 combinaciones"));
 assert.deepEqual(quickRequest({ ...form, rows: editRow(fixed, fixed[0].key, "price", "") }).rowErrors[fixed[0].key], ["El costo necesita un precio."]);
+// I-8c: initial stock needs its cost (0 counts); without stock, or for UNIT and SERVICE, it does not.
+const fixedNoCost = editRow(fixed, fixed[0].key, "cost", "");
+assert.deepEqual([quickRequest({ ...form, rows: fixedNoCost }).body, quickRequest({ ...form, rows: fixedNoCost }).rowErrors[fixed[0].key]], [null, ["Con stock inicial, escribe el costo (puede ser 0)."]]);
+assert.equal(quickRequest({ ...form, rows: editRow(fixedNoCost, fixed[0].key, "cost", "0") }).body.variants[0].cost, "0", "a cost of 0 is a cost");
+assert.ok(quickRequest({ ...form, rows: editRow(fixedNoCost, fixed[0].key, "initialStock", "0") }).body, "no stock: no cost needed");
+assert.ok(quickRequest({ ...form, kind: "UNIT", rows: fixedNoCost }).body && quickRequest({ ...form, kind: "SERVICE", rows: fixedNoCost }).body, "UNIT and SERVICE take no stock here");
 
 // ---- Copy values, warranty and messages ----
 assert.deepEqual(commonFromVariant({ price: "35000", cost: null, minimumStock: 4, warrantyDays: 30, condition: "USED" }), { price: "35.000", cost: "", minimumStock: "4", initialStock: "0", warrantyDays: "30", condition: "USED" });
@@ -87,7 +93,7 @@ assert.deepEqual(bulkEditRequest([variant("a")], {}).errors, ["Escribe al menos 
 assert.match(bulkEditRequest([variant("a", { price: null, termsVersion: null })], { cost: "1.000" }).errors[0], /necesita un precio/);
 assert.deepEqual(bulkEditRequest([variant("a")], { minimumStock: "2" }, "SERVICE").errors, ["Un servicio no lleva stock mínimo."]);
 // ---- No code reaches the screen raw ----
-for (const code of ["VARIANT_LIMIT", "VARIANT_REPEATED", "SKU_REPEATED", "SKU_TAKEN", "BARCODE_REPEATED", "BARCODE_TAKEN", "STOCK_NOT_ALLOWED", "COST_NEEDS_PRICE", "VERSION_CONFLICT"]) {
+for (const code of ["VARIANT_LIMIT", "VARIANT_REPEATED", "SKU_REPEATED", "SKU_TAKEN", "BARCODE_REPEATED", "BARCODE_TAKEN", "STOCK_NOT_ALLOWED", "COST_NEEDS_PRICE", "COST_REQUIRED", "VERSION_CONFLICT"]) {
   const failure = inventoryFailure({ status: 409, code });
   assert.ok(failure.title && !JSON.stringify(failure).includes(code), `raw ${code}`);
 }

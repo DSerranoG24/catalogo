@@ -51,6 +51,7 @@ export function marginRange(product: Product): string | null;
 export function stockBar(product: Product): { stock: number; minimum: number; width: number; tone: "ok" | "low" | "out" };
 export function attributesText(variant: Variant): string;
 export function variantLabel(variant: Variant, product: { name: string }): string;
+export function photoAlt(product: { name: string }, variant?: Variant | null): string;
 export function priceChange(mode: PriceChange["mode"], input: string): { change: PriceChange; error?: undefined } | { error: string; change?: undefined };
 export function previewPrice(current: string | null, change: PriceChange): string | null | "PRICE_REQUIRED";
 export function parseMovements(value: unknown): { total: number; movements: Movement[] };

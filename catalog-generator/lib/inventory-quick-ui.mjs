@@ -93,7 +93,7 @@ export function summaryText(summary, kind) {
   const variants = `Se ${summary.variants === 1 ? "crea 1 variante" : `crean ${summary.variants} variantes`}`;
   if (kind !== "QUANTITY") return `${variants}${kind === "UNIT" ? ", sin existencias: registra los IMEI después" : ", sin existencias"}.`;
   if (!summary.stock) return `${variants}, sin stock inicial.`;
-  return `${variants}. Entran ${summary.stock} ${summary.stock === 1 ? "unidad" : "unidades"}${summary.withoutCost ? ` (${summary.withoutCost === 1 ? "1 fila" : `${summary.withoutCost} filas`} sin costo)` : ""}.`;
+  return `${variants}. Entran ${summary.stock} ${summary.stock === 1 ? "unidad" : "unidades"}${summary.withoutCost ? ` (${summary.withoutCost === 1 ? "1 fila" : `${summary.withoutCost} filas`} sin costo: escríbelo para guardar)` : ""}.`;
 }
 
 /**
@@ -128,6 +128,8 @@ export function quickRequest({ mode = "new", kind, name, categoryId = null, bran
     if (cost !== null && price === null) problems.push("El costo necesita un precio.");
     if (minimum === null) problems.push("El mínimo es un número entero, 0 o más.");
     if (initial === null) problems.push("El stock inicial es un número entero, 0 o más.");
+    // I-8c (owner's decision of 10/12/2026): stock that enters needs its cost; 0 is a cost. The server refuses it too (COST_REQUIRED).
+    else if (initial > 0 && cost === null && !String(row.cost ?? "").trim()) problems.push("Con stock inicial, escribe el costo (puede ser 0).");
     if (problems.length) rowErrors[row.key] = problems;
     return { sku: row.sku.trim(), ...(row.barcode.trim() ? { barcode: row.barcode.trim() } : {}), attributes: row.attributes, condition: common.condition, minimumStock: minimum ?? 0,
       ...(warranty !== null ? { warrantyDays: warranty } : {}), ...(price !== null ? { price: price.toString() } : {}), ...(cost !== null ? { cost: cost.toString() } : {}), initialStock: initial ?? 0 };

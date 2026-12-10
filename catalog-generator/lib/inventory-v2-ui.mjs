@@ -170,6 +170,16 @@ export function variantLabel(variant, product) {
 }
 
 /**
+ * I-8c (owner's decision of 10/12/2026): the text of a photo is never asked for; it is «product · variant», or the product name for a
+ * general photo (and for a variant that has nothing of its own to tell it apart).
+ */
+export function photoAlt(product, variant = null) {
+  const name = String(product.name ?? "").trim();
+  const label = variant ? String(variantLabel(variant, product) ?? "").trim() : "";
+  return label && label !== name ? `${name} · ${label}` : name;
+}
+
+/**
  * Bulk price input → the change the API takes, or an error in Spanish. SET: a whole price; ADD: signed pesos (not 0);
  * PERCENT: signed, up to two decimals, -100 to 1000 (comma or dot).
  */
@@ -350,7 +360,8 @@ const ERRORS = {
   VARIANT_NOT_FOUND: { title: "No encontramos una de las variantes", detail: "Recarga el producto y vuelve a intentarlo.", action: "reload" },
   IMAGE_NOT_FOUND: { title: "No encontramos esa foto", detail: "Puede que ya se haya quitado. Recarga el producto.", action: "reload" },
   // I-8a: photos for all the variants.
-  IMAGE_LIMIT: { title: "Ya tiene 8 fotos generales", detail: "Quita una antes de subir otra.", action: null },
+  // I-8c: the same code for the 8 general photos and the 8 of a variant.
+  IMAGE_LIMIT: { title: "Ya tiene 8 fotos", detail: "Quita una antes de subir otra.", action: null },
   IMAGE_LIST_CHANGED: { title: "Las fotos cambiaron", detail: "Otra pestaña las modificó. Recarga el producto y vuelve a ordenarlas.", action: "reload" },
   IMAGE_REQUIRED: { title: "Elige una foto", detail: "No llegó ninguna foto.", action: null },
   IMAGE_INVALID: { title: "Esa foto no sirve", detail: "La foto debe ser JPG, PNG o WebP de hasta 5 MB.", action: null },
@@ -393,6 +404,7 @@ const ERRORS = {
   SKU_REPEATED: { title: "Hay un SKU repetido en la lista", detail: "Cada variante necesita un SKU distinto. Las filas repetidas están marcadas.", action: null },
   BARCODE_REPEATED: { title: "Hay un código de barras repetido en la lista", detail: "Cada variante lleva su propio código de barras.", action: null },
   STOCK_NOT_ALLOWED: { title: "Este tipo de producto no lleva ese stock", detail: "Los celulares se registran por IMEI y los servicios no tienen existencias ni stock mínimo.", action: null },
+  COST_REQUIRED: { title: "Falta el costo", detail: "Las variantes con stock inicial necesitan su costo (puede ser 0). Escríbelo o deja el stock inicial en 0.", action: null },
   COST_NEEDS_PRICE: { title: "Algunas variantes no tienen precio", detail: "El costo necesita un precio de venta: pon también un precio fijo. No se aplicó ningún cambio.", action: null },
   INVALID_INVENTORY_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },
   INVENTORY_UNAVAILABLE: { title: "El servidor no pudo completar la acción", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },

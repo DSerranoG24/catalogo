@@ -757,7 +757,7 @@ Código: `src/services/inventory-photos.ts` (la regla única), `src/services/sto
 
 - **`inventory_product_images`:** las fotos generales de una referencia, hasta **8**, con orden (`position` 0 a 7). **La principal es siempre la primera**: ordenar y «Hacer principal» son la misma operación.
 - La base lo garantiza: una sola principal por referencia (índice único parcial), el mismo archivo una sola vez por referencia, la novena foto rechazada (trigger) y la referencia siempre de la misma cuenta (FK por `(productId, ownerId)`).
-- Las fotos de cada variante siguen en `InventoryItemImage`, sin límite nuevo.
+- Las fotos de cada variante siguen en `InventoryItemImage`. Desde I-8c, hasta 8 por variante, comprobado por la API (9.13).
 - **`inventory_products.primaryImageId`** se queda en la base, pero ningún código lo lee ni lo escribe. La migración copió cada una a una foto general principal con el mismo archivo. Retirarla es deuda (runbook, «Deuda»).
 
 #### Regla de las fotos (una sola función, `inventory-photos.ts`)
@@ -788,7 +788,7 @@ Las escrituras llevan `operationId` (y `requestId?`), guardan recibo con el orde
 - **«Usar para todas»** mueve la foto de la variante al final de las generales **con el mismo archivo**, sin subir ni copiar nada. Si es la primera general, queda como principal. Si el archivo ya estaba entre las generales, no se repite.
 - **Borrar y archivos compartidos (regla de C-1b):** al quitar una foto, general o de variante, el archivo solo va a la cola de limpieza si **ninguna** fila lo usa (fotos generales, fotos de variante ni catálogo antiguo). La cola lo vuelve a comprobar antes de borrarlo.
 - **Subir u ordenar fotos de una variante** sigue con las rutas publicadas (`POST /inventory/items/:id/images`, `PATCH /inventory/images/:id/primary`), que no cambian.
-- **Errores en español:** `IMAGE_LIMIT` «Ya tiene 8 fotos generales», `IMAGE_LIST_CHANGED` «Las fotos cambiaron», `IMAGE_INVALID` «La foto debe ser JPG, PNG o WebP de hasta 5 MB.», `IMAGE_UPLOAD_FAILED` «No se pudo subir la foto»… Ningún código llega a la pantalla.
+- **Errores en español:** `IMAGE_LIMIT` «Ya tiene 8 fotos» (desde I-8c, también para las fotos propias de una variante), `IMAGE_LIST_CHANGED` «Las fotos cambiaron», `IMAGE_INVALID` «La foto debe ser JPG, PNG o WebP de hasta 5 MB.», `IMAGE_UPLOAD_FAILED` «No se pudo subir la foto»… Ningún código llega a la pantalla.
 
 #### Lo que cambia en las respuestas
 
@@ -820,6 +820,24 @@ Pruebas:
 - API: `src/services/inventory-photos.test.ts` (la regla, la elegibilidad y el impacto) y `src/routes/inventory-v2.routes.test.ts` (subida, repetición y límite borran el archivo nuevo; contenido falso o GIF).
 - PostgreSQL: `test:product-images-postgres` (10 etapas: subir, idempotencia, límite de 8, orden y principal, borrar con impacto y cola, «Usar para todas» sin copiar, archivo compartido, otra cuenta 404, la tienda, huérfanos) y `test:i-8a-migration-postgres`.
 - Frontend: `scripts/verify-inventory-v2-ui.mjs`, `test:inventory-browser` (las dos secciones a 1440 y 375 px), `test:sell-v2-browser` (la foto propia de la variante en el ticket) y la comprobación de la tienda pública en `verify-ui-pilot.mjs --public-store` (la foto principal cambia con la variante).
+
+### 9.13 I-8c implementada (ajustes de fotos y del alta rápida)
+
+Implementada el 10/12/2026 en la rama `i-8c`, sobre `main` (`2e86001`, con I-8a publicada). **Sin migración.** Decisiones del dueño del 10/12/2026 sobre I-8a e I-8b.
+
+- **Hasta 8 fotos propias por variante.** `POST /inventory/items/:id/images` responde 409 `IMAGE_LIMIT` («Esta variante ya tiene 8 fotos propias. Quita una antes de agregar otra.») con la variante llena. Se comprueba **antes de subir el archivo** y otra vez al guardar la fila, con el bloqueo de inventario de la cuenta (dos subidas a la vez no pasan las dos). Lo comprueba la API, no la base: una variante que ya tuviera más conserva sus fotos y solo se rechazan las nuevas. «Usar para todas» no cambia: mueve una foto de la variante a las generales. Constante `VARIANT_PHOTOS_MAX` en `src/services/inventory-photos.ts`.
+  - Panel: «Fotos de esta variante» muestra «n de 8», rechaza antes de subir más archivos de los que caben y desactiva «Subir fotos» con 8 («Ya tiene 8 fotos»).
+- **Texto alternativo generado, nunca pedido.** La tienda pública da a cada foto de una variante «producto · variante» (por ejemplo, «Forro iPhone 15 · Rojo»; sin nada que la distinga, solo el nombre del producto) y a la foto de la tarjeta el nombre del producto. Se calcula al responder, así que un cambio de nombre se refleja sin tocar las fotos; el `alt` guardado se ignora. El panel usa la misma regla (`photoAlt` en `lib/inventory-v2-ui.mjs`). Las rutas siguen aceptando `alt` para no romper un panel anterior, pero ninguna pantalla lo pide. Sin campos nuevos en la API pública.
+- **Alta rápida (I-8b): costo obligatorio con stock inicial.** Una fila `QUANTITY` con `initialStock` > 0 y sin `cost` se rechaza con 400 `COST_REQUIRED` (`skus`: todas las filas afectadas, en mayúsculas), en `POST /inventory/products/quick` y en `POST /inventory/products/:id/variants/bulk`, sin crear nada. Un costo de 0 vale. Sin stock inicial, el costo sigue siendo opcional. `totals.entriesWithoutCost` se mantiene (siempre 0 en altas nuevas) por compatibilidad.
+  - Panel: la fila marca «Con stock inicial, escribe el costo (puede ser 0).» antes de enviar; el campo común se llama «Costo (obligatorio con stock inicial)» en productos por cantidad.
+- **Ya cumplido desde I-8b (sin cambios):** el stock inicial es un valor común que se copia a cada fila, y «Nuevo producto» / «Agregar variantes» sustituyen al formulario de una sola variante. Las rutas anteriores (`POST /products`, `POST /products/:id/variants`) siguen publicadas para el panel anterior.
+
+#### Despliegue simultáneo
+
+- **API nueva con el panel anterior:** una subida a una variante con 8 fotos responde `IMAGE_LIMIT`, que el panel anterior muestra en español como «Ya tiene 8 fotos generales» (el texto de I-8a; el de I-8c dice «Ya tiene 8 fotos»). Un alta rápida con stock y sin costo responde 400; el panel de I-8b la muestra como «Revisa los datos».
+- **Panel nuevo con la API anterior:** el panel ya no envía filas con stock y sin costo ni más de 8 fotos por variante; nada depende de rutas nuevas.
+
+Pruebas: `src/services/inventory-publication-image.test.ts` (la novena foto se rechaza antes de Storage), `test:quick-create-postgres` (etapa I-8c: `COST_REQUIRED` con todas las filas, también al agregar variantes; costo 0 válido), `test:product-images-postgres` (etapa I-8c del límite por variante; el texto alternativo en la tienda), `scripts/verify-inventory-quick-ui.mjs` y `test:inventory-browser`.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
