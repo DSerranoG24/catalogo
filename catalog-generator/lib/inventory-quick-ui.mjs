@@ -261,10 +261,30 @@ export function pasteIntoList(rows, index, text, common) {
   const before = rows.slice(0, index), after = rows.slice(index + 1).filter(row => !blankRow(row));
   const room = Math.max(0, QUICK_MAX - before.filter(row => !blankRow(row)).length - after.length);
   const kept = lines.slice(0, room);
-  if (!kept.length) return { rows, pasted: 0, overflow: lines.length };
+  if (!kept.length) return { rows, pasted: 0, overflow: lines.length, secondColumn: null };
   const target = rows[index] ?? listRow(common);
-  const next = [...before, fillRow(target, kept[0]), ...kept.slice(1).map(line => fillRow(listRow(common), line)), ...after];
-  return { rows: next, pasted: kept.length, overflow: lines.length - kept.length };
+  const filled = [fillRow(target, kept[0]), ...kept.slice(1).map(line => fillRow(listRow(common), line))];
+  // Two columns: the second is the code by default; the form asks in one line whether it is the stock (owner's decision of 11/12/2026).
+  const secondColumn = pasteColumns(text) === 2 ? Object.fromEntries(filled.map((row, at) => [row.key, kept[at].sku ?? ""])) : null;
+  return { rows: [...before, ...filled, ...after], pasted: kept.length, overflow: lines.length - kept.length, secondColumn };
+}
+/** The most cells a pasted line has (1 = a list, 2 = name and code or stock, 3 = name, code and stock). */
+export function pasteColumns(text) {
+  let most = 0;
+  for (const raw of String(text ?? "").split(/\r\n|\n|\r/)) if (raw.trim()) most = Math.max(most, raw.split("\t").length);
+  return most;
+}
+/**
+ * The answer to «La segunda columna es: Código / Stock» for the rows of the last paste (`values`: their second cell, by key): as code it
+ * goes to the code (and the stock is left empty); as stock, to the initial stock (and the code goes back to automatic).
+ */
+export function secondColumnAs(rows, values, as) {
+  return rows.map(row => {
+    if (!(row.key in values)) return row;
+    const value = values[row.key];
+    return as === "initialStock" ? { ...row, initialStock: value.replace(/[.,]0+$/, ""), sku: "", skuEdited: false, skuState: null }
+      : { ...row, sku: value, skuEdited: value !== "", skuState: null, initialStock: "" };
+  });
 }
 export const overflowText = (pasted, overflow) =>
   `Pegaste ${pasted + overflow} filas y el máximo es ${QUICK_MAX} por operación: ${overflow === 1 ? "sobra 1" : `sobran ${overflow}`}. Guarda estas y agrega el resto después con «Agregar variantes».`;

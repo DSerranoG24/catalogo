@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { formatAmountInput } from "@/lib/expenses-ui.mjs";
 import type { Kind } from "@/lib/inventory-v2-ui.mjs";
-import { QUICK_MAX, editListRow, listRow, listSku, overflowText, ownValues, pasteIntoList, pasteMakesRows, type Common, type ListRow } from "@/lib/inventory-quick-ui.mjs";
+import { QUICK_MAX, editListRow, listRow, listSku, overflowText, ownValues, pasteIntoList, pasteMakesRows, secondColumnAs, type Common, type ListRow } from "@/lib/inventory-quick-ui.mjs";
 import { field, focus, ghost, label } from "./shared";
 
 type Cell = "name" | "sku" | "initialStock" | "price" | "cost" | "minimumStock" | "barcode";
@@ -21,6 +21,8 @@ export function VariantList({ rows, onRowsChange, kind, attributeName, onAttribu
 }) {
   const [open, setOpen] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
+  // Two pasted columns: the second is the code unless the owner says it is the stock.
+  const [second, setSecond] = useState<{ values: Record<string, string>; as: "sku" | "initialStock" } | null>(null);
   // The cell to focus once its row exists (after Enter on the last row or «Agregar fila»).
   const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
   const showStock = kind === "QUANTITY", showMinimum = kind !== "SERVICE";
@@ -50,6 +52,7 @@ export function VariantList({ rows, onRowsChange, kind, attributeName, onAttribu
     event.preventDefault();
     const result = pasteIntoList(rows, index, text, common);
     onRowsChange(() => result.rows);
+    setSecond(result.secondColumn && kind === "QUANTITY" ? { values: result.secondColumn, as: "sku" } : null);
     setNotice(result.overflow ? overflowText(result.pasted, result.overflow) : `Se ${result.pasted === 1 ? "pegó 1 fila" : `pegaron ${result.pasted} filas`}.`);
   }
   const money = (row: ListRow, cell: "price" | "cost", value: string, inputType: string) => formatAmountInput(value, value.length, row[cell], inputType).value;
@@ -113,5 +116,9 @@ export function VariantList({ rows, onRowsChange, kind, attributeName, onAttribu
       <span className="text-sm text-[var(--vy-text-muted)]">{rows.length} de {QUICK_MAX} filas · Enter pasa a la fila siguiente</span>
     </div>
     {notice && <p role="status" data-list-notice className="text-sm font-semibold text-[var(--vy-text)]">{notice}</p>}
+    {second && <p data-second-column className="flex flex-wrap items-center gap-1.5 text-sm"><span>La 2.ª columna es:</span>
+      {([["sku", "Código"], ["initialStock", "Stock"]] as const).map(([as, text]) =>
+        <button key={as} type="button" data-second-as={as} aria-pressed={second.as === as} onClick={() => { onRowsChange(current => secondColumnAs(current, second.values, as)); setSecond({ ...second, as }); }}
+          className={`min-h-9 rounded-full border px-2.5 font-semibold ${focus} ${second.as === as ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white"}`}>{text}</button>)}</p>}
   </div>;
 }

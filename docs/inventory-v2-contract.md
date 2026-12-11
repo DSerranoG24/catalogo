@@ -857,7 +857,7 @@ Código: `components/inventory-v2/quick-list.tsx` (la tabla), `components/invent
 - **Nombre del atributo:** uno para todas las filas, «Modelo» por defecto y editable («Diseño», «Color»…). Al agregar a una referencia, el primero de sus variantes.
 - **La tabla:** Nombre de la variante, Código (opcional) y Stock inicial (solo por cantidad; un celular o un servicio no llevan stock). Empieza con 3 filas vacías; «Agregar fila» hasta 100. Una fila vacía se ignora.
   - **Código vacío = SKU automático.** La celda queda vacía y muestra el código que se usará («FORSI-IP17 (automático)»), calculado por `POST /inventory/skus/suggest`. Un código escrito se respeta (los ceros iniciales también) y se comprueba contra la cuenta.
-  - **Pegar:** varias líneas en la primera celda crean una fila por línea, desde esa fila; las filas vacías de debajo se reutilizan. Con tabulaciones (copia de Excel) se reparten en nombre, código y stock; con dos columnas, nombre y código. Las líneas vacías se ignoran; «4,0» de Excel cuenta como 4. Una sola línea sin tabulaciones se pega como texto normal. Si no caben (más de 100 filas con algo escrito), se pegan las que caben y se avisa: «Pegaste 105 filas y el máximo es 100 por operación: sobran 5. Guarda estas y agrega el resto después con «Agregar variantes».».
+  - **Pegar:** varias líneas en la primera celda crean una fila por línea, desde esa fila; las filas vacías de debajo se reutilizan. Con tabulaciones (copia de Excel) se reparten en nombre, código y stock. Con dos columnas, una línea pregunta «La 2.ª columna es: Código / Stock», con Código marcado por defecto; «Stock» la pasa al stock inicial y el código vuelve a ser automático (decisión del dueño del 11/12/2026). En productos sin stock (celulares y servicios) no se pregunta. Las líneas vacías se ignoran; «4,0» de Excel cuenta como 4. Una sola línea sin tabulaciones se pega como texto normal. Si no caben (más de 100 filas con algo escrito), se pegan las que caben y se avisa: «Pegaste 105 filas y el máximo es 100 por operación: sobran 5. Guarda estas y agrega el resto después con «Agregar variantes».».
   - **Enter** pasa a la misma celda de la fila siguiente; en la última, agrega una fila. Nunca envía el formulario.
   - **«Más»** despliega precio, costo, mínimo y código de barras propios de la fila; el botón pasa a «Más · propios».
 - **Sin nombres en la lista** («Nuevo producto»): el producto se crea con una sola variante sin atributos, con el código y el stock de la primera fila (lo que antes era «un producto sin variantes»). En «Agregar variantes» hace falta al menos una.
@@ -868,10 +868,9 @@ Código: `components/inventory-v2/quick-list.tsx` (la tabla), `components/invent
   - «Son atributos distintos: combinar»: el segundo pasa a llamarse «Diseño 2» (editable) y se combinan.
 - **Errores:** ningún código en crudo. `VARIANT_LIMIT` muestra el `max` que responde la API (50 con una API anterior).
 
-#### Interpretaciones
+#### Interpretaciones (aceptadas por el dueño el 11/12/2026)
 
 - El «Código» de la lista es el SKU (como `00228` del dueño); el código de barras va en «Más».
-- Con dos columnas pegadas se entiende nombre y código, no nombre y stock: el orden de las columnas es siempre nombre, código, stock.
 - Solo la primera celda (el nombre) convierte un pegado de varias líneas en filas, como pide la fase; en las demás celdas se pega como texto.
 - «Confirmar» un atributo repetido es renombrarlo («Diseño 2»): la API rechaza dos atributos con el mismo nombre en una variante, así que no se pueden combinar con el mismo nombre.
 
@@ -884,7 +883,7 @@ Sin migración: se puede publicar en cualquier orden.
 
 Pruebas:
 - API: `src/routes/inventory-v2.routes.test.ts` (100 aceptadas, 101 con su mensaje y `max: 100` en las dos rutas) y `test:quick-create-postgres` (etapa I-9: 100 variantes con códigos, stock y entradas en una operación, con el tiempo; la repetición devuelve lo mismo sin escribir; 100 más a la misma referencia; un nombre que ya tiene; 101 rechazadas en las dos rutas sin crear nada).
-- Frontend: `scripts/verify-inventory-quick-ui.mjs` (pegar con y sin tabulaciones, líneas vacías, más de 100, valores propios, nombres y códigos repetidos, nombres de la referencia, costo con stock, lista sin nombres, aviso de atributo repetido, `VARIANT_LIMIT` con el `max` de la API) y `test:inventory-browser` a 1440 y 375 px (pegar 20 modelos con código y stock, errores por fila, «Más», Enter, el modo avanzado con el aviso de atributo repetido y sus dos salidas, y 5 variantes más a la referencia de 67). `test:units-browser` y `test:inventory-e2e` siguen pasando con el formulario nuevo.
+- Frontend: `scripts/verify-inventory-quick-ui.mjs` (pegar con y sin tabulaciones, dos columnas como código o como stock, líneas vacías, más de 100, valores propios, nombres y códigos repetidos, nombres de la referencia, costo con stock, lista sin nombres, aviso de atributo repetido, `VARIANT_LIMIT` con el `max` de la API) y `test:inventory-browser` a 1440 y 375 px (pegar 20 modelos con código y stock, dos columnas con la pregunta Código / Stock a 375 px, errores por fila, «Más», Enter, el modo avanzado con el aviso de atributo repetido y sus dos salidas, y 5 variantes más a la referencia de 67). `test:units-browser` y `test:inventory-e2e` siguen pasando con el formulario nuevo.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

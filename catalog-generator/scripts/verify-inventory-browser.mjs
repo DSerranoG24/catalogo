@@ -999,8 +999,20 @@ try {
       await waitFor(`document.querySelector('[data-add-variants] [data-variant-list]')`, "agregar con la lista");
       assert.equal(await evaluate(`document.querySelector('#list-attribute').value`), "Modelo", "the attribute of the reference");
       const five = width === 1440 ? ["Moto G85", "redmi note 13", "Galaxy Z Flip 6", "Honor X6", "Tecno Spark 20"] : ["Moto G24", "Galaxy A06", "Honor X7", "Infinix Hot 40", "Oppo A18"];
-      await paste("#list-0-name", five.map((name, i) => `${name}\t\t${i + 1}`).join("\n"));
-      await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5`, "cinco filas");
+      if (width === 1440) {
+        await paste("#list-0-name", five.map((name, i) => `${name}\t\t${i + 1}`).join("\n"));
+        await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5`, "cinco filas");
+        assert.equal(await evaluate(`Boolean(document.querySelector('[data-second-column]'))`), false, "three columns: no question");
+      } else {
+        // Two columns (name and stock): the second is the code by default; one line asks, and «Stock» moves it.
+        await paste("#list-0-name", five.map((name, i) => `${name}\t${i + 1}`).join("\n"));
+        await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5&&document.querySelector('[data-second-as="sku"]')?.getAttribute('aria-pressed')==="true"&&document.querySelector('#list-0-sku').value==="1"`, "código por defecto");
+        await noOverflow("375 px second column");
+        await evaluate(`document.querySelector('[data-second-column]').scrollIntoView({block:"center"})`);
+        await shot("375-segunda-columna");
+        await click(`document.querySelector('[data-second-as="initialStock"]')`, "Stock");
+        await waitFor(`[0,1,2,3,4].every(i=>document.querySelector('#list-'+i+'-initialStock').value===String(i+1)&&document.querySelector('#list-'+i+'-sku').value==="")`, "la segunda columna como stock");
+      }
       if (width === 1440) {
         await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Ese nombre ya existe en este producto.")`, "nombre que ya existe");
         await fill("#list-1-name", "Redmi 14C");
@@ -1015,7 +1027,7 @@ try {
       const added = last("/variants/bulk").body;
       assert.deepEqual(added.variants.map(v => [v.attributes[0].value, v.price, v.cost, v.initialStock, Boolean(v.sku)]),
         (width === 1440 ? five.map((name, i) => i === 1 ? "Redmi 14C" : name) : five).map((name, i) => [name, "25000", "9000", i + 1, true]), "the values of the first variant, copied");
-      checks.push(`I-9 at ${tag} px: «Agregar variantes» to «Forros Silicona» with ${before}: the list with «Modelo»${width === 1440 ? ", a name it already has marked in its row" : ""}, automatic codes shown in the empty cells, price and cost copied from a variant; 5 added (${before + 5})`);
+      checks.push(`I-9 at ${tag} px: «Agregar variantes» to «Forros Silicona» with ${before}: the list with «Modelo»${width === 1440 ? ", a name it already has marked in its row" : ""}${width === 375 ? ", two pasted columns asked «La 2.ª columna es: Código / Stock» (code by default) and «Stock» moved them" : ""}, automatic codes shown in the empty cells, price and cost copied from a variant; 5 added (${before + 5})`);
     }
     await noRawCodes();
 
