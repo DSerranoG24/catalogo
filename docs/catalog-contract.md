@@ -97,9 +97,9 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 
 | Ruta | Respuesta |
 |---|---|
-| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount`, `variantId` (solo si tiene una variante) y, desde C-6, `variantLabels` Desde I-10, `modelNames`: los nombres y alias de los modelos en los que sirven sus variantes, solo para buscar ([contrato de Inventario, 9.15](inventory-v2-contract.md#915-i-10-implementada-compatibilidades-simples-también-sirve-para)). |
+| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount`, `variantId` (solo si tiene una variante) y, desde C-6, `variantLabels` Desde I-10, `modelNames`: los nombres y alias de los modelos verificados en los que sirven sus variantes, también con la marca delante («Samsung A37»), solo para buscar ([contrato de Inventario, 9.15](inventory-v2-contract.md#915-i-10-implementada-compatibilidades-simples-también-sirve-para)). |
 | `GET /?view=store` | Solo el negocio y el diseño |
-| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn`, `availability` y, desde I-10, `compatibleModels` (nombres de modelos: «También sirve para») |
+| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn`, `availability` y, desde I-10, `compatibleModels` (nombres de los modelos verificados: «También sirve para») |
 | `POST /quote` | Recibe `items` (`inventoryItemId`, `quantity`, `unitPrice?`). Devuelve `quote`: `available`, `priceChanged`, `total` y `lines` |
 | `POST /orders` | Recibe los datos del cliente e `items` (`inventoryItemId`, `quantity`, `unitPrice` obligatorio) |
 

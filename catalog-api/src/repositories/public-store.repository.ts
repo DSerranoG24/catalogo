@@ -5,6 +5,7 @@ import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVari
 import { datosDelNegocio, withBusiness } from "./business-profile.repository";
 import { visibleReferenceWhere } from "../services/store-eligibility";
 import { compatibleModelsFor } from "./item-compatibilities.repository";
+import { storeLabels, type CompatibleModel } from "../services/item-compatibilities";
 
 type Reader = Pick<Prisma.TransactionClient, "$queryRaw" | "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage" | "inventoryProductImage">;
 // Reads of the public store from the inventory. They never write nor lock, and always filter by the owner of the catalog.
@@ -12,7 +13,8 @@ const open = (publicId: string) => ({ publicId, active: true, archivedAt: null }
 const withVariants = { ...storeReferenceSelect, variants: { select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
 
 /** What the store gets of a compatible model: its names, never its id, brand nor status. */
-const storeModels = (models: { name: string; labels: string[] }[] | undefined) => (models ?? []).map(({ name, labels }) => ({ name, labels }));
+// I-10: the store shows only VERIFIED models (a PENDING one waits for «Confirmar» in the panel), and searches them also with the brand.
+const storeModels = (models: CompatibleModel[] | undefined) => (models ?? []).filter(model => !model.pending).map(model => ({ name: model.name, labels: storeLabels(model) }));
 
 function groupBy<T>(rows: T[], key: (row: T) => string) {
   const groups = new Map<string, T[]>();

@@ -1,8 +1,11 @@
 // Inventario I-10 (docs/inventory-v2-contract.md, 9.15): «También sirve para». Pure rules shared by the repository, the routes and the tests.
 import { searchNormalize, searchTerms } from "./inventory-v2";
 
-/** A compatible model of a variant as the panel and the store see it: no status, no evidence. `labels` are its names (canonical first). */
-export type CompatibleModel = { modelId: string; name: string; brand: string; labels: string[] };
+/**
+ * A compatible model of a variant as the panel and the store see it: no evidence. `labels` are its names (canonical first). `pending`:
+ * still PENDING (from the old screen); the panel shows it «sin confirmar» and the store does not show it (contract 9.15).
+ */
+export type CompatibleModel = { modelId: string; name: string; brand: string; labels: string[]; pending: boolean };
 
 /** The evidence of a compatibility added from «También sirve para»: the seller's own test (contract 9.15). Never personal data. */
 export const SIMPLE_EVIDENCE = { evidenceType: "SELLER_TEST" as const, note: "Agregada por el dueño en «También sirve para»." };
@@ -31,4 +34,10 @@ export function modelMatches(model: Pick<CompatibleModel, "labels" | "brand">, q
 /** The models of a variant that the search text names: «sirve para A37». */
 export const matchedModels = (models: CompatibleModel[], q: string | undefined) => q ? models.filter(model => modelMatches(model, q)).map(model => model.name) : [];
 /** What the panel and the store get of a compatible model. */
-export const compatibleView = (model: CompatibleModel) => ({ modelId: model.modelId, name: model.name, brand: model.brand });
+export const compatibleView = (model: Omit<CompatibleModel, "labels">) => ({ modelId: model.modelId, name: model.name, brand: model.brand, pending: model.pending });
+/** The names the store searches a model by: each name and alias, and also with the brand before it («Samsung A37»). */
+export function storeLabels(model: Pick<CompatibleModel, "labels" | "brand">) {
+  const brand = model.brand.trim();
+  const withBrand = brand ? model.labels.filter(label => !searchNormalize(label).startsWith(searchNormalize(brand))).map(label => `${brand} ${label}`) : [];
+  return [...new Set([...model.labels, ...withBrand])];
+}

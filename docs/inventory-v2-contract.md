@@ -915,19 +915,21 @@ Código:
   - Con 101 variantes, `COMPATIBILITY_LIMIT` sin escribir nada.
 - **Quitar** (recibo `COMPATIBILITY_SIMPLE_REMOVE`) deja la fila en `WITHDRAWN` con el motivo «Quitada por el dueño en «También sirve para».», sin verificación, y un evento `STATUS_CHANGED`. Nunca se borra. Si ya estaba fuera, responde `removed: false` sin escribir.
 - **El `searchKey`** lo recalcula la base al agregar y al quitar (trigger `item_compatibilities_search_keys`); el ensayo lo comprueba en las dos direcciones.
-- **Las vistas** de Inventario (`GET /inventory/products`, `GET /inventory/products/:id`, la variante de las escrituras) traen en cada variante `compatibleModels` (`modelId`, `name`, `brand`; sin estados ni evidencias), en el orden en que se agregaron. Con `q`, `GET /inventory/products` y `GET /inventory/search` (Vender) añaden `matchedModels`: los nombres de los modelos que la búsqueda nombra («sirve para A37»). `GET /inventory/products/:id` conserva `compatibleModels` a nivel de referencia para el panel anterior.
-- **Activa** significa lo mismo que en el `searchKey`: `PENDING` o `VERIFIED`, con conjunto y modelo no retirados. Las `PENDING` de la pantalla anterior se muestran como las demás y no se distinguen.
+- **Las vistas** de Inventario (`GET /inventory/products`, `GET /inventory/products/:id`, la variante de las escrituras) traen en cada variante `compatibleModels` (`modelId`, `name`, `brand` y `pending`; sin evidencias), en el orden en que se agregaron. Con `q`, `GET /inventory/products` y `GET /inventory/search` (Vender) añaden `matchedModels`: los nombres de los modelos que la búsqueda nombra («sirve para A37»). `GET /inventory/products/:id` conserva `compatibleModels` a nivel de referencia para el panel anterior.
+- **Activa** significa lo mismo que en el `searchKey`: `PENDING` o `VERIFIED`, con conjunto y modelo no retirados. Decisión del dueño (11/12/2026): una `PENDING` de la pantalla anterior llega con `pending: true`; el panel la muestra «sin confirmar» con «Confirmar» y **la tienda no la muestra ni busca por ella**. «Confirmar» es la misma `POST /inventory/compatibilities` con `{ modelId }`: la deja `VERIFIED`.
+- **Marca y modelo («Samsung A37»)**, decisión del dueño del 11/12/2026. El `searchKey` no tiene la marca de los modelos, y cambiarlo pediría una migración. Por eso, con dos palabras o más, `searchCondition` (Inventario y Vender) también acepta una variante si cada palabra está en la marca (nombre o alias) o en un nombre de uno de sus modelos activos. Lo hace con un `EXISTS` que lee el conjunto por `(ownerId, inventoryItemId)`. «Samsung A37», «A37 Samsung» y «Samsung Galaxy A37» encuentran el forro; «Motorola A37» no. Buscar solo la marca no lo encuentra por sus modelos (no hacía falta).
 
 #### Tienda (sin SKU)
 
-- **Tarjeta:** `modelNames`, con los nombres y alias de los modelos de sus variantes visibles. La búsqueda del navegador (`matchesStoreSearch`) los suma al nombre, la marca, la descripción, la categoría y las etiquetas de variante. Nunca SKU, código de barras, `searchKey`, ids, estados ni la marca del modelo.
-- **Detalle:** cada variante trae `compatibleModels` (nombres canónicos) y la página muestra «También sirve para: Galaxy A37» para la variante elegida. El selector de C-9 puede leerlo de ahí.
+- **Tarjeta:** `modelNames`, con los nombres y alias de los modelos **verificados** de sus variantes visibles, y también con la marca delante («Samsung A37», salvo si el nombre ya empieza por ella). La búsqueda del navegador (`matchesStoreSearch`, palabra por palabra) los suma al nombre, la marca, la descripción, la categoría y las etiquetas de variante: «Samsung A37» encuentra el forro sin cambiar el navegador. Nunca SKU, código de barras, `searchKey`, ids ni estados. Los alias pueden verse (decisión del dueño, 11/12/2026); el panel lo indica con «Se ve en la tienda».
+- **Detalle:** cada variante trae `compatibleModels` (nombres canónicos de los verificados) y la página muestra «También sirve para: Galaxy A37» para la variante elegida. El selector de C-9 puede leerlo de ahí.
 - La lista lee los modelos de toda la cuenta en una sola consulta más (12 en total con 10 000 variantes, `test:store-inventory-postgres`).
 
 #### Pantalla
 
 - **Ficha → Ficha, en cada variante: «También sirve para».**
-  - **Chips** con el modelo («Samsung Galaxy A37»: la marca delante si el nombre no la tiene) y una × para quitarlo.
+  - **Chips** con el modelo («Samsung Galaxy A37»: la marca delante si el nombre no la tiene) y una × para quitarlo. Una `PENDING` heredada sale con borde discontinuo, «sin confirmar» y el botón «Confirmar».
+  - **Debajo, «Se ve en la tienda»:** «Se ve en la tienda: la encuentran por estos modelos y sus otros nombres.», «Se ve en la tienda, salvo los modelos sin confirmar.» o, si todas están sin confirmar, «Los modelos sin confirmar no se ven en la tienda: confírmalos para que se vean.».
   - **Un solo campo, «Agregar modelo»,** con autocompletado de los modelos y marcas de la cuenta, por nombre o alias, sin tildes ni espacios. Los que la variante ya tiene no se ofrecen.
   - **Si no existe,** la última opción es «Crear «Samsung A37»». Abre una línea con la marca (la primera palabra, editable) y el modelo; la marca se reutiliza si ya existe.
   - **«Historial»**, discreto, abre la lista de lo agregado y quitado, con su fecha. Sin estados ni evidencias.
@@ -956,12 +958,12 @@ Pruebas:
   - `src/services/item-compatibilities.test.ts` (marca y modelo de un texto, coincidencias sin tildes ni espacios y «sirve para»);
   - `src/routes/inventory-v2.routes.test.ts` (100 aceptadas, 101 con `COMPATIBILITY_LIMIT`, cuerpos estrictos, dueño de la sesión y errores en español);
   - `src/services/public-store.test.ts` (la tienda solo recibe nombres: ni id, ni marca, ni estado);
-  - `test:simple-compatibilities-postgres`, 10 etapas: marca y modelo nuevos; idempotencia; modelo existente por nombre o id; sugerencias; «A37» en Inventario y en Vender; quitar y volver a agregar con el `searchKey` en las dos direcciones y el historial; una `PENDING` heredada; 100 variantes (1,13 s en PostgreSQL local; la repetición, 7 ms) y 101 rechazadas; otra cuenta con 404; la tienda por nombres y nunca por SKU.
+  - `test:simple-compatibilities-postgres`, 10 etapas: marca y modelo nuevos; idempotencia; modelo existente por nombre o id; sugerencias; «A37» y «Samsung A37» en Inventario y en Vender («Motorola A37» no); quitar y volver a agregar con el `searchKey` en las dos direcciones y el historial; una `PENDING` heredada («sin confirmar» y «Confirmar»); 100 variantes (0,75 a 1,13 s en PostgreSQL local; la repetición, 7 a 13 ms) y 101 rechazadas; otra cuenta con 404; la tienda por nombres, con la marca delante, solo verificados (una `PENDING` aparece al confirmarla) y nunca por SKU.
 - Frontend:
   - `scripts/verify-item-compatibilities-ui.mjs`;
-  - `scripts/verify-public-store.mjs` (búsqueda por `modelNames`, nunca por SKU);
+  - `scripts/verify-public-store.mjs` (búsqueda por `modelNames`, también «Samsung A37», nunca por SKU);
   - `scripts/verify-sell-catalog.mjs` («sirve para» en Vender);
-  - `test:inventory-browser` a 1440 y 375 px: chips, autocompletado, crear modelo, quitar, historial, la acción masiva desde la ficha y desde la lista, y «Sirve para» al buscar;
+  - `test:inventory-browser` a 1440 y 375 px: chips, autocompletado, crear modelo, quitar, historial, «Se ve en la tienda», «sin confirmar» y «Confirmar», la acción masiva desde la ficha y desde la lista, y «Sirve para» al buscar «A37» y «Samsung A37»;
   - `verify-ui-pilot.mjs --https-api --public-store` a 1440 y 375 px: búsqueda «a37» y «Galaxy A57», ninguna por SKU, y «También sirve para» en el detalle.
 
 ## 10. Criterios de salida

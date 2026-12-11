@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { History, Plus, Smartphone, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
-import { COMPATIBILITY_MAX, addedText, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseDeviceSuggest, suggestionOptions,
+import { COMPATIBILITY_MAX, addedText, confirmedText, storeNote, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseDeviceSuggest, suggestionOptions,
   type CompatibilityHistoryItem, type DeviceSuggest } from "@/lib/item-compatibilities-ui.mjs";
 import { inventoryFailure, variantLabel, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
@@ -87,6 +87,10 @@ export function AlsoFits({ product, variant, command, onSaved }: { product: Prod
     void command.send({ action: "compatibilityAdd", resourceId: variant.id, path: "/inventory/compatibilities", label: "Agregando modelo…", body: { itemIds: [variant.id], model: picked.model } },
       reply => onSaved(addedText(parseCompatibilityAdd(reply), picked.label)));
   }
+  function confirm(modelId: string, text: string) {
+    void command.send({ action: "compatibilityConfirm", resourceId: `${variant.id}:${modelId}`, path: "/inventory/compatibilities", label: "Confirmando modelo…", body: { itemIds: [variant.id], model: { modelId } } },
+      () => onSaved(confirmedText(text)));
+  }
   function remove(modelId: string, text: string) {
     void command.send({ action: "compatibilityRemove", resourceId: `${variant.id}:${modelId}`, path: `/inventory/variants/${variant.id}/compatibilities/remove`, label: "Quitando modelo…", body: { modelId } },
       () => onSaved(`${name} ya no aparece como compatible con ${text}.`));
@@ -97,12 +101,17 @@ export function AlsoFits({ product, variant, command, onSaved }: { product: Prod
       <HistoryLink key={variant.id} variantId={variant.id} />
     </div>
     {variant.compatibleModels.length ? <ul aria-label={`Modelos de ${name}`} className="flex flex-wrap gap-2">{variant.compatibleModels.map(model => { const text = modelLabel(model);
-      return <li key={model.modelId} data-model-chip={model.modelId} className="inline-flex min-h-9 max-w-full items-center gap-1 rounded-full bg-[#F4F3FF] py-1 pl-3 pr-1 text-sm font-semibold text-[#5925DC]">
+      return <li key={model.modelId} data-model-chip={model.modelId} data-pending={model.pending || undefined}
+        className={`inline-flex min-h-9 max-w-full items-center gap-1 rounded-full py-1 pl-3 pr-1 text-sm font-semibold ${model.pending ? "border border-dashed border-[#B54708] bg-[#FFFAEB] text-[#93370D]" : "bg-[#F4F3FF] text-[#5925DC]"}`}>
         <span className="truncate">{text}</span>
+        {model.pending && <span className="shrink-0 text-xs font-medium">sin confirmar</span>}
+        {model.pending && !archived && <button type="button" data-confirm-model={model.modelId} disabled={busy} onClick={() => confirm(model.modelId, text)} aria-label={`Confirmar ${text}`}
+          className={`ml-1 min-h-8 shrink-0 rounded-full bg-white px-3 text-xs font-bold text-[#93370D] ring-1 ring-[#FEC84B] hover:bg-[#FEF0C7] disabled:opacity-50 ${focus}`}>Confirmar</button>}
         {!archived && <button type="button" aria-label={`Quitar ${text}`} data-remove-model={model.modelId} disabled={busy} onClick={() => remove(model.modelId, text)}
           className={`grid size-8 shrink-0 place-items-center rounded-full hover:bg-[#E9E5FF] disabled:opacity-50 ${focus}`}><X aria-hidden="true" className="size-4" /></button>}
       </li>; })}</ul>
       : <p className="text-sm text-[var(--vy-text-muted)]">Agrega otros modelos en los que sirve: aparecerá cuando los busquen en Inventario, en Vender y en tu tienda.</p>}
+    {variant.compatibleModels.length > 0 && <p data-store-note className="text-xs text-[var(--vy-text-muted)]">{storeNote(variant.compatibleModels)}</p>}
     {!archived && <AddModelField id={`add-model-${variant.id}`} existingIds={variant.compatibleModels.map(model => model.modelId)} disabled={busy} onPick={add} />}
   </section>;
 }

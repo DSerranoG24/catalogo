@@ -30,9 +30,12 @@ try {
   // C-6: the search reads the labels of the variants shown; never what the API does not send (SKU, barcode) even if it came.
   const marble = normalizePublicCatalog({ ...raw, products: [product(1, { name: "Forro iPhone 13", brand: "Genérica", variantLabels: ["Mármol negro", "Rojo"], sku: "FORRO-MN", barcode: "7701234567890", searchKey: "clave" })] }).products[0];
   assert.deepEqual(["marmol", "MÁRMOL", "forro rojo", "generica", "", "azul", "FORRO-MN", "7701234567890", "clave", "forro azul"].map(query => matchesStoreSearch(marble, query)), [true, true, true, true, true, false, false, false, false, false]);
-  // I-10: also by the names and aliases of the models its variants fit; never by the SKU nor the brand of the model.
+  // I-10: also by the names and aliases of the models its variants fit (and with their brand, as the API sends them); never by the SKU.
   const fits = normalizePublicCatalog({ ...raw, products: [product(1, { name: "Forro Samsung A36", brand: "Genérica", variantLabels: ["Negro"], modelNames: ["Galaxy A37", "A37"], sku: "FOR-A36-NEGRO" })] }).products[0];
   assert.deepEqual(["A37", "a37", "galaxy a37", "forro a37", "A36", "FOR-A36-NEGRO", "a38"].map(query => matchesStoreSearch(fits, query)), [true, true, true, true, true, false, false]);
+  // The brand and the model («Samsung A37»): the API sends the names also with the brand before them (only verified models).
+  const branded = normalizePublicCatalog({ ...raw, products: [product(1, { name: "Forro A36", brand: "Genérica", variantLabels: [], modelNames: ["Galaxy A37", "A37", "Samsung Galaxy A37", "Samsung A37"] })] }).products[0];
+  assert.deepEqual(["Samsung A37", "samsung galaxy a37", "motorola a37"].map(query => matchesStoreSearch(branded, query)), [true, true, false]);
   assert.deepEqual([card.modelNames, matchesStoreSearch(card, "A37")], [[], false], "an API before I-10 sends no models");
   assert.deepEqual(card.variantLabels, [], "an API before C-6 sends no labels"); assert.equal(matchesStoreSearch(card, "referencia 1"), true);
   for (const bad of [{ ...raw, products: [product(1, { price: 1000 })] }, { ...raw, products: [product(1, { availability: "5" })] }, { ...raw, categories: null }, { ...raw, template: "X" }]) assert.equal(normalizePublicCatalog(bad), null);

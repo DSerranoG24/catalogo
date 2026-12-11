@@ -27,6 +27,8 @@ const models = [{ id: randomUUID(), name: "iPhone 13 Pro", alias: "iphone13pro",
 // I-10 (contract 9.15): «También sirve para». The history of each variant, newest first.
 const compatEvents = [];
 const activeCompat = v => compat.filter(c => c.itemId === v.id && ["PENDING", "VERIFIED"].includes(c.status)).map(c => models.find(x => x.id === c.modelId));
+// What the API sends of them: an old PENDING one is «sin confirmar» in the panel.
+const compatView = v => compat.filter(c => c.itemId === v.id && ["PENDING", "VERIFIED"].includes(c.status)).map(c => { const x = models.find(mm => mm.id === c.modelId); return { modelId: x.id, name: x.name, brand: x.brand, pending: c.status === "PENDING" }; });
 const modelMatches = (model, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const keys = [model.name, model.alias, `${model.brand} ${model.name}`].map(normalize);
   return Boolean(compact) && (keys.some(k => k.includes(compact)) || (words.length > 1 && keys.some(k => words.every(w => k.includes(w))))); };
 const product = (name, extra = {}) => { const p = { id: randomUUID(), name, kind: "QUANTITY", status: "ACTIVE", archivedAt: null, version: 1, brand: null, description: null, categoryId: null, primaryImageId: null, createdAt: now(), ...extra }; products.push(p); return p; };
@@ -52,7 +54,9 @@ const visible = () => empty ? [] : products;
 const variantsOf = p => items.filter(v => v.productId === p.id).sort((a, b) => a.sequence - b.sequence);
 const keyOf = v => { const p = products.find(x => x.id === v.productId); return `|${[v.name, v.sku, v.barcode, ...v.attributes.map(a => a.value), p.name, p.brand,
   ...compat.filter(c => c.itemId === v.id && ["PENDING", "VERIFIED"].includes(c.status)).flatMap(c => { const m = models.find(x => x.id === c.modelId); return [m.name, m.alias]; })].map(normalize).filter(Boolean).join("|")}|`; };
-const matches = (v, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const key = keyOf(v); return key.includes(compact) || (words.length > 1 && words.every(w => key.includes(w))); };
+// I-10: with two words or more, also the brand and a compatible model («Samsung A37»), as the API.
+const matches = (v, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const key = keyOf(v); return key.includes(compact) || (words.length > 1 && words.every(w => key.includes(w)))
+  || (words.length > 1 && activeCompat(v).some(m => [m.name, m.alias].filter(Boolean).some(label => words.every(w => `${normalize(m.brand)}|${normalize(label)}`.includes(w))))); };
 // I-8a (contract 9.12): general photos per product (the first is the main one) and photos per variant. A variant shows its own photos or,
 // without them, the general ones; the card shows the main general photo or that of the first variant with a photo.
 const generalPhotos = new Map(), ownPhotos = new Map();
@@ -76,7 +80,7 @@ const view = p => {
   const variants = variantsOf(p).map(v => ({ id: v.id, productId: v.productId, name: v.name, sku: v.sku, barcode: v.barcode, attributes: v.attributes, condition: v.condition, warrantyDays: v.warrantyDays,
     stock: v.stock, damagedStock: v.damagedStock, atSupplierStock: v.atSupplierStock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: shownOf(p, v)[0]?.imageUrl ?? null,
     photoSource: ownOf(v).length ? "VARIANT" : generalOf(p).length ? "GENERAL" : "NONE",
-    compatibleModels: activeCompat(v).map(model => ({ modelId: model.id, name: model.name, brand: model.brand })) }));
+    compatibleModels: compatView(v) }));
   const prices = variants.map(v => v.price).filter(Boolean).map(BigInt).sort((a, b) => (a < b ? -1 : 1));
   const category = categories.find(c => c.id === p.categoryId);
   return { id: p.id, name: p.name, kind: p.kind, status: p.status, archivedAt: p.archivedAt, version: p.version, brand: p.brand, description: p.description,
@@ -158,7 +162,7 @@ function mutate(method, url, body) {
         if (row) row.status = "VERIFIED"; else compat.push({ itemId: v.id, modelId: model.id, status: "VERIFIED" });
         compatEvents.push({ itemId: v.id, id: randomUUID(), occurredAt: now(), action: "ADDED", model: model.name }); added++;
       }
-      return { model: { modelId: model.id, name: model.name, brand: model.brand }, created, added, alreadyThere, variants: variants.map(v => ({ id: v.id, compatibleModels: activeCompat(v).map(x => ({ modelId: x.id, name: x.name, brand: x.brand })) })) };
+      return { model: { modelId: model.id, name: model.name, brand: model.brand }, created, added, alreadyThere, variants: variants.map(v => ({ id: v.id, compatibleModels: compatView(v) })) };
     });
   }
   if ((m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/compatibilities\/remove$/)) && method === "POST") {
@@ -167,7 +171,7 @@ function mutate(method, url, body) {
       if (!row) throw new Fail(404, "COMPATIBILITY_NOT_FOUND");
       const removed = ["PENDING", "VERIFIED"].includes(row.status);
       if (removed) { row.status = "WITHDRAWN"; compatEvents.push({ itemId: v.id, id: randomUUID(), occurredAt: now(), action: "REMOVED", model: models.find(x => x.id === row.modelId).name }); }
-      return { removed, variant: { id: v.id, compatibleModels: activeCompat(v).map(x => ({ modelId: x.id, name: x.name, brand: x.brand })) } };
+      return { removed, variant: { id: v.id, compatibleModels: compatView(v) } };
     });
   }
   // I-8a: photos.
@@ -400,7 +404,7 @@ function read(url) {
       proposal: { brand: words.length > 1 ? brand ?? words[0] : "", model: words.length > 1 ? words.slice(1).join(" ") : words.join(" "), brandExists: Boolean(brand) } } };
   }
   m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/compatibilities\/history$/);
-  if (m) { owned(m[1]); return { result: { items: compatEvents.filter(e => e.itemId === m[1]).map(({ itemId: _, ...e }) => e).reverse(), page: 1, pageSize: 25, hasMore: false } }; }
+  if (m) { owned(m[1]); return { result: { items: compatEvents.filter(e => e.itemId === m[1]).map(e => ({ id: e.id, occurredAt: e.occurredAt, action: e.action, model: e.model })).reverse(), page: 1, pageSize: 25, hasMore: false } }; }
   if (p === "/api/expenses/scheduled/sync") return { success: true };
   return null;
 }
@@ -1124,6 +1128,23 @@ try {
       await shot(`${tag}-historial-compatibilidad`);
       await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
       await waitFor(`!document.querySelector('[data-compat-history-list]')`, "historial cerrado");
+      await waitFor(`${panel}.querySelector('[data-store-note]')?.textContent==="Se ve en la tienda: la encuentran por estos modelos y sus otros nombres."`, "se ve en la tienda");
+      // An old PENDING one (from the old screen): «sin confirmar», out of the store until «Confirmar».
+      compat.push({ itemId: a36v[0].id, modelId: models[0].id, status: "PENDING" });
+      await go(`/dashboard/inventario?producto=${a36.id}&variante=${a36v[0].id}`);
+      await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(a36.name)}`, "ficha otra vez");
+      await tab("Ficha");
+      await waitFor(inPanel(`[data-model-chip="${models[0].id}"][data-pending]`), "chip sin confirmar");
+      assert.match(await evaluate(`${panel}.querySelector('[data-model-chip="${models[0].id}"]').textContent`), /sin confirmar\s*Confirmar$/);
+      assert.equal(await evaluate(`${panel}.querySelector('[data-store-note]').textContent`), "Se ve en la tienda, salvo los modelos sin confirmar.");
+      if (width === 375) await noOverflow("375 px pending model");
+      await evaluate(`${panel}.querySelector('[data-also-fits]').scrollIntoView({block:"center"})`);
+      await shot(`${tag}-sin-confirmar`);
+      await click(inPanel(`[data-confirm-model="${models[0].id}"]`), "Confirmar");
+      await waitFor(`${panel}.querySelector('[data-model-chip="${models[0].id}"]')&&!${panel}.querySelector('[data-model-chip="${models[0].id}"][data-pending]')`, "confirmado");
+      assert.deepEqual(last("/inventory/compatibilities").body, { ...last("/inventory/compatibilities").body, itemIds: [a36v[0].id], model: { modelId: models[0].id } });
+      await waitText("confirmado: ya se ve en la tienda.");
+      assert.equal(await evaluate(`${panel}.querySelector('[data-store-note]').textContent`), "Se ve en la tienda: la encuentran por estos modelos y sus otros nombres.");
       // The bulk action: the three variants at once, one operation.
       await tab("Variantes");
       for (const v of a36v) await click(`${panel}.querySelector('[data-variant-row="${v.id}"] input[type="checkbox"]')`, v.sku);
@@ -1144,6 +1165,9 @@ try {
       await fill("#inventory-search", short);
       await waitFor(`document.querySelector('[data-product-row="${a36.id}"] [data-row-serves]')?.textContent===${JSON.stringify(`Sirve para ${newName}`)}`, "sirve para");
       if (width === 375) await noOverflow("375 px serves for");
+      // The brand and the model, as the API: «Samsung A37» also finds it.
+      await fill("#inventory-search", `Samsung ${short}`);
+      await waitFor(`document.querySelector('[data-product-row="${a36.id}"] [data-row-serves]')?.textContent===${JSON.stringify(`Sirve para ${newName}`)}`, "sirve para con la marca");
       await evaluate(`document.querySelector('[data-product-row="${a36.id}"]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-sirve-para`);
       // The bulk action from the list: every variant of the chosen products; more than 100 is said before sending.

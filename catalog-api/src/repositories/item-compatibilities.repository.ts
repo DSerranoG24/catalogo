@@ -23,8 +23,8 @@ type Fail = (code: string, details?: Record<string, unknown>) => never;
 export async function compatibleModelsFor(db: Pick<Tx, "$queryRaw">, ownerId: string, itemIds: string[] | null) {
   const byItem = new Map<string, CompatibleModel[]>();
   if (itemIds && !itemIds.length) return byItem;
-  const rows = await db.$queryRaw<{ itemId: string; modelId: string; label: string; brand: string | null }[]>`
-    SELECT s."inventoryItemId" AS "itemId", c."modelId", n.label,
+  const rows = await db.$queryRaw<{ itemId: string; modelId: string; label: string; brand: string | null; pending: boolean }[]>`
+    SELECT s."inventoryItemId" AS "itemId", c."modelId", n.label, (c.status::text = 'PENDING') AS pending,
            (SELECT b.label FROM device_brand_names b WHERE b."brandId" = m."brandId" AND b."ownerId" = m."ownerId" AND b."isCanonical" AND b."retiredAt" IS NULL LIMIT 1) AS brand
       FROM item_compatibilities c
       JOIN compatibility_sets s ON s.id = c."setId" AND s."ownerId" = c."ownerId" AND s."retiredAt" IS NULL
@@ -38,7 +38,7 @@ export async function compatibleModelsFor(db: Pick<Tx, "$queryRaw">, ownerId: st
     const key = `${row.itemId}|${row.modelId}`;
     const known = byKey.get(key);
     if (known) { known.labels.push(row.label); continue; }
-    const model = { modelId: row.modelId, name: row.label, brand: row.brand ?? "", labels: [row.label] };
+    const model = { modelId: row.modelId, name: row.label, brand: row.brand ?? "", labels: [row.label], pending: row.pending };
     byKey.set(key, model);
     const list = byItem.get(row.itemId) ?? [];
     list.push(model);
@@ -171,7 +171,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
           }
           added++;
         }
-        return { result: { model: compatibleView({ ...model, labels: [] }), created, added, alreadyThere: already, variants: await variantResult(tx, ownerId, input.itemIds) }, events };
+        return { result: { model: compatibleView({ ...model, pending: false }), created, added, alreadyThere: already, variants: await variantResult(tx, ownerId, input.itemIds) }, events };
       });
     },
     /** Takes a model out of a variant: WITHDRAWN. Out already (or never there and the model exists): nothing changes. */

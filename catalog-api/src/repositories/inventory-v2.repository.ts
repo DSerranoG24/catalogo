@@ -106,11 +106,26 @@ export function productView(product: ProductRow, units: Map<string, UnitCounts> 
 const categoryView = (row: { id: string; name: string; icon: string | null; position: number; version: number }, productCount: number) =>
   ({ id: row.id, name: row.name, icon: row.icon, position: row.position, version: row.version, productCount });
 
-/** The search condition on inventory_items i: the compact text or every word inside the search key. */
+/**
+ * I-10: with two words or more, a variant also matches when every word is in the brand or the name of one of its compatible models
+ * («Samsung A37»). The search key has the names and aliases of the models but not their brand; this reads it without a migration.
+ */
+function brandModelCondition(words: string[]) {
+  return Prisma.sql` OR EXISTS (
+      SELECT 1 FROM compatibility_sets s
+        JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId" AND c.status::text IN ('PENDING', 'VERIFIED')
+        JOIN device_models m ON m.id = c."modelId" AND m."ownerId" = c."ownerId" AND m."retiredAt" IS NULL
+        JOIN device_model_names n ON n."modelId" = m.id AND n."ownerId" = m."ownerId" AND n."retiredAt" IS NULL
+        JOIN device_brand_names b ON b."brandId" = m."brandId" AND b."ownerId" = m."ownerId" AND b."retiredAt" IS NULL
+       WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL
+         AND ${Prisma.join(words.map(word => Prisma.sql`(inventory_search_normalize(b.label) || '|' || inventory_search_normalize(n.label)) LIKE ${`%${word}%`}`), " AND ")})`;
+}
+
+/** The search condition on inventory_items i: the compact text or every word inside the search key, or the brand and a model (I-10). */
 export function searchCondition(q: string) {
   const { compact, words } = searchTerms(q);
   if (!compact) return null;
-  const all = words.length > 1 ? Prisma.sql` OR (${Prisma.join(words.map(word => Prisma.sql`i."searchKey" LIKE ${`%${word}%`}`), " AND ")})` : Prisma.empty;
+  const all = words.length > 1 ? Prisma.sql` OR (${Prisma.join(words.map(word => Prisma.sql`i."searchKey" LIKE ${`%${word}%`}`), " AND ")})${brandModelCondition(words)}` : Prisma.empty;
   return { compact, sql: Prisma.sql`(i."searchKey" LIKE ${`%${compact}%`}${all})` };
 }
 

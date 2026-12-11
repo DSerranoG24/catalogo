@@ -1,14 +1,20 @@
 // Inventario I-10 (docs/inventory-v2-contract.md, 9.15): the pure rules of «También sirve para» in the panel.
 import assert from "node:assert/strict";
-import { COMPATIBILITY_MAX, addedText, compactKey, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseCompatibilityRemove,
+import { COMPATIBILITY_MAX, addedText, compactKey, confirmedText, storeNote, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseCompatibilityRemove,
   parseCompatibleModels, parseDeviceSuggest, parseMatchedModels, servesForText, suggestionOptions } from "../lib/item-compatibilities-ui.mjs";
 import { parseProduct } from "../lib/inventory-v2-ui.mjs";
 
-const a37 = { modelId: "m1", name: "Galaxy A37", brand: "Samsung" }, a37b = { modelId: "m2", name: "A37", brand: "Samsung" };
+const a37 = { modelId: "m1", name: "Galaxy A37", brand: "Samsung", pending: false }, a37b = { modelId: "m2", name: "A37", brand: "Samsung", pending: false };
 
 // Labels and «sirve para».
 assert.deepEqual([modelLabel(a37), modelLabel(a37b), modelLabel({ name: "Samsung A16", brand: "samsung" }), modelLabel({ name: "X", brand: "" })], ["Samsung Galaxy A37", "Samsung A37", "Samsung A16", "X"]);
 assert.deepEqual([servesForText([]), servesForText(["A37"]), servesForText(["A37", "A37", "A57"]), servesForText(["A16", "A37", "A57"])], ["", "Sirve para A37", "Sirve para A37 y A57", "Sirve para A16, A37 y A57"]);
+
+// An old PENDING one: «sin confirmar», out of the store until «Confirmar»; an API without `pending` means confirmed.
+assert.deepEqual(parseCompatibleModels([{ ...a37, pending: true }, { modelId: "m3", name: "A16" }]).map(model => model.pending), [true, false]);
+assert.deepEqual([storeNote([]), storeNote([a37]), storeNote([a37, { ...a37b, pending: true }]), storeNote([{ ...a37, pending: true }])],
+  ["", "Se ve en la tienda: la encuentran por estos modelos y sus otros nombres.", "Se ve en la tienda, salvo los modelos sin confirmar.", "Los modelos sin confirmar no se ven en la tienda: confírmalos para que se vean."]);
+assert.equal(confirmedText("Samsung Galaxy A37"), "Samsung Galaxy A37 confirmado: ya se ve en la tienda.");
 
 // Parsers: an API before I-10 sends none (empty lists); bad entries are dropped.
 assert.deepEqual([parseCompatibleModels(undefined), parseMatchedModels(null), parseCompatibleModels([a37, { name: "x" }, 3]), parseMatchedModels(["A37", 4])], [[], [], [{ ...a37 }], ["A37"]]);

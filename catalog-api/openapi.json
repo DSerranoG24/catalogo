@@ -4649,7 +4649,7 @@
         },
         "responses": {
           "200": {
-            "description": "{result:{result:{model:{modelId, name, brand}, created:{brand, model}, added, alreadyThere, variants:[{id, compatibleModels:[{modelId, name, brand}]}]}, idempotent}}"
+            "description": "{result:{result:{model:{modelId, name, brand, pending}, created:{brand, model}, added, alreadyThere, variants:[{id, compatibleModels:[{modelId, name, brand, pending}]}]}, idempotent}}"
           },
           "400": {
             "description": "INVALID_INVENTORY_INPUT o COMPATIBILITY_LIMIT (max: 100)"

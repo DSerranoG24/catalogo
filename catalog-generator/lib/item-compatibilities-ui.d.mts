@@ -1,4 +1,4 @@
-export type CompatibleModel = { modelId: string; name: string; brand: string };
+export type CompatibleModel = { modelId: string; name: string; brand: string; pending: boolean };
 export type DeviceSuggestion = CompatibleModel & { alias: string | null };
 export type DeviceSuggest = { models: DeviceSuggestion[]; proposal: { brand: string; model: string; brandExists: boolean } };
 export type CompatibilityAdd = { model: CompatibleModel; created: { brand: boolean; model: boolean }; added: number; alreadyThere: number; variants: { id: string; compatibleModels: CompatibleModel[] }[] };
@@ -18,3 +18,5 @@ export function parseCompatibilityHistory(value: unknown): { items: Compatibilit
 export function historyText(item: CompatibilityHistoryItem): string;
 export function addedText(result: CompatibilityAdd, label?: string): string;
 export function limitText(count: number): string;
+export function confirmedText(label: string): string;
+export function storeNote(models: { pending: boolean }[]): string;

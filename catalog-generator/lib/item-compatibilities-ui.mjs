@@ -1,5 +1,6 @@
 // Inventario I-10 (docs/inventory-v2-contract.md, 9.15): «También sirve para». Pure rules and reply validators of the panel.
-// The owner never sees statuses nor evidences: a model is in the list of a variant or it is not.
+// The owner never sees statuses nor evidences: a model is in the list of a variant or it is not. Only an old PENDING one (from the
+// old screen) is marked «sin confirmar», with «Confirmar»: the store shows only the confirmed ones.
 
 const invalid = what => { throw new Error(`No se pudo validar ${what}.`); };
 const text = value => typeof value === "string";
@@ -9,7 +10,7 @@ const int = value => Number.isSafeInteger(value);
 /** At most 100 variants per operation (the API refuses 101 with COMPATIBILITY_LIMIT). */
 export const COMPATIBILITY_MAX = 100;
 
-const parseModel = raw => object(raw) && text(raw.modelId) && text(raw.name) ? { modelId: raw.modelId, name: raw.name, brand: text(raw.brand) ? raw.brand : "" } : null;
+const parseModel = raw => object(raw) && text(raw.modelId) && text(raw.name) ? { modelId: raw.modelId, name: raw.name, brand: text(raw.brand) ? raw.brand : "", pending: raw.pending === true } : null;
 /** The compatible models of a variant; [] with an API before I-10. */
 export const parseCompatibleModels = raw => Array.isArray(raw) ? raw.map(parseModel).filter(Boolean) : [];
 /** The names of the models the search found it by («sirve para A37»); [] without a search or before I-10. */
@@ -95,6 +96,16 @@ export function addedText(result, label) {
   const created = result.created.model ? ` Creamos el modelo ${name}.` : "";
   const already = result.alreadyThere ? ` ${result.alreadyThere} ya ${result.alreadyThere === 1 ? "lo tenía" : "lo tenían"}.` : "";
   return `${result.added === 1 ? "Una variante ahora sirve" : `${result.added} variantes ahora sirven`} para ${name}.${created}${already}`;
+}
+/** After «Confirmar» on a model «sin confirmar». */
+export const confirmedText = label => `${label} confirmado: ya se ve en la tienda.`;
+/** The line under the models of a variant: what the store shows (names and aliases, only the confirmed ones). Empty without models. */
+export function storeNote(models) {
+  if (!models.length) return "";
+  const pending = models.filter(model => model.pending).length;
+  if (!pending) return "Se ve en la tienda: la encuentran por estos modelos y sus otros nombres.";
+  if (pending === models.length) return "Los modelos sin confirmar no se ven en la tienda: confírmalos para que se vean.";
+  return "Se ve en la tienda, salvo los modelos sin confirmar.";
 }
 /** The text when too many variants are chosen (before calling the API). */
 export const limitText = count => `Elegiste ${count} variantes. Puedes agregar un modelo a hasta ${COMPATIBILITY_MAX} a la vez.`;

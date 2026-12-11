@@ -62,7 +62,7 @@ async function main() {
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
     const result = reply.body.result.result, modelId = result.model.modelId as string;
     assert.deepEqual([result.model.name, result.model.brand, result.created, result.added, result.alreadyThere, reply.body.result.idempotent], ["Galaxy A37", "Samsung", { brand: true, model: true }, 1, 0, false]);
-    assert.deepEqual(result.variants, [{ id: negro, compatibleModels: [{ modelId, name: "Galaxy A37", brand: "Samsung" }] }]);
+    assert.deepEqual(result.variants, [{ id: negro, compatibleModels: [{ modelId, name: "Galaxy A37", brand: "Samsung", pending: false }] }]);
     const row = await db.itemCompatibility.findFirstOrThrow({ where: { ownerId: owner, modelId } });
     assert.deepEqual([row.status, row.evidenceType, row.verifiedById, row.verifiedAt !== null, row.reviewReason], ["VERIFIED", "SELLER_TEST", owner, true, null], "verified by the owner, with the seller's test");
     assert.ok((await searchKey(negro)).includes("|galaxya37|"), "the search key has the new model");
@@ -114,8 +114,22 @@ async function main() {
     reply = await call("GET", "/search?q=A36");
     assert.deepEqual(reply.body.result.products[0].variants[0].matchedModels, [], "found by its own name: no «sirve para»");
     reply = await call("GET", `/products/${forro.id}`);
-    assert.deepEqual(reply.body.result.product.variants.map((variant: { compatibleModels: unknown[] }) => variant.compatibleModels), Array(3).fill([{ modelId, name: "Galaxy A37", brand: "Samsung" }]));
-    passed.push("«A37» in Inventario (list) and in Vender (search) finds the forro A36 with «sirve para Galaxy A37»; the ficha lists it on each variant");
+    assert.deepEqual(reply.body.result.product.variants.map((variant: { compatibleModels: unknown[] }) => variant.compatibleModels), Array(3).fill([{ modelId, name: "Galaxy A37", brand: "Samsung", pending: false }]));
+    // The brand and the model («Samsung A37»): the search key has no brand of the models; the search reads it apart.
+    for (const q of ["Samsung A37", "samsung galaxy a37", "A37 Samsung"]) {
+      reply = await call("GET", `/products?q=${encodeURIComponent(q)}`);
+      assert.deepEqual(reply.body.result.products.map((product: { id: string }) => product.id), [forro.id], `Inventario: ${q}`);
+      assert.deepEqual(reply.body.result.products[0].variants.map((variant: { matchedModels: string[] }) => variant.matchedModels), [["Galaxy A37"], ["Galaxy A37"], ["Galaxy A37"]], q);
+      reply = await call("GET", `/search?q=${encodeURIComponent(q)}`);
+      assert.deepEqual(reply.body.result.products.map((product: { id: string }) => product.id), [forro.id], `Vender: ${q}`);
+    }
+    for (const q of ["Motorola A37", "Samsung A99", "Xiaomi Galaxy A37"]) {
+      reply = await call("GET", `/search?q=${encodeURIComponent(q)}`);
+      assert.deepEqual(reply.body.result.products, [], `nothing for ${q}: the brand and the model go together`);
+    }
+    reply = await call("GET", `/search?q=${encodeURIComponent("Samsung A37")}`, undefined, other);
+    assert.deepEqual(reply.body.result.products, [], "another account");
+    passed.push("«A37» and «Samsung A37» in Inventario (list) and in Vender (search) find the forro A36 with «sirve para Galaxy A37»; «Motorola A37» does not; the ficha lists it on each variant");
 
     // ---- Taking it out and back ----
     const removal = keys();
@@ -151,11 +165,11 @@ async function main() {
     const set = await db.compatibilitySet.findFirstOrThrow({ where: { ownerId: owner, inventoryItemId: azul } });
     await db.itemCompatibility.create({ data: { ownerId: owner, setId: set.id, modelId: pending.id, createdById: owner, updatedById: owner } });
     reply = await call("GET", `/products/${forro.id}`);
-    assert.deepEqual(reply.body.result.product.variants[1].compatibleModels.map((model: { name: string }) => model.name), ["Galaxy A37", "Galaxy A56"], "a pending one is shown as the others");
+    assert.deepEqual(reply.body.result.product.variants[1].compatibleModels.map((model: { name: string; pending: boolean }) => [model.name, model.pending]), [["Galaxy A37", false], ["Galaxy A56", true]], "a pending one is shown «sin confirmar»");
     reply = await add([azul], { modelId: pending.id });
     assert.deepEqual([reply.status, reply.body.result.result.added], [200, 1]);
     assert.equal((await db.itemCompatibility.findFirstOrThrow({ where: { setId: set.id, modelId: pending.id } })).status, "VERIFIED");
-    passed.push("An old PENDING compatibility is shown as the others and becomes VERIFIED when it is added here");
+    passed.push("An old PENDING compatibility is shown «sin confirmar» in the panel and becomes VERIFIED with «Confirmar» (adding it here)");
 
     // ---- 100 variants in one operation; 101 refused ----
     const bulk = keys(), start = performance.now(), atBulk = await counts();
@@ -203,16 +217,35 @@ async function main() {
     const page = storePage({ banners: [], logoUrl: null } as never, references, "2026-12-11", path => path);
     const card = page.products.find(product => product.id === forro.id)!;
     assert.ok(card, "the forro is in the store");
-    assert.deepEqual(card.modelNames.sort(), ["A37", "Galaxy A37", "Galaxy A56"]);
+    assert.deepEqual(card.modelNames.sort(), ["A37", "Galaxy A37", "Galaxy A56", "Samsung A37", "Samsung Galaxy A37", "Samsung Galaxy A56"]);
     const searchable = (product: typeof card) => [product.name, product.brand, product.description, product.category.name, ...product.variantLabels, ...product.modelNames].join(" ").toLowerCase();
     assert.ok(searchable(card).includes("a37"), "the store finds it by A37");
+    for (const q of ["samsung a37", "samsung galaxy a37"]) assert.ok(searchable(card).includes(q), `the store finds it by ${q}`);
     const text = JSON.stringify(page);
     for (const secret of ["FOR-A36", "VID-", modelId, "VERIFIED", "WITHDRAWN", "SELLER_TEST", "searchKey"]) assert.ok(!text.includes(secret), `the store does not send ${secret}`);
     assert.ok(!searchable(card).includes("for-a36"), "never by SKU");
     const detail = productPage((await findStoreReference(owner, forro.id, db))!, "2026-12-11", path => path)!;
     assert.deepEqual(detail.variants.map(variant => [variant.label, variant.compatibleModels]), [["Negro", ["Galaxy A37"]], ["Azul", ["Galaxy A37", "Galaxy A56"]], ["Rojo", []]]);
     assert.ok(!JSON.stringify(detail).includes(modelId));
-    passed.push("The store: the card searches by the names and aliases of the models (never SKU, ids, statuses nor the brand of the model); the detail shows «También sirve para» per variant");
+    // A PENDING one is neither searched nor shown by the store, until it is confirmed.
+    const a16 = await db.$transaction(async tx => {
+      const model = await tx.deviceModel.create({ data: { ownerId: owner, brandId, createdById: owner, updatedById: owner } });
+      await tx.deviceModelName.create({ data: { ownerId: owner, brandId, modelId: model.id, label: "Galaxy A16", normalizedKey: "galaxy a16", isCanonical: true } });
+      return model;
+    });
+    const negroSet = await db.compatibilitySet.findFirstOrThrow({ where: { ownerId: owner, inventoryItemId: negro } });
+    await db.itemCompatibility.create({ data: { ownerId: owner, setId: negroSet.id, modelId: a16.id, createdById: owner, updatedById: owner } });
+    const storeCard = async () => storePage({ banners: [], logoUrl: null } as never, await findStoreReferences(owner, db), "2026-12-11", path => path).products.find(product => product.id === forro.id)!;
+    const storeDetail = async () => productPage((await findStoreReference(owner, forro.id, db))!, "2026-12-11", path => path)!;
+    assert.ok(!(await storeCard()).modelNames.some(name => name.includes("A16")), "the store does not search by a pending one");
+    assert.deepEqual((await storeDetail()).variants[0]!.compatibleModels, ["Galaxy A37"], "nor shows it");
+    reply = await call("GET", "/search?q=A16");
+    assert.deepEqual(reply.body.result.products[0].variants.map((variant: { matchedModels: string[] }) => variant.matchedModels), [["Galaxy A16"]], "the panel still finds it");
+    reply = await add([negro], { modelId: a16.id });
+    assert.deepEqual([reply.status, reply.body.result.result.added, reply.body.result.result.variants[0].compatibleModels.map((model: { pending: boolean }) => model.pending)], [200, 1, [false, false]]);
+    assert.ok((await storeCard()).modelNames.includes("Samsung Galaxy A16"), "confirmed: the store searches by it");
+    assert.deepEqual((await storeDetail()).variants[0]!.compatibleModels, ["Galaxy A37", "Galaxy A16"]);
+    passed.push("The store: the card searches by the names and aliases of the models (also with the brand before them, never SKU, ids nor statuses); only verified ones (a pending one appears once confirmed); the detail shows «También sirve para» per variant");
 
     console.log(JSON.stringify({ success: true, stages: passed.length, passed, i10Timings: timings }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }
