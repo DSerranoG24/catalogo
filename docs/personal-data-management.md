@@ -88,7 +88,8 @@ Anonimiza la ficha y sus copias en pedidos, ventas, abonos, pagos, deudas
 iniciales y garantías; conserva importes, fechas, cantidades y estados; deja un
 registro sin datos personales (`customer_privacy_events`). Es idempotente,
 irreversible y la base impide editar o reactivar la ficha. Los IMEI de los
-equipos vendidos se conservan hasta que el dueño decida. Detalle:
+equipos vendidos se conservan (decisión del dueño del
+10/12/2026). Detalle:
 [diagnóstico S-1, 11.3](s-1-diagnostico.md#113-anonimizar-cliente).
 
 ## Cerrar una cuenta
@@ -161,7 +162,8 @@ procesamiento, no una política de retención. Cada lote:
    lotes de hasta 200 filas por paso, borra todos los recibos de idempotencia y
    anonimiza los datos de clientes y terceros (nombres, teléfonos, correos,
    direcciones, notas, motivos del cliente, proveedores, referencias de pago, IMEI y
-   seriales). Conserva importes, fechas, cantidades y estados. Cada lote confirma y
+   seriales) y el texto libre del propio vendedor (descripciones de gastos, motivos y
+   notas). Conserva importes, fechas, cantidades y estados. Cada lote confirma y
    el siguiente sigue; cuando no queda nada, pasa al paso 4. Corre también en las
    cuentas cerradas antes de S-3, por la reconciliación de COMPLETE. Detalle y
    listas: [diagnóstico S-1, 11](s-1-diagnostico.md#11-s-3-limpieza-de-privacidad-al-cerrar-y-anonimizar-cliente-implementada-rama-s-3).

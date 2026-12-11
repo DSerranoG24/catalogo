@@ -35,6 +35,8 @@ export function markedValues(label: string, imeiCheckDigitValid: (value: string)
     replacementImei: imei(), replacementSerial: `SR${tag}`, methodNote: `Nequi ${tag}`, reference: `REF-${tag}`, reason: `Motivo ${tag} del cliente`,
     claimReason: `No enciende ${tag}`, debtNote: `Fiado ${tag}`, expenseNote: `Daviplata ${tag}`, expenseReference: `FAC-${tag}`, supplier: `Proveedor ${tag}`, supplierNote: `Guía ${tag}`, discount: `Rebaja ${tag}`,
     sheet: `Hoja ${tag}`,
+    // The owner's own free text (descriptions of expenses, reasons and notes): the closure anonymizes it, «Anonimizar cliente» keeps it.
+    ownerText: `Texto ${tag} propio`,
   };
 }
 export type Marked = ReturnType<typeof markedValues>;
@@ -72,9 +74,9 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   const received = json(await s.v2.receiveUnits(owner, phone, { ...op(), units: [{ imei1: marked.imei, imei2: marked.imei2, serial: marked.serial, note: marked.unitNote },
     { imei1: marked.imei3 }] } as never));
   const [unit, toSupplier] = received.result.units.map((row: { id: string }) => row.id);
-  await s.v2.bucketAction(owner, phone, { ...op(), action: "DAMAGE", quantity: 1, unitIds: [toSupplier], reason: "Pantalla rota" } as never);
-  await s.v2.bucketAction(owner, phone, { ...op(), action: "SEND_TO_SUPPLIER", quantity: 1, unitIds: [toSupplier], reason: "Garantía de fábrica", supplierName: marked.supplier, supplierNote: marked.supplierNote } as never);
-  await s.v2.bucketAction(owner, phone, { ...op(), action: "RETURN_FROM_SUPPLIER", quantity: 1, unitIds: [toSupplier], reason: "Cambio del proveedor",
+  await s.v2.bucketAction(owner, phone, { ...op(), action: "DAMAGE", quantity: 1, unitIds: [toSupplier], reason: `Pantalla rota ${marked.ownerText}` } as never);
+  await s.v2.bucketAction(owner, phone, { ...op(), action: "SEND_TO_SUPPLIER", quantity: 1, unitIds: [toSupplier], reason: marked.ownerText, supplierName: marked.supplier, supplierNote: marked.supplierNote } as never);
+  await s.v2.bucketAction(owner, phone, { ...op(), action: "RETURN_FROM_SUPPLIER", quantity: 1, unitIds: [toSupplier], reason: marked.ownerText,
     replacement: { imei1: marked.replacementImei, serial: marked.replacementSerial, note: marked.unitNote } } as never);
 
   // Sale 1: the customer, the phone by IMEI and two chargers (one with a price cut and its reason); part paid with a note and a
@@ -112,17 +114,32 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   await s.money.refundCredit(owner, customer, { ...op(), amount: "10000", method: "OTHER", methodNote: marked.methodNote, reference: marked.reference, reason: marked.reason } as never);
 
   // Gastos: an expense with supplier, note and reference, voided with a replacement; a fixed expense with its supplier; a scheduled
-  // payment paid with a note and a reference; another one cancelled. The description is the business's concept: not personal data.
+  // payment paid with a note and a reference; another one cancelled. Descriptions and reasons are the owner's own text.
   const seeded = json(await s.expenses.seedCategories(owner, op()));
   const categoryId = seeded.categories[0].id as string;
   const expense = json(await s.expenses.createExpense(owner, { ...op(), expenseDate: s.today, amount: "150000", categoryId, paymentMethod: "OTHER",
-    paymentMethodNote: marked.expenseNote, paymentReference: marked.expenseReference, description: "Arriendo del local", supplierName: marked.supplier } as never));
-  await s.expenses.voidExpense(owner, expense.expense.id, { ...op(), expectedVersion: expense.expense.version, reason: "Valor equivocado",
-    replacement: { expenseDate: s.today, amount: "140000", categoryId, paymentMethod: "CASH", description: "Arriendo del local", supplierName: marked.supplier } } as never);
-  await s.scheduled.createRecurring(owner, { ...op(), description: "Internet", categoryId, paymentMethod: "OTHER", paymentMethodNote: marked.expenseNote,
+    paymentMethodNote: marked.expenseNote, paymentReference: marked.expenseReference, description: `Arriendo ${marked.ownerText}`, supplierName: marked.supplier } as never));
+  await s.expenses.voidExpense(owner, expense.expense.id, { ...op(), expectedVersion: expense.expense.version, reason: `Valor equivocado ${marked.ownerText}`,
+    replacement: { expenseDate: s.today, amount: "140000", categoryId, paymentMethod: "CASH", description: `Arriendo ${marked.ownerText}`, supplierName: marked.supplier } } as never);
+  await s.scheduled.createRecurring(owner, { ...op(), description: `Internet ${marked.ownerText}`, categoryId, paymentMethod: "OTHER", paymentMethodNote: marked.expenseNote,
     supplierName: marked.supplier, estimatedAmount: "50000", frequency: "MONTHLY", interval: 1, anchorDate: s.addDays(s.today, 5) } as never);
-  const payment = json(await s.scheduled.createScheduled(owner, { ...op(), dueDate: s.addDays(s.today, 3), plannedAmount: "20000", description: "Servicios", categoryId, paymentMethod: "CASH", supplierName: marked.supplier } as never));
+  const payment = json(await s.scheduled.createScheduled(owner, { ...op(), dueDate: s.addDays(s.today, 3), plannedAmount: "20000", description: `Servicios ${marked.ownerText}`, categoryId, paymentMethod: "CASH", supplierName: marked.supplier } as never));
   await s.scheduled.payScheduled(owner, payment.payment.id, { ...op(), expectedVersion: payment.payment.version, amount: "21000", expenseDate: s.today, paymentMethod: "OTHER", paymentMethodNote: marked.expenseNote, paymentReference: marked.expenseReference } as never);
+
+  const cancelled = json(await s.scheduled.createScheduled(owner, { ...op(), dueDate: s.addDays(s.today, 4), plannedAmount: "15000", description: `Agua ${marked.ownerText}`, categoryId, paymentMethod: "CASH" } as never));
+  await s.scheduled.cancelScheduled(owner, cancelled.payment.id, { ...op(), expectedVersion: cancelled.payment.version, reason: `Ya no aplica ${marked.ownerText}` });
+
+  // Compatibilidades: a rejected compatibility of the charger with the owner's note and reason.
+  const [brand, model, set] = [randomUUID(), randomUUID(), randomUUID()];
+  await db.$transaction([ // a brand and a model need their canonical name (checked at commit)
+    db.$executeRaw`INSERT INTO device_brands (id, "ownerId", "createdById", "updatedById", "updatedAt") VALUES (${brand}, ${owner}, ${owner}, ${owner}, now())`,
+    db.$executeRaw`INSERT INTO device_brand_names (id, "ownerId", "brandId", label, "normalizedKey", "isCanonical", "updatedAt") VALUES (${randomUUID()}, ${owner}, ${brand}, 'Marca', 'marca', true, now())`,
+    db.$executeRaw`INSERT INTO device_models (id, "ownerId", "brandId", "createdById", "updatedById", "updatedAt") VALUES (${model}, ${owner}, ${brand}, ${owner}, ${owner}, now())`,
+    db.$executeRaw`INSERT INTO device_model_names (id, "ownerId", "brandId", "modelId", label, "normalizedKey", "isCanonical", "updatedAt") VALUES (${randomUUID()}, ${owner}, ${brand}, ${model}, 'Modelo', 'modelo', true, now())`,
+  ]);
+  await db.$executeRaw`INSERT INTO compatibility_sets (id, "ownerId", "inventoryItemId", "createdById", "updatedById", "updatedAt") VALUES (${set}, ${owner}, ${charger}, ${owner}, ${owner}, now())`;
+  await db.$executeRaw`INSERT INTO item_compatibilities (id, "ownerId", "setId", "modelId", status, "createdById", "updatedById", "updatedAt", note, "reviewReason")
+    VALUES (${randomUUID()}, ${owner}, ${set}, ${model}, 'REJECTED', ${owner}, ${owner}, now(), ${`Nota ${marked.ownerText}`}, ${`No encaja ${marked.ownerText}`})`;
 
   // Receipts written before S-2: the whole answer, with the data.
   const legacy = { receipt: { customer: { fullName: marked.name, phone: marked.phone }, reference: marked.reference } };

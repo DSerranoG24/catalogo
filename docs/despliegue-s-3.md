@@ -16,18 +16,19 @@ Reutiliza los procedimientos del [runbook de Ventas](despliegue-2026-11-ventas.m
 
 | Parte | Cambio |
 | --- | --- |
-| Migración `20261211100000_privacy_cleanup` | Una transacción con `lock_timeout` de 5 s. Solo añade: la columna nula `customers."anonymizedAt"`, la tabla vacía `customer_privacy_events`, 13 funciones (`privacy_*`) y los triggers de clientes. Recrea 18 triggers de inmutabilidad **con el mismo cuerpo**: cada uno se separa por operación y el de UPDATE (o el nuevo `_delete`) lleva una condición `WHEN` que solo lo salta dentro de una operación de privacidad autorizada. No copia ni cambia datos, ni ninguna restricción `UNIQUE` o `CHECK`. |
-| API (`s-3`) | El trabajo de cierre gana la fase de privacidad, por lotes de 200 filas por paso cada 30 s: borra los recibos y anonimiza los datos personales. Rutas nuevas `GET /api/customers/:id/anonymization` y `POST /api/customers/:id/anonymize`. Editar o reactivar un cliente anonimizado responde 409 `CUSTOMER_ANONYMIZED`. |
+| Migración `20261211100000_privacy_cleanup` | Una transacción con `lock_timeout` de 5 s. Solo añade: la columna nula `customers."anonymizedAt"`, la tabla vacía `customer_privacy_events`, 16 funciones (`privacy_*`) y los triggers de clientes. Recrea 18 triggers de inmutabilidad **con el mismo cuerpo**: cada uno se separa por operación y el de UPDATE (o el nuevo `_delete`) lleva una condición `WHEN` que solo lo salta dentro de una operación de privacidad autorizada. No copia ni cambia datos, ni ninguna restricción `UNIQUE` o `CHECK`. |
+| API (`s-3`) | El trabajo de cierre gana la fase de privacidad, por lotes de 200 filas por paso cada 30 s: borra los recibos y anonimiza los datos personales y el texto libre del vendedor (descripciones de gastos, motivos y notas). El IMEI anónimo salta los códigos que ya tenga otra unidad del dueño. Rutas nuevas `GET /api/customers/:id/anonymization` y `POST /api/customers/:id/anonymize`. Editar o reactivar un cliente anonimizado responde 409 `CUSTOMER_ANONYMIZED`. |
 | Panel (`s-3`) | La pantalla de cierre dice qué se conserva y qué se borra o anonimiza. La ficha del cliente en Cartera tiene la sección «Anonimizar cliente». La página `/cuenta-cerrada` cambia de texto. |
 
 **Requisito:** C-8b (`20261210200000_drop_legacy_catalog`) aplicada (consulta 6) y `main` en `5feee74` o después.
 
 **Ensayos locales (10/12/2026, PostgreSQL 17 desechable):**
-- `test:s-3-migration-postgres`, 47 comprobaciones:
+- `test:s-3-migration-postgres`, 49 comprobaciones:
   - Ejecuta la consulta previa de este runbook antes y después de la migración.
   - Para cada una de las 13 tablas con excepción de UPDATE y las 5 de recibos: sin ámbito, con otro ámbito, con un valor no anónimo o tocando un importe o un estado, el trigger rechaza como antes.
-  - Siembra dos cuentas con todos los datos marcados (también recibos con el formato anterior a S-2) y las cierra: una ahora y otra «antes de S-3» (trabajo ya `COMPLETE`). El trabajo de cierre las limpia por lotes: 0 recibos, ningún dato marcado en ninguna tabla, cifras idénticas a las de antes, otra cuenta intacta. Un lote cortado a la mitad no deja nada a medias, y repetir no cambia nada.
-  - «Anonimizar cliente»: pide ANONIMIZAR, se bloquea con saldo y con documentos abiertos, otro dueño recibe 404, es idempotente, deja un registro, no toca a otros clientes y una venta nueva con el mismo teléfono crea otro cliente.
+  - Siembra dos cuentas con todos los datos marcados (también recibos con el formato anterior a S-2) y las cierra: una ahora y otra «antes de S-3» (trabajo ya `COMPLETE`). El trabajo de cierre las limpia por lotes: 0 recibos, ningún dato marcado en ninguna tabla (tampoco los textos propios del vendedor), cifras idénticas a las de antes, otra cuenta intacta. Un lote cortado a la mitad no deja nada a medias, y repetir no cambia nada. Dos equipos de la cuenta llevan de antemano los códigos anónimos de otro (uno en la ranura 1 y otro en la ranura 2): la limpieza salta al siguiente código y termina, sin ningún código repetido.
+  - «Anonimizar cliente»: pide ANONIMIZAR, se bloquea con saldo y con documentos abiertos, otro dueño recibe 404, es idempotente, deja un registro, no toca a otros clientes, conserva el IMEI y los textos propios del vendedor, y una venta nueva con el mismo teléfono crea otro cliente.
+- **La API publicada con la migración aplicada** (`npm.cmd run rehearse:previous-api -- 5feee74 <carpeta nueva>`, URL local por la entrada estándar): extrae el código de `main` (`5feee74`), genera **su** cliente de Prisma desde su `schema.prisma` (sin `anonymizedAt`) y ejecuta **sus** 39 suites `test:*-postgres` con todas las migraciones, S-3 incluida. Pasan 37. Fallan `test:scheduled-postgres` (`FIGURES_SUMMARY`, el fallo ya conocido de T-3) y `test:c-8b-migration-postgres` de `main`, que exige que C-8b sea la última migración (en `s-3` ya no lo exige). Por eso la ventana entre migrar y publicar no rompe nada: ventas, pagos, abonos, garantías, gastos, inventario, tienda, pedidos y cierre de cuenta funcionan igual con el código publicado.
 - Todas las suites `test:*-postgres` y `npm test`: ver [testing](testing.md).
 - Panel: `verify-cartera-browser.mjs` (botón con y sin saldo, confirmación, API anterior) y `verify-order-privacy-browser.mjs` (pantalla de cierre).
 
@@ -39,7 +40,7 @@ En Supabase → SQL Editor de producción, pega [`docs/sql/verify-s-3-preflight.
 | --- | --- | --- |
 | 1. Triggers que se recrean | 18 filas con `con_excepcion = false`. | Menos de 18: alguien tocó el esquema a mano. **Detente** y avisa. |
 | 2. Objetos nuevos | 0 filas. | Con filas: alguien intentó S-3 (ver 4). |
-| 3. IMEI o seriales con forma de código anónimo | 0. | Con más de 0, la limpieza de esa cuenta chocaría con el índice único. **Detente** y avisa. |
+| 3. IMEI o seriales con forma de código anónimo | Informativo: anota la cifra (esperado 0). | No bloquea: la limpieza salta un código que ya tenga otra unidad. Con más de 0, avisa para revisarlo después. |
 | 4. Cuentas cerradas y lo que falta limpiarles | Informativo: anota las cifras. | — |
 | 5. Huella de cifras | Informativo: anótala. | — |
 | 6. Registro de Prisma | C-8b con `aplicada = true` y `revertida = false`; ninguna fila de S-3. | Sin C-8b: aplícala antes. Con una fila de S-3: alguien la aplicó o la intentó (paso 4). |
@@ -75,7 +76,7 @@ Repite en el SQL Editor las consultas 1, 2, 3, 5 y 6:
 | Consulta | Esperado después de migrar |
 | --- | --- |
 | 1 | 18 filas, todas con operaciones = `UPDATE`; `con_excepcion = true` en 13 y `false` en los 5 de recibos (`sale_money_operations_append_only`, `expense_operations_immutable`, `expense_events_immutable`, `compatibility_receipt_immutable`, `compatibility_event_immutable`), cuya excepción va en su compañero `_delete`. |
-| 2 | 21 filas: la columna, la tabla, 13 funciones y 6 triggers. |
+| 2 | 24 filas: la columna, la tabla, 16 funciones y 6 triggers. |
 | 3 | 0. |
 | 5 | La misma huella que antes. |
 | 6 | C-8b y S-3 con `aplicada = true` y `revertida = false`. |
@@ -101,7 +102,7 @@ La migración es una sola transacción: si falla, **no deja cambios parciales**.
 
 Solo después de que el paso 3 termine bien y con autorización del dueño, publica la rama `s-3` en `main` (avance rápido) y empuja. Render y Vercel despliegan a la vez.
 
-**La migración va primero.** La API de `s-3` lee `customers."anonymizedAt"`: sin la migración, la lectura de clientes falla. La API publicada (`5feee74`) debe funcionar con la migración aplicada: la columna es nula y su cliente de Prisma no la conoce, no usa la tabla nueva, y fuera de una operación de privacidad los triggers se comportan igual. Esto último está comprobado: todas las suites `*-postgres` corren con la migración aplicada y sus flujos normales (ventas, pagos, abonos, garantías, gastos, inventario, cierre) pasan. Lo que no se ensayó es el código de `5feee74` en sí contra la base migrada, como se hizo en C-8b; por eso la ventana entre migrar y publicar debe ser corta.
+**La migración va primero.** La API de `s-3` lee `customers."anonymizedAt"`: sin la migración, la lectura de clientes falla. La API publicada (`5feee74`) funciona con la migración aplicada: la columna es nula y su cliente de Prisma no la conoce, no usa la tabla nueva, y fuera de una operación de privacidad los triggers se comportan igual. Está ensayado con su propio código y su propio cliente (Ensayos locales). Aun así, conviene que la ventana entre migrar y publicar sea corta.
 
 ### 6. Comprobar el despliegue
 
@@ -131,7 +132,7 @@ Render y Vercel publican a la vez y terminan en momentos distintos.
 
 | Combinación | Qué pasa |
 | --- | --- |
-| Migración aplicada + API anterior | Funciona igual que antes (sección 5). Una cuenta que se cierre en esa ventana la completa el trabajo anterior sin la fase de privacidad; cuando la API nueva esté *Live*, la reconciliación de los trabajos `COMPLETE` la limpia. |
+| Migración aplicada + API anterior | Funciona igual que antes (sección 5, ensayado). Una cuenta que se cierre en esa ventana la completa el trabajo anterior sin la fase de privacidad; cuando la API nueva esté *Live*, la reconciliación de los trabajos `COMPLETE` la limpia. |
 | API nueva sin la migración | **No debe pasar**: la lectura de clientes falla y el trabajo de cierre reintenta sin avanzar. Por eso la migración va antes del push. |
 | API nueva + panel anterior | Funciona. El panel anterior no muestra el botón; el resto no cambia. |
 | API anterior + panel nuevo | Funciona. La vista previa responde 404 y la sección «Anonimizar cliente» no aparece. La pantalla de cierre ya muestra el texto nuevo, que describe lo que hará la limpieza en cuanto la API nueva esté *Live*. |
@@ -139,4 +140,4 @@ Render y Vercel publican a la vez y terminan en momentos distintos.
 **Otros riesgos:**
 - **Duración de la limpieza.** Cada vuelta procesa una cuenta y hasta 200 filas por paso. Una cuenta con muchos equipos o movimientos tarda varias vueltas; cada lote es una transacción corta y no bloquea a otras cuentas (toma solo el bloqueo de dinero de la cuenta cerrada).
 - **Irreversible.** Lo que la limpieza borra o anonimiza no vuelve sin el volcado.
-- **IMEI de prueba.** Si una cuenta tuviera un IMEI real con la forma `00` y 14 dígitos idéntico al anónimo de otra unidad, el índice único rechazaría ese lote y la cuenta quedaría sin terminar (el trabajo lo reintenta). La consulta 3 lo descarta antes de migrar.
+- **Choques de IMEI.** Un IMEI ya guardado con la forma `00` y 14 dígitos, o dos códigos anónimos iguales, no atascan la limpieza: cada equipo toma el primer código libre de su sucesión (una fila por sentencia). Solo fallaría si 1.000.000 de códigos seguidos estuvieran ocupados, lo que exigiría ese número de equipos en una cuenta.

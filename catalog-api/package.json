@@ -51,6 +51,7 @@
     "test:product-images-postgres": "node dist/scripts/verify-product-images-postgres.js",
     "test:s-2-receipts-postgres": "node dist/scripts/verify-s-2-receipts-postgres.js",
     "test:s-3-migration-postgres": "node dist/scripts/verify-s-3-migration-postgres.js",
+    "rehearse:previous-api": "node scripts/rehearse-previous-api.mjs",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

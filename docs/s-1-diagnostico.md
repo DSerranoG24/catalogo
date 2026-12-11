@@ -309,7 +309,7 @@ Los triggers de inmutabilidad (recibos, abonos, garantías, unidades, movimiento
 | Teléfono de la ficha | `ANON-<8 primeros caracteres del id>` (la columna es obligatoria) |
 | Textos opcionales (correo, dirección, notas, motivos, referencias, proveedores) | NULL si lo admite la columna; si no, `ANON-<id corto>` |
 | Serial | `ANON-<uuid sin guiones>`: único por fila y cabe en el CHECK |
-| IMEI | `00` y 14 dígitos derivados del id y de la ranura. El CHECK exige 14 a 16 dígitos, así que `ANON-` no cabe; `00` es el identificador de IMEI de prueba, que ningún teléfono real lleva. La consulta previa 3 comprueba que ninguno existente choca |
+| IMEI | `00` y 14 dígitos: un número derivado del id y de la ranura más un desplazamiento. El CHECK exige 14 a 16 dígitos, así que `ANON-` no cabe; `00` es el identificador de IMEI de prueba, que ningún teléfono real lleva. El IMEI es único por dueño en cada ranura y entre ranuras: si el código del desplazamiento 0 ya lo tiene otra unidad del dueño, se prueba el siguiente (sondeo lineal, `privacy_imei_free`, una fila por sentencia), así que **el cierre nunca se atasca por un choque**. La base solo acepta un código a menos de 1.000.000 pasos del número derivado de esa unidad y ranura |
 
 ### 11.2 Cierre de cuenta: fase de privacidad
 
@@ -333,9 +333,11 @@ El trabajo de cierre (cada 30 s, una cuenta por vuelta) ejecuta, antes de su lim
 | `receivable_due_date_changes` | `reason` |
 | `warranty_claims` | `customerReason`, `outOfWarrantyReason`, `resolutionReason` |
 | `warranty_claim_events`, `inventory_unit_events` | `reason` |
-| `expenses` | `supplierName`, `paymentReference`, `paymentMethodNote` |
-| `scheduled_expense_payments`, `recurring_expense_templates` | `supplierName`, `paymentMethodNote` |
-| `inventory_movements` | `supplierName`, `supplierNote`; `reason` solo en los de origen venta o garantía (lo escribe el cliente) |
+| `expenses` | `supplierName`, `paymentReference`, `paymentMethodNote`, `description`, `skipReason`, `voidReason` |
+| `scheduled_expense_payments` | `supplierName`, `paymentMethodNote`, `description`, `cancelReason` |
+| `recurring_expense_templates` | `supplierName`, `paymentMethodNote`, `description` |
+| `inventory_movements` | `reason` (todos, también los manuales del vendedor), `supplierName`, `supplierNote` |
+| `item_compatibilities` | `note`, `reviewReason`, `evidenceReference` |
 | `inventory_units` | `imei1`, `imei2`, `serial`, `note` |
 | `sale_line_units` | `imei1`, `imei2`, `serial` (las mismas que su unidad) |
 | `inventory_batches` | `plan`, `receipt`, `reason`, `inputHash`, `planHash` |
@@ -343,13 +345,13 @@ El trabajo de cierre (cada 30 s, una cuenta por vuelta) ejecuta, antes de su lim
 
 Los pedidos no entran en esta fase: el cierre ya exige resolverlos y revisar la anonimización de los completados y cancelados antes de cerrar (sin cambios).
 
-**Se conservan:** importes, fechas, cantidades, estados, versiones e ids internos; la descripción de cada gasto, los motivos de omitir, anular o cancelar gastos y los motivos de los movimientos manuales (son textos del negocio, no de terceros).
+**Se conservan:** importes, fechas, cantidades, estados, versiones e ids internos. Desde la decisión del dueño del 10/12/2026, el texto libre del propio vendedor (descripciones de gastos, motivos de omitir, anular o cancelar, motivos de los movimientos manuales, notas de compatibilidades) **también se anonimiza al cerrar**; los nombres y descripciones de los productos del inventario y la categoría de cada gasto se conservan (son el catálogo, no notas). Al anonimizar un solo cliente, esos textos del vendedor se conservan.
 
 ### 11.3 «Anonimizar cliente»
 
 - `GET /api/customers/:id/anonymization`: vista previa de solo lectura (saldo que debe, a favor y por cobrar de pedidos; pedidos y ventas abiertos; motivos de bloqueo).
 - `POST /api/customers/:id/anonymize` con `{ "confirmation": "ANONIMIZAR" }` (cuerpo estricto). Solo el dueño: otro recibe 404.
-- **Bloqueos (409):** `CUSTOMER_HAS_BALANCE` si debe, tiene saldo a favor o saldo por cobrar de pedidos (con las cifras en `details`), y `CUSTOMER_HAS_OPEN_DOCUMENTS` si tiene pedidos pendientes o confirmados o ventas en borrador o confirmadas: esos documentos volverían a copiar sus datos al avanzar (decisión propia de S-3, a confirmar por el dueño).
+- **Bloqueos (409):** `CUSTOMER_HAS_BALANCE` si debe, tiene saldo a favor o saldo por cobrar de pedidos (con las cifras en `details`), y `CUSTOMER_HAS_OPEN_DOCUMENTS` si tiene pedidos pendientes o confirmados o ventas en borrador o confirmadas: esos documentos volverían a copiar sus datos al avanzar (aceptado por el dueño el 10/12/2026).
 - **Orden de bloqueo:** bloqueo de dinero de la cuenta → pedidos → cliente → ventas → reclamos, cada uno `FOR UPDATE` por id.
 - **Qué anonimiza:** la ficha (queda archivada) y sus copias en pedidos, ventas (nombre, teléfono, correo, motivo de descuento, motivo de devolución), abonos, pagos y saldo a favor (nota, referencia, motivo), deudas iniciales, cambios de vencimiento, reclamos de garantía y sus eventos, eventos de unidades y movimientos de sus ventas y garantías. Borra sus recibos antiguos (anteriores a S-2) y los de pedido-cliente; los recibos de S-2 no tienen datos personales y se quedan.
 - **Registro:** `customer_privacy_events` (`customerId` único, `ownerId`, `actorId`, `createdAt`), sin datos personales; no se puede cambiar ni borrar.
@@ -357,16 +359,16 @@ Los pedidos no entran en esta fase: el cierre ya exige resolverlos y revisar la 
 - **No se edita ni se reactiva:** el trigger `customer_privacy_guard` lo impide en la base, y la API responde 409 `CUSTOMER_ANONYMIZED` con un mensaje en español. Una compra nueva con el mismo teléfono crea otro cliente (la ficha anónima ya no tiene ese teléfono).
 - **Panel:** en la ficha del cliente de Cartera, al final. Con saldo o documentos abiertos, el botón está deshabilitado con el motivo y las cifras. Sin ellos, muestra el aviso (irreversible, qué se conserva) y pide escribir ANONIMIZAR. Con una API anterior (404) la sección no aparece.
 
-### 11.4 Pendiente de decisión: IMEI de los equipos vendidos a un cliente anonimizado
+### 11.4 IMEI de los equipos vendidos a un cliente anonimizado: se conservan
 
-Hoy «Anonimizar cliente» **no** toca el IMEI ni el serial de los equipos que se le vendieron (al cerrar la cuenta sí se anonimizan todos). El ámbito de cliente no puede cambiarlos: la base solo lo permite con el ámbito de cuenta.
+**Decisión del dueño (10/12/2026): opción A.** «Anonimizar cliente» **no** toca el IMEI ni el serial de los equipos que se le vendieron (al cerrar la cuenta sí se anonimizan todos). El ámbito de cliente no puede cambiarlos: la base solo lo permite con el ámbito de cuenta. Opciones que se valoraron:
 
 | Opción | A favor | En contra |
 | --- | --- | --- |
 | **A. Conservarlos** | Garantías y devoluciones siguen funcionando: el IMEI identifica el equipo que vuelve. Sirve contra fraude (equipo robado, cambio de equipo en garantía). El IMEI identifica un aparato, no a una persona, una vez quitado el nombre y el teléfono. | Quien tenga el teléfono físico y acceso a la cuenta podría relacionarlo con una venta de cierta fecha. |
 | **B. Pasarlos a ANON** | No queda ningún identificador ligado a esa venta. | La garantía de ese equipo deja de poder verificarse. Hay que ampliar la excepción de la base al ámbito de cliente, y decidir qué pasa con un equipo vendido, devuelto y vuelto a vender a otro cliente (su IMEI es del equipo, no de la venta). |
 
-**Recomendación: A (conservarlos).** El dato personal es el nombre y el teléfono, y esos se borran; el IMEI es del aparato y lo necesita la garantía. Al cerrar la cuenta sí desaparece. No se implementa nada hasta que el dueño responda.
+El dueño aceptó además (10/12/2026) el bloqueo por documentos abiertos y que «Anonimizar cliente» no borre los recibos de S-2 (no tienen datos personales).
 
 ### 11.5 Regla para tablas nuevas
 

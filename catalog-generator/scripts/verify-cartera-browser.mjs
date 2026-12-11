@@ -648,6 +648,9 @@ try {
     assert.equal(mutations.filter(m => m.path.endsWith("/anonymize")).length, 1, "one request");
     assert.ok(!(await evaluate(`Boolean(${inPanel("[data-open-anonymize]")})`)), "no button once anonymized");
     assert.ok(!(await evaluate(`${panelRoot}.innerText`)).includes("Pedro Nuevo"), "the old name is gone from the card");
+    // «Otros clientes» (the search «pedro» is still open) searches again: the anonymized customer is archived and leaves it.
+    await waitFor(`!document.querySelector('[data-other-customer="${pedro.id}"]')`, "Pedro fuera de «Otros clientes»");
+    assert.ok(!(await text()).includes("Pedro Nuevo"), "the old name is nowhere on the screen");
     anonymizationApi = false; // a previous API (without S-3) answers 404: the section is not shown
     await go("/dashboard/cartera");
     await waitFor(`document.querySelector('[data-cartera-row]')`, "lista");
@@ -655,7 +658,7 @@ try {
     await new Promise(r => setTimeout(r, 400));
     assert.ok(!(await evaluate(`Boolean(${inPanel("[data-customer-anonymize]")})`)), "hidden with a previous API");
     anonymizationApi = true;
-    checks.push("S-3 «Anonimizar cliente»: with a balance the button is disabled with the reason and «Te debe $ …»; at $ 0 the warning (irreversible, what is kept), the exact typed ANONIMIZAR, one POST with { confirmation }, then «Cliente anónimo» without the button; a previous API (404) hides the section");
+    checks.push("S-3 «Anonimizar cliente»: with a balance the button is disabled with the reason and «Te debe $ …»; at $ 0 the warning (irreversible, what is kept), the exact typed ANONIMIZAR, one POST with { confirmation }, then «Cliente anónimo» without the button and gone from «Otros clientes» (no old name on screen); a previous API (404) hides the section");
 
     await noRawCodes();
     assert.deepEqual(unknown, [], "every request was expected");

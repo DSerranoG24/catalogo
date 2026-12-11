@@ -51,11 +51,11 @@ async function main() {
       assert.deepEqual(before[5]!.map(row => [row.migracion, row.aplicada, row.revertida]), [["20261210200000_drop_legacy_catalog", true, false]]);
     });
     assert.equal((await release()).status, 0, "the S-3 migration applies");
-    await check("Preflight after: every trigger only for UPDATE (13 with the exception, the 5 of receipts in their _delete), 21 new objects, S-3 applied", async () => {
+    await check("Preflight after: every trigger only for UPDATE (13 with the exception, the 5 of receipts in their _delete), 24 new objects, S-3 applied", async () => {
       const after = await preflight();
       assert.equal(after[0]!.length, 18); assert.ok(after[0]!.every(row => row.operaciones === "UPDATE"));
       assert.equal(after[0]!.filter(row => row.con_excepcion).length, 13);
-      assert.equal(after[1]!.length, 21); assert.deepEqual(after[2], before[2]); assert.deepEqual(after[4], before[4]);
+      assert.equal(after[1]!.length, 24); assert.deepEqual(after[2], before[2]); assert.deepEqual(after[4], before[4]);
       assert.deepEqual(after[5]!.map(row => [row.migracion, row.aplicada, row.revertida]), [["20261210200000_drop_legacy_catalog", true, false], [MIGRATION, true, false]]);
       assert.equal((await release([])).status, 0, "a second deploy does nothing");
     });
@@ -76,6 +76,10 @@ async function main() {
     const seed = async (label: string) => { marks[label] = markedValues(label, s.imeiCheckDigitValid); return seedPrivacyAccount(db, s, marks[label]!); };
     const A = await seed("A"), P = await seed("P"), B = await seed("B"), C = await seed("C");
     const values = (label: string, keys?: (keyof Marked)[]) => (keys ?? Object.keys(marks[label]!) as (keyof Marked)[]).map(k => marks[label]![k]);
+    // Two more phones of A take the anonymous codes of A's first phone (probe 0 in slot 1, probe 1 in slot 2 of another unit): its
+    // closure must skip them instead of stopping on the unique indexes.
+    const [codes] = await db.$queryRaw<{ c0: string; c1: string; c2: string }[]>`SELECT privacy_imei(${A.unit}, 1, 0) AS c0, privacy_imei(${A.unit}, 1, 1) AS c1, privacy_imei(${A.unit}, 1, 2) AS c2`;
+    await s.v2.receiveUnits(A.owner, A.phone, { ...op(), units: [{ imei1: codes!.c0 }, { imei1: `35${String(Date.now()).slice(-12)}1`, imei2: codes!.c1 }] } as never);
     const closeAccount = async (owner: string) => requestAccountClosure(owner, { confirmOpenBalances: true } as never, db as never, async () => {});
     await closeAccount(A.owner); await closeAccount(P.owner);
     // P: closed before S-3. Its job finished with the C-8b worker (no privacy phase) more than 5 minutes ago; its data is intact.
@@ -164,8 +168,9 @@ async function main() {
       sale_payment_entries: ["methodNote", "reference", "reason"], customer_credit_entries: ["methodNote", "reference", "reason"], customer_receipts: ["methodNote", "reference"],
       customer_opening_debts: ["note", "voidReason"], receivable_due_date_changes: ["reason"], warranty_claims: ["customerReason", "outOfWarrantyReason", "resolutionReason"],
       warranty_claim_events: ["reason"], inventory_unit_events: ["reason"], inventory_movements: ["reason", "supplierName", "supplierNote"],
-      inventory_units: ["imei1", "imei2", "serial", "note"], sale_line_units: ["imei1", "imei2", "serial"], expenses: ["supplierName", "paymentReference", "paymentMethodNote"],
-      scheduled_expense_payments: ["supplierName", "paymentMethodNote"], recurring_expense_templates: ["supplierName", "paymentMethodNote"],
+      inventory_units: ["imei1", "imei2", "serial", "note"], sale_line_units: ["imei1", "imei2", "serial"], expenses: ["supplierName", "paymentReference", "paymentMethodNote", "description", "skipReason", "voidReason"],
+      scheduled_expense_payments: ["supplierName", "paymentMethodNote", "description", "cancelReason"], recurring_expense_templates: ["supplierName", "paymentMethodNote", "description"],
+      item_compatibilities: ["note", "reviewReason", "evidenceReference"],
       SaleReturnLine: [], sale_line_warranties: [], inventory_items: [], item_commercial_terms: [], customer_privacy_events: [],
     };
     /** Every other column of these tables, for every account: amounts, dates, quantities, states, versions and ids. */
@@ -210,8 +215,20 @@ async function main() {
       for (const table of ["customers", "Sale", "SaleLine", "SaleReturn", "sale_payment_entries", "customer_credit_entries", "customer_receipts", "customer_opening_debts",
         "receivable_due_date_changes", "warranty_claims", "warranty_claim_events", "inventory_units", "sale_line_units", "inventory_movements", "expenses",
         "scheduled_expense_payments", "recurring_expense_templates", "SaleOperation", "sale_money_operations", "compatibility_operations", "expense_operations",
-        "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks"])
+        "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks", "item_compatibilities"])
         assert.ok(found.some(f => f.startsWith(`${table}:`)), `A has personal data in ${table}`);
+    });
+
+    await check("Closure: an anonymous IMEI already taken by another unit of the owner (in either slot) is skipped: the next code, never a stop", async () => {
+      const outcome = await db.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.privacy_scope', ${`account:${A.owner}`}, true)`;
+        const [row] = await tx.$queryRaw<{ imei1: string; ok: boolean }[]>`UPDATE inventory_units SET imei1 = privacy_imei_free("ownerId", id, 1, imei1)
+          WHERE id = ${A.unit} RETURNING imei1, privacy_imei_ok(id, 1, imei1) AS ok`;
+        throw Object.assign(new Rollback(), { row });
+      }).catch(error => { if (error instanceof Rollback) return (error as Rollback & { row: { imei1: string; ok: boolean } }).row; throw error; });
+      assert.equal(outcome.imei1, codes!.c2, "probes 0 and 1 are taken (slot 1 of one unit, slot 2 of another)"); assert.equal(outcome.ok, true);
+      assert.equal(await attempt(account(A.owner), `UPDATE inventory_units SET imei1 = '${codes!.c2}' WHERE id = '${A.unit}' AND "ownerId" = $1`, A.owner), "OK", "the database accepts a later probe");
+      assert.notEqual(await attempt(account(A.owner), `UPDATE inventory_units SET imei1 = '00${"9".repeat(14)}' WHERE id = '${A.unit}' AND "ownerId" = $1`, A.owner), "OK", "but not any 00 code");
     });
 
     const storage = { list: async () => [], remove: async () => {} };
@@ -240,7 +257,7 @@ async function main() {
       assert.equal(after[3]!.length, 2);
       for (const row of after[3]!) {
         assert.equal(row.fase, "COMPLETE");
-        for (const key of ["recibos", "eventos_de_recibos", "clientes_con_datos", "ventas_con_cliente", "unidades_con_imei", "gastos_con_proveedor", "hojas_con_datos"]) assert.equal(row[key], "0", key);
+        for (const key of ["recibos", "eventos_de_recibos", "clientes_con_datos", "ventas_con_cliente", "unidades_con_imei", "gastos_con_proveedor", "textos_del_vendedor", "hojas_con_datos"]) assert.equal(row[key], "0", key);
       }
       assert.deepEqual(after[4], preflightFiguresBefore);
     });
@@ -258,6 +275,12 @@ async function main() {
         assert.ok(unit.serial === null || unit.serial.startsWith("ANON-"));
       }
       assert.equal(new Set(rows.map(u => `${u.ownerId}:${u.imei1}`)).size, rows.length);
+      const codesOfA = rows.filter(u => u.ownerId === A.owner).flatMap(u => [u.imei1, u.imei2].filter(Boolean));
+      assert.equal(new Set(codesOfA).size, codesOfA.length, "no code twice in A, across slots");
+      assert.ok(rows.filter(u => u.ownerId === A.owner).length >= 5, "A's two colliding phones were cleaned too");
+      const [valid] = await db.$queryRaw<{ bad: number }[]>`SELECT COUNT(*)::int AS bad FROM inventory_units WHERE "ownerId" IN (${A.owner}, ${P.owner})
+        AND (NOT privacy_imei_ok(id, 1, imei1) OR (imei2 IS NOT NULL AND NOT privacy_imei_ok(id, 2, imei2)))`;
+      assert.equal(valid!.bad, 0, "every code is the unit's own (some probe)");
       const lines = await db.saleLineUnit.findMany({ where: { ownerId: { in: [A.owner, P.owner] } }, include: { unit: true } });
       assert.ok(lines.length > 0);
       for (const line of lines) assert.deepEqual([line.imei1, line.imei2, line.serial], [line.unit.imei1, line.unit.imei2, line.unit.serial], "the copy matches its unit");
@@ -294,7 +317,7 @@ async function main() {
     const otherBefore = await customerRow(other), cBefore = await customerRow(C.customer);
     const s2Receipts = async () => (await db.saleMoneyOperation.findMany({ where: { ownerId: B.owner } })).filter(r => (r.responseSnapshot as { receiptFormat?: number }).receiptFormat === 2).length;
     const newFormatBefore = await s2Receipts();
-    // Values of the customer (not of the business: suppliers, sheets, IMEI and serials of the phones, whose decision is pending).
+    // Values of the customer (not of the business: suppliers, sheets, the owner's own text, nor IMEI and serials, kept by the owner's decision).
     const customerKeys: (keyof Marked)[] = ["name", "phone", "email", "address", "notes", "manualName", "manualPhone", "methodNote", "reference", "reason", "claimReason", "debtNote", "discount"];
 
     await check("Anonimizar: blocked while the customer has open documents (a draft sale)", async () => {
@@ -342,6 +365,14 @@ async function main() {
       assert.notEqual(await attempt(`customer:${B.owner}:${B.customer}`, `UPDATE inventory_units SET imei1 = privacy_imei(id, 1) WHERE id = '${B.unit}'`, B.owner), "OK",
         "the customer's scope does not reach the IMEI");
     });
+    await check("Anonimizar: the owner's own text (descriptions of expenses, reasons, notes) is kept; the customer's scope cannot reach it", async () => {
+      const kept = await findValues(db, [marks.B!.ownerText]);
+      for (const table of ["expenses", "scheduled_expense_payments", "recurring_expense_templates", "inventory_movements", "inventory_unit_events", "item_compatibilities"])
+        assert.ok(kept.some(f => f.startsWith(`${table}:`)), `kept in ${table}`);
+      // A movement of the owner (not of a sale or warranty) is immutable: the customer's scope does not open it.
+      assert.notEqual(await attempt(`customer:${B.owner}:${B.customer}`, `UPDATE inventory_movements SET reason = privacy_text(id)
+        WHERE id = ${one("inventory_movements", `"itemId" IN (SELECT id FROM inventory_items WHERE "userId" = $1) AND "saleId" IS NULL AND "warrantyClaimId" IS NULL AND reason LIKE '%propio%'`)}`, B.owner), "OK");
+    });
     await check("Anonimizar: idempotent (a repetition answers the same customer, writes nothing, no second event)", async () => {
       const again = json(await privacy.anonymize(B.owner, B.customer, { confirmation: "ANONIMIZAR" }));
       assert.equal(again.idempotent, true); assert.deepEqual(again.customer, result.customer);
@@ -365,7 +396,7 @@ async function main() {
       assert.equal(sale.customerId, created.customer.id);
     });
   } catch (error) {
-    failures.push(`SETUP: ${error instanceof Error ? (error.message.split("\n")[0] || "ERROR").replace(/\w+:\/\/\S+/g, "[url]").slice(0, 400) : "ERROR"}`);
+    failures.push(`SETUP: ${error instanceof Error ? (error.message.split("\n").filter(Boolean).slice(0, 3).join(" | ") || (error as { code?: string }).code || error.name).replace(/\w+:\/\/\S+/g, "[url]").slice(0, 400) : "ERROR"}`);
   } finally {
     await disconnect().catch(() => undefined);
     await close();

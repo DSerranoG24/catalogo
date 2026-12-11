@@ -40,9 +40,34 @@ CREATE FUNCTION privacy_text(id text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ 
 -- Serial: único por dueño (índice), cabe en '^[!-~]{1,64}$'.
 CREATE FUNCTION privacy_serial(id text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT left('ANON-' || replace(id, '-', ''), 64) $$;
 -- IMEI: el CHECK exige 14 a 16 dígitos, así que el código anónimo es numérico: '00' (identificador de organismo reservado a IMEI
--- de prueba, que ningún teléfono real lleva) y 14 dígitos derivados del id de la unidad y de la ranura (1 o 2).
-CREATE FUNCTION privacy_imei(id text, slot integer) RETURNS text LANGUAGE sql IMMUTABLE AS $$
-  SELECT '00' || lpad((('x' || substr(md5(id || ':' || slot), 1, 11))::bit(44)::bigint)::text, 14, '0') $$;
+-- de prueba, que ningún teléfono real lleva) y 14 dígitos: un número derivado del id de la unidad y de la ranura (1 o 2) más un
+-- desplazamiento (sondeo lineal). El IMEI es único por dueño en cada ranura (índices) y entre ranuras (guarda de unidades): si el
+-- código del desplazamiento 0 ya lo tiene otra unidad del dueño, se prueba el 1, el 2…, así que la limpieza nunca se atasca por un
+-- choque. Un valor solo es anónimo para esa unidad y ranura si está a menos de 1.000.000 pasos de su número derivado.
+CREATE FUNCTION privacy_imei_base(id text, slot integer) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$
+  SELECT ('x' || substr(md5(id || ':' || slot), 1, 11))::bit(44)::bigint $$;
+CREATE FUNCTION privacy_imei(id text, slot integer, probe integer DEFAULT 0) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT '00' || lpad(((privacy_imei_base(id, slot) + probe) % 100000000000000)::text, 14, '0') $$;
+CREATE FUNCTION privacy_imei_ok(id text, slot integer, value text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(value ~ '^00[0-9]{14}$'
+    AND ((substr(value, 3)::bigint - privacy_imei_base(id, slot) + 100000000000000) % 100000000000000) < 1000000, false) $$;
+-- The anonymous IMEI of one slot of a unit: the current one if it already is, else the first code no other unit of the owner has in
+-- either slot. Called once per row (one statement each), so it sees the codes given to the rows before it.
+CREATE FUNCTION privacy_imei_free(owner text, unit text, slot integer, current text) RETURNS text LANGUAGE plpgsql VOLATILE AS $$
+DECLARE probe integer := 0; candidate text;
+BEGIN
+  IF current IS NULL THEN RETURN NULL; END IF;
+  IF privacy_imei_ok(unit, slot, current) THEN RETURN current; END IF;
+  LOOP
+    candidate := privacy_imei(unit, slot, probe);
+    IF NOT EXISTS (SELECT 1 FROM inventory_units u WHERE u."ownerId" = owner AND u.id <> unit AND (u.imei1 = candidate OR u.imei2 = candidate)) THEN
+      RETURN candidate;
+    END IF;
+    probe := probe + 1;
+    -- 1.000.000 codes in a row taken would need as many units of one owner: it cannot happen by chance.
+    IF probe >= 1000000 THEN RAISE EXCEPTION 'PRIVACY_IMEI_EXHAUSTED' USING ERRCODE = '23505'; END IF;
+  END LOOP;
+END $$;
 
 -- ---- Ámbito de la operación de privacidad ----
 
@@ -122,15 +147,22 @@ BEGIN
       IF (o -> 'supplierName') IS NOT DISTINCT FROM (n -> 'supplierName') AND (o -> 'supplierNote') IS NOT DISTINCT FROM (n -> 'supplierNote') THEN
         customer := coalesce(privacy_sale_customer(o ->> 'saleId'), privacy_claim_customer(o ->> 'warrantyClaimId'));
       END IF;
-    -- IMEI and serial: only the closure of the account (the decision for a single customer is pending, docs/s-1-diagnostico.md 11).
+    -- IMEI and serial: only the closure of the account. «Anonimizar cliente» keeps them (owner's decision of 10/12/2026, docs/s-1-diagnostico.md 11.4).
     WHEN 'inventory_units' THEN
-      anon := jsonb_build_object('imei1', privacy_imei(rid, 1), 'imei2', privacy_imei(rid, 2), 'serial', privacy_serial(rid), 'note', privacy_text(rid));
+      -- The new IMEI is accepted when it is an anonymous code of this unit and slot (any probe); otherwise the comparison fails.
+      anon := jsonb_build_object('imei1', CASE WHEN privacy_imei_ok(rid, 1, n ->> 'imei1') THEN n -> 'imei1' ELSE to_jsonb(privacy_imei(rid, 1)) END,
+        'imei2', CASE WHEN privacy_imei_ok(rid, 2, n ->> 'imei2') THEN n -> 'imei2' ELSE to_jsonb(privacy_imei(rid, 2)) END,
+        'serial', privacy_serial(rid), 'note', privacy_text(rid));
     WHEN 'sale_line_units' THEN
-      anon := jsonb_build_object('imei1', privacy_imei(o ->> 'unitId', 1), 'imei2', privacy_imei(o ->> 'unitId', 2), 'serial', privacy_serial(o ->> 'unitId'));
+      anon := jsonb_build_object('imei1', CASE WHEN privacy_imei_ok(o ->> 'unitId', 1, n ->> 'imei1') THEN n -> 'imei1' ELSE to_jsonb(privacy_imei(o ->> 'unitId', 1)) END,
+        'imei2', CASE WHEN privacy_imei_ok(o ->> 'unitId', 2, n ->> 'imei2') THEN n -> 'imei2' ELSE to_jsonb(privacy_imei(o ->> 'unitId', 2)) END,
+        'serial', privacy_serial(o ->> 'unitId'));
     WHEN 'expenses' THEN
-      anon := jsonb_build_object('supplierName', privacy_text(rid), 'paymentReference', privacy_text(rid), 'paymentMethodNote', privacy_text(rid));
+      -- With the supplier and the payment, the owner's own text (description, reasons to skip or void): only the closure reaches them.
+      anon := jsonb_build_object('supplierName', privacy_text(rid), 'paymentReference', privacy_text(rid), 'paymentMethodNote', privacy_text(rid),
+        'description', privacy_text(rid), 'skipReason', privacy_text(rid), 'voidReason', privacy_text(rid));
     WHEN 'scheduled_expense_payments' THEN
-      anon := jsonb_build_object('supplierName', privacy_text(rid), 'paymentMethodNote', privacy_text(rid));
+      anon := jsonb_build_object('supplierName', privacy_text(rid), 'paymentMethodNote', privacy_text(rid), 'description', privacy_text(rid), 'cancelReason', privacy_text(rid));
     ELSE RETURN false;
   END CASE;
   IF NOT privacy_changes_ok(o, n, anon) THEN RETURN false; END IF;

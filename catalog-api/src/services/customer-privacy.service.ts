@@ -28,7 +28,7 @@ export class CustomerPrivacyError extends Error {
  * Con el ámbito de privacidad del cliente (SET LOCAL app.privacy_scope), anonimiza la ficha (que queda archivada y ya no cambia) y
  * sus copias en ventas, pedidos, abonos, deudas iniciales, cambios de vencimiento y garantías; borra sus recibos antiguos (anteriores
  * a S-2) y los de pedido-cliente; y deja un registro sin datos personales (cliente, fecha y actor). Los IMEI y seriales de los
- * equipos vendidos no se tocan hasta que el dueño decida (docs/s-1-diagnostico.md 11).
+ * equipos vendidos y los textos propios del vendedor se conservan (decisión del dueño del 10/12/2026, docs/s-1-diagnostico.md 11.4).
  */
 export function makeCustomerPrivacyService(database = prisma) {
   async function preview(tx: Tx, ownerId: string, customerId: string) {

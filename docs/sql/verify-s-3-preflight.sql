@@ -9,8 +9,8 @@
 --   1. Triggers de inmutabilidad que la migración recrea: 18 filas, todas con con_excepcion = false; en operaciones, varias juntas
 --      (por ejemplo «UPDATE, DELETE»), salvo scheduled_expense_payments_transition_guard, que ya era solo «UPDATE».
 --   2. Objetos nuevos: 0 filas.
---   3. IMEI o seriales que ya tienen la forma de un código anónimo: 0. Con más de 0, la limpieza de esa cuenta chocaría con el
---      índice único al cerrarse: avisa antes de seguir.
+--   3. IMEI o seriales que ya tienen la forma de un código anónimo: informativo (esperado 0). No bloquea: si un código anónimo ya lo
+--      tiene otra unidad del dueño, la limpieza prueba el siguiente (sondeo), así que nunca se atasca.
 --   4. Cuentas cerradas y lo que la limpieza aún tiene que quitarles: informativo (anótalo). El trabajo de cierre las limpiará en
 --      los minutos siguientes a publicar el código.
 --   5. Huella de cifras: informativo. Anótala: después de migrar y después de la limpieza debe ser idéntica si nadie vendió, cobró
@@ -22,7 +22,7 @@
 --   1 → 18 filas, todas con operaciones = «UPDATE»; con_excepcion = true en 13 y false en los 5 de recibos y eventos
 --       (sale_money_operations_append_only, expense_operations_immutable, expense_events_immutable, compatibility_receipt_immutable,
 --       compatibility_event_immutable), cuya excepción va en su compañero _delete.
---   2 → 21 filas: la columna, la tabla, 13 funciones y 6 triggers nuevos de clientes y ventas (ver la lista al final de la consulta).
+--   2 → 24 filas: la columna, la tabla, 16 funciones y 6 triggers nuevos de clientes y ventas (ver la lista al final de la consulta).
 --   3 → 0.  4 → las mismas cifras.  5 → la misma huella.  6 → C-8b y S-3 con aplicada = true y revertida = false.
 --
 -- Esperado DESPUÉS de publicar el código y de unos minutos (la limpieza va en lotes cada 30 s):
@@ -49,7 +49,7 @@ SELECT 'columna' AS tipo, table_name || '.' || column_name AS nombre FROM inform
  WHERE table_schema = current_schema() AND table_name = 'customers' AND column_name = 'anonymizedAt'
 UNION ALL SELECT 'tabla', table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'customer_privacy_events'
 UNION ALL SELECT 'funcion', p.proname FROM pg_proc p WHERE p.pronamespace = current_schema()::regnamespace
-   AND p.proname IN ('privacy_name', 'privacy_text', 'privacy_serial', 'privacy_imei', 'privacy_scope', 'privacy_scope_allows', 'privacy_sale_customer',
+   AND p.proname IN ('privacy_name', 'privacy_text', 'privacy_serial', 'privacy_imei', 'privacy_imei_base', 'privacy_imei_ok', 'privacy_imei_free', 'privacy_scope', 'privacy_scope_allows', 'privacy_sale_customer',
                      'privacy_debt_customer', 'privacy_claim_customer', 'privacy_resource_customer', 'privacy_changes_ok', 'privacy_update_ok', 'privacy_delete_ok')
 UNION ALL SELECT 'trigger', t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
  WHERE c.relnamespace = current_schema()::regnamespace
@@ -57,7 +57,7 @@ UNION ALL SELECT 'trigger', t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid 
                     'compatibility_receipt_immutable_delete', 'expense_events_immutable_delete')
  ORDER BY 1, 2;
 
--- 3. IMEI y seriales que ya parecen un código anónimo (debe dar 0): '00' y 14 dígitos, o un serial que empieza por ANON-.
+-- 3. IMEI y seriales que ya parecen un código anónimo (informativo, esperado 0): '00' y 14 dígitos, o un serial que empieza por ANON-.
 SELECT count(*) FILTER (WHERE imei1 ~ '^00[0-9]{14}$' OR imei2 ~ '^00[0-9]{14}$') AS imei_como_anonimo,
        count(*) FILTER (WHERE serial LIKE 'ANON-%') AS serial_como_anonimo
   FROM inventory_units;
@@ -74,6 +74,11 @@ SELECT row_number() OVER (ORDER BY u."closedAt", u.id) AS cuenta, u."closedAt"::
           OR s."customerName" <> 'Cliente anónimo' OR s."customerNameSnapshot" <> 'Cliente anónimo')) AS ventas_con_cliente,
        (SELECT count(*) FROM inventory_units x WHERE x."ownerId" = u.id AND (x.imei1 !~ '^00[0-9]{14}$' OR x.serial NOT LIKE 'ANON-%')) AS unidades_con_imei,
        (SELECT count(*) FROM expenses x WHERE x."ownerId" = u.id AND (x."supplierName" NOT LIKE 'ANON-%' OR x."paymentReference" NOT LIKE 'ANON-%')) AS gastos_con_proveedor,
+       (SELECT count(*) FROM expenses x WHERE x."ownerId" = u.id AND (x.description NOT LIKE 'ANON-%' OR x."skipReason" NOT LIKE 'ANON-%' OR x."voidReason" NOT LIKE 'ANON-%'))
+         + (SELECT count(*) FROM scheduled_expense_payments x WHERE x."ownerId" = u.id AND (x.description NOT LIKE 'ANON-%' OR x."cancelReason" NOT LIKE 'ANON-%'))
+         + (SELECT count(*) FROM recurring_expense_templates x WHERE x."ownerId" = u.id AND x.description NOT LIKE 'ANON-%')
+         + (SELECT count(*) FROM inventory_movements x JOIN inventory_items i ON i.id = x."itemId" WHERE i."userId" = u.id AND x.reason NOT LIKE 'ANON-%')
+         + (SELECT count(*) FROM item_compatibilities x WHERE x."ownerId" = u.id AND (x.note NOT LIKE 'ANON-%' OR x."reviewReason" NOT LIKE 'ANON-%' OR x."evidenceReference" NOT LIKE 'ANON-%')) AS textos_del_vendedor,
        (SELECT count(*) FROM inventory_batches x WHERE x."userId" = u.id AND (x.plan IS NOT NULL OR x.reason IS NOT NULL)) AS hojas_con_datos
   FROM users u LEFT JOIN account_closure_jobs j ON j."userId" = u.id
  WHERE u."closedAt" IS NOT NULL

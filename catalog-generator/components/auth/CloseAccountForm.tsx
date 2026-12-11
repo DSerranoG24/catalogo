@@ -58,7 +58,7 @@ export default function CloseAccountForm() {
     <section aria-labelledby="closure-privacy-title" data-closure-privacy className="space-y-2 rounded-xl border border-[#cbd7cc] bg-[#f6f8f6] p-4">
       <h3 id="closure-privacy-title" className="font-semibold">Qué pasa con tus datos al cerrar (no se puede deshacer)</h3>
       <p><strong>Se conserva:</strong> importes, fechas, cantidades y estados de ventas, pedidos, abonos, gastos e inventario, la evidencia del consentimiento y los registros técnicos sin datos personales.</p>
-      <p><strong>Se borra o anonimiza:</strong> los nombres, teléfonos, correos, direcciones, documentos y notas de tus clientes, también en ventas, pedidos, abonos y garantías; los nombres de proveedores y las referencias de pago; los motivos escritos; los IMEI y seriales (pasan a un código anónimo); y todos los comprobantes internos de operaciones.</p>
+      <p><strong>Se borra o anonimiza:</strong> los nombres, teléfonos, correos, direcciones, documentos y notas de tus clientes, también en ventas, pedidos, abonos y garantías; los nombres de proveedores y las referencias de pago; tus propios textos (descripciones de gastos, motivos y notas); los IMEI y seriales (pasan a un código anónimo); y todos los comprobantes internos de operaciones.</p>
       <p>La limpieza se hace en segundo plano por tandas después de cerrar. No es un borrado completo de la cuenta: las cifras quedan, sin datos de personas.</p>
     </section>
     <p>Las imágenes se eliminan mediante una limpieza persistente con reintentos. Al cerrar, la limpieza queda pendiente y puede continuar después de cerrar sesión.</p>

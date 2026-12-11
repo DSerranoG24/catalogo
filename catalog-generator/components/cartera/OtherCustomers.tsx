@@ -19,7 +19,7 @@ const field = `min-h-11 w-full min-w-0 rounded-xl border border-[var(--vy-field-
  * match (GET /customers?status=active&q=) so the owner can set a limit or record an opening debt before ever giving
  * credit. With no match at all, «Crear cliente» (name and phone, POST /customers, as in Vender) creates it and opens it.
  */
-export default function OtherCustomers({ q, selected, onChoose }: { q: string; selected: string | null; onChoose: (id: string) => void }) {
+export default function OtherCustomers({ q, revision, selected, onChoose }: { q: string; revision: number; selected: string | null; onChoose: (id: string) => void }) {
   const [found, setFound] = useState<{ q: string; customers: Found[]; error: string | null } | null>(null);
   const [created, setCreated] = useState<Found[]>([]);
   const [creating, setCreating] = useState(false), [name, setName] = useState(""), [phone, setPhone] = useState("");
@@ -29,14 +29,18 @@ export default function OtherCustomers({ q, selected, onChoose }: { q: string; s
     let active = true;
     apiRequest<{ customers?: unknown }>(`/customers?${new URLSearchParams({ status: "active", q })}`).then(reply => {
       if (!Array.isArray(reply.customers) || !reply.customers.every(isFound)) throw new Error("INVALID_CUSTOMER_LIST");
-      if (active) setFound({ q, customers: reply.customers.map(c => ({ id: c.id, fullName: c.fullName, phone: c.phone })), error: null });
+      if (!active) return;
+      const customers = reply.customers.map(c => ({ id: c.id, fullName: c.fullName, phone: c.phone }));
+      // A customer created here that the search no longer returns (archived or anonymized since) leaves the list too.
+      setCreated(list => list.filter(c => customers.some(f => f.id === c.id)));
+      setFound({ q, customers, error: null });
     }).catch(cause => {
       if (!active) return;
       const failure = cause instanceof ApiError ? describeFailure(cause) : { title: "No pudimos buscar otros clientes", detail: "Vuelve a intentarlo en un momento." };
       setFound({ q, customers: [], error: `${failure.title}. ${failure.detail}` });
     });
     return () => { active = false; };
-  }, [q]);
+  }, [q, revision]); // revision: Cartera changed (a customer edited, archived or anonymized in the panel)
 
   const loading = !found || found.q !== q;
   const customers = loading ? [] : [...created.filter(c => !found.customers.some(f => f.id === c.id)), ...found.customers];

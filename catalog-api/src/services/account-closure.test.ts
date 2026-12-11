@@ -83,6 +83,8 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "$executeRaw") return async () => 0;
     // S-3: the privacy phase runs its steps before the final cleanup; with nothing left to anonymize it changes 0 rows.
     if (key === "$executeRawUnsafe") return async (sql: string, owner: string) => { assert.equal(owner, "owner"); if (!actions.includes("privacy")) actions.push("privacy"); return 0; };
+    // The IMEI step selects its rows first (one statement per unit); none are left.
+    if (key === "$queryRawUnsafe") return async (_sql: string, owner: string) => { assert.equal(owner, "owner"); return []; };
     if (key === "accountClosureJob") return { findUniqueOrThrow: async () => structuredClone(job), update,
       updateMany: async (args: Prisma.AccountClosureJobUpdateArgs) => { update(args); return { count: 1 }; } };
     if (key === "businessProfile") return { findUnique: async (args: Prisma.BusinessProfileFindUniqueArgs) => { assert.deepEqual(args.where, { ownerId: "owner" }); return { logoUrl: businessLogo }; },

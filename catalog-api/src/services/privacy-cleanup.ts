@@ -23,8 +23,11 @@ const dirty = (column: string, value = "privacy_text(id)") => `(${q(column)} IS 
 const any = (columns: string[]) => columns.map(c => dirty(c)).join(" OR ");
 const sets = (columns: string[]) => columns.map(c => anon(c)).join(", ");
 
-/** One step: a statement with $1 = owner and $2 = limit, returning how many rows it touched. */
-type Step = { name: string; sql: string };
+/**
+ * One step: a statement with $1 = owner and $2 = limit, returning how many rows it touched. With `each`, `sql` selects the ids
+ * (as `id`) and `each` runs once per id ($1 = owner, $2 = id), so a row sees what the rows before it wrote (the IMEI codes).
+ */
+type Step = { name: string; sql: string; each?: string };
 
 const update = (table: string, owner: string, columns: string[], extra = ""): Step => ({ name: `${table}`,
   sql: `UPDATE ${q(table)} SET ${sets(columns)} WHERE id IN (SELECT id FROM ${q(table)} WHERE ${owner} ${extra} AND (${any(columns)}) ORDER BY id LIMIT $2 FOR UPDATE)` });
@@ -61,9 +64,11 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
   update("receivable_due_date_changes", `"ownerId" = $1`, ["reason"]),
   update("warranty_claims", `"ownerId" = $1`, ["customerReason", "outOfWarrantyReason", "resolutionReason"]),
   update("warranty_claim_events", `"ownerId" = $1`, ["reason"]),
-  update("expenses", `"ownerId" = $1`, ["supplierName", "paymentReference", "paymentMethodNote"]),
-  update("scheduled_expense_payments", `"ownerId" = $1`, ["supplierName", "paymentMethodNote"]),
-  update("recurring_expense_templates", `"ownerId" = $1`, ["supplierName", "paymentMethodNote"]),
+  // The owner's own text goes too (decision of 10/12/2026): descriptions of expenses, reasons to skip, void or cancel them.
+  update("expenses", `"ownerId" = $1`, ["supplierName", "paymentReference", "paymentMethodNote", "description", "skipReason", "voidReason"]),
+  update("scheduled_expense_payments", `"ownerId" = $1`, ["supplierName", "paymentMethodNote", "description", "cancelReason"]),
+  update("recurring_expense_templates", `"ownerId" = $1`, ["supplierName", "paymentMethodNote", "description"]),
+  update("item_compatibilities", `"ownerId" = $1`, ["note", "reviewReason", "evidenceReference"]),
   // Imported sheets may carry suppliers: the rows keep their ids and the movements that point at them, without their values.
   { name: "inventory_batches", sql: `UPDATE inventory_batches SET plan = NULL, receipt = CASE WHEN receipt IS NULL THEN NULL ELSE '{}'::jsonb END, reason = NULL,
       "inputHash" = NULL, "planHash" = NULL
@@ -71,19 +76,24 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
       OR "planHash" IS NOT NULL) ORDER BY id LIMIT $2 FOR UPDATE)` },
   { name: "inventory_batch_rows", sql: `UPDATE inventory_batch_rows SET "values" = '{}'::jsonb WHERE ("batchId", "rowId") IN (SELECT r."batchId", r."rowId" FROM inventory_batch_rows r
       JOIN inventory_batches b ON b.id = r."batchId" WHERE b."userId" = $1 AND r."values" <> '{}'::jsonb ORDER BY r."batchId", r."rowId" LIMIT $2 FOR UPDATE OF r)` },
-  // The reason of a movement of a sale (cancellation, return) or of a warranty exchange is the customer's; the supplier of a unit at
-  // the supplier is a third party. The owner's own movements (purchases, adjustments, sheets) keep their reason.
-  { name: "inventory_movements", sql: `UPDATE inventory_movements SET reason = CASE WHEN origin IN ('SALE', 'WARRANTY') THEN privacy_text(id) ELSE reason END,
-      ${sets(["supplierName", "supplierNote"])}
+  // Every reason of a movement (the customer's in a sale or warranty, the owner's own in the rest) and the supplier of a unit.
+  { name: "inventory_movements", sql: `UPDATE inventory_movements SET ${sets(["reason", "supplierName", "supplierNote"])}
     WHERE id IN (SELECT m.id FROM inventory_movements m JOIN inventory_items i ON i.id = m."itemId" WHERE i."userId" = $1
-      AND ((m.origin IN ('SALE', 'WARRANTY') AND m.reason <> privacy_text(m.id)) OR ${dirty("supplierName", "privacy_text(m.id)")} OR ${dirty("supplierNote", "privacy_text(m.id)")})
+      AND (${dirty("reason", "privacy_text(m.id)")} OR ${dirty("supplierName", "privacy_text(m.id)")} OR ${dirty("supplierNote", "privacy_text(m.id)")})
       ORDER BY m.id LIMIT $2 FOR UPDATE OF m)` },
-  { name: "inventory_units", sql: `UPDATE inventory_units SET imei1 = privacy_imei(id, 1), ${anon("imei2", "privacy_imei(id, 2)")}, ${anon("serial", "privacy_serial(id)")}, ${anon("note")}
-    WHERE id IN (SELECT id FROM inventory_units WHERE "ownerId" = $1 AND (imei1 <> privacy_imei(id, 1) OR ${dirty("imei2", "privacy_imei(id, 2)")}
-      OR ${dirty("serial", "privacy_serial(id)")} OR ${dirty("note")}) ORDER BY id LIMIT $2 FOR UPDATE)` },
-  { name: "sale_line_units", sql: `UPDATE sale_line_units SET imei1 = privacy_imei("unitId", 1), ${anon("imei2", `privacy_imei("unitId", 2)`)}, ${anon("serial", `privacy_serial("unitId")`)}
-    WHERE id IN (SELECT id FROM sale_line_units WHERE "ownerId" = $1 AND (imei1 <> privacy_imei("unitId", 1) OR ${dirty("imei2", `privacy_imei("unitId", 2)`)}
-      OR ${dirty("serial", `privacy_serial("unitId")`)}) ORDER BY id LIMIT $2 FOR UPDATE)` },
+  // IMEI: the first free anonymous code of the unit and slot (privacy_imei_free), one row per statement, so two units never take the
+  // same code and a code already taken by another unit is skipped: the closure never stops on the unique indexes.
+  { name: "inventory_units", sql: `SELECT id FROM inventory_units WHERE "ownerId" = $1 AND (NOT privacy_imei_ok(id, 1, imei1)
+      OR (imei2 IS NOT NULL AND NOT privacy_imei_ok(id, 2, imei2)) OR ${dirty("serial", "privacy_serial(id)")} OR ${dirty("note")}) ORDER BY id LIMIT $2 FOR UPDATE`,
+    each: `UPDATE inventory_units SET imei1 = privacy_imei_free("ownerId", id, 1, imei1), imei2 = privacy_imei_free("ownerId", id, 2, imei2),
+      ${anon("serial", "privacy_serial(id)")}, ${anon("note")} WHERE "ownerId" = $1 AND id = $2` },
+  // The copy in a sale line takes the code of its unit, once the unit has it.
+  { name: "sale_line_units", sql: `UPDATE sale_line_units l SET imei1 = u.imei1, imei2 = CASE WHEN l.imei2 IS NULL THEN NULL ELSE u.imei2 END,
+      serial = CASE WHEN l.serial IS NULL THEN NULL ELSE privacy_serial(l."unitId") END
+    FROM inventory_units u WHERE u.id = l."unitId" AND l.id IN (SELECT x.id FROM sale_line_units x JOIN inventory_units y ON y.id = x."unitId"
+      WHERE x."ownerId" = $1 AND privacy_imei_ok(y.id, 1, y.imei1) AND (NOT privacy_imei_ok(x."unitId", 1, x.imei1)
+        OR (x.imei2 IS NOT NULL AND NOT privacy_imei_ok(x."unitId", 2, x.imei2)) OR (x.serial IS NOT NULL AND x.serial <> privacy_serial(x."unitId")))
+      ORDER BY x.id LIMIT $2 FOR UPDATE OF x)` },
   update("inventory_unit_events", `"ownerId" = $1`, ["reason"]),
 ];
 
@@ -96,7 +106,10 @@ export async function runAccountPrivacyBatch(tx: Tx, ownerId: string, limit = PR
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('account-money-v1'), hashtext(${ownerId}))`;
   await tx.$executeRaw`SELECT set_config('app.privacy_scope', ${`account:${ownerId}`}, true)`;
   let changed = 0;
-  for (const step of ACCOUNT_PRIVACY_STEPS) changed += await tx.$executeRawUnsafe(step.sql, ownerId, limit);
+  for (const step of ACCOUNT_PRIVACY_STEPS) {
+    if (!step.each) { changed += await tx.$executeRawUnsafe(step.sql, ownerId, limit); continue; }
+    for (const { id } of await tx.$queryRawUnsafe<{ id: string }[]>(step.sql, ownerId, limit)) changed += await tx.$executeRawUnsafe(step.each, ownerId, id);
+  }
   await tx.$executeRaw`SELECT set_config('app.privacy_scope', '', true)`;
   return changed;
 }

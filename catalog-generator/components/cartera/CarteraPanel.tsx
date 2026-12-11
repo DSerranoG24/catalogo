@@ -224,7 +224,7 @@ export default function CarteraPanel() {
             </div>
           </li>; })}</ul>}
         {list?.nextCursor && !listLoading && <button type="button" data-load-more disabled={loadingMore} onClick={() => void loadMore()} className={`min-h-11 w-full rounded-xl border border-[#A9B5CC] bg-white px-4 font-semibold text-[var(--vy-text)] ${focus}`}>{loadingMore ? "Cargando…" : "Ver más clientes"}</button>}
-        {offerOthers && <OtherCustomers key={q} q={q} selected={selected} onChoose={id => choose(id)} />}
+        {offerOthers && <OtherCustomers key={q} q={q} revision={revision} selected={selected} onChoose={id => choose(id)} />}
         {selected && selectedRow === null && rows && !listLoading && !offerOthers && <p className="text-xs text-[var(--vy-text-muted)]">El cliente abierto no aparece con este filtro.</p>}
       </section>
       {panel && desktop && <aside aria-label="Cuenta del cliente" data-cartera-panel className="rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">{panel}</aside>}
