@@ -4,7 +4,7 @@ S-3 añade la limpieza de privacidad al cierre de cuenta y la acción «Anonimiz
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `s-3` sobre `main` (`5feee74`) | `20261211100000_privacy_cleanup` | Preparada el 10/12/2026. Sin aplicar ni publicar |
+| `s-3` sobre `main` (`5feee74`) | `20261211100000_privacy_cleanup` | Aplicada en producción por el dueño y publicada: `main` en `0cf14df` (11/12/2026). Verificada por el dueño: huella igual, cuentas cerradas en `COMPLETE` |
 
 ## Runbook
 
