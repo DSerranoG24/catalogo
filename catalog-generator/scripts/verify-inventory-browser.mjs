@@ -23,7 +23,12 @@ const normalize = value => [...String(value ?? "")].map(c => { const i = FROM.in
 
 // ---- Simulated data ----
 const categories = [], products = [], items = [], movements = [], receipts = new Map(), compat = [], writeOffs = [];
-const models = [{ id: randomUUID(), name: "iPhone 13 Pro", alias: "iphone13pro" }, { id: randomUUID(), name: "iPhone 14", alias: "iphone14" }];
+const models = [{ id: randomUUID(), name: "iPhone 13 Pro", alias: "iphone13pro", brand: "Apple" }, { id: randomUUID(), name: "iPhone 14", alias: "iphone14", brand: "Apple" }];
+// I-10 (contract 9.15): «También sirve para». The history of each variant, newest first.
+const compatEvents = [];
+const activeCompat = v => compat.filter(c => c.itemId === v.id && ["PENDING", "VERIFIED"].includes(c.status)).map(c => models.find(x => x.id === c.modelId));
+const modelMatches = (model, q) => { const compact = normalize(q), words = q.split(/\s+/).map(normalize).filter(Boolean); const keys = [model.name, model.alias, `${model.brand} ${model.name}`].map(normalize);
+  return Boolean(compact) && (keys.some(k => k.includes(compact)) || (words.length > 1 && keys.some(k => words.every(w => k.includes(w))))); };
 const product = (name, extra = {}) => { const p = { id: randomUUID(), name, kind: "QUANTITY", status: "ACTIVE", archivedAt: null, version: 1, brand: null, description: null, categoryId: null, primaryImageId: null, createdAt: now(), ...extra }; products.push(p); return p; };
 const item = (p, sku, { attributes = [], price = null, cost = null, stock = 0, minimumStock = 0, condition = "NEW", barcode = null, name } = {}) => {
   const v = { id: randomUUID(), productId: p.id, name: name ?? (attributes.length ? `${p.name} · ${attributes.map(a => a.value).join(" · ")}` : p.name), sku: sku.toUpperCase(), barcode, attributes, condition, warrantyDays: 0,
@@ -70,7 +75,8 @@ const photoImpact = (p, change) => {
 const view = p => {
   const variants = variantsOf(p).map(v => ({ id: v.id, productId: v.productId, name: v.name, sku: v.sku, barcode: v.barcode, attributes: v.attributes, condition: v.condition, warrantyDays: v.warrantyDays,
     stock: v.stock, damagedStock: v.damagedStock, atSupplierStock: v.atSupplierStock, minimumStock: v.minimumStock, dataVersion: v.dataVersion, stockVersion: v.stockVersion, price: v.price, cost: v.cost, termsVersion: v.termsVersion, imageUrl: shownOf(p, v)[0]?.imageUrl ?? null,
-    photoSource: ownOf(v).length ? "VARIANT" : generalOf(p).length ? "GENERAL" : "NONE" }));
+    photoSource: ownOf(v).length ? "VARIANT" : generalOf(p).length ? "GENERAL" : "NONE",
+    compatibleModels: activeCompat(v).map(model => ({ modelId: model.id, name: model.name, brand: model.brand })) }));
   const prices = variants.map(v => v.price).filter(Boolean).map(BigInt).sort((a, b) => (a < b ? -1 : 1));
   const category = categories.find(c => c.id === p.categoryId);
   return { id: p.id, name: p.name, kind: p.kind, status: p.status, archivedAt: p.archivedAt, version: p.version, brand: p.brand, description: p.description,
@@ -137,6 +143,33 @@ const suggestSkus = body => {
 function mutate(method, url, body) {
   const p = url.pathname;
   let m;
+  // I-10: one model to 1..100 variants (VERIFIED), one operation; or taken out of one variant (WITHDRAWN).
+  if (p === "/api/inventory/compatibilities" && method === "POST") {
+    if (body.itemIds.length > 100) throw new Fail(400, "COMPATIBILITY_LIMIT", { max: 100 });
+    return writeOnce(body, () => {
+      const variants = body.itemIds.map(owned);
+      let model = body.model.modelId ? models.find(x => x.id === body.model.modelId) : models.find(x => normalize(x.brand) === normalize(body.model.brandName) && normalize(x.name) === normalize(body.model.modelName));
+      const created = { brand: false, model: false };
+      if (!model) { created.brand = !models.some(x => normalize(x.brand) === normalize(body.model.brandName)); model = { id: randomUUID(), name: body.model.modelName, alias: "", brand: body.model.brandName }; models.push(model); created.model = true; }
+      let added = 0, alreadyThere = 0;
+      for (const v of variants) {
+        const row = compat.find(c => c.itemId === v.id && c.modelId === model.id);
+        if (row?.status === "VERIFIED") { alreadyThere++; continue; }
+        if (row) row.status = "VERIFIED"; else compat.push({ itemId: v.id, modelId: model.id, status: "VERIFIED" });
+        compatEvents.push({ itemId: v.id, id: randomUUID(), occurredAt: now(), action: "ADDED", model: model.name }); added++;
+      }
+      return { model: { modelId: model.id, name: model.name, brand: model.brand }, created, added, alreadyThere, variants: variants.map(v => ({ id: v.id, compatibleModels: activeCompat(v).map(x => ({ modelId: x.id, name: x.name, brand: x.brand })) })) };
+    });
+  }
+  if ((m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/compatibilities\/remove$/)) && method === "POST") {
+    return writeOnce(body, () => {
+      const v = owned(m[1]), row = compat.find(c => c.itemId === v.id && c.modelId === body.modelId);
+      if (!row) throw new Fail(404, "COMPATIBILITY_NOT_FOUND");
+      const removed = ["PENDING", "VERIFIED"].includes(row.status);
+      if (removed) { row.status = "WITHDRAWN"; compatEvents.push({ itemId: v.id, id: randomUUID(), occurredAt: now(), action: "REMOVED", model: models.find(x => x.id === row.modelId).name }); }
+      return { removed, variant: { id: v.id, compatibleModels: activeCompat(v).map(x => ({ modelId: x.id, name: x.name, brand: x.brand })) } };
+    });
+  }
   // I-8a: photos.
   if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/images$/)) && method === "POST") {
     assert.ok(body.image && body.operationId, "multipart with the file and its operation");
@@ -330,7 +363,9 @@ function read(url) {
       return vs.length && (!q.get("kind") || x.kind === q.get("kind")) && (!q.get("categoryId") || (q.get("categoryId") === "none" ? !x.categoryId : x.categoryId === q.get("categoryId")));
     }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     const slice = rows.slice((page - 1) * PAGE, page * PAGE);
-    return { result: { products: slice.map(view), page, pageSize: PAGE, hasMore: rows.length > page * PAGE } };
+    // I-10: «sirve para» on each variant the search found by a compatible model.
+    const withMatches = x => { const shown = view(x); return term ? { ...shown, variants: shown.variants.map(v => ({ ...v, matchedModels: activeCompat(v).filter(model => modelMatches(model, term)).map(model => model.name) })) } : shown; };
+    return { result: { products: slice.map(withMatches), page, pageSize: PAGE, hasMore: rows.length > page * PAGE } };
   }
   let m = p.match(/^\/api\/inventory\/products\/([^/]+)$/);
   if (m) { const x = ownedProduct(m[1]), members = variantsOf(x);
@@ -357,6 +392,15 @@ function read(url) {
   if (m) return { success: true, source: { kind: "INVENTORY_ITEM", id: m[1] }, set: null, compatibilities: [], page: 1, pageSize: 25, hasMore: false };
   m = p.match(/^\/api\/device-models\/([^/]+)$/);
   if (m) { const model = models.find(x => x.id === m[1]); return { success: true, result: { id: model.id, name: model.name, version: 1, retiredAt: null, brandId: "b", brandName: "Apple", brandRetiredAt: null, manufacturerCode: null } }; }
+  // I-10: «Agregar modelo» suggests the account's models by name or alias; «Crear» splits the brand off.
+  if (p === "/api/inventory/device-models/suggest") {
+    const term = q.get("q") ?? "", words = term.trim().split(/\s+/).filter(Boolean);
+    const brands = [...new Set(models.map(model => model.brand))], brand = words.length > 1 ? brands.find(b => normalize(b) === normalize(words[0])) : undefined;
+    return { result: { models: models.filter(model => modelMatches(model, term)).slice(0, 10).map(model => ({ modelId: model.id, name: model.name, brand: model.brand, alias: null })),
+      proposal: { brand: words.length > 1 ? brand ?? words[0] : "", model: words.length > 1 ? words.slice(1).join(" ") : words.join(" "), brandExists: Boolean(brand) } } };
+  }
+  m = p.match(/^\/api\/inventory\/variants\/([^/]+)\/compatibilities\/history$/);
+  if (m) { owned(m[1]); return { result: { items: compatEvents.filter(e => e.itemId === m[1]).map(({ itemId: _, ...e }) => e).reverse(), page: 1, pageSize: 25, hasMore: false } }; }
   if (p === "/api/expenses/scheduled/sync") return { success: true };
   return null;
 }
@@ -492,18 +536,18 @@ try {
     await openProduct("Forro iPhone 13 Pro");
     assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[role="tab"]')].map(t=>t.textContent)`), ["Variantes", "Existencias", "Ficha", "Movimientos"]);
     assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[data-variant-row]')].map(r=>r.innerText.replace(/\\s+/g," ").trim())`),
-      ["Transparente FIP13P-TR $ 25.000 $ 12.000 12", "Mármol negro FIP13P-MN $ 35.000 $ 17.000 2", "Silicona azul FIP13P-SA $ 30.000 $ 14.500 0", "MagSafe FIP13P-MS $ 45.000 $ 22.000 6"]);
+      ["Transparente FIP13P-TR También: iPhone 13 Pro $ 25.000 $ 12.000 12", "Mármol negro FIP13P-MN También: iPhone 13 Pro $ 35.000 $ 17.000 2", "Silicona azul FIP13P-SA $ 30.000 $ 14.500 0", "MagSafe FIP13P-MS $ 45.000 $ 22.000 6"]);
     await evaluate(`${panel}.querySelector('[role="tab"][aria-selected="true"]').focus()`);
     await command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
     await waitFor(`document.activeElement?.textContent==="Existencias"&&${panel}.querySelector('#panel-stock')`, "flecha a Existencias");
     await tab("Ficha");
     // textContent: some headings are upper case only through CSS.
-    for (const part of ["Producto", "Variante · Transparente", "Fotos", "Compatible con", "iPhone 13 Pro", "Archivar producto"])
+    for (const part of ["Producto", "Variante · Transparente", "Fotos", "También sirve para", "Apple iPhone 13 Pro", "Agregar modelo", "Archivar producto"])
       await waitFor(`${panel}.textContent.replace(/\\s+/g," ").includes(${JSON.stringify(part)})`, part);
     await tab("Movimientos");
     await waitText("Aún no hay movimientos.");
     await tab("Variantes");
-    checks.push("Ficha: tabs Variantes (design · code, price / cost, stock), Existencias, Ficha (product, variant, photos, «Compatible con iPhone 13 Pro», compatibilities block) and Movimientos; arrows move between tabs");
+    checks.push("Ficha: tabs Variantes (design · code, price / cost, stock), Existencias, Ficha (product, variant, photos, «También sirve para: Apple iPhone 13 Pro» with «Agregar modelo») and Movimientos; arrows move between tabs");
 
     // 7. Bulk price: preview, confirm; then a version conflict without partial application.
     for (const v of [tr, sa]) await click(`${panel}.querySelector('[data-variant-row="${v.id}"] input[type="checkbox"]')`, v.sku);
@@ -1030,6 +1074,90 @@ try {
       checks.push(`I-9 at ${tag} px: «Agregar variantes» to «Forros Silicona» with ${before}: the list with «Modelo»${width === 1440 ? ", a name it already has marked in its row" : ""}${width === 375 ? ", two pasted columns asked «La 2.ª columna es: Código / Stock» (code by default) and «Stock» moved them" : ""}, automatic codes shown in the empty cells, price and cost copied from a variant; 5 added (${before + 5})`);
     }
     await noRawCodes();
+
+    // 12e. I-10 (contract 9.15): «También sirve para» at 1440 and 375 px. A forro of the Samsung A36 also fits the A37: chips with ×,
+    // «Agregar modelo» with the account's models, «Crear "Samsung Galaxy A37"» with the brand on one line, «Historial», the bulk action
+    // and «Sirve para» in the list when searching «A37».
+    const pick = async (selector, label) => {
+      try { await poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)); }
+      catch { throw new Error(`No se cumplió: ${label} — ${await evaluate(`JSON.stringify([...document.querySelectorAll('[role="combobox"]')].map(i=>[i.id,i.value,i.getAttribute('aria-expanded'),i.disabled,document.activeElement===i]))+" "+(document.querySelector('[data-model-options]')?.outerHTML??"sin lista").slice(0,600)`)}`); } await evaluate(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))`); };
+    for (const width of [1440, 375]) {
+      const tag = String(width);
+      await viewport(width);
+      const newName = width === 1440 ? "Galaxy A37" : "Galaxy A57", short = newName.slice(-3);
+      const a36 = product(`Forro Samsung A36 ${tag}`, { brand: "Genérica" });
+      const a36v = ["Negro", "Azul", "Rojo"].map(color => item(a36, `FA36-${tag}-${color}`, { attributes: [{ name: "Color", value: color }], price: "25000", cost: "9000", stock: 4 }));
+      await go(`/dashboard/inventario?producto=${a36.id}&variante=${a36v[0].id}`);
+      await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(a36.name)}`, "ficha del forro A36");
+      await tab("Ficha");
+      await waitFor(inPanel(`[data-also-fits="${a36v[0].id}"]`), "También sirve para");
+      await waitText("Agrega otros modelos en los que sirve");
+      // An existing model, from the account's list.
+      await fill(`#add-model-${a36v[0].id}`, "iphone 14");
+      await pick(`[data-model-option="${models[1].id}"]`, "iPhone 14 sugerido");
+      await waitFor(inPanel(`[data-model-chip="${models[1].id}"]`), "chip iPhone 14");
+      assert.deepEqual(last("/inventory/compatibilities").body.model, { modelId: models[1].id });
+      await waitText("Una variante ahora sirve para Apple iPhone 14.");
+      // A new one: «Crear "Samsung ${newName}"», the brand on its own line (changed and back), created and added.
+      await fill(`#add-model-${a36v[0].id}`, `Samsung ${newName}`);
+      await pick(`[data-model-option="create"]`, "Crear modelo");
+      await waitFor(`document.querySelector('[data-create-brand]')?.value==="Samsung"&&document.querySelector('[data-create-name]')?.value===${JSON.stringify(newName)}`, "marca en una línea");
+      await fill("[data-create-brand]", "Samsung");
+      if (width === 375) { await noOverflow("375 px create model"); }
+      await shot(`${tag}-crear-modelo`);
+      await click(`document.querySelector('[data-create-confirm]')`, "Crear");
+      await waitFor(`[...${panel}.querySelectorAll('[data-model-chip]')].some(c=>c.textContent.includes(${JSON.stringify(`Samsung ${newName}`)}))`, "chip nuevo");
+      assert.deepEqual(last("/inventory/compatibilities").body.model, { brandName: "Samsung", modelName: newName });
+      const a37 = models.find(model => model.name === newName);
+      // Taking one out with ×.
+      await click(inPanel(`[data-remove-model="${models[1].id}"]`), "Quitar iPhone 14");
+      await waitFor(`!${panel}.querySelector('[data-model-chip="${models[1].id}"]')`, "sin iPhone 14");
+      assert.equal(last("/compatibilities/remove").body.modelId, models[1].id);
+      await waitText("ya no aparece como compatible con Apple iPhone 14.");
+      if (width === 375) await noOverflow("375 px also fits");
+      await evaluate(`${panel}.querySelector('[data-also-fits]').scrollIntoView({block:"center"})`);
+      await shot(`${tag}-tambien-sirve`);
+      // «Historial»: discreet, with what was added and taken out.
+      await click(inPanel("[data-compat-history]"), "Historial");
+      await waitFor(`document.querySelectorAll('[data-compat-history-list] li').length===3`, "historial");
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-compat-history-list] li span')].map(s=>s.textContent)`), ["Quitaste iPhone 14", `Agregaste ${newName}`, "Agregaste iPhone 14"]);
+      await shot(`${tag}-historial-compatibilidad`);
+      await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await waitFor(`!document.querySelector('[data-compat-history-list]')`, "historial cerrado");
+      // The bulk action: the three variants at once, one operation.
+      await tab("Variantes");
+      for (const v of a36v) await click(`${panel}.querySelector('[data-variant-row="${v.id}"] input[type="checkbox"]')`, v.sku);
+      await click(inPanel("[data-open-bulk-compatibility]"), "Agregar compatibilidad");
+      await waitFor(`document.querySelector('[data-bulk-compatibility]')`, "diálogo masivo");
+      await fill("#bulk-add-model", short.toLowerCase());
+      await pick(`[data-model-option="${a37.id}"]`, "modelo sugerido");
+      await waitFor(`document.querySelector('[data-bulk-compatibility-save]')?.textContent===${JSON.stringify(`Agregar Samsung ${newName} a 3 variantes`)}`, "botón con el modelo");
+      if (width === 375) await noOverflow("375 px bulk compatibility");
+      await shot(`${tag}-compatibilidad-masiva`);
+      await click(`document.querySelector('[data-bulk-compatibility-save]')`, "Agregar a 3 variantes");
+      await waitText(`2 variantes ahora sirven para Samsung ${newName}. 1 ya lo tenía.`);
+      assert.deepEqual(last("/inventory/compatibilities").body.itemIds, a36v.map(v => v.id));
+      await waitFor(`[...${panel}.querySelectorAll('[data-row-fits]')].length===3`, "las tres variantes con su modelo");
+      // «A37» in the list: the forro A36 with «Sirve para Galaxy A37».
+      await go("/dashboard/inventario");
+      await waitFor(`document.querySelector('[data-product-row]')`, "lista");
+      await fill("#inventory-search", short);
+      await waitFor(`document.querySelector('[data-product-row="${a36.id}"] [data-row-serves]')?.textContent===${JSON.stringify(`Sirve para ${newName}`)}`, "sirve para");
+      if (width === 375) await noOverflow("375 px serves for");
+      await evaluate(`document.querySelector('[data-product-row="${a36.id}"]').scrollIntoView({block:"center"})`);
+      await shot(`${tag}-sirve-para`);
+      // The bulk action from the list: every variant of the chosen products; more than 100 is said before sending.
+      await click(`document.querySelector('[data-product-row="${a36.id}"] input[type="checkbox"]')`, "seleccionar el forro");
+      await click(`document.querySelector('[data-open-bulk-compatibility]')`, "Agregar compatibilidad desde la lista");
+      await waitFor(`document.querySelector('[data-bulk-compatibility]')&&document.querySelector('[role="dialog"]').textContent.includes("Las 3 variantes elegidas")`, "diálogo de la lista");
+      await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await click(button("Quitar"), "quitar selección");
+      await fill("#inventory-search", " ");
+      checks.push(`I-10 at ${tag} px: «También sirve para» in the ficha: «Agregar modelo» offers the account's iPhone 14 (added, chip with ×), «Crear "Samsung ${newName}"» with the brand on one line (created and added), × takes iPhone 14 out; «Historial» lists the three steps; «Agregar compatibilidad» for the 3 selected variants is one operation (2 added, 1 already had it); searching «${short}» shows «Sirve para ${newName}» on the forro A36; the list's selection opens the same dialog; no statuses nor evidences on screen`);
+    }
+    await noRawCodes();
+    const screen = await text();
+    for (const word of ["Pendiente", "Verificada", "Retirada", "Rechazada", "evidencia", "COMPATIBILITY_"]) assert.ok(!screen.includes(word), `no ${word} on screen`);
 
     // 13. The spreadsheet route shows a notice with a link to Importar / Exportar.
     await go("/dashboard/inventario/hoja");

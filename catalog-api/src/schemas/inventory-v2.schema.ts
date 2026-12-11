@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { isoDate } from "./expense.schema";
+import { deviceText } from "./compatibility.schema";
+import { COMPATIBILITY_VARIANTS_MAX } from "../services/item-compatibilities";
 
 // Inventario v2, I-2 (docs/inventory-v2-contract.md). Strict bodies; money as strings of COP digits.
 const operation = { operationId: z.uuid(), requestId: z.uuid().optional() };
@@ -207,3 +209,16 @@ export const bucketActionSchema = z.object({
 export type VariantInput = z.infer<typeof variantInputSchema>;
 export type UnitInput = z.infer<typeof unitInputSchema>;
 export type ProductListQuery = z.infer<typeof productListSchema>;
+
+// ---- I-10: «También sirve para» (contract 9.15) ----
+/** An existing model of the account, or a brand and model by name (both reused when they exist, created when not). */
+const compatibleModelInput = z.union([
+  z.object({ modelId: z.uuid() }).strict(),
+  z.object({ brandName: deviceText(100), modelName: deviceText(160) }).strict(),
+]);
+/** One to 100 variants (the panel checks the limit first with its own message: VARIANT_LIMIT). */
+export const addCompatibilitySchema = z.object({ ...operation, itemIds: z.array(z.uuid()).min(1).max(COMPATIBILITY_VARIANTS_MAX).refine(ids => new Set(ids).size === ids.length), model: compatibleModelInput }).strict();
+export const removeCompatibilitySchema = z.object({ ...operation, modelId: z.uuid() }).strict();
+export const deviceSuggestSchema = z.object({ q: z.string().trim().min(1).max(160) }).strict();
+export const compatibilityHistorySchema = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
+export { COMPATIBILITY_VARIANTS_MAX };

@@ -15,6 +15,7 @@ const testFiles = [
   "src/services/scheduled-expense.test.ts",
   "src/routes/customer.routes.test.ts",
   "src/services/public-store.test.ts",
+  "src/services/item-compatibilities.test.ts",
   "src/services/current-price.test.ts",
   "src/legacy-catalog-models.test.ts",
   "src/services/owner-store.test.ts",

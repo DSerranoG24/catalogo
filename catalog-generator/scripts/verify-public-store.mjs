@@ -30,6 +30,10 @@ try {
   // C-6: the search reads the labels of the variants shown; never what the API does not send (SKU, barcode) even if it came.
   const marble = normalizePublicCatalog({ ...raw, products: [product(1, { name: "Forro iPhone 13", brand: "Genérica", variantLabels: ["Mármol negro", "Rojo"], sku: "FORRO-MN", barcode: "7701234567890", searchKey: "clave" })] }).products[0];
   assert.deepEqual(["marmol", "MÁRMOL", "forro rojo", "generica", "", "azul", "FORRO-MN", "7701234567890", "clave", "forro azul"].map(query => matchesStoreSearch(marble, query)), [true, true, true, true, true, false, false, false, false, false]);
+  // I-10: also by the names and aliases of the models its variants fit; never by the SKU nor the brand of the model.
+  const fits = normalizePublicCatalog({ ...raw, products: [product(1, { name: "Forro Samsung A36", brand: "Genérica", variantLabels: ["Negro"], modelNames: ["Galaxy A37", "A37"], sku: "FOR-A36-NEGRO" })] }).products[0];
+  assert.deepEqual(["A37", "a37", "galaxy a37", "forro a37", "A36", "FOR-A36-NEGRO", "a38"].map(query => matchesStoreSearch(fits, query)), [true, true, true, true, true, false, false]);
+  assert.deepEqual([card.modelNames, matchesStoreSearch(card, "A37")], [[], false], "an API before I-10 sends no models");
   assert.deepEqual(card.variantLabels, [], "an API before C-6 sends no labels"); assert.equal(matchesStoreSearch(card, "referencia 1"), true);
   for (const bad of [{ ...raw, products: [product(1, { price: 1000 })] }, { ...raw, products: [product(1, { availability: "5" })] }, { ...raw, categories: null }, { ...raw, template: "X" }]) assert.equal(normalizePublicCatalog(bad), null);
   assert.deepEqual([normalizeStoreBusiness(business).products, normalizeStoreBusiness({ ...business, source: undefined })], [[], null]);
@@ -38,6 +42,10 @@ try {
   const detail = normalizeStoreProduct({ ...product(1), variants: [variant(10, { availability: "OUT" }), variant(11, { label: null, price: "45000", listPrice: "50000", offerEndsOn: "2026-12-10" })] });
   assert.equal(initialVariant(detail.variants).id, id(11)); assert.equal(initialVariant([detail.variants[0]]).id, id(10));
   assert.deepEqual([variantText(detail.variants, id(10)), variantText(detail.variants, id(11)), detail.variants[1].discountPercent], ["Color 10", "Opción 2", 10]);
+  // I-10: «También sirve para» per variant; [] with an API before it.
+  assert.deepEqual(detail.variants.map(item => item.compatibleModels), [[], []]);
+  const withModels = normalizeStoreProduct({ ...product(1), variants: [variant(12, { compatibleModels: ["Galaxy A37", 7, "A57"] })] });
+  assert.deepEqual(withModels.variants[0].compatibleModels, ["Galaxy A37", "A57"]);
   assert.equal(normalizeStoreProduct({ ...product(1), variants: [] }), null);
   assert.deepEqual([isStoreProductId(id(1)), isStoreProductId("forro-iphone-13")], [true, false]);
 

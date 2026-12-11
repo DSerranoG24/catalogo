@@ -7,7 +7,8 @@ export type Variant = { id: string; productId: string; name: string; sku: string
   /** I-8a: where `imageUrl` comes from; null with an API before it. */ photoSource: "VARIANT" | "GENERAL" | "NONE" | null;
   units: import("./inventory-units-ui.mjs").UnitCounts | null;
   /** C-3: the price of today (`price` is the list price) and the offer, whatever its state. */ currentPrice: string | null; offerApplied: boolean; offer: Offer | null;
-  /** C-5: null with an API before it. */ store: { eligible: boolean; reasons: StoreReason[] } | null };
+  /** C-5: null with an API before it. */ store: { eligible: boolean; reasons: StoreReason[] } | null;
+  /** I-10: «También sirve para»; and the models a search found it by. [] before I-10. */ compatibleModels: import("./item-compatibilities-ui.mjs").CompatibleModel[]; matchedModels: string[] };
 export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
 export type Store = { visible: boolean; reasons: StoreReason[] };
 export type Offer = { price: string; startsOn: string; endsOn: string; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" | "PAUSED" };

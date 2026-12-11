@@ -4590,6 +4590,186 @@
         }
       }
     },
+    "/api/inventory/device-models/suggest": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Sugerir modelos para «También sirve para»",
+        "description": "I-10. Lectura. Modelos de la cuenta (no retirados) cuyo nombre o alias, o marca más nombre, contiene el texto sin tildes, mayúsculas ni espacios; hasta 10. proposal: la primera palabra como marca y el resto como modelo, con la marca canónica si ya existe (brandExists).",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{result:{models:[{modelId, name, brand, alias}], proposal:{brand, model, brandExists}}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/compatibilities": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Agregar un modelo a varias variantes («También sirve para»)",
+        "description": "I-10. Una operación idempotente (recibo COMPATIBILITY_SIMPLE_ADD) para 1 a 100 variantes de la cuenta. model: {modelId} o {brandName, modelName} (se reutilizan si existen por nombre o alias; si no, se crean con sus eventos). Cada compatibilidad queda VERIFIED con evidencia SELLER_TEST; una que estaba PENDING, WITHDRAWN o REJECTED pasa directo a VERIFIED (evento STATUS_CHANGED). El searchKey de cada variante se recalcula en la base.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, itemIds: uuid[] (1 a 100, sin repetir), model: {modelId} | {brandName, modelName}}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{model:{modelId, name, brand}, created:{brand, model}, added, alreadyThere, variants:[{id, compatibleModels:[{modelId, name, brand}]}]}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT o COMPATIBILITY_LIMIT (max: 100)"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND (también de otra cuenta) o MODEL_NOT_FOUND"
+          },
+          "409": {
+            "description": "DEVICE_RETIRED, IDEMPOTENCY_CONFLICT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/compatibilities/remove": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Quitar un modelo de una variante",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "I-10. Idempotente (recibo COMPATIBILITY_SIMPLE_REMOVE). La compatibilidad pasa a WITHDRAWN con motivo fijo; nunca se borra. Si ya estaba fuera, removed: false y no cambia nada.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, modelId}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{removed, variant:{id, compatibleModels}}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND o COMPATIBILITY_NOT_FOUND"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/compatibilities/history": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Historial de «También sirve para»",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "description": "I-10. Lectura de compatibility_events de la variante: fecha, ADDED o REMOVED y el nombre del modelo; 25 por página, lo más reciente primero.",
+        "responses": {
+          "200": {
+            "description": "{result:{items:[{id, occurredAt, action: ADDED | REMOVED, model}], page, pageSize, hasMore}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_QUERY"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
     "/api/inventory/products/{id}/group": {
       "post": {
         "security": [

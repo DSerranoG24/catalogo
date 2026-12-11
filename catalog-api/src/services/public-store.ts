@@ -36,7 +36,9 @@ export const storeCatalogSelect = {
   },
 } satisfies Prisma.CatalogSelect;
 
-export type StoreVariant = Prisma.InventoryItemGetPayload<{ select: typeof storeVariantSelect }>;
+/** I-10: the models a variant also fits («También sirve para»), read apart by the repository: names and aliases only. */
+export type StoreCompatibleModel = { name: string; labels: string[] };
+export type StoreVariant = Prisma.InventoryItemGetPayload<{ select: typeof storeVariantSelect }> & { compatibleModels?: StoreCompatibleModel[] };
 export type StoreReference = Prisma.InventoryProductGetPayload<{ select: typeof storeReferenceSelect }>;
 export type StoreReferenceWithVariants = StoreReference & { variants: StoreVariant[] };
 export type StoreCatalog = Prisma.CatalogGetPayload<{ select: typeof storeCatalogSelect }>;
@@ -84,6 +86,8 @@ export function referenceView(reference: StoreReference, variants: StoreVariant[
     variantCount: variants.length,
     // C-6: what the search of the store looks in, besides the name. Never the SKU, the barcode nor the search key of Inventario.
     variantLabels: [...new Set(variants.flatMap(variant => variantLabel(variant) ?? []))],
+    // I-10: the names and aliases of the models its variants also fit, for the search. Only names of models.
+    modelNames: [...new Set(variants.flatMap(variant => variant.compatibleModels?.flatMap(model => model.labels) ?? []))],
     // Only when there is nothing to choose: the card adds it to the cart directly.
     variantId: variants.length === 1 ? variants[0]!.id : null,
   };
@@ -94,6 +98,8 @@ function variantView(reference: StoreReference, variant: StoreVariant, day: stri
     id: variant.id, label: variantLabel(variant), images: imageView(variantPhotos(reference, variant).photos, url, orderedName(reference.name, variantLabel(variant))),
     price: price.price.toString(), listPrice: money(price.listPrice), offerEndsOn: price.offerEndsOn,
     availability: publicAvailability(variant.stock, variant.minimumStock),
+    // I-10: «También sirve para: A37» (the selector of C-9 reads it too). Only the canonical names.
+    compatibleModels: variant.compatibleModels?.map(model => model.name) ?? [],
   };
 }
 

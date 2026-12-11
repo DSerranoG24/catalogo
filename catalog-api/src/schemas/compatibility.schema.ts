@@ -7,18 +7,19 @@ export function normalizeDeviceName(value: string) {
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
 export function deviceNameKey(value: string) { return normalizeDeviceName(value).toLowerCase().normalize("NFC"); }
-const safeText = (max: number) => z.string().max(max * 4).regex(/^[^\p{Cc}\p{Cf}]*$/u)
+/** A brand or model name: no control characters, spaces collapsed (I-10 uses it too). */
+export const deviceText = (max: number) => z.string().max(max * 4).regex(/^[^\p{Cc}\p{Cf}]*$/u)
   .transform(normalizeDeviceName).pipe(z.string().min(1).max(max))
   .refine(value => deviceNameKey(value).length <= 320);
 const nullableText = (max: number) => z.string().trim().max(max).regex(/^[^\u0000]*$/)
   .transform(value => value || null).nullable();
 const operation = { operationId: compatibilityId };
-export const createDeviceBrandSchema = z.object({ ...operation, name: safeText(100) }).strict();
-export const createDeviceModelSchema = z.object({ ...operation, brandId: compatibilityId, name: safeText(160),
-  manufacturerCode: z.union([safeText(100), z.literal("").transform(() => null), z.null()]).optional().default(null),
+export const createDeviceBrandSchema = z.object({ ...operation, name: deviceText(100) }).strict();
+export const createDeviceModelSchema = z.object({ ...operation, brandId: compatibilityId, name: deviceText(160),
+  manufacturerCode: z.union([deviceText(100), z.literal("").transform(() => null), z.null()]).optional().default(null),
 }).strict();
-export const addDeviceAliasSchema = z.object({ ...operation, expectedVersion: version, label: safeText(160) }).strict();
-export const addBrandAliasSchema = addDeviceAliasSchema.extend({ label: safeText(100) });
+export const addDeviceAliasSchema = z.object({ ...operation, expectedVersion: version, label: deviceText(160) }).strict();
+export const addBrandAliasSchema = addDeviceAliasSchema.extend({ label: deviceText(100) });
 export const deviceListSchema = z.object({
   q: z.string().max(640).regex(/^[^\p{Cc}\p{Cf}]*$/u).transform(normalizeDeviceName).pipe(z.string().max(160)).default(""),
   page: z.string().regex(/^[1-9][0-9]{0,5}$/).transform(Number).pipe(z.number().max(100000)).default(1),

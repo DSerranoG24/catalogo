@@ -383,3 +383,42 @@ test("I-8a: a general photo goes to Storage under the account and the reference;
     assert.deepEqual([files, calls.length], [[], before]);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test("I-10 «También sirve para»: 1 to 100 variants (101 with its own message), strict bodies, the owner from the session and Spanish errors", async () => {
+  const modelId = "00000000-0000-4000-8000-0000000000c1";
+  const { repository, calls } = strictRepository({
+    suggestDeviceModels: () => ({ models: [{ modelId, name: "Galaxy A37", brand: "Samsung", alias: null }], proposal: { brand: "Samsung", model: "A37", brandExists: true } }),
+    addCompatibility: () => ({ model: { modelId, name: "A37", brand: "Samsung" }, created: { brand: false, model: true }, added: 2, alreadyThere: 0, variants: [] }),
+    removeCompatibility: () => { throw new InventoryV2Error("COMPATIBILITY_NOT_FOUND"); },
+    compatibilityHistory: () => { throw new InventoryV2Error("VARIANT_NOT_FOUND"); },
+  });
+  const api = await serve(repository);
+  const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+  try {
+    let reply = await api.call("/compatibilities", "POST", { ...op(), itemIds: ids(101), model: { modelId } });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "COMPATIBILITY_LIMIT", 100]);
+    assert.match(String(reply.body?.message), /hasta 100 variantes/);
+    for (const change of [{ itemIds: [] }, { itemIds: [itemA, itemA] }, { itemIds: ["x"] }, { model: { modelId, brandName: "Samsung" } }, { model: { brandName: "Samsung" } },
+      { model: { brandName: "", modelName: "A37" } }, { model: { brandName: "Samsung", modelName: "A\u0000" } }, { ownerId: owner }, { status: "PENDING" }, { evidenceType: "SELLER_TEST" }]) {
+      reply = await api.call("/compatibilities", "POST", { ...op(), itemIds: [itemA], model: { modelId }, ...change });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(change).slice(0, 80));
+    }
+    reply = await api.call(`/variants/${itemA}/compatibilities/remove`, "POST", { ...op() });
+    assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"]);
+    reply = await api.call("/device-models/suggest?q=");
+    assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_QUERY"]);
+    assert.equal(calls.length, 0);
+    reply = await api.call("/device-models/suggest?q=samsung%20a37");
+    assert.deepEqual([reply.status, reply.cacheControl, (reply.body?.result as { proposal: { model: string } }).proposal.model], [200, "private, no-store", "A37"]);
+    reply = await api.call("/compatibilities", "POST", { ...op(), itemIds: ids(100), model: { brandName: "  Samsung ", modelName: "A37" } });
+    assert.equal(reply.status, 200);
+    const sent = calls.at(-1)!.args as [string, { itemIds: string[]; model: { brandName: string } }];
+    assert.deepEqual([sent[0], sent[1].itemIds.length, sent[1].model.brandName], [owner, 100, "Samsung"]);
+    reply = await api.call(`/variants/${itemA}/compatibilities/remove`, "POST", { ...op(), modelId });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.message], [404, "COMPATIBILITY_NOT_FOUND", "Esta variante no tiene ese modelo. Recarga la ficha."]);
+    reply = await api.call(`/variants/${itemA}/compatibilities/history?page=1`);
+    assert.deepEqual([reply.status, reply.body?.message], [404, "No encontramos una de las variantes."]);
+    assert.deepEqual(calls.map(call => call.method), ["suggestDeviceModels", "addCompatibility", "removeCompatibility", "compatibilityHistory"]);
+    assert.deepEqual(calls.map(call => call.args[0]), [owner, owner, owner, owner]);
+  } finally { await api.close(); }
+});

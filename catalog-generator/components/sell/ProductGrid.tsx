@@ -2,11 +2,18 @@
 
 import Link from "next/link";
 import { forwardRef, useState } from "react";
-import { AlertTriangle, Ban, Check, ChevronUp, Layers, Minus, Package, Plus, ScanBarcode, Search, ShoppingCart, Wrench } from "lucide-react";
+import { AlertTriangle, Ban, Check, ChevronUp, Layers, Link2, Minus, Package, Plus, ScanBarcode, Search, ShoppingCart, Wrench } from "lucide-react";
 import { availability, formatPesos } from "@/lib/pos-ui.mjs";
-import { chipText, groupPrice, type SellGroup, type SellVariant } from "@/lib/sell-catalog.mjs";
+import { chipText, groupPrice, groupServesFor, type SellGroup, type SellVariant } from "@/lib/sell-catalog.mjs";
 import { focus } from "./CustomerField";
 import { ListPrice, OfferTag } from "./PriceCut";
+import { servesForText } from "@/lib/item-compatibilities-ui.mjs";
+
+/** I-10: the card was found by a model it also fits: «Sirve para A37». */
+function ServesFor({ names }: { names: string[] }) {
+  const text = servesForText(names);
+  return text ? <p data-serves className="flex min-w-0 items-center gap-1 text-xs font-semibold text-[#5925DC]"><Link2 aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">{text}</span></p> : null;
+}
 
 const TONES = { out: "bg-[#FEF3F2] text-[#B42318]", low: "bg-[#FFF6ED] text-[#B93815]", ok: "text-[var(--vy-blue-700)]" } as const;
 
@@ -66,6 +73,7 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
           <Thumb name={item.name} url={item.imageUrl} />
           <h3 className="min-w-0 break-words font-semibold leading-snug text-[var(--vy-text)]">{item.name}</h3>
           <p className="-mt-1 truncate text-xs text-[var(--vy-text-muted)]">{item.kind === "SERVICE" ? "Precio de lista · editable" : `SKU ${item.sku}`}</p>
+          <ServesFor names={groupServesFor(group)} />
           <div className="mt-auto flex flex-wrap items-end justify-between gap-2">
             <div className="min-w-0 space-y-1">
             <p className="text-lg font-bold text-[var(--vy-blue-600)]">{item.price === null ? <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Sin precio</span> : formatPesos(item.price)}</p>
@@ -96,6 +104,7 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
             <p className="text-xs text-[var(--vy-text-muted)]">{group.variants.length} {group.kind === "UNIT" ? "versiones" : "diseños"}{group.kind !== "SERVICE" ? ` · ${stock} disponibles` : ""}</p>
             <p className="text-lg font-bold text-[var(--vy-blue-600)]">{price ?? <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Sin precio</span>}</p>
             {group.variants.some(variant => variant.offerApplied) && <OfferTag />}
+            <ServesFor names={groupServesFor(group)} />
           </div>
         </div>
         {inTicket > 0 && !expanded && <span className="flex items-center gap-1 text-xs font-semibold text-[var(--vy-blue-700)]"><ShoppingCart aria-hidden="true" className="size-4" />En el ticket: {inTicket}</span>}

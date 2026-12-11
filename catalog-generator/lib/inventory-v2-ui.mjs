@@ -4,6 +4,7 @@ import { describeFailure } from "./sales-ui.mjs";
 import { formatPesos } from "./pos-ui.mjs";
 import { formatCopCompact } from "./dashboard-ui.mjs";
 import { bogotaToday, formatDay, isCalendarDay } from "./fiado-ui.mjs";
+import { parseCompatibleModels, parseMatchedModels } from "./item-compatibilities-ui.mjs";
 
 const invalid = what => { throw new Error(`No se pudo validar ${what}.`); };
 const digits = value => typeof value === "string" && /^[0-9]+$/.test(value);
@@ -44,7 +45,9 @@ function parseVariant(raw) {
     price: raw.price, cost: raw.cost, termsVersion: raw.termsVersion, imageUrl: raw.imageUrl ?? null, units: parseUnitCounts(raw.units),
     // I-8a: VARIANT (its own photos), GENERAL (those of the product) or NONE; null with an API before I-8a.
     photoSource: PHOTO_SOURCES.includes(raw.photoSource) ? raw.photoSource : null,
-    ...parseCurrentPrice(raw, raw.price), store: parseStore(raw.store, "eligible") };
+    ...parseCurrentPrice(raw, raw.price), store: parseStore(raw.store, "eligible"),
+    // I-10: «También sirve para» and, in a search, the models it was found by («sirve para A37»). [] before I-10.
+    compatibleModels: parseCompatibleModels(raw.compatibleModels), matchedModels: parseMatchedModels(raw.matchedModels) };
 }
 export function parseProduct(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !(raw.kind in KINDS) || !["ACTIVE", "ARCHIVED"].includes(raw.status) || !int(raw.version)
@@ -399,6 +402,11 @@ const ERRORS = {
   VARIANT_HAS_OPEN_SALES: { title: "Hay ventas por entregar con este producto", detail: "Entrégalas o cancélalas en Historial antes de pasar a por unidad: al cancelarlas no habría equipo que devolver.", action: null },
   UNIT_TRACKED: { title: "Este producto es por unidad", detail: "Sus existencias cambian al registrar, vender o marcar equipos, no con entradas o salidas.", action: "reload" },
   // I-8b: quick creation and bulk edit.
+  // I-10: «También sirve para».
+  COMPATIBILITY_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes agregar un modelo a hasta 100 variantes a la vez. Quita algunas y agrega el resto después.", action: null },
+  MODEL_NOT_FOUND: { title: "No encontramos ese modelo", detail: "Búscalo de nuevo en «Agregar modelo».", action: null },
+  DEVICE_RETIRED: { title: "Ese modelo ya no está en uso", detail: "Elige otro modelo o créalo con otro nombre.", action: null },
+  COMPATIBILITY_NOT_FOUND: { title: "La variante ya no tiene ese modelo", detail: "Recarga la ficha para ver la lista actual.", action: "reload" },
   VARIANT_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes crear hasta 100 variantes a la vez. Quita filas o crea el resto después.", action: null },
   VARIANT_REPEATED: { title: "Dos variantes quedan con el mismo nombre", detail: "Cambia sus atributos o quita una. Si agregas a un producto, puede que ya tenga ese diseño.", action: null },
   SKU_REPEATED: { title: "Hay un SKU repetido en la lista", detail: "Cada variante necesita un SKU distinto. Las filas repetidas están marcadas.", action: null },

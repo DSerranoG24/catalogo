@@ -1,0 +1,34 @@
+// Inventario I-10 (docs/inventory-v2-contract.md, 9.15): «También sirve para». Pure rules shared by the repository, the routes and the tests.
+import { searchNormalize, searchTerms } from "./inventory-v2";
+
+/** A compatible model of a variant as the panel and the store see it: no status, no evidence. `labels` are its names (canonical first). */
+export type CompatibleModel = { modelId: string; name: string; brand: string; labels: string[] };
+
+/** The evidence of a compatibility added from «También sirve para»: the seller's own test (contract 9.15). Never personal data. */
+export const SIMPLE_EVIDENCE = { evidenceType: "SELLER_TEST" as const, note: "Agregada por el dueño en «También sirve para»." };
+/** The reason of a compatibility taken out from «También sirve para» (the base asks for one of 3 characters or more). */
+export const SIMPLE_REMOVAL_REASON = "Quitada por el dueño en «También sirve para».";
+/** At most 100 variants per operation, as the quick creation (I-9). */
+export const COMPATIBILITY_VARIANTS_MAX = 100;
+
+/**
+ * «Samsung A37» → brand «Samsung», model «A37»: the first word is the brand, the rest the model. With one word there is no brand
+ * (the form asks for it). The form can change the brand before saving.
+ */
+export function splitDeviceName(text: string) {
+  const words = text.normalize("NFC").trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return { brand: "", model: words.join(" ") };
+  return { brand: words[0]!, model: words.slice(1).join(" ") };
+}
+
+/** Whether the search text names this model: a name or alias contains the compact text, or every word of it (as the search key). */
+export function modelMatches(model: Pick<CompatibleModel, "labels" | "brand">, q: string) {
+  const { compact, words } = searchTerms(q);
+  if (!compact) return false;
+  const keys = model.labels.flatMap(label => [searchNormalize(label), searchNormalize(`${model.brand} ${label}`)]);
+  return keys.some(key => key.includes(compact)) || (words.length > 1 && keys.some(key => words.every(word => key.includes(word))));
+}
+/** The models of a variant that the search text names: «sirve para A37». */
+export const matchedModels = (models: CompatibleModel[], q: string | undefined) => q ? models.filter(model => modelMatches(model, q)).map(model => model.name) : [];
+/** What the panel and the store get of a compatible model. */
+export const compatibleView = (model: CompatibleModel) => ({ modelId: model.modelId, name: model.name, brand: model.brand });

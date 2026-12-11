@@ -126,6 +126,8 @@ export default function PublicProductDetailPage({
             </div>
             {isOnSale && (shown.saleEndsAt || shown.offerEndsOn) && <p className="mt-2 text-xs font-semibold text-[var(--catalog-danger,#b42318)]">Oferta válida hasta {shown.offerEndsOn ? `el ${new Date(`${shown.offerEndsOn}T12:00:00Z`).toLocaleDateString("es-CO", { dateStyle: "long", timeZone: "America/Bogota" })}` : new Date(shown.saleEndsAt!).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}</p>}
             {shown.availability && <p data-product-availability={shown.availability} aria-live="polite" className={`mt-3 text-sm font-semibold ${bodyText}`}>{cartAvailabilityText(shown)}</p>}
+            {/* I-10: the models the chosen variant also fits. */}
+            {variant && variant.compatibleModels.length > 0 && <p data-also-fits className={`mt-3 text-sm ${bodyText}`}><span className="font-semibold">También sirve para:</span> {variant.compatibleModels.join(", ")}</p>}
             {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${optionSurface} ${bodyText}`} muted={mutedText} />}
             <div className={`my-6 border-y py-5 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
               <h2 className={`text-xs font-semibold uppercase ${accent}`}>Detalles</h2>

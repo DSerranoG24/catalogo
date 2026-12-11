@@ -4,11 +4,15 @@ import { bogotaToday } from "../services/expense-dates";
 import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVariantSelect, type StoreReferenceWithVariants, type VariantCartItem } from "../services/public-store";
 import { datosDelNegocio, withBusiness } from "./business-profile.repository";
 import { visibleReferenceWhere } from "../services/store-eligibility";
+import { compatibleModelsFor } from "./item-compatibilities.repository";
 
-type Reader = Pick<Prisma.TransactionClient, "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage" | "inventoryProductImage">;
+type Reader = Pick<Prisma.TransactionClient, "$queryRaw" | "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage" | "inventoryProductImage">;
 // Reads of the public store from the inventory. They never write nor lock, and always filter by the owner of the catalog.
 const open = (publicId: string) => ({ publicId, active: true, archivedAt: null });
 const withVariants = { ...storeReferenceSelect, variants: { select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
+
+/** What the store gets of a compatible model: its names, never its id, brand nor status. */
+const storeModels = (models: { name: string; labels: string[] }[] | undefined) => (models ?? []).map(({ name, labels }) => ({ name, labels }));
 
 function groupBy<T>(rows: T[], key: (row: T) => string) {
   const groups = new Map<string, T[]>();
@@ -28,7 +32,7 @@ export async function findStoreCatalog(publicId: string, database = prisma) {
 export async function findStoreReferences(ownerId: string, database: Reader = prisma, where: Prisma.InventoryProductWhereInput = visibleReferenceWhere): Promise<StoreReferenceWithVariants[]> {
   const { category: _category, images: generalPhotos, ...columns } = storeReferenceSelect, { commercialTerms, images: photos, ...variantColumns } = storeVariantSelect;
   const inVisible = { userId: ownerId, product: { is: where } };
-  const [references, categories, variants, terms, images, general] = await Promise.all([
+  const [references, categories, variants, terms, images, general, models] = await Promise.all([
     database.inventoryProduct.findMany({ where: { ownerId, ...where }, select: { ...columns, categoryId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }),
     database.inventoryCategory.findMany({ where: { ownerId }, select: storeReferenceSelect.category.select }),
     database.inventoryItem.findMany({ where: inVisible, select: { ...variantColumns, productId: true }, orderBy: withVariants.variants.orderBy }),
@@ -36,6 +40,8 @@ export async function findStoreReferences(ownerId: string, database: Reader = pr
     database.inventoryItemImage.findMany({ where: { item: { is: inVisible } }, select: { ...photos.select, inventoryItemId: true }, orderBy: photos.orderBy }),
     // I-8a: the general photos, read once by owner too (same reason as the variants).
     database.inventoryProductImage.findMany({ where: { ownerId, product: { is: where } }, select: { ...generalPhotos.select, productId: true }, orderBy: generalPhotos.orderBy }),
+    // I-10: the compatible models of every variant of the account, in one query.
+    compatibleModelsFor(database, ownerId, null),
   ]);
   const categoryById = new Map(categories.map(category => [category.id, category])), termsByItem = new Map(terms.map(row => [row.itemId, row]));
   const imagesByItem = groupBy(images, image => image.inventoryItemId), variantsByReference = groupBy(variants, variant => variant.productId);
@@ -44,12 +50,15 @@ export async function findStoreReferences(ownerId: string, database: Reader = pr
     const category = categoryId === null ? null : categoryById.get(categoryId);
     // Moved to a category created between two reads: it is in the next one.
     if (category === undefined) return [];
-    return [{ ...reference, category, images: (generalByReference.get(reference.id) ?? []).map(({ productId: _productId, ...image }) => image), variants: (variantsByReference.get(reference.id) ?? []).map(variant => ({ ...variant, commercialTerms: termsByItem.get(variant.id) ?? null, images: imagesByItem.get(variant.id) ?? [] })) }];
+    return [{ ...reference, category, images: (generalByReference.get(reference.id) ?? []).map(({ productId: _productId, ...image }) => image), variants: (variantsByReference.get(reference.id) ?? []).map(variant => ({ ...variant, commercialTerms: termsByItem.get(variant.id) ?? null, images: imagesByItem.get(variant.id) ?? [], compatibleModels: storeModels(models.get(variant.id)) })) }];
   });
 }
 
 export async function findStoreReference(ownerId: string, id: string, database = prisma) {
-  return database.inventoryProduct.findFirst({ where: { id, ownerId, ...visibleReferenceWhere }, select: withVariants });
+  const reference = await database.inventoryProduct.findFirst({ where: { id, ownerId, ...visibleReferenceWhere }, select: withVariants });
+  if (!reference) return null;
+  const models = await compatibleModelsFor(database, ownerId, reference.variants.map(variant => variant.id));
+  return { ...reference, variants: reference.variants.map(variant => ({ ...variant, compatibleModels: storeModels(models.get(variant.id)) })) };
 }
 
 export async function readVariantCart(tx: Prisma.TransactionClient, ownerId: string, items: VariantCartItem[], day: string) {

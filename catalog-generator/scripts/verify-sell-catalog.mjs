@@ -1,6 +1,6 @@
 // I-7: the pure helpers of the Vender grid (cards by reference, search with exact codes, categories and service prices).
 import assert from "node:assert/strict";
-import { applySoldGroups, chipText, groupPrice, groupsFromItems, parseSellCategories, parseSellProducts, parseSellSearch, servicePrice, variantsOf } from "../lib/sell-catalog.mjs";
+import { applySoldGroups, chipText, groupPrice, groupServesFor, groupsFromItems, parseSellCategories, parseSellProducts, parseSellSearch, servicePrice, variantsOf } from "../lib/sell-catalog.mjs";
 
 const product = (id, kind, variants, extra = {}) => ({ id, name: `Ref ${id}`, kind, category: { id: "cat-1", name: "Forros" }, primaryImage: { imageUrl: "https://x/p.png" }, variants, ...extra });
 const v = (id, price, stock, values = [], extra = {}) => ({ id, sku: `SKU-${id}`, name: `Variante ${id}`, price, stock, minimumStock: 1, attributes: values.map(value => ({ name: "Diseño", value })), ...extra });
@@ -66,3 +66,12 @@ const priced = parseSellProducts({ result: { products: [product("p9", "QUANTITY"
 assert.deepEqual(priced.variants.map(row => [row.price, row.listPrice, row.offerApplied]), [["40000", "50000", true], ["45000", "45000", false]]);
 assert.match(groupPrice(priced), /40\.000 – 45\.000/);
 console.log("sell catalog: ok");
+
+// I-10: a card found by a model it also fits says «sirve para»; once per model.
+{
+  const found = parseSellSearch({ result: { exact: null, products: [product("p9", "QUANTITY", [v("n", "25000", 3, ["Negro"], { matchedModels: ["Galaxy A37"] }), v("z", "25000", 1, ["Azul"], { matchedModels: ["Galaxy A37", 5] }), v("r", "25000", 1, ["Rojo"])])] } });
+  assert.deepEqual(found.groups[0].variants.map(variant => variant.servesFor), [["Galaxy A37"], ["Galaxy A37"], []]);
+  assert.deepEqual(groupServesFor(found.groups[0]), ["Galaxy A37"]);
+  assert.deepEqual(groupServesFor(parseSellProducts({ result: { products: [product("p1", "QUANTITY", [v("a", "1", 1)])] } }).groups[0]), [], "without a search, or an API before I-10");
+}
+console.log("I-10: «sirve para» in Vender: ok");

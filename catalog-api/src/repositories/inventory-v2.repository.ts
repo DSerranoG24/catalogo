@@ -19,6 +19,8 @@ import { toDbDate } from "../services/expense-dates";
 import { isStoredFilePath } from "../services/storage-path";
 import { enqueueStoredFiles, isStoredFileInUse } from "./product-image-cleanup.repository";
 import { unitWarranty } from "../services/warranty.service";
+import { compatibleView, matchedModels, type CompatibleModel } from "../services/item-compatibilities";
+import { compatibleModelsFor, makeItemCompatibilityMethods } from "./item-compatibilities.repository";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
@@ -61,7 +63,9 @@ type ProductRow = Prisma.InventoryProductGetPayload<{ include: typeof productInc
 type UnitCounts = ReturnType<typeof unitCounts>;
 /** I-5a: `units` counts the units of a UNIT variant per status (null for other kinds); stock, damagedStock and atSupplierStock equal its buckets. */
 type GeneralPhotos = { images: readonly { id: string; storagePath: string }[] };
-export function variantView(item: VariantRow, reference: GeneralPhotos, units: Map<string, UnitCounts> = new Map()) {
+/** I-10: `models` are the compatible models of each variant («También sirve para»): names only, never statuses. */
+type Models = Map<string, CompatibleModel[]>;
+export function variantView(item: VariantRow, reference: GeneralPhotos, units: Map<string, UnitCounts> = new Map(), models: Models = new Map()) {
   const photos = variantPhotos<{ id: string; storagePath: string }>(reference, item);
   return {
     id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition,
@@ -72,12 +76,13 @@ export function variantView(item: VariantRow, reference: GeneralPhotos, units: M
     termsVersion: item.commercialTerms?.version ?? null, imagePath: photos.photos[0]?.storagePath ?? null,
     // I-8a: VARIANT (its own photos), GENERAL (the ones of the reference) or NONE.
     photoSource: photos.source, units: units.get(item.id) ?? null,
+    compatibleModels: (models.get(item.id) ?? []).map(compatibleView),
   };
 }
-export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map()) {
+export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map(), models: Models = new Map()) {
   // C-5: whether the store shows the reference and each variant, and why not.
   const state = storeState(product);
-  const variants = product.variants.map(variant => ({ ...variantView(variant, product, units), store: state.variants.get(variant.id)! }));
+  const variants = product.variants.map(variant => ({ ...variantView(variant, product, units, models), store: state.variants.get(variant.id)! }));
   // I-8a: the photo of the card in the store; while the reference is not in the store, the one it would have.
   const eligible = eligibleVariants(product), card = cardPhoto<{ id: string; storagePath: string }>(product, eligible.length ? eligible : product.variants);
   const sorted = (key: "price" | "currentPrice") => variants.flatMap(variant => variant[key] === null ? [] : [BigInt(variant[key])]).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
@@ -231,12 +236,13 @@ export function makeInventoryV2Repository(database = prisma) {
   }
   async function viewProducts(tx: Tx, ownerId: string, rows: ProductRow[]) {
     const counts = await unitCountsFor(tx, ownerId, rows.filter(row => row.kind === "UNIT").flatMap(row => row.variants.map(variant => variant.id)));
-    return rows.map(row => productView(row, counts));
+    const models = await compatibleModelsFor(tx, ownerId, rows.flatMap(row => row.variants.map(variant => variant.id)));
+    return { views: rows.map(row => productView(row, counts, models)), models };
   }
-  const productResult = async (tx: Tx, ownerId: string, id: string) => (await viewProducts(tx, ownerId, [await loadProduct(tx, ownerId, id)]))[0]!;
+  const productResult = async (tx: Tx, ownerId: string, id: string) => (await viewProducts(tx, ownerId, [await loadProduct(tx, ownerId, id)])).views[0]!;
   async function viewVariant(tx: Tx, ownerId: string, itemId: string) {
     const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: { ...variantInclude, product: { select: { kind: true, ...generalPhotosSelect } } } });
-    return variantView(item, item.product, item.product.kind === "UNIT" ? await unitCountsFor(tx, ownerId, [itemId]) : new Map());
+    return variantView(item, item.product, item.product.kind === "UNIT" ? await unitCountsFor(tx, ownerId, [itemId]) : new Map(), await compatibleModelsFor(tx, ownerId, [itemId]));
   }
   // ---- I-8a: photos ----
   /** The reference of a photo write, locked; another owner's answers as missing. An archived one is read-only. */
@@ -481,6 +487,8 @@ export function makeInventoryV2Repository(database = prisma) {
   }
 
   return {
+    // I-10: «También sirve para» (contract 9.15).
+    ...makeItemCompatibilityMethods(write, read, fail),
     // ---- I-8b: quick creation (contract 9.11) ----
     /** A reference with up to QUICK_VARIANTS_MAX (100 since I-9) variants, their prices and initial stock in one transaction; a repeated operation answers the same. */
     quickCreateProduct(ownerId: string, input: z.infer<typeof quickCreateSchema>) {
@@ -693,7 +701,10 @@ export function makeInventoryV2Repository(database = prisma) {
         const page = ids.slice(0, PAGE_SIZE).map(row => row.id);
         const rows = await tx.inventoryProduct.findMany({ where: { ownerId, id: { in: page } }, include: productInclude });
         const byId = new Map(rows.map(row => [row.id, row]));
-        return { products: await viewProducts(tx, ownerId, page.map(id => byId.get(id)!)), page: query.page, pageSize: PAGE_SIZE, hasMore: ids.length > PAGE_SIZE };
+        const { views, models } = await viewProducts(tx, ownerId, page.map(id => byId.get(id)!));
+        // I-10: «sirve para A37» on each variant that the search found by a compatible model.
+        const products = query.q ? views.map(view => ({ ...view, variants: view.variants.map(variant => ({ ...variant, matchedModels: matchedModels(models.get(variant.id) ?? [], query.q) })) })) : views;
+        return { products, page: query.page, pageSize: PAGE_SIZE, hasMore: ids.length > PAGE_SIZE };
       });
     },
     getProduct(ownerId: string, id: string) {
@@ -711,7 +722,7 @@ export function makeInventoryV2Repository(database = prisma) {
           entry.variantIds.push(row.set.inventoryItemId);
           models.set(row.modelId, entry);
         }
-        return { product: (await viewProducts(tx, ownerId, [product]))[0]!, compatibleModels: [...models.values()].map(model => ({ ...model, variantIds: model.variantIds.sort() })) };
+        return { product: (await viewProducts(tx, ownerId, [product])).views[0]!, compatibleModels: [...models.values()].map(model => ({ ...model, variantIds: model.variantIds.sort() })) };
       });
     },
     createProduct(ownerId: string, input: z.infer<typeof createProductSchema>) {
@@ -950,7 +961,8 @@ export function makeInventoryV2Repository(database = prisma) {
           else { hits.unshift({ productId: unit.item.productId, exact: true, relevance: 0, available: unit.item.stock > 0, variantIds: [unit.itemId] }); if (hits.length > limit) hits.pop(); }
         }
         const products = await tx.inventoryProduct.findMany({ where: { ownerId, id: { in: hits.map(hit => hit.productId) } }, include: productInclude });
-        const byId = new Map(products.map(product => [product.id, productView(product)]));
+        const models = await compatibleModelsFor(tx, ownerId, hits.flatMap(hit => hit.variantIds));
+        const byId = new Map(products.map(product => [product.id, productView(product, new Map(), models)]));
         const raw = q.trim(), sku = raw.toUpperCase();
         const exacts: { productId: string; variantId: string; matchedBy: "SKU" | "BARCODE" }[] = [];
         const groups = hits.map(hit => {
@@ -959,7 +971,9 @@ export function makeInventoryV2Repository(database = prisma) {
             const matchedBy = variant.sku === sku ? "SKU" as const : variant.barcode !== null && variant.barcode === raw ? "BARCODE" as const : null;
             if (matchedBy) exacts.push({ productId: product.id, variantId: variant.id, matchedBy });
             return { id: variant.id, name: variant.name, sku: variant.sku, attributes: variant.attributes, condition: variant.condition, price: variant.price, currentPrice: variant.currentPrice, offerApplied: variant.offerApplied, offer: variant.offer, minimumStock: variant.minimumStock,
-              available: variant.stock, damaged: variant.damagedStock, imagePath: variant.imagePath, exact: matchedBy !== null };
+              available: variant.stock, damaged: variant.damagedStock, imagePath: variant.imagePath, exact: matchedBy !== null,
+              // I-10: «sirve para A37» when the search found it by a compatible model.
+              compatibleModels: variant.compatibleModels, matchedModels: matchedModels(models.get(variant.id) ?? [], q) };
           });
           // I-7: kind tells Vender a service (no stock, editable price) and a phone (its unit).
           return { id: product.id, name: product.name, kind: product.kind, category: product.category, brand: product.brand, imagePath: product.cardImage?.imagePath ?? null,
@@ -1003,7 +1017,7 @@ export function makeInventoryV2Repository(database = prisma) {
         await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: plan.counters.stock, damagedStock: plan.counters.damagedStock, atSupplierStock: plan.counters.atSupplierStock } });
         const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, include: variantInclude });
         return { result: {
-          variant: variantView(item, product),
+          variant: variantView(item, product, undefined, await compatibleModelsFor(tx, ownerId, [itemId])),
           movements: movements.map(movementView),
           loss: plan.loss ? { unitCost: plan.loss.unitCost.toString(), total: plan.loss.total.toString() } : null,
           writeOffWithoutCost: plan.writeOff && !plan.loss,

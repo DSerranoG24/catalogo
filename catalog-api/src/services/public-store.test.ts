@@ -132,15 +132,17 @@ const PRIVATE = { sku: "SKU-PRIVADO", barcode: "7701234567890", imei: "356938035
 const STOCK = 987_654, MINIMUM = 13_579;
 const ANSWER_KEYS = {
   store: ["source", "publicId", "name", "slug", "description", "logoUrl", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl", "template", "themePreset", "layoutPreset"],
-  product: ["id", "name", "brand", "description", "category", "images", "featured", "price", "hasOffer", "availability", "variantCount", "variantLabels", "variantId"],
-  variant: ["id", "label", "images", "price", "listPrice", "offerEndsOn", "availability"],
+  product: ["id", "name", "brand", "description", "category", "images", "featured", "price", "hasOffer", "availability", "variantCount", "variantLabels", "modelNames", "variantId"],
+  variant: ["id", "label", "images", "price", "listPrice", "offerEndsOn", "availability", "compatibleModels"],
   line: ["inventoryItemId", "quantity", "priceChanged", "subtotal", "variant"],
 };
 const sameKeys = (value: object, keys: string[]) => assert.deepEqual(Object.keys(value).sort(), [...keys].sort());
 
 /** The rows carry every private column, as if a query selected too much. */
 const dirty = () => {
-  const item = { ...variant(uuid(1), { stock: STOCK, minimumStock: MINIMUM, commercialTerms: { ...terms(50_000n, [40_000n, DAY, DAY]), referenceUnitCost: PRIVATE.referenceUnitCost } as never }), ...PRIVATE, units: [{ imei: PRIVATE.imei }] };
+  const item = { ...variant(uuid(1), { stock: STOCK, minimumStock: MINIMUM, commercialTerms: { ...terms(50_000n, [40_000n, DAY, DAY]), referenceUnitCost: PRIVATE.referenceUnitCost } as never }), ...PRIVATE, units: [{ imei: PRIVATE.imei }],
+    // I-10: a compatible model as if the query brought its id, brand and status: only its names reach the store.
+    compatibleModels: [{ name: "Galaxy A37", labels: ["Galaxy A37", "A37"], modelId: "modelo-privado", brand: "marca-privada", status: "PENDING" }] as never };
   const row = { ...reference(uuid(2), { featuredAt: new Date(), category: category("c", 0), variants: [item] }), ...PRIVATE, ownerId: "owner-privado" };
   return { item, row, catalog: { ...catalog({ logoUrl: "logo.webp", banners: [{ id: "b", imagePath: "banner.webp", title: "Banner", subtitle: null, linkType: "PRODUCT", linkValue: uuid(2), position: 0 }] }), quotationTerms: "privado" } as StoreCatalog };
 };
@@ -175,7 +177,7 @@ test("whitelist: no public answer has a cost, SKU, barcode, IMEI, supplier, buck
       quote: await call("/public/quote", { items: [line] }), changed: await call("/public/quote", { items: [{ ...line, unitPrice: "50000" }] }),
     };
     assert.deepEqual(Object.values(answers).map(answer => answer.status), [200, 200, 200, 200, 409]);
-    const secrets = [...Object.values(PRIVATE), STOCK, MINIMUM, "owner-privado", "privado"].filter(value => value !== undefined).map(String);
+    const secrets = [...Object.values(PRIVATE), STOCK, MINIMUM, "owner-privado", "privado", "modelo-privado", "marca-privada", "PENDING"].filter(value => value !== undefined).map(String);
     for (const [name, { text }] of Object.entries(answers)) {
       for (const secret of secrets) assert.ok(!text.includes(secret), `${name}: ${secret}`);
       // `available` and `availability` are states, not numbers.
@@ -186,6 +188,8 @@ test("whitelist: no public answer has a cost, SKU, barcode, IMEI, supplier, buck
     assert.deepEqual([categories, featuredProductIds, products.length], [[{ id: "c", name: "Categoría c" }], [], 1]);
     sameKeys(products[0], ANSWER_KEYS.product); sameKeys(banners[0], ["id", "title", "subtitle", "linkType", "linkValue", "position", "imageUrl"]);
     sameKeys(answers.product.body.product, [...ANSWER_KEYS.product, "variants"]); sameKeys(answers.product.body.product.variants[0], ANSWER_KEYS.variant);
+    // I-10: the store searches by the names and aliases of the compatible models and shows the canonical ones.
+    assert.deepEqual([products[0].modelNames, answers.product.body.product.variants[0].compatibleModels], [["Galaxy A37", "A37"], ["Galaxy A37"]]);
     for (const { quote } of [answers.quote.body, answers.changed.body]) {
       sameKeys(quote, ["available", "priceChanged", "total", "lines"]); sameKeys(quote.lines[0], ANSWER_KEYS.line);
       sameKeys(quote.lines[0].variant, [...ANSWER_KEYS.variant, "productId", "name", "category"]);

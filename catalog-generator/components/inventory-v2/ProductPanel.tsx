@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, Minus, Plus, Smartphone, Tag, X } from "lucide-react";
+import { Archive, Link2, Minus, Plus, Smartphone, Tag, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
-import InventoryCompatibilities from "@/components/inventory/InventoryCompatibilities";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
-  type BucketAction, type Category, type CompatibleModel, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+  type BucketAction, type Category, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog } from "./dialogs";
+import { AlsoFits, BulkCompatibilityDialog } from "./compatibility";
 import { QuickProductSheet } from "./quick";
 import { GeneralPhotos, VariantPhotos } from "./photos";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
@@ -69,14 +69,14 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   /** C-5: the list changed this product (shown or hidden in the store): read it again, keeping the tab. */ refreshKey?: number;
 }) {
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<{ revision: number; product: Product | null; models: CompatibleModel[]; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
+  const [state, setState] = useState<{ revision: number; product: Product | null; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
   const [tab, setTab] = useState<TabId>(variantId || unitId ? "stock" : "variants");
   const [currentId, setCurrentId] = useState<string | null>(variantId);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
   // I-8b: «Agregar variantes» opens the quick form with the values of a variant to copy; a key per opening starts it clean.
   const [adding, setAdding] = useState<number | null>(null), [errors, setErrors] = useState<string[]>([]);
-  const [bulk, setBulk] = useState(false);
+  const [bulk, setBulk] = useState(false), [fits, setFits] = useState<number | null>(null);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
   const [movement, setMovement] = useState({ type: "IN", quantity: "1", reason: "" });
@@ -88,8 +88,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   useEffect(() => {
     let active = true;
     apiRequest<unknown>(`/inventory/products/${productId}`).then(parseProductDetail).then(
-      value => { if (active) setState({ revision, product: value.product, models: value.compatibleModels, error: null }); },
-      cause => { if (active) setState(current => ({ revision, product: current?.product ?? null, models: current?.models ?? [], error: inventoryFailure(cause) })); });
+      value => { if (active) setState({ revision, product: value.product, error: null }); },
+      cause => { if (active) setState(current => ({ revision, product: current?.product ?? null, error: inventoryFailure(cause) })); });
     return () => { active = false; };
   }, [productId, revision, refreshKey]);
   const product = state?.product ?? null;
@@ -158,7 +158,9 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         <tbody>{product.variants.map(row => <tr key={row.id} data-variant-row={row.id} aria-current={row.id === variant?.id ? "true" : undefined} className={`border-t border-[var(--vy-border)] ${row.id === variant?.id ? "bg-[#F5F8FF]" : ""}`}>
           <td className="py-2"><input type="checkbox" aria-label={`Seleccionar ${variantLabel(row, product)}`} checked={checked.has(row.id)} disabled={archived}
             onChange={event => setChecked(current => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} className="size-5" /></td>
-          <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span></button>
+          <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span>
+            {/* I-10: the models it also fits, at a glance before choosing variants for «Agregar compatibilidad». */}
+            {row.compatibleModels.length > 0 && <span data-row-fits className="block text-xs font-semibold text-[#5925DC]">También: {row.compatibleModels.map(model => model.name).join(", ")}</span>}</button>
             {(row.offer || (!service && variantStoreText(row))) && <span className="mt-1 flex flex-wrap gap-1">{row.offer && <OfferState offer={row.offer} short />}
               {!service && variantStoreText(row) && <span data-variant-store className="rounded-full border border-[#F9DBAF] bg-[#FFF6ED] px-2 py-0.5 text-xs font-semibold text-[#B93815]">{variantStoreText(row)}</span>}</span>}</td>
           <td className="py-2 text-right"><span className="block font-semibold">{row.currentPrice ? formatPesos(row.currentPrice) : "Sin precio"}</span>
@@ -166,8 +168,12 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
           {service ? <td className="py-2 pl-3 text-right text-[var(--vy-text-muted)]">—</td> : <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td>}</tr>)}</tbody></table>
       {selected.length > 0 && <div data-selection-bar className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E8EFFE] p-3">
         <span className="flex items-center gap-2 font-semibold text-[var(--vy-blue-700)]"><Tag aria-hidden="true" className="size-5" />{selected.length} {selected.length === 1 ? "seleccionada" : "seleccionadas"}</span>
-        <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Editar precio, costo o mínimo</button>
+        <span className="flex flex-wrap gap-2">
+          {/* I-10: one model to the chosen variants at once. */}
+          <button type="button" data-open-bulk-compatibility onClick={() => setFits(Date.now())} className={`${secondary} min-h-11`}><Link2 aria-hidden="true" className="size-4" />Agregar compatibilidad</button>
+          <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Editar precio, costo o mínimo</button></span>
       </div>}
+      {fits !== null && <BulkCompatibilityDialog key={fits} open onOpenChange={value => { if (!value) setFits(null); }} variants={selected} onDone={text => { setFits(null); setChecked(new Set()); changed(text); }} />}
       {bulk && <BulkPriceDialog open onOpenChange={setBulk} product={product} variants={selected} onReload={reload} onDone={text => { setBulk(false); setChecked(new Set()); changed(text); }} />}
     </div>}
 
@@ -225,13 +231,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.price}:${variant.cost}`} product={product} variant={variant} command={command} onSaved={changed} />
       {product.store && <OfferSection key={`offer-${variant.id}:${variant.offer ? `${variant.offer.price}:${variant.offer.startsOn}:${variant.offer.endsOn}` : ""}`} product={product} variant={variant} command={command} onSaved={changed} />}
       <VariantPhotos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
-      <section aria-labelledby="compatible-title" className="space-y-2">
-        <h3 id="compatible-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Compatible con</h3>
-        {state!.models.length ? <p className="flex flex-wrap gap-1.5">{state!.models.map(model => <span key={model.modelId} className="rounded-full bg-[#F4F3FF] px-3 py-1 text-sm font-semibold text-[#5925DC]">{model.name}</span>)}</p>
-          : <p className="text-sm text-[var(--vy-text-muted)]">Sin compatibilidades.</p>}
-        <details className="rounded-2xl border border-[var(--vy-border)] p-3 [&_section]:border-0 [&_section]:p-0"><summary className={`min-h-11 cursor-pointer py-2 font-semibold ${focus}`}>Compatibilidades de {variantLabel(variant, product)}</summary>
-          <InventoryCompatibilities key={`compatibility-${variant.id}`} itemId={variant.id} /></details>
-      </section>
+      {/* I-10: «También sirve para», per variant (the old section with statuses and «pendiente» was retired). */}
+      <AlsoFits key={`fits-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       {/* I-5b: a product by quantity can become one by unit (phones with their IMEI). */}
       {!archived && product.kind === "QUANTITY" && <button type="button" data-open-convert onClick={() => setConvert(Date.now())} className={`${secondary} w-full`}><Smartphone aria-hidden="true" className="size-4" />Convertir a por unidad (IMEI)</button>}
       {!archived && <button type="button" data-archive onClick={() => void command.send({ action: "archive", resourceId: product.id, path: `/inventory/products/${product.id}/archive`, label: "Archivando…", body: { expectedVersion: product.version } }, () => changed("Producto archivado."))}

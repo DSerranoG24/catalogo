@@ -885,13 +885,92 @@ Pruebas:
 - API: `src/routes/inventory-v2.routes.test.ts` (100 aceptadas, 101 con su mensaje y `max: 100` en las dos rutas) y `test:quick-create-postgres` (etapa I-9: 100 variantes con códigos, stock y entradas en una operación, con el tiempo; la repetición devuelve lo mismo sin escribir; 100 más a la misma referencia; un nombre que ya tiene; 101 rechazadas en las dos rutas sin crear nada).
 - Frontend: `scripts/verify-inventory-quick-ui.mjs` (pegar con y sin tabulaciones, dos columnas como código o como stock, líneas vacías, más de 100, valores propios, nombres y códigos repetidos, nombres de la referencia, costo con stock, lista sin nombres, aviso de atributo repetido, `VARIANT_LIMIT` con el `max` de la API) y `test:inventory-browser` a 1440 y 375 px (pegar 20 modelos con código y stock, dos columnas con la pregunta Código / Stock a 375 px, errores por fila, «Más», Enter, el modo avanzado con el aviso de atributo repetido y sus dos salidas, y 5 variantes más a la referencia de 67). `test:units-browser` y `test:inventory-e2e` siguen pasando con el formulario nuevo.
 
+### 9.15 I-10 implementada (compatibilidades simples: «También sirve para»)
+
+Implementada el 11/12/2026 en la rama `i-10`, sobre `main` (`8519bdf`, con I-9 publicada). **Sin migración.** Caso del dueño: un forro de «Samsung A36» también sirve para el «A37». Decirlo debe tomar segundos, y buscar «A37» debe encontrarlo en Inventario, en Vender y en la tienda.
+
+Código:
+- API: `src/repositories/item-compatibilities.repository.ts` (escrituras, sugerencias, historial y la lectura `compatibleModelsFor`, una sola consulta), `src/services/item-compatibilities.ts` (reglas puras) y las rutas en `src/routes/inventory-v2.routes.ts`.
+- Panel: `components/inventory-v2/compatibility.tsx` y `lib/item-compatibilities-ui.mjs`.
+
+#### Diagnóstico (antes de I-10)
+
+- Las compatibilidades ya vivían en la **variante**: un `CompatibilitySet` por artículo de inventario y una fila `ItemCompatibility` por (conjunto, modelo), con estados `PENDING`, `VERIFIED`, `REJECTED` y `WITHDRAWN`, evidencia y motivo. La ficha mostraba la unión de toda la referencia («Compatible con») y, debajo, la pantalla técnica de I-1 (diccionario de marcas y modelos, estados, evidencias, «Añadir como pendiente» y auditoría en crudo).
+- El `searchKey` de cada variante ya incluía los nombres y alias de sus modelos `PENDING` o `VERIFIED` (conjunto, modelo y nombre no retirados; la marca del modelo no entra), y triggers de la base lo recalculan al insertar o cambiar una compatibilidad, un nombre o un modelo.
+- La base exige: `VERIFIED` con `verifiedAt`, `verifiedById` = dueño, tipo de evidencia y una referencia o nota; `REJECTED` y `WITHDRAWN` con un motivo de 3 caracteres o más; las demás sin verificación. El historial (`compatibility_events`) y los recibos son inmutables. Nada de esto pide una migración para I-10.
+
+#### API
+
+| Ruta | Cuerpo | Respuesta | Errores |
+| --- | --- | --- | --- |
+| `GET /inventory/device-models/suggest?q=` (nueva, lectura) | — | `models[]` (`modelId`, `name`, `brand`, `alias`; hasta 10) y `proposal` (`brand`, `model`, `brandExists`) | 400 `INVALID_INVENTORY_QUERY` |
+| `POST /inventory/compatibilities` (nueva) | `operationId`, `requestId?`, `itemIds` (1 a 100, sin repetir) y `model`: `{ modelId }` o `{ brandName, modelName }` | `model` (`modelId`, `name`, `brand`), `created` (`brand`, `model`), `added`, `alreadyThere` y `variants[]` (`id`, `compatibleModels`) | 400 `COMPATIBILITY_LIMIT` (`max: 100`); 404 `VARIANT_NOT_FOUND` (también de otra cuenta), `MODEL_NOT_FOUND`; 409 `DEVICE_RETIRED`, `IDEMPOTENCY_CONFLICT` |
+| `POST /inventory/variants/:id/compatibilities/remove` (nueva) | `operationId`, `requestId?`, `modelId` | `removed` y `variant` (`id`, `compatibleModels`) | 404 `VARIANT_NOT_FOUND`, `COMPATIBILITY_NOT_FOUND`; 409 `IDEMPOTENCY_CONFLICT` |
+| `GET /inventory/variants/:id/compatibilities/history?page=` (nueva, lectura) | — | `items[]` (`id`, `occurredAt`, `action`: `ADDED` o `REMOVED`, `model`), 25 por página | 404 `VARIANT_NOT_FOUND` |
+
+- **Agregar** es una sola transacción idempotente (recibo `COMPATIBILITY_SIMPLE_ADD`), con los bloqueos `group` de Inventario v2 (`lockInventoryOwner`, identidad y `compatibility-v1`, los mismos de la API de I-1): no hay bloqueo nuevo y no mueve dinero ni existencias.
+  - **El modelo:** por `modelId` (de la cuenta, no retirado) o por nombre. La marca se reutiliza si su nombre o un alias coincide (`normalizedKey`: minúsculas y espacios colapsados); el modelo, si un nombre o alias de esa marca coincide. Si no existen, se crean con su nombre canónico y sus eventos (`BRAND`/`BRAND_NAME`/`MODEL`/`MODEL_NAME`), como en I-1.
+  - **Cada variante:** crea su conjunto si falta (evento `SET`). Una compatibilidad nueva nace `VERIFIED`, con `verifiedAt`, `verifiedById` = dueño, evidencia `SELLER_TEST` y la nota «Agregada por el dueño en «También sirve para».». Una que ya estaba `VERIFIED` cuenta en `alreadyThere` y no escribe nada.
+  - **Una que estaba `PENDING`, `WITHDRAWN` o `REJECTED` pasa directo a `VERIFIED`**, en la misma fila, con un evento `STATUS_CHANGED`. La API de I-1 exige pasar antes por `PENDING`; esta ruta no, porque agregar es la decisión del dueño de que sirve (la base lo permite).
+  - Con 101 variantes, `COMPATIBILITY_LIMIT` sin escribir nada.
+- **Quitar** (recibo `COMPATIBILITY_SIMPLE_REMOVE`) deja la fila en `WITHDRAWN` con el motivo «Quitada por el dueño en «También sirve para».», sin verificación, y un evento `STATUS_CHANGED`. Nunca se borra. Si ya estaba fuera, responde `removed: false` sin escribir.
+- **El `searchKey`** lo recalcula la base al agregar y al quitar (trigger `item_compatibilities_search_keys`); el ensayo lo comprueba en las dos direcciones.
+- **Las vistas** de Inventario (`GET /inventory/products`, `GET /inventory/products/:id`, la variante de las escrituras) traen en cada variante `compatibleModels` (`modelId`, `name`, `brand`; sin estados ni evidencias), en el orden en que se agregaron. Con `q`, `GET /inventory/products` y `GET /inventory/search` (Vender) añaden `matchedModels`: los nombres de los modelos que la búsqueda nombra («sirve para A37»). `GET /inventory/products/:id` conserva `compatibleModels` a nivel de referencia para el panel anterior.
+- **Activa** significa lo mismo que en el `searchKey`: `PENDING` o `VERIFIED`, con conjunto y modelo no retirados. Las `PENDING` de la pantalla anterior se muestran como las demás y no se distinguen.
+
+#### Tienda (sin SKU)
+
+- **Tarjeta:** `modelNames`, con los nombres y alias de los modelos de sus variantes visibles. La búsqueda del navegador (`matchesStoreSearch`) los suma al nombre, la marca, la descripción, la categoría y las etiquetas de variante. Nunca SKU, código de barras, `searchKey`, ids, estados ni la marca del modelo.
+- **Detalle:** cada variante trae `compatibleModels` (nombres canónicos) y la página muestra «También sirve para: Galaxy A37» para la variante elegida. El selector de C-9 puede leerlo de ahí.
+- La lista lee los modelos de toda la cuenta en una sola consulta más (12 en total con 10 000 variantes, `test:store-inventory-postgres`).
+
+#### Pantalla
+
+- **Ficha → Ficha, en cada variante: «También sirve para».**
+  - **Chips** con el modelo («Samsung Galaxy A37»: la marca delante si el nombre no la tiene) y una × para quitarlo.
+  - **Un solo campo, «Agregar modelo»,** con autocompletado de los modelos y marcas de la cuenta, por nombre o alias, sin tildes ni espacios. Los que la variante ya tiene no se ofrecen.
+  - **Si no existe,** la última opción es «Crear «Samsung A37»». Abre una línea con la marca (la primera palabra, editable) y el modelo; la marca se reutiliza si ya existe.
+  - **«Historial»**, discreto, abre la lista de lo agregado y quitado, con su fecha. Sin estados ni evidencias.
+- **Varias a la vez: «Agregar compatibilidad».** Aparece en la barra de selección de las variantes de la ficha y en la de productos de la lista (todas sus variantes). Elige un modelo (o lo crea) y lo agrega en una operación. Con más de 100 lo dice antes de enviar.
+- **«Sirve para A37»:** en la lista de Inventario al buscar, y en las tarjetas de Vender.
+- **Retirado del panel:** la sección «Compatible con», el bloque «Compatibilidades de …» (`components/inventory/InventoryCompatibilities.tsx`), sus parsers (`lib/compatibilities.mjs`) y sus pruebas (`scripts/verify-compatibilities.mjs` y `scripts/verify-compatibilities-browser.mjs`, con el script `test:compatibilities-browser`). Con ellos se van los estados, las evidencias y los botones «pendiente».
+- **Errores:** ningún código en crudo; `COMPATIBILITY_LIMIT`, `MODEL_NOT_FOUND`, `DEVICE_RETIRED` y `COMPATIBILITY_NOT_FOUND` tienen su texto.
+
+#### API anterior (se mantiene)
+
+Las rutas de I-1 (`/device-brands`, `/device-models`, `/inventory/items/:id/compatibilities` y `/inventory/items/:id/compatibility-events`) **siguen publicadas**:
+- el panel publicado las usa durante el despliegue simultáneo;
+- el diálogo «Agrupar» del panel nuevo usa `GET /device-models/:id` para nombrar los conflictos de compatibilidad.
+
+Retirarlas es una fase posterior, cuando el panel nuevo esté publicado y «Agrupar» lea el nombre de otra fuente.
+
+#### Despliegue simultáneo
+
+Sin migración: se puede publicar en cualquier orden.
+
+- **API nueva con el panel anterior:** sin cambios visibles. Las respuestas traen campos de más que el panel anterior ignora, y su pantalla de compatibilidades sigue funcionando con la API de I-1.
+- **Panel nuevo con la API anterior:** las variantes llegan sin `compatibleModels`, así que «También sirve para» se ve vacía. Agregar, sugerir o quitar responde 404, y el panel lo muestra en español sin escribir nada. La tienda no trae `modelNames` y busca como antes. Es transitorio.
+
+Pruebas:
+- API:
+  - `src/services/item-compatibilities.test.ts` (marca y modelo de un texto, coincidencias sin tildes ni espacios y «sirve para»);
+  - `src/routes/inventory-v2.routes.test.ts` (100 aceptadas, 101 con `COMPATIBILITY_LIMIT`, cuerpos estrictos, dueño de la sesión y errores en español);
+  - `src/services/public-store.test.ts` (la tienda solo recibe nombres: ni id, ni marca, ni estado);
+  - `test:simple-compatibilities-postgres`, 10 etapas: marca y modelo nuevos; idempotencia; modelo existente por nombre o id; sugerencias; «A37» en Inventario y en Vender; quitar y volver a agregar con el `searchKey` en las dos direcciones y el historial; una `PENDING` heredada; 100 variantes (1,13 s en PostgreSQL local; la repetición, 7 ms) y 101 rechazadas; otra cuenta con 404; la tienda por nombres y nunca por SKU.
+- Frontend:
+  - `scripts/verify-item-compatibilities-ui.mjs`;
+  - `scripts/verify-public-store.mjs` (búsqueda por `modelNames`, nunca por SKU);
+  - `scripts/verify-sell-catalog.mjs` («sirve para» en Vender);
+  - `test:inventory-browser` a 1440 y 375 px: chips, autocompletado, crear modelo, quitar, historial, la acción masiva desde la ficha y desde la lista, y «Sirve para» al buscar;
+  - `verify-ui-pilot.mjs --https-api --public-store` a 1440 y 375 px: búsqueda «a37» y «Galaxy A57», ninguna por SKU, y «También sirve para» en el detalle.
+
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
 - Ventas, Cartera, lotes y publicaciones existentes siguen igual tras I-1 (mismas pruebas en verde).
 - La comprobación «stock = suma del libro» se hace **por cubo**: `stock`, `damagedStock` y `atSupplierStock` = suma de las filas del libro de su cubo. Para `UNIT`, disponible = unidades `AVAILABLE`.
 - Desde la fase de Catálogo, el precio vigente (con oferta) es el mismo en Vender y en la tienda para una misma variante y momento.
 - Una baja registra la pérdida con su costo copiado. Un reclamo nunca crea una venta ni mueve dinero.
-- La búsqueda encuentra por modelo compatible, atributo, SKU, código de barras e IMEI («13pro», «iphone13pro», «marmol»).
+- La búsqueda encuentra por modelo compatible, atributo, SKU, código de barras e IMEI («13pro», «iphone13pro», «marmol»). Desde I-10, la tienda también encuentra por modelo compatible, nunca por SKU.
 
 ## 11. Preguntas abiertas
 Ninguna.

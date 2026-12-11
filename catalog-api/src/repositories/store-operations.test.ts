@@ -69,6 +69,8 @@ function fake() {
       if (text.includes("FROM business_profiles")) return state.profile ? [{ ownerId: owner }] : [];
       if (text.includes("FROM inventory_categories")) return state.categories.map(({ id }) => ({ id }));
       if (text.includes("FROM inventory_products")) return [{ status: "ACTIVE", kind: "QUANTITY", featuredAt: state.featured }];
+      // I-10: the compatible models of the store (none here).
+      if (text.includes("FROM item_compatibilities")) return [];
       throw new Error(`Unexpected query ${text.slice(0, 80)}`);
     };
     if (typeof key === "string" && delegates[key]) return delegates[key];

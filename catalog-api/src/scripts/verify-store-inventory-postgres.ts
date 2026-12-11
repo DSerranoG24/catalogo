@@ -114,7 +114,7 @@ async function main() {
       const { images, ...card } = product(cover.id);
       assert.equal(images.length, 1);
       assert.deepEqual(card, { id: cover.id, name: "Forro iPhone 13", brand: "Genérica", description: "Silicona", category: { id: cases.id, name: "Forros" }, featured: true,
-        price: { min: "40000", max: "60000", listPrice: "50000", offerEndsOn: plus(1) }, hasOffer: true, availability: "AVAILABLE", variantCount: 3, variantId: null, variantLabels: ["Mármol negro", "Rojo", "Azul"] });
+        price: { min: "40000", max: "60000", listPrice: "50000", offerEndsOn: plus(1) }, hasOffer: true, availability: "AVAILABLE", variantCount: 3, variantId: null, variantLabels: ["Mármol negro", "Rojo", "Azul"], modelNames: [] });
       assert.deepEqual([product(phone.id).availability, product(phone.id).price.min, product(phone.id).variantId], ["AVAILABLE", "2400000000", phone.variants[0]]);
       assert.deepEqual([product(cable.id).availability, product(cable.id).category], ["LOW", { id: "otros", name: "Otros" }]);
       assert.deepEqual([product(paused.id).price, product(paused.id).hasOffer], [{ min: "24000", max: "24000", listPrice: null, offerEndsOn: null }, false], "a paused offer is not shown");
@@ -127,9 +127,9 @@ async function main() {
     await check("Detail: by the id of the reference, with its eligible variants; nothing else is found", async () => {
       const answer = await read(`${id}/products/${cover.id}`); assert.equal(answer.status, 200); clean(answer);
       assert.deepEqual(answer.body.product.variants.map(({ images: _images, ...row }: { images: unknown }) => row), [
-        { id: marble, label: "Mármol negro", price: "40000", listPrice: "50000", offerEndsOn: plus(1), availability: "AVAILABLE" },
-        { id: red, label: "Rojo", price: "45000", listPrice: null, offerEndsOn: null, availability: "LOW" },
-        { id: blue, label: "Azul", price: "60000", listPrice: null, offerEndsOn: null, availability: "OUT" },
+        { id: marble, label: "Mármol negro", price: "40000", listPrice: "50000", offerEndsOn: plus(1), availability: "AVAILABLE", compatibleModels: [] },
+        { id: red, label: "Rojo", price: "45000", listPrice: null, offerEndsOn: null, availability: "LOW", compatibleModels: [] },
+        { id: blue, label: "Azul", price: "60000", listPrice: null, offerEndsOn: null, availability: "OUT", compatibleModels: [] },
       ]);
       const unit = await read(`${id}/products/${phone.id}`); clean(unit);
       assert.equal(unit.body.product.variants[0].label, "Negro · Reacondicionado");
@@ -243,8 +243,8 @@ async function main() {
         const small = await list(id); await list(big.catalog.publicId);
         const large = await list(big.catalog.publicId);
         assert.equal(large.page.products.length, REFERENCES); assert.equal(large.page.products.reduce((sum, row) => sum + row.variantCount, 0), VARIANTS);
-        // I-8a: one more query per page (the general photos, read once per account): 11.
-        assert.ok(large.queries <= small.queries && large.queries <= 11, `queries: ${small.queries} → ${large.queries}`);
+        // I-8a: one more query per page (the general photos, read once per account): 11. I-10: the compatible models, one more: 12.
+        assert.ok(large.queries <= small.queries && large.queries <= 12, `queries: ${small.queries} → ${large.queries}`);
         Object.assign(performanceReport, { consultas: large.queries, lecturaMs: Math.round(large.readMs), construccionMs: Math.round(large.buildMs) });
       } finally { await counted.$disconnect(); }
 

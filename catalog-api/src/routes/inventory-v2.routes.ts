@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
+  addCompatibilitySchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, removeCompatibilitySchema,
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
@@ -76,6 +77,11 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   IMAGE_REQUIRED: [400, "Elige una foto."],
   IMAGE_INVALID: [400, "La foto debe ser JPG, PNG o WebP de hasta 5 MB."],
   IMAGE_UPLOAD_FAILED: [503, "No se pudo subir la foto. Intenta de nuevo."],
+  // I-10: «También sirve para» (contract 9.15).
+  COMPATIBILITY_LIMIT: [400, `Puedes agregar un modelo a hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
+  MODEL_NOT_FOUND: [404, "No encontramos ese modelo. Búscalo de nuevo."],
+  DEVICE_RETIRED: [409, "Ese modelo o su marca ya no están en uso. Elige otro."],
+  COMPATIBILITY_NOT_FOUND: [404, "Esta variante no tiene ese modelo. Recarga la ficha."],
 };
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
@@ -157,6 +163,14 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.put("/variants/:id/offer", authentication, body, route((owner, req) => repository.setOffer(owner, id(req), setOfferSchema.parse(req.body))));
   router.post("/variants/:id/offer/remove", authentication, body, route((owner, req) => repository.removeOffer(owner, id(req), removeOfferSchema.parse(req.body))));
   router.get("/summary", authentication, route((owner, req) => { if (Object.keys(req.query).length) throw new z.ZodError([]); return repository.summary(owner); }, true));
+  // I-10: «También sirve para» (contract 9.15).
+  router.get("/device-models/suggest", authentication, route((owner, req) => repository.suggestDeviceModels(owner, deviceSuggestSchema.parse(req.query).q), true));
+  router.post("/compatibilities", authentication, body, route((owner, req) => {
+    if (Array.isArray(req.body?.itemIds) && req.body.itemIds.length > COMPATIBILITY_VARIANTS_MAX) throw new InventoryV2Error("COMPATIBILITY_LIMIT", { max: COMPATIBILITY_VARIANTS_MAX });
+    return repository.addCompatibility(owner, addCompatibilitySchema.parse(req.body));
+  }));
+  router.post("/variants/:id/compatibilities/remove", authentication, body, route((owner, req) => repository.removeCompatibility(owner, id(req), removeCompatibilitySchema.parse(req.body))));
+  router.get("/variants/:id/compatibilities/history", authentication, route((owner, req) => repository.compatibilityHistory(owner, id(req), compatibilityHistorySchema.parse(req.query).page), true));
   router.get("/search", authentication, route((owner, req) => { const query = searchSchema.parse(req.query); return repository.search(owner, query.q, query.limit); }, true));
   router.post("/prices", authentication, body, route((owner, req) => repository.bulkPrice(owner, bulkPriceSchema.parse(req.body))));
   // I-5a: units with IMEI.

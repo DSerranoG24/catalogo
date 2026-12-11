@@ -18,7 +18,9 @@ function variant(raw, product, stock) {
   const listPrice = digits(raw.price) ? raw.price : null, { currentPrice, offerApplied } = parseCurrentPrice(raw, listPrice);
   return { id: raw.id, productId: product.id, name: text(raw.name) ? raw.name : product.name, sku: raw.sku, label: label(raw.attributes), condition: text(raw.condition) ? raw.condition : "NEW",
     price: currentPrice, listPrice, offerApplied, stock: int(stock) ? stock : 0, minimumStock: int(raw.minimumStock) ? raw.minimumStock : 0, kind: product.kind,
-    imageUrl: text(raw.imageUrl) ? raw.imageUrl : product.imageUrl };
+    imageUrl: text(raw.imageUrl) ? raw.imageUrl : product.imageUrl,
+    // I-10: the models the search found it by («sirve para A37»); [] without a search or before I-10.
+    servesFor: Array.isArray(raw.matchedModels) ? raw.matchedModels.filter(text) : [] };
 }
 function group(raw, variants) {
   const product = { id: raw.id, name: raw.name, kind: KINDS.includes(raw.kind) ? raw.kind : "QUANTITY", imageUrl: text(raw.imageUrl) ? raw.imageUrl : object(raw.primaryImage) && text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null,
@@ -42,8 +44,10 @@ export function parseSellSearch(value) {
 /** An API before I-7 (GET /inventory/items only): each item is a card of one variant, as before. */
 export function groupsFromItems(items) {
   return items.map(item => ({ id: item.id, name: item.name, kind: item.kind ?? "QUANTITY", imageUrl: item.imageUrl ?? null, categoryId: null,
-    variants: [{ ...item, productId: item.id, label: "", condition: "NEW", kind: item.kind ?? "QUANTITY", imageUrl: item.imageUrl ?? null }] }));
+    variants: [{ ...item, productId: item.id, label: "", condition: "NEW", kind: item.kind ?? "QUANTITY", imageUrl: item.imageUrl ?? null, servesFor: [] }] }));
 }
+/** I-10: the models the search found the card by, once each. */
+export const groupServesFor = group => [...new Set(group.variants.flatMap(variant => variant.servesFor ?? []))];
 /** «$ 25.000», «$ 25.000 – 45.000», «$ 1,2 – 1,5 M» or «Sin precio». */
 export function groupPrice(group) {
   const prices = group.variants.map(v => v.price).filter(Boolean).map(BigInt).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

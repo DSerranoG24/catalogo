@@ -97,9 +97,9 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 
 | Ruta | Respuesta |
 |---|---|
-| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount`, `variantId` (solo si tiene una variante) y, desde C-6, `variantLabels` |
+| `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount`, `variantId` (solo si tiene una variante) y, desde C-6, `variantLabels` Desde I-10, `modelNames`: los nombres y alias de los modelos en los que sirven sus variantes, solo para buscar ([contrato de Inventario, 9.15](inventory-v2-contract.md#915-i-10-implementada-compatibilidades-simples-también-sirve-para)). |
 | `GET /?view=store` | Solo el negocio y el diseño |
-| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn` y `availability` |
+| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn`, `availability` y, desde I-10, `compatibleModels` (nombres de modelos: «También sirve para») |
 | `POST /quote` | Recibe `items` (`inventoryItemId`, `quantity`, `unitPrice?`). Devuelve `quote`: `available`, `priceChanged`, `total` y `lines` |
 | `POST /orders` | Recibe los datos del cliente e `items` (`inventoryItemId`, `quantity`, `unitPrice` obligatorio) |
 
@@ -109,7 +109,7 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 - Las rutas de reseñas responden 404 (D15).
 - **Deuda técnica, paginación:** la lista va en una sola respuesta. Con 10 000 variantes en 2 500 referencias y direcciones de foto de longitud real son 2,8 MB; comprimida, 439 KB con gzip o 412 KB con brotli. La página que recibe el navegador lleva la lista dentro: 3,3 MB, 459 KB con gzip. Las descripciones del ensayo son iguales entre sí, así que una tienda real de ese tamaño comprimirá menos. Paginar obliga a pasar al servidor la búsqueda, los filtros y el orden, que hoy hace el navegador.
 - **Compresión:** la API no comprime por sí misma; según su documentación, lo hace Render delante de ella, y Vercel con la página ([cómo comprobarlo](despliegue.md#comprobar-resultado-y-recuperar)).
-- **Búsqueda por variante (C-6):** el navegador busca todas las palabras, sin acentos ni mayúsculas, en el nombre, la marca, la descripción, la categoría y `variantLabels`, las etiquetas de las variantes elegibles. `searchKey`, el SKU, el código de barras y el IMEI no viajan en la respuesta pública, así que no se pueden buscar ni averiguar (sección 7).
+- **Búsqueda por variante (C-6):** el navegador busca todas las palabras, sin acentos ni mayúsculas, en el nombre, la marca, la descripción, la categoría, `variantLabels` (las etiquetas de las variantes elegibles) y, desde I-10, `modelNames` (los modelos en los que sirven). `searchKey`, el SKU, el código de barras y el IMEI no viajan en la respuesta pública, así que no se pueden buscar ni averiguar (sección 7).
 
 **Interruptor (D18): retirado en C-8.** La tienda lee solo del inventario; si `STORE_SOURCE` sigue definida en la API, se ignora ([despliegue de C-8](despliegue-c-8.md)).
 

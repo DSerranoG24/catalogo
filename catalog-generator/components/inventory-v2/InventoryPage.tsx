@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Box, Download, EyeOff, Layers, Minus, Plus, ScanLine, Search, Settings2, Store, TrendingUp, Wrench, X } from "lucide-react";
+import { AlertTriangle, Box, Download, EyeOff, Layers, Link2, Minus, Plus, ScanLine, Search, Settings2, Store, TrendingUp, Wrench, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import FitAmount from "@/components/common/FitAmount";
@@ -15,6 +15,8 @@ import { formatDay } from "@/lib/fiado-ui.mjs";
 import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, QuickAdjustDialog } from "./dialogs";
 import { QuickProductSheet } from "./quick";
+import { BulkCompatibilityDialog } from "./compatibility";
+import { servesForText } from "@/lib/item-compatibilities-ui.mjs";
 import { Notice, Pill, Thumb, focus, primary, secondary, useInventoryCommand } from "./shared";
 import { STORE_VISIBILITY_PATH, StoreTag } from "./store";
 
@@ -74,7 +76,7 @@ export default function InventoryPage() {
   const [notice, setNotice] = useState("");
   // I-6: a sold phone found by IMEI: its sale and its warranty, with a link to the sale's detail.
   const [sold, setSold] = useState<{ imei: string; status: string; saleId: string | null; warranty: { endsOn: string; inWarranty: boolean } | null } | null>(null);
-  const [dialog, setDialog] = useState<null | "new" | "categories" | { group: number }>(null);
+  const [dialog, setDialog] = useState<null | "new" | "categories" | { group: number } | { fits: number }>(null);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
@@ -231,6 +233,9 @@ export default function InventoryPage() {
                 {product.variants.length > 1 || product.variants[0]?.attributes.length ? <p className="flex flex-wrap gap-1.5">{product.variants.slice(0, 6).map(variant => <VariantChip key={variant.id} variant={variant} product={product} />)}
                   {product.variants.length > 6 && <span className="self-center text-sm text-[var(--vy-text-muted)]">+{product.variants.length - 6}</span>}</p>
                   : <p className="text-sm text-[var(--vy-text-muted)]">SKU {product.variants[0]?.sku}</p>}
+                {/* I-10: found by a model it also fits: «Sirve para A37». */}
+                {servesForText(product.variants.flatMap(variant => variant.matchedModels)) && <p data-row-serves className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F3FF] px-2.5 py-0.5 text-sm font-semibold text-[#5925DC]">
+                  <Link2 aria-hidden="true" className="size-4 shrink-0" />{servesForText(product.variants.flatMap(variant => variant.matchedModels))}</p>}
               </div>
             </div>
             <div className="col-start-2 @3xl:col-start-auto"><p className="font-bold whitespace-nowrap">{priceRange(product)}</p>{single?.offerApplied && single.currentPrice && <p data-row-offer className="text-sm font-semibold text-[var(--vy-blue-700)]">Oferta {shortPesos(single.currentPrice)}</p>}{margin && <p className="text-sm font-semibold text-[#067647]">{margin}</p>}</div>
@@ -269,6 +274,8 @@ export default function InventoryPage() {
           disabled={Boolean(visibility.busy) || !storable.length || storable.length > MAX_VISIBILITY} onClick={() => setVisibility(hidden)}
           className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold disabled:opacity-60 sm:flex-1 sm:whitespace-nowrap ${hidden ? "bg-white text-[var(--vy-text)]" : "bg-[var(--vy-blue-600)] text-white"} ${focus}`}><Icon aria-hidden="true" className="size-5 shrink-0" />{text}</button>)}
         <button type="button" data-open-group disabled={selected.size < 2} onClick={() => setDialog({ group: Date.now() })} className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/60 px-3 text-sm font-semibold text-white disabled:opacity-60 sm:flex-1 sm:whitespace-nowrap ${focus}`}><Layers aria-hidden="true" className="size-5 shrink-0" />Agrupar en una referencia</button>
+        {/* I-10: one model to every variant of the chosen products (up to 100). */}
+        <button type="button" data-open-bulk-compatibility onClick={() => setDialog({ fits: Date.now() })} className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/60 px-3 text-sm font-semibold text-white sm:flex-1 sm:whitespace-nowrap ${focus}`}><Link2 aria-hidden="true" className="size-5 shrink-0" />Agregar compatibilidad</button>
       </div>
     </div>}
     {/* C-5: the result stays next to where the action was: the list may be scrolled far from the notice above. */}
@@ -282,7 +289,10 @@ export default function InventoryPage() {
     {dialog === "new" && <QuickProductSheet open onOpenChange={value => setDialog(value ? "new" : null)} categories={categories}
       onDone={(id, kind, message, firstVariantId) => { setDialog(null); changed(message); open(id, kind === "UNIT" ? firstVariantId : null); }} />}
     <CategoriesDialog open={dialog === "categories"} onOpenChange={value => setDialog(value ? "categories" : null)} onChanged={refresh} />
-    {dialog && typeof dialog === "object" && <GroupDialog key={dialog.group} open onOpenChange={value => { if (!value) setDialog(null); }} products={[...selected.values()].map(product => products.find(row => row.id === product.id) ?? product)}
+    {dialog && typeof dialog === "object" && "fits" in dialog && <BulkCompatibilityDialog key={dialog.fits} open onOpenChange={value => { if (!value) setDialog(null); }}
+      variants={[...selected.values()].flatMap(product => (products.find(row => row.id === product.id) ?? product).variants)}
+      onDone={message => { setDialog(null); setSelected(new Map()); changed(message); }} />}
+    {dialog && typeof dialog === "object" && "group" in dialog && <GroupDialog key={dialog.group} open onOpenChange={value => { if (!value) setDialog(null); }} products={[...selected.values()].map(product => products.find(row => row.id === product.id) ?? product)}
       onDone={(id, message) => { setDialog(null); setSelected(new Map()); changed(message); open(id); }} />}
     {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}
   </main>;

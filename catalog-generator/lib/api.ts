@@ -100,11 +100,14 @@ export type PublicProduct = {
   variantId?: string | null;
   /** C-6: the labels of the variants shown, for the search of the store. */
   variantLabels?: string[];
+  /** I-10: the names and aliases of the models its variants also fit, for the search of the store. */
+  modelNames?: string[];
   variants?: PublicVariant[];
 };
 
 export type PublicAvailability = "AVAILABLE" | "LOW" | "OUT";
-export type PublicVariant = Pick<PublicProduct, "id" | "images" | "price" | "regularPrice" | "discountPercent" | "saleEndsAt" | "offerEndsOn"> & { label: string | null; availability: PublicAvailability };
+export type PublicVariant = Pick<PublicProduct, "id" | "images" | "price" | "regularPrice" | "discountPercent" | "saleEndsAt" | "offerEndsOn"> & { label: string | null; availability: PublicAvailability;
+  /** I-10: «También sirve para» (names of models only); [] before I-10. The selector of C-9 reads it too. */ compatibleModels: string[] };
 
 export type PublicCatalogBanner = {
   id: string;

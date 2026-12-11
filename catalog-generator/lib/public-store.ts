@@ -26,7 +26,8 @@ function pricing(price: string, listPrice: string | null, offerEndsOn: string | 
 function variant(value: unknown): PublicVariant | null {
   if (!publicRecord(value) || !text(value.id) || !optionalText(value.label) || !images(value.images) || !money(value.price)
     || (value.listPrice !== null && !money(value.listPrice)) || !day(value.offerEndsOn) || !availability(value.availability)) return null;
-  return { id: value.id, label: value.label as string | null, images: value.images, availability: value.availability, ...pricing(value.price, value.listPrice, value.offerEndsOn as string | null) };
+  return { id: value.id, label: value.label as string | null, images: value.images, availability: value.availability, ...pricing(value.price, value.listPrice, value.offerEndsOn as string | null),
+    compatibleModels: Array.isArray(value.compatibleModels) ? value.compatibleModels.filter(text) : [] };
 }
 function product(value: unknown): PublicProduct | null {
   if (!publicRecord(value) || !text(value.id) || !text(value.name) || !optionalText(value.brand) || !optionalText(value.description) || !named(value.category) || !images(value.images)
@@ -39,6 +40,8 @@ function product(value: unknown): PublicProduct | null {
     priceFrom: value.price.min !== value.price.max, hasOffer: value.hasOffer, variantId: value.variantId as string | null,
     // Absent in the detail of a product and with an API before C-6.
     variantLabels: Array.isArray(value.variantLabels) ? value.variantLabels.filter(text) : [],
+    // I-10: absent in the detail and with an API before I-10.
+    modelNames: Array.isArray(value.modelNames) ? value.modelNames.filter(text) : [],
   };
 }
 
