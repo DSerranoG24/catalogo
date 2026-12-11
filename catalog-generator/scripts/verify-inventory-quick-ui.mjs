@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { inventoryFailure } from "../lib/inventory-v2-ui.mjs";
-import { applyCommonToAll, applySkuSuggestions, buildRows, bulkEditRequest, combinationCount, combinations, commonFromVariant, createdMessage, defaultWarranty, editRow,
-  quickRequest, quickSummary, setCommon, skuRows, splitValues, summaryText } from "../lib/inventory-quick-ui.mjs";
+import { applyCommonToAll, applyListSuggestions, applySkuSuggestions, blankRow, buildRows, bulkEditRequest, combinationCount, combinations, commonFromVariant, createdMessage, defaultWarranty, editListRow, editRow,
+  existingNames, listAttributeOf, listRequest, listRow, listSkuRows, listVariants, overflowText, ownValues, parsePaste, pasteIntoList, pasteMakesRows, QUICK_MAX, quickRequest, quickSummary,
+  renameRepeated, repeatedAttribute, setCommon, skuRows, splitValues, summaryText, valuesOfAttribute } from "../lib/inventory-quick-ui.mjs";
 
 // Inventario I-8b (docs/inventory-v2-contract.md, 9.11): the rules of «Nuevo producto» with quick variants.
 const common = { price: "35.000", cost: "17.000", minimumStock: "2", initialStock: "3", warrantyDays: "0", condition: "NEW" };
@@ -21,7 +22,9 @@ assert.equal(combinationCount([{ name: "", values: "a,b" }, { name: "Color", val
 let built = buildRows([designs], [], common);
 assert.deepEqual([built.rows.length, built.total, built.tooMany], [4, 4, false]);
 assert.deepEqual(built.rows.map(row => [row.price, row.cost, row.minimumStock, row.initialStock, row.sku]), Array(4).fill(["35.000", "17.000", "2", "3", ""]), "each row takes the common values");
-assert.deepEqual(buildRows([{ name: "A", values: Array.from({ length: 51 }, (_, i) => `v${i}`).join(",") }], [], common), { rows: [], total: 51, tooMany: true }, "more than 50: no rows");
+assert.equal(QUICK_MAX, 100, "I-9: 100 per operation");
+assert.equal(buildRows([{ name: "A", values: Array.from({ length: 100 }, (_, i) => `v${i}`).join(",") }], [], common).rows.length, 100, "100 rows");
+assert.deepEqual(buildRows([{ name: "A", values: Array.from({ length: 101 }, (_, i) => `v${i}`).join(",") }], [], common), { rows: [], total: 101, tooMany: true }, "more than 100: no rows");
 let rows = editRow(built.rows, built.rows[1].key, "price", "39.000");
 rows = editRow(rows, rows[2].key, "sku", "MIO-1");
 assert.deepEqual([rows[1].price, rows[1].touched, rows[2].skuEdited], ["39.000", ["price"], true]);
@@ -66,8 +69,8 @@ assert.deepEqual(Object.keys(quickRequest({ ...form, rows: repeated }).rowErrors
 assert.ok(quickRequest({ ...form, name: " ", rows: fixed }).errors.includes("Escribe el nombre del producto."));
 assert.deepEqual(quickRequest({ ...form, attributes: [{ name: "Diseño", values: "" }], rows: buildRows([{ name: "Diseño", values: "" }], [], common).rows.map(row => ({ ...row, sku: "UNO" })) }).errors, [], "a name without values is left out: one variant without attributes");
 assert.ok(quickRequest({ ...form, attributes: [{ name: "", values: "Negro" }], rows: fixed }).errors.includes("Escribe el nombre de cada atributo (por ejemplo, Diseño)."));
-assert.ok(quickRequest({ ...form, attributes: [{ name: "Diseño", values: "a" }, { name: "diseño", values: "b" }], rows: fixed }).errors.includes("Dos atributos tienen el mismo nombre."));
-assert.ok(quickRequest({ ...form, attributes: [{ name: "A", values: Array.from({ length: 60 }, (_, i) => i).join(",") }], rows: [] }).errors[0].startsWith("Son 60 combinaciones"));
+assert.ok(quickRequest({ ...form, attributes: [{ name: "Diseño", values: "a" }, { name: "diseño", values: "b" }], rows: fixed }).errors.includes("Repetiste «Diseño». ¿Querías variantes separadas? Usa la lista."));
+assert.ok(quickRequest({ ...form, attributes: [{ name: "A", values: Array.from({ length: 120 }, (_, i) => i).join(",") }], rows: [] }).errors[0].startsWith("Son 120 combinaciones"));
 assert.deepEqual(quickRequest({ ...form, rows: editRow(fixed, fixed[0].key, "price", "") }).rowErrors[fixed[0].key], ["El costo necesita un precio."]);
 // I-8c: initial stock needs its cost (0 counts); without stock, or for UNIT and SERVICE, it does not.
 const fixedNoCost = editRow(fixed, fixed[0].key, "cost", "");
@@ -92,9 +95,89 @@ assert.deepEqual(bulkEditRequest([variant("a")], { cost: "0" }).body.cost, "0", 
 assert.deepEqual(bulkEditRequest([variant("a")], {}).errors, ["Escribe al menos un cambio: precio, costo o stock mínimo."]);
 assert.match(bulkEditRequest([variant("a", { price: null, termsVersion: null })], { cost: "1.000" }).errors[0], /necesita un precio/);
 assert.deepEqual(bulkEditRequest([variant("a")], { minimumStock: "2" }, "SERVICE").errors, ["Un servicio no lleva stock mínimo."]);
+// ---- I-9: the list of variants ----
+// Pasting: one line per row, tabs split name, code and stock; empty lines and spaces left out; Windows and old Mac line ends.
+assert.deepEqual(parsePaste("IP 17 Pro Max\nRedmi Note 13\n\n  \nA15  "), [{ name: "IP 17 Pro Max" }, { name: "Redmi Note 13" }, { name: "A15" }], "a list without tabs: names only");
+assert.deepEqual(parsePaste("IP 17\t00228\t3\r\nRedmi  Note 13\t00229\t0\r\n\t\t\r\n"), [{ name: "IP 17", sku: "00228", initialStock: "3" }, { name: "Redmi Note 13", sku: "00229", initialStock: "0" }], "from Excel: name, code (zeros kept) and stock");
+assert.deepEqual(parsePaste("A\t\t5\rB\tB-1"), [{ name: "A", sku: "", initialStock: "5" }, { name: "B", sku: "B-1" }], "an empty code stays empty (automatic); two columns: name and code");
+assert.deepEqual(parsePaste("A\t1\t4,0"), [{ name: "A", sku: "1", initialStock: "4" }], "a stock Excel wrote as 4,0");
+assert.deepEqual([pasteMakesRows("IP 17"), pasteMakesRows("IP 17\n"), pasteMakesRows("IP 17\nIP 16"), pasteMakesRows("IP 17\t3")], [false, false, true, true], "one line without tabs is typed as usual");
+const listCommon = { ...common, initialStock: "0" };
+const list = [listRow(listCommon), listRow(listCommon), listRow(listCommon)];
+assert.ok(list.every(blankRow) && list.every(row => row.price === "35.000" && row.cost === "17.000" && row.minimumStock === "2" && row.initialStock === ""), "an empty row with the common values");
+const twenty = Array.from({ length: 20 }, (_, i) => `Modelo ${i + 1}\t${String(228 + i).padStart(5, "0")}\t${i % 4}`).join("\n");
+let pasted = pasteIntoList(list, 0, twenty, listCommon);
+assert.deepEqual([pasted.rows.length, pasted.pasted, pasted.overflow], [20, 20, 0], "20 lines: 20 rows, the empty rows after them dropped");
+assert.deepEqual(pasted.rows.slice(0, 2).map(row => [row.name, row.sku, row.initialStock, row.skuEdited]), [["Modelo 1", "00228", "0", true], ["Modelo 2", "00229", "1", true]]);
+assert.equal(new Set(pasted.rows.map(row => row.key)).size, 20, "each row with its key");
+// In the middle: the first line goes to that row, the others right after it; the rows with something typed stay.
+const middle = pasteIntoList([listRow(listCommon, { name: "Arriba" }), listRow(listCommon), listRow(listCommon, { name: "Abajo" })], 1, "Uno\nDos", listCommon);
+assert.deepEqual(middle.rows.map(row => row.name), ["Arriba", "Uno", "Dos", "Abajo"]);
+// More than 100: the first that fit, and how many are left out.
+const tooMuch = pasteIntoList([listRow(listCommon, { name: "Ya" }), listRow(listCommon)], 1, Array.from({ length: 105 }, (_, i) => `M${i}`).join("\n"), listCommon);
+assert.deepEqual([tooMuch.rows.length, tooMuch.pasted, tooMuch.overflow, tooMuch.rows.at(-1).name], [100, 99, 6, "M98"]);
+assert.equal(overflowText(99, 6), "Pegaste 105 filas y el máximo es 100 por operación: sobran 6. Guarda estas y agrega el resto después con «Agregar variantes».");
+assert.deepEqual(pasteIntoList(list, 0, "\n \n", listCommon), { rows: list, pasted: 0, overflow: 0 }, "only empty lines: nothing");
+// Own values («Más»): the field stops following the common value; name, code and stock are not common values.
+let own = editListRow(pasted.rows, pasted.rows[1].key, "price", "39.000");
+own = editListRow(own, own[2].key, "initialStock", "7");
+assert.deepEqual([own[1].touched, ownValues(own[1]), own[2].touched, ownValues(own[2])], [["price"], true, [], false]);
+const common2 = setCommon(own, "price", "36.000");
+assert.deepEqual([common2.rows[0].price, common2.rows[1].price, common2.differing], ["36.000", "39.000", 1], "a common change skips the row with its own price, and asks");
+assert.ok(ownValues(editListRow(own, own[3].key, "barcode", "7701")[3]), "a barcode counts as its own");
+// The variants and the request.
+const listForm = { kind: "QUANTITY", name: "Forros Silicona", attributeName: "Modelo", common: listCommon };
+request = listRequest({ ...listForm, rows: own.map(row => ({ ...row, sku: "" })) });
+assert.deepEqual([Object.keys(request.pending).length, Object.keys(request.rowErrors).length], [20, 0], "a code is needed, typed or the automatic one: marked only after trying to save");
+const suggestedList = applyListSuggestions(own.map(row => ({ ...row, sku: "" })), listVariants(own, "Modelo"), { result: { rows: own.map((_, i) => ({ sku: `FORSI-MOD${i + 1}`, available: true, reason: null })) } });
+assert.deepEqual([suggestedList[0].sku, suggestedList[0].suggested], ["", "FORSI-MOD1"], "the automatic code goes apart; the cell stays empty");
+request = listRequest({ ...listForm, rows: suggestedList });
+assert.deepEqual([request.errors, request.body.variants[0].sku], [[], "FORSI-MOD1"], "saved with the automatic code");
+request = listRequest({ ...listForm, rows: own });
+assert.deepEqual([request.errors, request.body.variants.length], [[], 20]);
+assert.deepEqual(request.body.variants[1], { sku: "00229", attributes: [{ name: "Modelo", value: "Modelo 2" }], condition: "NEW", minimumStock: 2, warrantyDays: 0, price: "39000", cost: "17000", initialStock: 1 });
+assert.deepEqual(request.body.variants[2].initialStock, 7);
+const stock = own.reduce((total, row) => total + Number(row.initialStock || 0), 0);
+assert.deepEqual(request.summary, { variants: 20, stock, valueAtCost: (BigInt(stock) * 17000n).toString(), withoutCost: 0 }, "the summary: variants, stock and its value at cost");
+assert.deepEqual(listSkuRows(listVariants([listRow(listCommon, { name: "A", sku: " a-1 " }), listRow(listCommon, { name: "B" })], "Modelo")), [{ attributes: [{ name: "Modelo", value: "A" }], sku: "a-1" }, { attributes: [{ name: "Modelo", value: "B" }], sku: null }]);
+// Repeated names and codes, in the exact row; names the reference already has; cost with stock; a row without name.
+const marked = [listRow(listCommon, { name: "IP 17", sku: "X1" }), listRow(listCommon, { name: "ip  17", sku: "X2" }), listRow(listCommon, { name: "IP 16", sku: "x1" }),
+  listRow(listCommon, { name: "Redmi Note 13", sku: "X3" }), listRow(listCommon, { name: "A15", sku: "TOMADO", skuState: { available: false, reason: "TAKEN" } }),
+  listRow(listCommon, { name: "A25", sku: "X5", cost: "", initialStock: "2", touched: ["cost"] }), listRow(listCommon, { sku: "SOLO" }), listRow(listCommon)];
+request = listRequest({ ...listForm, mode: "add", rows: marked, existing: ["Forros Silicona · Redmi Note 13"], referenceName: "Forros Silicona" });
+assert.equal(request.body, null);
+const errorsOf = index => request.rowErrors[marked[index].key] ?? [];
+assert.deepEqual([0, 1, 2, 3, 4, 5].map(errorsOf), [["Nombre repetido en la lista.", "Código repetido en la lista."], ["Nombre repetido en la lista."], ["Código repetido en la lista."],
+  ["Ese nombre ya existe en este producto."], ["Ese código ya existe en tu inventario."], ["Con stock inicial, escribe el costo (puede ser 0)."]]);
+assert.deepEqual([request.pending[marked[6].key], request.pending[marked[7].key]], [["Escribe el nombre de la variante o quita la fila."], undefined], "a row with a code and no name; an empty row is left out");
+assert.equal(request.errors.at(-1), "Revisa las 7 filas marcadas.");
+assert.ok(listRequest({ ...listForm, rows: [listRow(listCommon, { name: "A", sku: "A", cost: "0", touched: ["cost"], initialStock: "3" })] }).body, "a cost of 0 counts");
+assert.ok(listRequest({ ...listForm, kind: "UNIT", rows: [listRow(listCommon, { name: "A", sku: "A", cost: "", initialStock: "3" })] }).body.variants[0].initialStock === 0, "UNIT sends no stock");
+assert.deepEqual(listRequest({ ...listForm, attributeName: " ", rows: [listRow(listCommon, { name: "A", sku: "A" })] }).errors, ["Escribe el nombre del atributo (por ejemplo, Modelo, Diseño o Color)."]);
+assert.deepEqual(listRequest({ ...listForm, attributeName: "Diseño", rows: [listRow(listCommon, { name: "Mármol", sku: "A" })] }).body.variants[0].attributes, [{ name: "Diseño", value: "Mármol" }], "the attribute name is editable");
+// No names: «Nuevo producto» is a product with one variant (the first row, without attributes); «Agregar variantes» needs one.
+const single = listRequest({ ...listForm, rows: [listRow(listCommon, { sku: "UNO", initialStock: "4" }), listRow(listCommon)] });
+assert.deepEqual([single.body.variants.length, single.body.variants[0].attributes, single.body.variants[0].initialStock], [1, [], 4]);
+assert.ok(listRequest({ ...listForm, mode: "add", rows: [listRow(listCommon)] }).errors.includes("Escribe al menos una variante."));
+assert.ok(listRequest({ ...listForm, rows: Array.from({ length: 101 }, (_, i) => listRow(listCommon, { name: `M${i}`, sku: `S${i}` })) }).errors.includes("Son 101 variantes y el máximo es 100 por operación. Quita 1 fila."));
+assert.ok(listRequest({ ...listForm, rows: Array.from({ length: 100 }, (_, i) => listRow(listCommon, { name: `M${i}`, sku: `S${i}` })) }).body, "100 variants");
+// The reference's attribute and names, to add to it.
+assert.deepEqual([listAttributeOf({ variants: [{ attributes: [] }, { attributes: [{ name: "Diseño", value: "a" }] }] }), listAttributeOf({ variants: [] }), listAttributeOf(null)], ["Diseño", "Modelo", "Modelo"]);
+assert.deepEqual(existingNames({ variants: [{ name: "F · A" }] }), ["F · A"]);
+// A repeated attribute: not combined until the owner chooses («Usar la lista» or rename).
+const twice = [{ name: "Diseño", values: "ip 17" }, { name: " diseño ", values: "ip 17 pro, ip 16" }, { name: "Color", values: "" }];
+assert.equal(repeatedAttribute(twice), "Diseño");
+assert.equal(repeatedAttribute([{ name: "Diseño", values: "a" }, { name: "Diseño", values: "" }]), null, "an attribute without values does not count");
+assert.deepEqual(buildRows(twice, [], common), { rows: [], total: 2, tooMany: false, repeated: "Diseño" }, "no «ip 17 · ip 17 pro» rows");
+assert.deepEqual(valuesOfAttribute(twice, "DISEÑO"), ["ip 17", "ip 17 pro", "ip 16"], "the values for the list");
+assert.deepEqual(renameRepeated(twice).map(attribute => attribute.name), ["Diseño", "diseño 2", "Color"], "or combine them with another name");
+assert.equal(buildRows(renameRepeated(twice), [], common).rows.length, 2);
+
 // ---- No code reaches the screen raw ----
 for (const code of ["VARIANT_LIMIT", "VARIANT_REPEATED", "SKU_REPEATED", "SKU_TAKEN", "BARCODE_REPEATED", "BARCODE_TAKEN", "STOCK_NOT_ALLOWED", "COST_NEEDS_PRICE", "COST_REQUIRED", "VERSION_CONFLICT"]) {
   const failure = inventoryFailure({ status: 409, code });
   assert.ok(failure.title && !JSON.stringify(failure).includes(code), `raw ${code}`);
 }
+assert.match(inventoryFailure({ status: 400, code: "VARIANT_LIMIT", details: { max: 50 } }).detail, /hasta 50 variantes/, "the limit the API answers (an API before I-9)");
+assert.match(inventoryFailure({ status: 400, code: "VARIANT_LIMIT" }).detail, /hasta 100 variantes/);
 console.log("inventory quick UI: ok");

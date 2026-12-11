@@ -702,9 +702,9 @@ Código: `src/services/inventory-sku.ts` (SKU automático), `src/schemas/invento
 
 | Ruta | Cuerpo | Respuesta (`result`) | Errores propios |
 | --- | --- | --- | --- |
-| `POST /inventory/products/quick` (nueva) | `operationId`, `requestId?`, `product` (`name`, `kind` = `QUANTITY` por defecto, `UNIT` o `SERVICE`, `categoryId?`, `brand?`, `description?`) y `variants` (1 a 50): los campos de una variante (`sku`, `barcode?`, `attributes`, `condition`, `minimumStock`, `warrantyDays?`, `price?`, `cost?`) más `initialStock` (entero, 0 por defecto) | `product` (la ficha completa), `variantIds` (en el orden enviado), `entries` (`variantId`, `sku`, `quantity`, `unitCost`) y `totals` (`variants`, `stock`, `valueAtCost`, `entriesWithoutCost`) | 400 `VARIANT_LIMIT` (`max: 50`), `VARIANT_REPEATED` (`names`), `SKU_REPEATED` (`skus`), `BARCODE_REPEATED` (`barcodes`), `STOCK_NOT_ALLOWED`; 404 `CATEGORY_NOT_FOUND`; 409 `SKU_TAKEN` (`skus`), `BARCODE_TAKEN` (`barcodes`), `IDEMPOTENCY_CONFLICT` |
-| `POST /inventory/products/:id/variants/bulk` (nueva) | `operationId`, `requestId?` y `variants` (1 a 50), como la anterior | Igual | Los mismos, más 404 `PRODUCT_NOT_FOUND` (también si la referencia es de otra cuenta) y 409 `PRODUCT_ARCHIVED` |
-| `POST /inventory/skus/suggest` (nueva, lectura) | `name` y `rows` (1 a 50): `attributes` y `sku` (nulo para pedir uno) | `rows[]`: `sku`, `generated`, `available` y `reason` (`TAKEN`, `REPEATED` o nulo) | 400 con un cuerpo no válido |
+| `POST /inventory/products/quick` (nueva) | `operationId`, `requestId?`, `product` (`name`, `kind` = `QUANTITY` por defecto, `UNIT` o `SERVICE`, `categoryId?`, `brand?`, `description?`) y `variants` (1 a 50; **1 a 100 desde I-9**, 9.14): los campos de una variante (`sku`, `barcode?`, `attributes`, `condition`, `minimumStock`, `warrantyDays?`, `price?`, `cost?`) más `initialStock` (entero, 0 por defecto) | `product` (la ficha completa), `variantIds` (en el orden enviado), `entries` (`variantId`, `sku`, `quantity`, `unitCost`) y `totals` (`variants`, `stock`, `valueAtCost`, `entriesWithoutCost`) | 400 `VARIANT_LIMIT` (`max`: 50; 100 desde I-9), `VARIANT_REPEATED` (`names`), `SKU_REPEATED` (`skus`), `BARCODE_REPEATED` (`barcodes`), `STOCK_NOT_ALLOWED`; 404 `CATEGORY_NOT_FOUND`; 409 `SKU_TAKEN` (`skus`), `BARCODE_TAKEN` (`barcodes`), `IDEMPOTENCY_CONFLICT` |
+| `POST /inventory/products/:id/variants/bulk` (nueva) | `operationId`, `requestId?` y `variants` (1 a 50; 100 desde I-9), como la anterior | Igual | Los mismos, más 404 `PRODUCT_NOT_FOUND` (también si la referencia es de otra cuenta) y 409 `PRODUCT_ARCHIVED` |
+| `POST /inventory/skus/suggest` (nueva, lectura) | `name` y `rows` (1 a 50; 100 desde I-9): `attributes` y `sku` (nulo para pedir uno) | `rows[]`: `sku`, `generated`, `available` y `reason` (`TAKEN`, `REPEATED` o nulo) | 400 con un cuerpo no válido |
 | `POST /inventory/prices` (ampliada) | Como en 9.2, más `cost` (cadena o nulo) y `minimumStock` opcionales; `change` pasa a ser opcional; cada elemento de `items` acepta `expectedDataVersion`, obligatorio en todos si se envía `minimumStock` | Cada elemento añade `previousCost`, `cost`, `minimumStock` y `dataVersion`; `changed` cuenta las variantes con precio, costo o mínimo distintos | 400 sin ningún cambio, o un mínimo para un servicio (`STOCK_NOT_ALLOWED`); 409 `VERSION_CONFLICT` (`itemIds`), `COST_NEEDS_PRICE` (`itemIds`) |
 
 - **Todo o nada.** Las dos rutas de creación hacen todo en una transacción con el orden de [Agents.md](../Agents.md): bloqueo de dinero de la cuenta, identidad, recibo (`INVENTORY_PRODUCT_QUICK_CREATE` o `INVENTORY_VARIANTS_QUICK_CREATE`), la referencia `FOR UPDATE` (al agregar) y las filas nuevas. Si una fila falla, no queda nada. Repetir la operación devuelve la respuesta guardada.
@@ -727,7 +727,7 @@ Código: `src/services/inventory-sku.ts` (SKU automático), `src/schemas/invento
 - **«Agregar producto»** abre «Nuevo producto»:
   - tipo, nombre, categoría, marca, descripción y fotos;
   - valores para todas: precio, costo, stock mínimo, stock inicial, garantía y condición;
-  - variantes rápidas: hasta 3 atributos con valores separados por coma o por línea, con todas las combinaciones (hasta 50);
+  - variantes rápidas: hasta 3 atributos con valores separados por coma o por línea, con todas las combinaciones (hasta 50; 100 desde I-9, que la deja como modo avanzado);
   - tabla editable por fila (precio, costo, mínimo, stock inicial, SKU y código de barras), con la opción de quitar filas y volver a mostrarlas;
   - resumen: variantes, unidades que entran, filas sin costo y valor a costo.
 - **Valores comunes (opción A: se copian, no se heredan).** Un cambio va a las filas que no se tocaron en ese campo. Si alguna fila tiene otro valor escrito a mano, pregunta «A todas las filas» o «Solo a las que no toqué».
@@ -838,6 +838,53 @@ Implementada el 10/12/2026 en la rama `i-8c`, sobre `main` (`2e86001`, con I-8a 
 - **Panel nuevo con la API anterior:** el panel ya no envía filas con stock y sin costo ni más de 8 fotos por variante; nada depende de rutas nuevas.
 
 Pruebas: `src/services/inventory-publication-image.test.ts` (la novena foto se rechaza antes de Storage), `test:quick-create-postgres` (etapa I-8c: `COST_REQUIRED` con todas las filas, también al agregar variantes; costo 0 válido), `test:product-images-postgres` (etapa I-8c del límite por variante; el texto alternativo en la tienda), `scripts/verify-inventory-quick-ui.mjs` y `test:inventory-browser`.
+
+### 9.14 I-9 implementada (agregar muchas variantes como una lista simple)
+
+Implementada el 11/12/2026 en la rama `i-9`, sobre `main` (`683277f`). **Sin migración.** Caso del dueño: «Forros Silicona» tiene 67 variantes («IP 17 Pro Max», «Redmi Note 13»…), cada una con su código (p. ej. `00228`) y su stock, todas con el mismo precio y costo. En I-8b, dos atributos con el mismo nombre se combinaban en una sola variante («ip 17 · ip 17 pro») cuando el dueño quería dos variantes separadas.
+
+Código: `components/inventory-v2/quick-list.tsx` (la tabla), `components/inventory-v2/quick.tsx` (los dos modos) y `lib/inventory-quick-ui.mjs` (reglas puras: `parsePaste`, `pasteIntoList`, `listRequest`, `repeatedAttribute`…). En la API solo cambia `QUICK_VARIANTS_MAX` (`src/schemas/inventory-v2.schema.ts`).
+
+#### API
+
+- **Tope de 100 por operación** (antes 50) en `POST /inventory/products/quick`, `POST /inventory/products/:id/variants/bulk` y `POST /inventory/skus/suggest`. Con 101, `VARIANT_LIMIT` con `max: 100` («Puedes crear hasta 100 variantes a la vez.»), sin crear nada. Nada más cambia: mismas reglas, misma transacción idempotente con el orden de bloqueo de [Agents.md](../Agents.md), mismo límite de cuerpo (256 kB; 100 filas ocupan unos 25 kB).
+- **Tiempo medido** (`test:quick-create-postgres`, PostgreSQL 17 local, HTTP incluido): crear una referencia con 100 variantes, sus términos y 100 entradas «Alta inicial», entre **0,58 s y 0,95 s** en cuatro ejecuciones (922, 579, 947 y 835 ms); repetir la misma operación, 12–17 ms (lee el recibo); agregar 100 más a la misma referencia, 0,66–0,93 s. La transacción tiene 30 s de límite. En producción, cada consulta suma la latencia entre Render y la base; con unas 6 consultas por fila se espera del orden de 1 a 3 s.
+
+#### Pantalla
+
+- **Dos modos en «Variantes»:** «Lista de variantes» (por defecto, en «Nuevo producto» y en «Agregar variantes») y «Combinar atributos · avanzado» (el formulario de I-8b), que se elige expresamente. Cada modo conserva lo escrito al cambiar al otro.
+- **Valores para todas:** precio, costo, mínimo, garantía y condición. En la lista no hay «Stock inicial» común: el stock es una columna. Se copian, no se heredan (I-8b): un cambio va a las filas que no tienen un valor propio en ese campo y, si alguna lo tiene, pregunta «A todas las filas» o «Solo a las que no toqué».
+- **Nombre del atributo:** uno para todas las filas, «Modelo» por defecto y editable («Diseño», «Color»…). Al agregar a una referencia, el primero de sus variantes.
+- **La tabla:** Nombre de la variante, Código (opcional) y Stock inicial (solo por cantidad; un celular o un servicio no llevan stock). Empieza con 3 filas vacías; «Agregar fila» hasta 100. Una fila vacía se ignora.
+  - **Código vacío = SKU automático.** La celda queda vacía y muestra el código que se usará («FORSI-IP17 (automático)»), calculado por `POST /inventory/skus/suggest`. Un código escrito se respeta (los ceros iniciales también) y se comprueba contra la cuenta.
+  - **Pegar:** varias líneas en la primera celda crean una fila por línea, desde esa fila; las filas vacías de debajo se reutilizan. Con tabulaciones (copia de Excel) se reparten en nombre, código y stock; con dos columnas, nombre y código. Las líneas vacías se ignoran; «4,0» de Excel cuenta como 4. Una sola línea sin tabulaciones se pega como texto normal. Si no caben (más de 100 filas con algo escrito), se pegan las que caben y se avisa: «Pegaste 105 filas y el máximo es 100 por operación: sobran 5. Guarda estas y agrega el resto después con «Agregar variantes».».
+  - **Enter** pasa a la misma celda de la fila siguiente; en la última, agrega una fila. Nunca envía el formulario.
+  - **«Más»** despliega precio, costo, mínimo y código de barras propios de la fila; el botón pasa a «Más · propios».
+- **Sin nombres en la lista** («Nuevo producto»): el producto se crea con una sola variante sin atributos, con el código y el stock de la primera fila (lo que antes era «un producto sin variantes»). En «Agregar variantes» hace falta al menos una.
+- **Validación al escribir, en la fila exacta:** nombre repetido en la lista, nombre que ya existe en la referencia, código repetido en la lista, código que ya existe en la cuenta, stock sin costo (I-8c: «Con stock inicial, escribe el costo (puede ser 0).»), precio, costo y mínimo no válidos, nombre de más de 80 caracteres o nombre completo de más de 160. Solo al intentar guardar: una fila con código o stock pero sin nombre, y una fila sin código mientras el automático no ha llegado.
+- **Resumen** antes de guardar: variantes que se crean, unidades que entran y su valor a costo.
+- **Atributo repetido (modo avanzado):** si dos atributos con valores tienen el mismo nombre (sin distinguir mayúsculas), no se generan filas ni se puede guardar, y aparece «Repetiste «Diseño». ¿Querías variantes separadas? Usa la lista.» con dos salidas:
+  - «Usar la lista (n variantes)»: los valores de esos atributos pasan a filas de la lista, con ese nombre de atributo;
+  - «Son atributos distintos: combinar»: el segundo pasa a llamarse «Diseño 2» (editable) y se combinan.
+- **Errores:** ningún código en crudo. `VARIANT_LIMIT` muestra el `max` que responde la API (50 con una API anterior).
+
+#### Interpretaciones
+
+- El «Código» de la lista es el SKU (como `00228` del dueño); el código de barras va en «Más».
+- Con dos columnas pegadas se entiende nombre y código, no nombre y stock: el orden de las columnas es siempre nombre, código, stock.
+- Solo la primera celda (el nombre) convierte un pegado de varias líneas en filas, como pide la fase; en las demás celdas se pega como texto.
+- «Confirmar» un atributo repetido es renombrarlo («Diseño 2»): la API rechaza dos atributos con el mismo nombre en una variante, así que no se pueden combinar con el mismo nombre.
+
+#### Despliegue simultáneo
+
+Sin migración: se puede publicar en cualquier orden.
+
+- **API nueva con el panel anterior:** sin cambios visibles; el panel anterior no envía más de 50 filas.
+- **Panel nuevo con la API anterior (mientras Render termina):** hasta 50 variantes todo funciona igual. Con 51 a 100, la sugerencia de códigos responde 400 y la celda queda en «Automático» sin código; al guardar, esas filas piden «Escribe un código o espera el automático.», y si se escriben a mano la API anterior responde `VARIANT_LIMIT` con `max: 50`, que el panel muestra como «Puedes crear hasta 50 variantes a la vez.». No se crea nada. Es transitorio.
+
+Pruebas:
+- API: `src/routes/inventory-v2.routes.test.ts` (100 aceptadas, 101 con su mensaje y `max: 100` en las dos rutas) y `test:quick-create-postgres` (etapa I-9: 100 variantes con códigos, stock y entradas en una operación, con el tiempo; la repetición devuelve lo mismo sin escribir; 100 más a la misma referencia; un nombre que ya tiene; 101 rechazadas en las dos rutas sin crear nada).
+- Frontend: `scripts/verify-inventory-quick-ui.mjs` (pegar con y sin tabulaciones, líneas vacías, más de 100, valores propios, nombres y códigos repetidos, nombres de la referencia, costo con stock, lista sin nombres, aviso de atributo repetido, `VARIANT_LIMIT` con el `max` de la API) y `test:inventory-browser` a 1440 y 375 px (pegar 20 modelos con código y stock, errores por fila, «Más», Enter, el modo avanzado con el aviso de atributo repetido y sus dos salidas, y 5 variantes más a la referencia de 67). `test:units-browser` y `test:inventory-e2e` siguen pasando con el formulario nuevo.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

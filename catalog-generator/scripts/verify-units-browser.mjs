@@ -291,6 +291,7 @@ try {
     assert.equal(await evaluate(`Boolean(document.querySelector('#common-initial'))`), false, "a phone has no initial stock");
     await setValue("#new-product-name", "Samsung A15"); await setValue("#common-condition", "USED");
     await waitFor(`document.querySelector('#common-warranty').value==="30"`, "garantía de usado");
+    await evaluate(`document.querySelector('[data-mode-option="combine"] input').click()`); // I-9: the list is the default
     await setValue("#attribute-0-name", "Capacidad"); await setValue("#attribute-0-values", "128 GB, 256 GB");
     await waitFor(`document.querySelector('#row-1-sku')?.value==="SAM-A15-2"`, "SKU sugeridos");
     await click(`document.querySelector('[data-submit-product]')`, "Crear producto");

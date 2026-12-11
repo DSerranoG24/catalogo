@@ -63,9 +63,10 @@ export const createProductSchema = z.object({
 }).strict();
 /**
  * I-8b: quick creation. Every row is a variant with its values already copied from the common ones (owner's decision of 09/12/2026:
- * copied, not inherited) and its initial stock: an entry «Alta inicial» for QUANTITY; UNIT and SERVICE take none. Up to 50 rows.
+ * copied, not inherited) and its initial stock: an entry «Alta inicial» for QUANTITY; UNIT and SERVICE take none. Up to 100 rows
+ * since I-9 (the list of variants: e.g. a case for 67 phone models); 50 before.
  */
-export const QUICK_VARIANTS_MAX = 50;
+export const QUICK_VARIANTS_MAX = 100;
 export const quickVariantSchema = z.object({ ...variantFields, initialStock: quantity.default(0) }).strict().refine(costNeedsPrice, { message: "El costo necesita un precio", path: ["cost"] });
 const quickVariants = z.array(quickVariantSchema).min(1).max(QUICK_VARIANTS_MAX);
 export const quickCreateSchema = z.object({

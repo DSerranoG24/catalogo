@@ -11,7 +11,7 @@ import { PHOTO_NOTICE } from "../lib/inventory-quick-ui.mjs";
 // model and by barcode reader (Enter), filters, the ficha and its tabs, a new reference and variant, grouping with a
 // compatibility conflict, the bulk price with its version conflict, I-8b quick creation with variants, «Agregar variantes» and the
 // bulk edit of cost and minimum (section 9.11), categories, stock in and count, a lost reply, mobile
-// at 375 px and widths of 1024, 1280 and 1440 px. Optional screenshots: INVENTORY_SCREENSHOTS=<folder outside the repo>.
+// at 375 px and widths of 1024, 1280 and 1440 px, and I-9 «Lista de variantes» (section 9.14) at 1440 and 375 px. Optional screenshots: INVENTORY_SCREENSHOTS=<folder outside the repo>.
 const checks = [], mutations = [], unknown = [];
 const PAGE = 3; // the API pages by 24; a small page exercises «Siguiente»
 let empty = true, dropNext = null, summaryDown = false;
@@ -97,7 +97,7 @@ const newVariant = (p, body) => { free(body.sku, body.barcode); return item(p, b
 // I-8b (contract 9.11): quick creation with the rules of the API: all or nothing, SKU unique per account, «Alta inicial» per row.
 const quickKey = attributes => attributes.map(a => a.value.toLowerCase()).join("|");
 const quickCheck = (kind, rows, existing) => {
-  if (rows.length > 50) throw new Fail(400, "VARIANT_LIMIT", { max: 50 });
+  if (rows.length > 100) throw new Fail(400, "VARIANT_LIMIT", { max: 100 }); // I-9: 100 per operation
   if (rows.some(r => (r.initialStock > 0 && kind !== "QUANTITY") || (r.minimumStock > 0 && kind === "SERVICE"))) throw new Fail(400, "STOCK_NOT_ALLOWED");
   // I-8c: the API refuses initial stock without cost.
   if (kind === "QUANTITY" && rows.some(r => r.initialStock > 0 && r.cost == null)) throw new Fail(400, "COST_REQUIRED");
@@ -620,6 +620,8 @@ try {
     assert.ok((await text()).includes(PHOTO_NOTICE), "the photos notice of I-8a");
     await fill("#new-product-name", "Vidrio templado 9H");
     await waitFor(`!document.body.innerText.includes("Escribe el nombre del producto.")`, "el error se va al corregir");
+    assert.equal(await evaluate(`document.querySelector('[data-mode-option="list"] input').checked`), true, "I-9: the list by default");
+    await click(`document.querySelector('[data-mode-option="combine"] input')`, "Combinar atributos");
     await setValue("#attribute-0-values", "iPhone 13, iPhone 14, iPhone 15");
     await click(`document.querySelector('[data-add-attribute]')`, "Agregar atributo");
     await fill("#attribute-1-name", "Acabado"); await setValue("#attribute-1-values", "Mate\nBrillante");
@@ -664,6 +666,7 @@ try {
     const vidrio = products.find(x => x.name === "Vidrio templado 9H"), brillo13 = variantsOf(vidrio)[1];
     await click(inPanel("[data-add-variant]"), "Agregar variantes");
     await waitFor(`document.querySelector('[data-add-variants]')`, "formulario de variantes");
+    await click(`document.querySelector('[data-mode-option="combine"] input')`, "Combinar atributos");
     assert.deepEqual(await evaluate(`[0,1].map(i=>document.querySelector('#attribute-'+i+'-name').value)`), ["Diseño", "Acabado"], "the attributes of the reference");
     await setValue("#attribute-0-values", "iPhone 16"); await setValue("#attribute-1-values", "Mate");
     await waitFor(`document.querySelector('#row-0-sku')?.value==="VIDTE9H-IPH16-MATE"`, "SKU sugerido");
@@ -707,9 +710,10 @@ try {
     await waitFor(`document.querySelector('[data-kind-option="SERVICE"]')`, "opción Servicio");
     await click(`document.querySelector('[data-kind-option="SERVICE"] input')`, "Servicio");
     await waitText("Un servicio no lleva existencias ni stock mínimo.");
-    assert.equal(await evaluate(`Boolean(document.querySelector('#common-minimum, #common-initial, #row-0-minimumStock, #row-0-initialStock'))`), false, "no stock fields for a service");
+    assert.equal(await evaluate(`Boolean(document.querySelector('#common-minimum, #common-initial, #list-0-initialStock, #list-0-minimumStock'))`), false, "no stock fields for a service");
     await fill("#new-product-name", "Cambio de pantalla"); await fill("#common-price", "80000");
-    await waitFor(`document.querySelector('#row-0-sku')?.value==="CAMDEPA"`, "SKU sugerido del servicio");
+    // I-9: a list without names is the product with one variant, without attributes; its automatic code shows in the empty cell.
+    await waitFor(`document.querySelector('#list-0-sku')?.dataset.suggested==="CAMDEPA"&&document.querySelector('#list-0-sku').value===""&&document.querySelector('[data-list-single]')`, "SKU sugerido del servicio");
     await waitText("Se crea 1 variante, sin existencias.");
     await click(`document.querySelector('[data-submit-product]')`, "Crear producto");
     await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Cambio de pantalla"`, "ficha del servicio");
@@ -865,6 +869,7 @@ try {
     await waitFor(`document.querySelector('[data-product-row]')`, "lista móvil");
     await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
     await waitFor(`document.querySelector('[data-new-product]')`, "formulario móvil");
+    await click(`document.querySelector('[data-mode-option="combine"] input')`, "Combinar atributos");
     await fill("#new-product-name", "Funda silicona"); await setValue("#attribute-0-values", "Rojo, Azul, Verde");
     await fill("#common-price", "20000"); await fill("#common-cost", "7000"); await fill("#common-initial", "3");
     await waitFor(`document.querySelectorAll('[data-variant-draft]').length===3&&document.querySelector('#row-2-sku').value==="FUNSI-VERD"`, "filas móviles");
@@ -878,6 +883,7 @@ try {
     await waitFor(`document.querySelector('[role="dialog"] [data-inventory-product]')&&${panel}.querySelectorAll('[data-variant-row]').length===3`, "ficha móvil del nuevo");
     await click(inPanel("[data-add-variant]"), "Agregar variantes");
     await waitFor(`document.querySelector('[data-add-variants]')`, "agregar variantes en móvil");
+    await click(`document.querySelector('[data-mode-option="combine"] input')`, "Combinar atributos");
     await setValue("#attribute-0-values", "Negro, Rosa");
     await waitFor(`document.querySelectorAll('[data-add-variants] [data-variant-draft]').length===2&&document.querySelector('#row-1-sku').value==="FUNSI-ROSA"`, "dos filas nuevas");
     await noOverflow("375 px add variants");
@@ -894,6 +900,124 @@ try {
     await evaluate(`document.querySelector('[role="dialog"] [data-buckets]').scrollIntoView({block:"start"})`);
     await shot("375-averiados-ficha");
     checks.push("Mobile 375 px: «Existencias por estado» and its actions fit in the bottom sheet");
+
+    // 12d. I-9 (contract 9.14): «Lista de variantes» at 1440 and 375 px. The owner's case: «Forros Silicona» with 67 phone models, each
+    // with its code and stock and the same price and cost. Pasting 20 models from Excel, «Más» on a row, Enter to the next row, the
+    // errors in the exact row, the advanced mode with a repeated attribute, and 5 more for the reference that has 67.
+    const MODELS = ["IP 17 Pro Max", "IP 17 Pro", "IP 17", "IP 16 Pro Max", "IP 16", "IP 15", "IP 14", "IP 13", "Redmi Note 13", "Redmi Note 12", "Redmi 13C", "Galaxy S24", "Galaxy S23", "Moto G54", "Moto E13"];
+    const siliconas = product("Forros Silicona");
+    for (let i = 0; i < 67; i++) item(siliconas, String(161 + i).padStart(5, "0"), { attributes: [{ name: "Modelo", value: MODELS[i] ?? `Galaxy A${i}` }], price: "25000", cost: "9000", stock: i % 4, minimumStock: 1 });
+    const paste = (selector, value) => evaluate(`(()=>{const i=document.querySelector(${JSON.stringify(selector)});i.focus();const d=new DataTransfer();d.setData('text/plain',${JSON.stringify(value)});
+      return i.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))})()`);
+    const enter = async selector => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) }); };
+    const listErrors = index => evaluate(`document.querySelector('[data-list-errors="${index}"]')?.innerText??""`);
+    const excel = (prefix, from) => Array.from({ length: 20 }, (_, i) => `${prefix} ${i + 1}\t${String(from + i).padStart(5, "0")}\t${(i % 3) + 1}`).join("\r\n") + "\r\n";
+    const excelStock = 39; // (i % 3) + 1 over 20 rows: 7×1 + 7×2 + 6×3
+    for (const width of [1440, 375]) {
+      const tag = `${width}`, newName = width === 1440 ? "Forro Antigolpes" : "Forro Mate", from = width === 1440 ? 300 : 400;
+      await viewport(width);
+      await go("/dashboard/inventario");
+      await waitFor(`document.querySelector('[data-product-row]')`, `lista ${tag}`);
+      await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
+      await waitFor(`document.querySelector('[data-new-product] [data-variant-list]')`, `lista de variantes ${tag}`);
+      assert.deepEqual(await evaluate(`[document.querySelector('[data-mode-option="list"] input').checked,document.querySelector('#list-attribute').value,document.querySelectorAll('[data-list-row]').length,Boolean(document.querySelector('#common-initial'))]`),
+        [true, "Modelo", 3, false], "the list by default, attribute «Modelo», 3 empty rows, the stock in its column");
+      await fill("#new-product-name", newName); await fill("#common-price", "20000"); await fill("#common-cost", "8000");
+      // Pasting 20 models from Excel (name, code, stock) in the first cell: one row per line.
+      assert.equal(await paste("#list-0-name", excel(width === 1440 ? "Modelo" : "Celular", from)), false, "the paste is taken by the list");
+      await waitFor(`document.querySelectorAll('[data-list-row]').length===20&&document.querySelector('[data-list-notice]')?.textContent==="Se pegaron 20 filas."`, `20 filas pegadas ${tag}`);
+      assert.deepEqual(await evaluate(`[0,19].map(i=>['name','sku','initialStock'].map(c=>document.querySelector('#list-'+i+'-'+c).value))`),
+        [[`${width === 1440 ? "Modelo" : "Celular"} 1`, String(from).padStart(5, "0"), "1"], [`${width === 1440 ? "Modelo" : "Celular"} 20`, String(from + 19).padStart(5, "0"), "2"]]);
+      // Errors while typing, in the exact row: a repeated name, a code the account has, stock without cost.
+      const fifth = await evaluate(`document.querySelector('#list-4-name').value`);
+      await fill("#list-5-name", fifth);
+      await waitFor(`(document.querySelector('[data-list-errors="5"]')?.innerText??"").includes("Nombre repetido en la lista.")&&document.querySelector('[data-list-errors="4"]')`, "nombre repetido marcado");
+      assert.ok(!(await listErrors(6)), "the other rows stay clean");
+      await fill("#list-5-name", `${fifth} B`);
+      await fill("#list-6-sku", "FIP13P-TR");
+      await waitFor(`(document.querySelector('[data-list-errors="6"]')?.innerText??"").includes("Ese código ya existe en tu inventario.")`, "código ocupado al escribir");
+      await fill("#list-6-sku", String(from + 6).padStart(5, "0"));
+      await setValue("#common-cost", "");
+      await waitFor(`document.querySelectorAll('[data-list-errors]').length===20&&document.querySelector('[data-list-errors="0"]').innerText.includes("Con stock inicial, escribe el costo (puede ser 0).")`, "costo obligatorio con stock");
+      await fill("#common-cost", "8000");
+      await waitFor(`!document.querySelector('[data-list-errors]')`, "sin errores");
+      // «Más»: a row with its own price and barcode; the common price no longer goes there.
+      await click(`document.querySelector('[data-list-more="2"]')`, "Más");
+      await waitFor(`document.querySelector('[data-list-own="2"]')`, "valores propios");
+      await fill("#list-2-price", "24000"); await fill("#list-2-barcode", "7709990001");
+      await waitFor(`document.querySelector('[data-list-more="2"]').textContent.includes("Más · propios")`, "marca de valores propios");
+      if (width === 375) { await noOverflow("375 px list"); await evaluate(`document.querySelector('[data-list-row="2"]').scrollIntoView({block:"start"})`); await shot("375-lista-mas"); }
+      // Enter on the last row adds one and goes to it, without sending the form; an empty row is left out.
+      await enter("#list-19-initialStock");
+      await waitFor(`document.querySelectorAll('[data-list-row]').length===21&&document.activeElement?.id==="list-20-initialStock"`, "Enter agrega una fila");
+      await enter("#list-3-name");
+      await waitFor(`document.activeElement?.id==="list-4-name"`, "Enter pasa a la fila siguiente");
+      assert.equal(mutations.filter(m => m.path.endsWith("/products/quick") && m.body.product?.name === newName).length, 0, "Enter does not send");
+      const summary = await evaluate(`document.querySelector('[data-quick-summary]').innerText.replace(/\\s+/g," ")`);
+      assert.ok(summary.includes(`Se crean 20 variantes. Entran ${excelStock} unidades.`) && summary.includes(`Valor a costo: $ ${(excelStock * 8000).toLocaleString("es-CO")}`), summary);
+      await noOverflow(`${tag} px list`);
+      await evaluate(`document.querySelector('[data-variant-list]').scrollIntoView({block:"start"})`);
+      await shot(`${tag}-lista-variantes`);
+      await click(`document.querySelector('[data-submit-product]')`, "Crear producto con 20 variantes");
+      await waitText(`Producto creado con 20 variantes y ${excelStock} unidades en existencia.`);
+      const sent = mutations.filter(m => m.path.endsWith("/products/quick")).at(-1).body;
+      assert.equal(sent.variants.length, 20);
+      assert.deepEqual(sent.variants[2], { sku: String(from + 2).padStart(5, "0"), barcode: "7709990001", attributes: [{ name: "Modelo", value: `${width === 1440 ? "Modelo" : "Celular"} 3` }], condition: "NEW", minimumStock: 0, warrantyDays: 0, price: "24000", cost: "8000", initialStock: 3 });
+      assert.ok(sent.variants.every((v, i) => i === 2 || (v.price === "20000" && v.cost === "8000" && !("barcode" in v))), "the others with the common values");
+      checks.push(`I-9 at ${tag} px: «Lista de variantes» by default («Modelo», no common stock); 20 models pasted from Excel with code (zeros kept) and stock make 20 rows; a repeated name, a code the account has and stock without cost are marked in the exact row while typing; «Más» gives a row its own price and barcode; Enter goes to the next row and adds one at the end without sending; the summary says 20 variants, ${excelStock} units and their value at cost; one POST creates them`);
+
+      // The advanced mode: two attributes named «Diseño» are not combined; «Usar la lista» or «Son atributos distintos».
+      await go("/dashboard/inventario");
+      await waitFor(`document.querySelector('[data-product-row]')`, `lista ${tag}`);
+      await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
+      await waitFor(`document.querySelector('[data-new-product]')`, "formulario");
+      await fill("#new-product-name", "Vidrio privacidad");
+      await click(`document.querySelector('[data-mode-option="combine"] input')`, "Combinar atributos");
+      await setValue("#attribute-0-values", "ip 17");
+      await click(`document.querySelector('[data-add-attribute]')`, "Agregar atributo");
+      await fill("#attribute-1-name", "Diseño"); await setValue("#attribute-1-values", "ip 17 pro, ip 16");
+      await waitFor(`document.querySelector('[data-repeated-attribute]')?.innerText.includes("Repetiste «Diseño». ¿Querías variantes separadas? Usa la lista.")`, "aviso de atributo repetido");
+      assert.deepEqual(await evaluate(`[document.querySelectorAll('[data-variant-draft]').length,document.querySelector('[data-submit-product]').disabled]`), [0, true], "nothing combined, nothing to save");
+      await noOverflow(`${tag} px repeated attribute`);
+      await evaluate(`document.querySelector('[data-repeated-attribute]').scrollIntoView({block:"center"})`);
+      await shot(`${tag}-atributo-repetido`);
+      await click(`document.querySelector('[data-use-list]')`, "Usar la lista");
+      await waitFor(`document.querySelector('[data-variant-list]')&&document.querySelector('#list-attribute').value==="Diseño"`, "pasa a la lista");
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('[id$="-name"][id^="list-"]')].map(i=>i.value)`), ["ip 17", "ip 17 pro", "ip 16"], "one row per value");
+      await click(`document.querySelector('[data-mode-option="combine"] input')`, "Combinar atributos");
+      await waitFor(`document.querySelector('[data-repeated-attribute]')`, "el aviso sigue en el modo avanzado");
+      await click(`document.querySelector('[data-combine-anyway]')`, "Son atributos distintos");
+      await waitFor(`document.querySelectorAll('[data-variant-draft]').length===2&&document.querySelector('#attribute-1-name').value==="Diseño 2"`, "combinados con otro nombre");
+      checks.push(`I-9 at ${tag} px, advanced mode: two attributes «Diseño» show «Repetiste "Diseño". ¿Querías variantes separadas? Usa la lista» and nothing is combined nor saved; «Usar la lista» makes one row per value (ip 17, ip 17 pro, ip 16) with the attribute «Diseño»; «Son atributos distintos: combinar» renames the second «Diseño 2» and gives 2 combinations`);
+
+      // 5 more for the reference with 67 (72 at 375 px): the list with its attribute, a name it already has marked, automatic codes.
+      const before = variantsOf(siliconas).length;
+      await go(`/dashboard/inventario?producto=${siliconas.id}`);
+      await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Forros Silicona"&&${panel}.querySelectorAll('[data-variant-row]').length===${before}`, `ficha con ${before} variantes`);
+      await click(inPanel("[data-add-variant]"), "Agregar variantes");
+      await waitFor(`document.querySelector('[data-add-variants] [data-variant-list]')`, "agregar con la lista");
+      assert.equal(await evaluate(`document.querySelector('#list-attribute').value`), "Modelo", "the attribute of the reference");
+      const five = width === 1440 ? ["Moto G85", "redmi note 13", "Galaxy Z Flip 6", "Honor X6", "Tecno Spark 20"] : ["Moto G24", "Galaxy A06", "Honor X7", "Infinix Hot 40", "Oppo A18"];
+      await paste("#list-0-name", five.map((name, i) => `${name}\t\t${i + 1}`).join("\n"));
+      await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5`, "cinco filas");
+      if (width === 1440) {
+        await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Ese nombre ya existe en este producto.")`, "nombre que ya existe");
+        await fill("#list-1-name", "Redmi 14C");
+      }
+      await waitFor(`[...document.querySelectorAll('[data-add-variants] [id$="-sku"][id^="list-"]')].every(i=>i.value===""&&i.dataset.suggested)&&!document.querySelector('[data-list-errors]')`, "códigos automáticos");
+      await noOverflow(`${tag} px add 5`);
+      await evaluate(`document.querySelector('[data-add-variants] [data-variant-list]').scrollIntoView({block:"start"})`);
+      await shot(`${tag}-agregar-5-a-${before}`);
+      await click(`document.querySelector('[data-add-variants] [data-submit-product]')`, "Agregar 5 variantes");
+      await waitText("Variantes agregadas con 5 variantes y 15 unidades en existencia.");
+      await waitFor(`${panel}.querySelectorAll('[data-variant-row]').length===${before + 5}`, `${before + 5} variantes`);
+      const added = last("/variants/bulk").body;
+      assert.deepEqual(added.variants.map(v => [v.attributes[0].value, v.price, v.cost, v.initialStock, Boolean(v.sku)]),
+        (width === 1440 ? five.map((name, i) => i === 1 ? "Redmi 14C" : name) : five).map((name, i) => [name, "25000", "9000", i + 1, true]), "the values of the first variant, copied");
+      checks.push(`I-9 at ${tag} px: «Agregar variantes» to «Forros Silicona» with ${before}: the list with «Modelo»${width === 1440 ? ", a name it already has marked in its row" : ""}, automatic codes shown in the empty cells, price and cost copied from a variant; 5 added (${before + 5})`);
+    }
+    await noRawCodes();
 
     // 13. The spreadsheet route shows a notice with a link to Importar / Exportar.
     await go("/dashboard/inventario/hoja");

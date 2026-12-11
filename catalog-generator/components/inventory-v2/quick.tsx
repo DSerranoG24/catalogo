@@ -7,20 +7,28 @@ import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { formatAmountInput } from "@/lib/expenses-ui.mjs";
 import { CONDITIONS, variantLabel, type Category, type Condition, type Kind, type Product } from "@/lib/inventory-v2-ui.mjs";
-import { ATTRIBUTES_MAX, PHOTO_NOTICE, PHOTOS_MAX, QUICK_MAX, applyCommonToAll, applySkuSuggestions, buildRows, commonFromVariant, createdMessage, defaultWarranty, editRow,
-  parseQuickResult, quickRequest, quickSummary, setCommon, skuRows, summaryText, type AttributeDraft, type Common, type CommonField, type QuickRow } from "@/lib/inventory-quick-ui.mjs";
+import { ATTRIBUTES_MAX, PHOTO_NOTICE, PHOTOS_MAX, QUICK_MAX, applyCommonToAll, applyListSuggestions, applySkuSuggestions, buildRows, commonFromVariant, createdMessage, defaultWarranty, editRow,
+  existingNames, listAttributeOf, listRequest, listRow, listSkuRows, parseQuickResult, quickRequest, quickSummary, renameRepeated, repeatedAttributeText, setCommon, skuRows, summaryText,
+  valuesOfAttribute, blankRow, type AttributeDraft, type Common, type CommonField, type ListRow, type QuickRow } from "@/lib/inventory-quick-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
+import { VariantList } from "./quick-list";
 
 const COMMON_LABELS: Record<CommonField, string> = { price: "precio", cost: "costo", minimumStock: "stock mínimo", initialStock: "stock inicial" };
 const KIND_OPTIONS = [["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."],
   ["SERVICE", "Servicio", "Reparaciones o instalaciones: sin existencias."]] as const;
 const emptyCommon = (kind: Kind): Common => ({ price: "", cost: "", minimumStock: "0", initialStock: "0", warrantyDays: String(defaultWarranty(kind, "NEW")), condition: "NEW" });
+type VariantMode = "list" | "combine";
+const MODE_OPTIONS = [["list", "Lista de variantes", "Una fila por variante, con su código y su stock: forros por modelo, colores…"],
+  ["combine", "Combinar atributos", "Todas las combinaciones de dos o tres atributos, como Color × Capacidad."]] as const;
+const signature = (rows: ListRow[]) => JSON.stringify(rows.map(row => [row.key, row.attributes, row.sku.trim().toUpperCase()]));
 const small = `min-h-11 w-full min-w-0 rounded-xl border border-[var(--vy-field-border)] bg-white px-2.5 text-[var(--vy-text)] ${focus}`;
 
 /**
  * I-8b (docs/inventory-v2-contract.md, 9.11): «Nuevo producto» with quick variants, and «Agregar variantes» to an existing one with the
  * same form. The common values are copied to each row; a row can be changed or removed before saving; everything is saved in one
- * operation. Photos (new product only) go to the first variant after saving and become the photo of the product.
+ * operation. Photos (new product only) are the general ones of the product (I-8a).
+ * I-9 (9.14): «Lista de variantes» by default (one attribute, a row per variant with its code and stock, up to 100); combining
+ * attributes is the advanced mode, chosen on purpose, and two attributes with the same name are not combined until the owner says so.
  */
 export function QuickProductSheet({ open, onOpenChange, categories, product = null, onDone }: {
   open: boolean; onOpenChange: (open: boolean) => void; categories: Category[]; product?: Product | null;
@@ -37,6 +45,9 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     return names.map(attributeName => ({ name: attributeName, values: "" }));
   });
   const [rows, setRows] = useState<QuickRow[]>(() => buildRows([], [], common).rows);
+  const [variantMode, setVariantMode] = useState<VariantMode>("list");
+  const [attributeName, setAttributeName] = useState(() => listAttributeOf(product));
+  const [listRows, setListRows] = useState<ListRow[]>(() => [listRow(common), listRow(common), listRow(common)]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [question, setQuestion] = useState<{ field: CommonField; value: string; differing: number } | null>(null);
   // The errors show after the first attempt and follow the form from then on (a fixed field stops being marked).
@@ -44,10 +55,22 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
   const [files, setFiles] = useState<File[]>([]), [photoError, setPhotoError] = useState("");
   const command = useInventoryCommand();
   const generated = useMemo(() => buildRows(attributes, rows, common, removed), [attributes, rows, common, removed]);
-  const summary = quickSummary(rows, kind);
   const referenceName = product?.name ?? name.trim();
-  const request = useMemo(() => quickRequest({ mode, kind, name, categoryId, brand, description, attributes, common, rows }), [mode, kind, name, categoryId, brand, description, attributes, common, rows]);
+  const combineRequest = useMemo(() => quickRequest({ mode, kind, name, categoryId, brand, description, attributes, common, rows }), [mode, kind, name, categoryId, brand, description, attributes, common, rows]);
+  const existing = useMemo(() => existingNames(product), [product]);
+  const list = useMemo(() => listRequest({ mode, kind, name, categoryId, brand, description, attributeName, common, rows: listRows, existing, referenceName: product?.name ?? "" }),
+    [mode, kind, name, categoryId, brand, description, attributeName, common, listRows, existing, product]);
+  const isList = variantMode === "list";
+  const request = isList ? list : combineRequest;
+  const summary = isList ? list.summary : quickSummary(rows, kind);
+  const count = isList ? list.variants.length : rows.length;
   const errors = tried ? request.errors : [], rowErrors: Record<string, string[]> = tried ? request.rowErrors : {};
+  // I-9: the list is checked while typing; a row without a name or a code not suggested yet is marked only after trying to save.
+  const listErrors = useMemo(() => {
+    const merged: Record<string, string[]> = { ...list.rowErrors };
+    if (tried) for (const [key, problems] of Object.entries(list.pending)) merged[key] = [...(merged[key] ?? []), ...problems];
+    return merged;
+  }, [list, tried]);
 
   function regenerate(nextAttributes: AttributeDraft[], nextRemoved = removed) {
     setAttributes(nextAttributes);
@@ -57,7 +80,28 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     setCommonState(current => ({ ...current, [fieldName]: value }));
     const result = setCommon(rows, fieldName, value);
     setRows(result.rows);
-    setQuestion(result.differing ? { field: fieldName, value, differing: result.differing } : null);
+    // The list takes price, cost and minimum (its initial stock is a column of its own).
+    const listed = fieldName === "initialStock" ? { rows: listRows, differing: 0 } : setCommon(listRows, fieldName, value) as { rows: ListRow[]; differing: number };
+    setListRows(listed.rows);
+    const differing = isList ? listed.differing : result.differing;
+    setQuestion(differing ? { field: fieldName, value, differing } : null);
+  }
+  function applyToAll(fieldName: CommonField, value: string) {
+    if (isList) setListRows(current => applyCommonToAll(current, fieldName, value) as ListRow[]);
+    else setRows(current => applyCommonToAll(current, fieldName, value));
+  }
+  // «Usar la lista» from the warning of a repeated attribute: its values become rows of the list, with that attribute name.
+  function switchToList(repeated: string) {
+    const values = valuesOfAttribute(attributes, repeated);
+    setAttributeName(repeated);
+    setListRows(current => {
+      const kept = current.filter(row => !blankRow(row));
+      const known = new Set(kept.map(row => row.name.trim().toLocaleLowerCase("es")));
+      const added = values.filter(value => !known.has(value.toLocaleLowerCase("es"))).map(value => listRow(common, { name: value }));
+      const next = [...kept, ...added].slice(0, QUICK_MAX);
+      return next.length ? next : [listRow(common)];
+    });
+    setVariantMode("list"); setQuestion(null);
   }
   function changeKind(next: Kind) {
     setKind(next);
@@ -73,13 +117,14 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     const next = commonFromVariant(variant);
     setCommonState(next); setWarrantyTyped(true); setQuestion(null);
     setRows(current => (["price", "cost", "minimumStock", "initialStock"] as CommonField[]).reduce((list, key) => setCommon(list, key, next[key]).rows, current));
+    setListRows(current => (["price", "cost", "minimumStock"] as CommonField[]).reduce((list, key) => setCommon(list, key, next[key]).rows as ListRow[], current));
   }
 
   // SKU suggestions from the server: the rows without a SKU typed by hand get a free one; a typed one is checked. Applied only if the
   // rows are still the same ones.
   const skuKey = JSON.stringify([referenceName, rows.map(row => [row.key, row.skuEdited ? row.sku.trim().toUpperCase() : null])]);
   useEffect(() => {
-    if (!open || !referenceName || !rows.length) return;
+    if (!open || !referenceName || !rows.length || isList) return;
     let active = true;
     const timer = setTimeout(() => {
       const keys = rows.map(row => row.key).join("|");
@@ -89,7 +134,23 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     }, 350);
     return () => { active = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- skuKey is what the suggestion depends on.
-  }, [open, skuKey]);
+  }, [open, skuKey, isList]);
+
+  // I-9: the same suggestions for the list. A row with a code typed is checked (taken in the account); the others show the automatic
+  // code they will be saved with. Applied only if the rows are still the same ones.
+  const listKey = JSON.stringify([referenceName, signature(list.variants)]);
+  useEffect(() => {
+    if (!open || !referenceName || !list.variants.length || list.variants.length > QUICK_MAX || !isList) return;
+    let active = true;
+    const sent = list.variants, sentKey = signature(sent);
+    const timer = setTimeout(() => {
+      apiRequest<unknown>("/inventory/skus/suggest", { method: "POST", body: JSON.stringify({ name: referenceName, rows: listSkuRows(sent) }) }).then(
+        reply => { if (active) setListRows(current => signature(listRequest({ mode, kind, attributeName, common, rows: current }).variants) === sentKey ? applyListSuggestions(current, sent, reply) : current); },
+        () => undefined);
+    }, 350);
+    return () => { active = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- listKey is what the suggestion depends on.
+  }, [open, listKey, isList]);
 
   // A SKU the server found repeated or taken (SKU_REPEATED, SKU_TAKEN with `skus`) marks its rows until the next attempt.
   const failure = command.failure;
@@ -122,7 +183,8 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     });
   }
 
-  const tooMany = generated.tooMany;
+  const tooMany = !isList && generated.tooMany;
+  const repeated = !isList ? generated.repeated ?? null : null;
   const showStock = kind === "QUANTITY", showMinimum = kind !== "SERVICE";
   const rowGrid = `grid gap-2 ${showStock ? "lg:grid-cols-[minmax(9rem,1.3fr)_repeat(4,minmax(5.5rem,0.8fr))_minmax(9rem,1.3fr)_minmax(7rem,1fr)_2.75rem]" : showMinimum
     ? "lg:grid-cols-[minmax(9rem,1.3fr)_repeat(3,minmax(5.5rem,0.8fr))_minmax(9rem,1.3fr)_minmax(7rem,1fr)_2.75rem]" : "lg:grid-cols-[minmax(9rem,1.3fr)_repeat(2,minmax(5.5rem,0.8fr))_minmax(9rem,1.3fr)_minmax(7rem,1fr)_2.75rem]"} lg:items-start`;
@@ -164,7 +226,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
           <label htmlFor="common-price" className={label}>Precio de venta<AmountInput id="common-price" value={common.price} onChange={value => changeCommon("price", value)} placeholder="35.000" /></label>
           <label htmlFor="common-cost" className={label}>{showStock ? "Costo (obligatorio con stock inicial)" : "Costo"}<AmountInput id="common-cost" value={common.cost} onChange={value => changeCommon("cost", value)} placeholder="17.000" /></label>
           {showMinimum && <label htmlFor="common-minimum" className={label}>Stock mínimo<input id="common-minimum" inputMode="numeric" maxLength={9} value={common.minimumStock} onChange={e => changeCommon("minimumStock", e.target.value)} className={field} /></label>}
-          {showStock && <label htmlFor="common-initial" className={label}>Stock inicial<input id="common-initial" inputMode="numeric" maxLength={9} value={common.initialStock} onChange={e => changeCommon("initialStock", e.target.value)} className={field} /></label>}
+          {showStock && !isList && <label htmlFor="common-initial" className={label}>Stock inicial<input id="common-initial" inputMode="numeric" maxLength={9} value={common.initialStock} onChange={e => changeCommon("initialStock", e.target.value)} className={field} /></label>}
           <label htmlFor="common-warranty" className={label}>Garantía (días)<input id="common-warranty" inputMode="numeric" maxLength={4} value={common.warrantyDays} onChange={e => { setWarrantyTyped(true); setCommonState(current => ({ ...current, warrantyDays: e.target.value })); }} className={field} /></label>
           <label htmlFor="common-condition" className={label}>Condición<select id="common-condition" value={common.condition} onChange={e => changeCondition(e.target.value as Condition)} className={panelSelect}>
             {Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
@@ -172,7 +234,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
         {question && <div role="status" data-common-question className="space-y-2 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm text-[#7A2E0E]">
           <p>Cambiaste el {COMMON_LABELS[question.field]} para todas. {question.differing === 1 ? "1 fila tiene otro valor que escribiste a mano." : `${question.differing} filas tienen otro valor que escribiste a mano.`} ¿Dónde lo aplico?</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" data-apply-all onClick={() => { setRows(current => applyCommonToAll(current, question.field, question.value)); setQuestion(null); }} className={secondary}>A todas las filas</button>
+            <button type="button" data-apply-all onClick={() => { applyToAll(question.field, question.value); setQuestion(null); }} className={secondary}>A todas las filas</button>
             <button type="button" data-apply-untouched onClick={() => setQuestion(null)} className={secondary}>Solo a las que no toqué</button>
           </div>
         </div>}
@@ -180,7 +242,19 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
         {kind === "SERVICE" && <p className="text-sm text-[var(--vy-text-muted)]">Un servicio no lleva existencias ni stock mínimo.</p>}
       </fieldset>
 
-      <fieldset data-quick-attributes className="space-y-3 rounded-2xl border border-[var(--vy-border)] p-3 sm:p-4"><legend className="px-1 text-sm font-bold">Variantes rápidas</legend>
+      <fieldset data-variant-mode className="space-y-3 rounded-2xl border border-[var(--vy-border)] p-3 sm:p-4"><legend className="px-1 text-sm font-bold">Variantes</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {MODE_OPTIONS.map(([value, title, hint]) =>
+            <label key={value} data-mode-option={value} className={`flex min-h-14 cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm ${variantMode === value ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : "border-[var(--vy-border)] bg-white"}`}>
+              <input type="radio" name="variant-mode" value={value} checked={variantMode === value} onChange={() => { setVariantMode(value); setQuestion(null); }} className="mt-0.5 size-4" />
+              <span><span className="block font-semibold">{title}{value === "combine" && <span className="font-normal text-[var(--vy-text-muted)]"> · avanzado</span>}</span><span className="block text-[var(--vy-text-muted)]">{hint}</span></span></label>)}
+        </div>
+        {isList && <VariantList rows={listRows} onRowsChange={setListRows} kind={kind} attributeName={attributeName} onAttributeNameChange={setAttributeName} common={common}
+          errors={listErrors} failedSkus={failedSkus} />}
+        {isList && mode === "new" && list.variants.length === 1 && !list.variants[0]!.attributes.length && <p data-list-single className="text-sm text-[var(--vy-text-muted)]">Sin nombres en la lista, el producto se crea con una sola variante (sin atributos), con el código y el stock de la primera fila.</p>}
+      </fieldset>
+
+      {!isList && <fieldset data-quick-attributes className="space-y-3 rounded-2xl border border-[var(--vy-border)] p-3 sm:p-4"><legend className="px-1 text-sm font-bold">Variantes rápidas</legend>
         <p className="text-sm text-[var(--vy-text-muted)]">Escribe un atributo y sus valores separados por coma o por línea. Con dos o tres atributos se crean todas las combinaciones (hasta {QUICK_MAX}).</p>
         {attributes.map((attribute, index) => <div key={index} data-attribute={index} className="grid gap-2 sm:grid-cols-[minmax(8rem,12rem)_1fr_auto] sm:items-end">
           <label htmlFor={`attribute-${index}-name`} className={label}>Atributo {index + 1}<input id={`attribute-${index}-name`} maxLength={40} value={attribute.name} placeholder={index === 0 ? "Diseño" : "Color"}
@@ -194,9 +268,17 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
           {removed.length > 0 && <button type="button" data-restore-rows onClick={() => { setRemoved([]); regenerate(attributes, []); }} className={ghost}>Volver a mostrar {removed.length === 1 ? "la fila quitada" : `las ${removed.length} filas quitadas`}</button>}
         </div>
         {tooMany && <p role="alert" data-too-many className="text-sm font-semibold text-[#B42318]">Son {generated.total} combinaciones: el máximo es {QUICK_MAX}. Quita valores.</p>}
-      </fieldset>
+        {repeated && <div role="alert" data-repeated-attribute className="space-y-2 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm text-[#7A2E0E]">
+          <p className="font-semibold">{repeatedAttributeText(repeated)}</p>
+          <p>Con dos atributos «{repeated}» cada valor se mezcla con los del otro («{valuesOfAttribute(attributes, repeated).slice(0, 2).join(" · ")}»). No se combina nada hasta que elijas.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" data-use-list onClick={() => switchToList(repeated)} className={secondary}>Usar la lista ({valuesOfAttribute(attributes, repeated).length} variantes)</button>
+            <button type="button" data-combine-anyway onClick={() => regenerate(renameRepeated(attributes))} className={secondary}>Son atributos distintos: combinar</button>
+          </div>
+        </div>}
+      </fieldset>}
 
-      {!tooMany && rows.length > 0 && <section aria-labelledby="quick-rows-title" data-quick-rows className="space-y-2">
+      {!isList && !tooMany && rows.length > 0 && <section aria-labelledby="quick-rows-title" data-quick-rows className="space-y-2">
         <h3 id="quick-rows-title" className="text-sm font-bold">{rows.length === 1 ? "1 variante" : `${rows.length} variantes`}</h3>
         <div aria-hidden="true" className={`hidden text-xs font-semibold uppercase tracking-wide text-[var(--vy-text-muted)] lg:grid ${rowGrid}`}>
           <span>Variante</span><span>Precio</span><span>Costo</span>{showMinimum && <span>Mínimo</span>}{showStock && <span>Stock inicial</span>}<span>SKU</span><span>Código de barras</span><span />
@@ -238,8 +320,8 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
       {errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
       {command.failureView}
       {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
-      <button type="submit" data-submit-product disabled={Boolean(command.busy) || tooMany || !rows.length} className={`${primary} w-full`}><Plus aria-hidden="true" className="size-5" />
-        {mode === "new" ? `Crear producto${rows.length > 1 ? ` con ${rows.length} variantes` : ""}` : `Agregar ${rows.length === 1 ? "1 variante" : `${rows.length} variantes`}`}</button>
+      <button type="submit" data-submit-product disabled={Boolean(command.busy) || tooMany || Boolean(repeated) || !count || count > QUICK_MAX} className={`${primary} w-full`}><Plus aria-hidden="true" className="size-5" />
+        {mode === "new" ? `Crear producto${count > 1 ? ` con ${count} variantes` : ""}` : `Agregar ${count === 1 ? "1 variante" : `${count} variantes`}`}</button>
     </form>
   </Sheet>;
 }

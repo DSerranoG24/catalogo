@@ -399,7 +399,7 @@ const ERRORS = {
   VARIANT_HAS_OPEN_SALES: { title: "Hay ventas por entregar con este producto", detail: "Entrégalas o cancélalas en Historial antes de pasar a por unidad: al cancelarlas no habría equipo que devolver.", action: null },
   UNIT_TRACKED: { title: "Este producto es por unidad", detail: "Sus existencias cambian al registrar, vender o marcar equipos, no con entradas o salidas.", action: "reload" },
   // I-8b: quick creation and bulk edit.
-  VARIANT_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes crear hasta 50 variantes a la vez. Quita valores o crea el resto después.", action: null },
+  VARIANT_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes crear hasta 100 variantes a la vez. Quita filas o crea el resto después.", action: null },
   VARIANT_REPEATED: { title: "Dos variantes quedan con el mismo nombre", detail: "Cambia sus atributos o quita una. Si agregas a un producto, puede que ya tenga ese diseño.", action: null },
   SKU_REPEATED: { title: "Hay un SKU repetido en la lista", detail: "Cada variante necesita un SKU distinto. Las filas repetidas están marcadas.", action: null },
   BARCODE_REPEATED: { title: "Hay un código de barras repetido en la lista", detail: "Cada variante lleva su propio código de barras.", action: null },
@@ -432,6 +432,9 @@ export function cardPhoto(product) {
  */
 export function inventoryFailure(error) {
   const status = typeof error?.status === "number" ? error.status : null;
+  // I-9: the limit the API answers with (100; 50 with an API before I-9, while it is published).
+  const max = error?.details?.max;
+  if (status !== null && error.code === "VARIANT_LIMIT" && Number.isInteger(max)) return { ...ERRORS.VARIANT_LIMIT, detail: `Puedes crear hasta ${max} variantes a la vez. Quita filas o crea el resto después.` };
   if (status !== null && ERRORS[error.code]) return { ...ERRORS[error.code] };
   if (status === 409 && !error.code) return { title: "El movimiento no cabe en las existencias", detail: "Una salida no puede dejar el stock por debajo de cero. Revisa la cantidad o recarga las existencias.", action: "reload" };
   if (status === 400) return { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null };

@@ -10,7 +10,7 @@ import { createMigratedSchema } from "./local-migrated-schema";
 /**
  * Inventario I-8b (docs/inventory-v2-contract.md, 9.11): quick creation of a reference with many variants, more variants for an existing
  * one and the bulk edit of price, cost and minimum stock, on real PostgreSQL through the HTTP routes. Each rule of the prompt is a stage:
- * 1, 12 and 50 rows, 51 refused, repeated and taken SKUs, idempotency, nothing left after a failure in a middle row, UNIT and SERVICE,
+ * 1, 12 and 50 rows, 100 (I-9) and 101 refused, repeated and taken SKUs, idempotency, nothing left after a failure in a middle row, UNIT and SERVICE,
  * the entry «Alta inicial» and its movement, another owner, the bulk edit with its new versions, and the 12 variants in the store.
  */
 async function main() {
@@ -40,6 +40,7 @@ async function main() {
     const designs = ["Transparente", "Mármol negro", "Silicona azul", "Mármol blanco", "Carbono", "Glitter rosa", "Cuero café", "Antigolpes", "Mate negro", "Espejo", "Flores", "Militar"];
     type Row = { sku: string; attributes: { name: string; value: string }[]; price?: string; cost?: string; minimumStock?: number; initialStock?: number; barcode?: string; condition?: string };
     const quick = (product: object, variants: Row[], user = owner, operation = keys()) => call("POST", "/products/quick", { ...operation, product, variants }, user);
+    const add = (productId: string, variants: Row[], user = owner, operation = keys()) => call("POST", `/products/${productId}/variants/bulk`, { ...operation, variants }, user);
     const counts = async (ownerId = owner) => ({ products: await db.inventoryProduct.count({ where: { ownerId } }), items: await db.inventoryItem.count({ where: { userId: ownerId } }),
       terms: await db.itemCommercialTerms.count({ where: { userId: ownerId } }), movements: await db.inventoryMovement.count({ where: { item: { userId: ownerId } } }),
       receipts: await db.compatibilityOperation.count({ where: { ownerId } }) });
@@ -84,12 +85,43 @@ async function main() {
     assert.doesNotMatch(JSON.stringify(receipt.responseSnapshot), /catalogo-test\.invalid|Dueña/, "the receipt has no personal data");
     passed.push("QUANTITY: an entry «Alta inicial» of the initial stock per variant, from 0, by the owner; stock = the ledger; the receipt keeps quantity and cost");
 
-    // ---- 51 rows ----
-    const before51 = await counts();
-    const many = await quick({ name: "Demasiadas" }, [...combos, { ...combos[0]!, sku: "MEM-50" }].map((row, index) => ({ ...row, sku: `X-${index}` })));
-    assert.deepEqual([many.status, many.body.error, many.body.message], [400, "VARIANT_LIMIT", "Puedes crear hasta 50 variantes a la vez."]);
-    assert.deepEqual(await counts(), before51);
-    passed.push("51 rows: refused in Spanish, nothing created");
+    // ---- I-9: 100 rows (the list of variants), 101 refused, idempotency of the 100 ----
+    // The owner's real case: «Forros Silicona» with one variant per phone model, each with its code and stock, same price and cost.
+    const hundred: Row[] = Array.from({ length: 100 }, (_, index) => ({ sku: String(228 + index).padStart(5, "0"), attributes: [{ name: "Modelo", value: `Modelo ${index + 1}` }],
+      price: "25000", cost: "9000", minimumStock: 1, initialStock: (index % 5) + 1 }));
+    const before100 = await counts(), operation100 = keys(), timings: number[] = [];
+    let started = performance.now();
+    const saved100 = await quick({ name: "Forros Silicona" }, hundred, owner, operation100);
+    timings.push(Math.round(performance.now() - started));
+    assert.equal(saved100.status, 200, JSON.stringify(saved100.body).slice(0, 400));
+    const result100 = saved100.body.result.result;
+    const stock100 = hundred.reduce((total, row) => total + row.initialStock!, 0);
+    assert.deepEqual([result100.variantIds.length, result100.product.variants.length, result100.totals.stock, result100.totals.valueAtCost], [100, 100, stock100, (BigInt(stock100) * 9000n).toString()]);
+    assert.equal(result100.product.variants[0].sku, "00228", "the owner's code is the SKU, zeros kept");
+    const after100 = await counts();
+    assert.deepEqual([after100.products - before100.products, after100.items - before100.items, after100.terms - before100.terms, after100.movements - before100.movements, after100.receipts - before100.receipts], [1, 100, 100, 100, 1]);
+    await ledgerMatches(result100.product.id);
+    started = performance.now();
+    const replay100 = await quick({ name: "Forros Silicona" }, hundred, owner, operation100);
+    timings.push(Math.round(performance.now() - started));
+    assert.deepEqual([replay100.status, replay100.body.result.idempotent, replay100.body.result.result.variantIds], [200, true, result100.variantIds], "the same operation answers the same");
+    assert.deepEqual(await counts(), after100, "a repetition creates nothing");
+    // 100 more for a reference that already has them: «Agregar variantes» with the same limit; the names are checked against the 100.
+    const more100: Row[] = hundred.map((row, index) => ({ ...row, sku: `FS-B-${index}`, attributes: [{ name: "Modelo", value: `Otro ${index + 1}` }] }));
+    started = performance.now();
+    const added100 = await add(result100.product.id, more100);
+    timings.push(Math.round(performance.now() - started));
+    assert.deepEqual([added100.status, added100.body.result?.result.product.variants.length], [200, 200], JSON.stringify(added100.body).slice(0, 400));
+    const clash = await add(result100.product.id, [{ sku: "FS-C-1", attributes: [{ name: "Modelo", value: "modelo 7" }], price: "25000" }]);
+    assert.deepEqual([clash.status, clash.body.error, clash.body.names], [400, "VARIANT_REPEATED", ["Forros Silicona · modelo 7"]], "a name the reference already has");
+    const before101 = await counts();
+    const many = await quick({ name: "Demasiadas" }, [...hundred, { ...hundred[0]!, sku: "X-100" }].map((row, index) => ({ ...row, sku: `X-${index}` })));
+    assert.deepEqual([many.status, many.body.error, many.body.max, many.body.message], [400, "VARIANT_LIMIT", 100, "Puedes crear hasta 100 variantes a la vez."]);
+    const many2 = await add(result100.product.id, Array.from({ length: 101 }, (_, index) => ({ sku: `Y-${index}`, attributes: [{ name: "Modelo", value: `Y ${index}` }] })));
+    assert.deepEqual([many2.status, many2.body.error], [400, "VARIANT_LIMIT"]);
+    assert.deepEqual(await counts(), before101);
+    console.log(JSON.stringify({ i9Timings: { create100Ms: timings[0], replay100Ms: timings[1], add100To100Ms: timings[2] } }));
+    passed.push(`I-9: 100 variants with codes, stock and entries in one operation (${timings[0]} ms; repetition ${timings[1]} ms; 100 more to the same reference ${timings[2]} ms); the repetition answers the same without writing; 101 refused in Spanish on both routes, nothing created`);
 
     // ---- Repeated and taken ----
     const repeat = await quick({ name: "Cargador" }, [{ sku: "CAR-1", attributes: [{ name: "Tipo", value: "USB" }] }, { sku: "car-1", attributes: [{ name: "Tipo", value: "USB-C" }] }]);
@@ -102,21 +134,21 @@ async function main() {
     assert.deepEqual([barcodes.status, barcodes.body.error, barcodes.body.barcodes], [400, "BARCODE_REPEATED", ["7701"]]);
     const otherOwner = await quick({ name: "Cargador" }, [{ sku: "FOR-13P-2", attributes: [] }], other);
     assert.equal(otherOwner.status, 200, "SKUs are unique per owner: another account can use the same one");
-    assert.deepEqual(await counts(), before51);
+    assert.deepEqual(await counts(), before101);
     passed.push("SKU repeated in the request (400) and taken in the account (409, all of them), same name or barcode twice: nothing created; another owner may use the same SKU");
 
     // ---- I-8c: initial stock needs its cost ----
     const noCost = await quick({ name: "Cable" }, [{ sku: "CAB-1", attributes: [{ name: "Largo", value: "1 m" }], price: "12000", initialStock: 3 },
       { sku: "cab-2", attributes: [{ name: "Largo", value: "2 m" }], price: "15000", initialStock: 1 }, { sku: "CAB-3", attributes: [{ name: "Largo", value: "3 m" }], price: "18000" }]);
     assert.deepEqual([noCost.status, noCost.body.error, noCost.body.skus], [400, "COST_REQUIRED", ["CAB-1", "CAB-2"]], "every row with stock and no cost; a row without stock may go without cost");
-    assert.deepEqual(await counts(), before51, "nothing created");
+    assert.deepEqual(await counts(), before101, "nothing created");
     // On the other account, so the counts of the owner stay as the later stages expect.
     const zeroCost = await quick({ name: "Cable" }, [{ sku: "CAB-1", attributes: [], price: "12000", cost: "0", initialStock: 3 }], other);
     assert.equal(zeroCost.status, 200, JSON.stringify(zeroCost.body));
     assert.deepEqual(zeroCost.body.result.result.totals, { variants: 1, stock: 3, valueAtCost: "0", entriesWithoutCost: 0 }, "a cost of 0 is a cost");
     const addNoCost = await call("POST", `/products/${forro.id}/variants/bulk`, { ...keys(), variants: [{ sku: "FOR-13P-X", attributes: [{ name: "Diseño", value: "Sin costo" }], price: "35000", initialStock: 1 }] });
     assert.deepEqual([addNoCost.status, addNoCost.body.error, addNoCost.body.skus], [400, "COST_REQUIRED", ["FOR-13P-X"]]);
-    assert.deepEqual(await counts(), before51);
+    assert.deepEqual(await counts(), before101);
     passed.push("I-8c: initial stock without cost refused with every SKU (also in «Agregar variantes»), nothing created; a cost of 0 counts; no stock, no cost needed");
 
     // ---- Idempotency ----
@@ -124,7 +156,7 @@ async function main() {
     assert.deepEqual([replay.status, replay.body.result.idempotent, replay.body.result.result.variantIds], [200, true, created.variantIds]);
     const changed = await quick({ name: "Forro iPhone 13 Pro" }, rows12.slice(1), owner, operation12);
     assert.deepEqual([changed.status, changed.body.error], [409, "IDEMPOTENCY_CONFLICT"]);
-    assert.deepEqual(await counts(), before51, "the replay creates nothing");
+    assert.deepEqual(await counts(), before101, "the replay creates nothing");
     passed.push("Idempotency: the same operation answers the same variants without creating anything; another body with that operation is refused");
 
     // ---- A failure in a middle row leaves nothing ----
@@ -133,7 +165,7 @@ async function main() {
     const failing = await quick({ name: "Funda" }, designs.map((value, index) => ({ sku: index === 6 ? "FALLA-7" : `FUN-${index}`, attributes: [{ name: "Diseño", value }], price: "20000", cost: "9000", initialStock: 4 })));
     assert.deepEqual([failing.status, failing.body.error], [500, "INVENTORY_UNAVAILABLE"]);
     assert.doesNotMatch(JSON.stringify(failing.body), /TEST_FAILURE|FALLA/, "no raw error");
-    assert.deepEqual(await counts(), before51, "no reference, variant, terms, movement or receipt is left");
+    assert.deepEqual(await counts(), before101, "no reference, variant, terms, movement or receipt is left");
     await db.$executeRawUnsafe(`DROP TRIGGER quick_create_test_failure ON inventory_items`);
     passed.push("A failure on row 7 of 12 (after 6 variants, their terms and entries were written): nothing is left, and the answer has no raw error");
 
@@ -153,7 +185,6 @@ async function main() {
     passed.push("UNIT: created with stock 0 and the warranty of its condition, the IMEI come later; SERVICE: no stock nor minimum; initial stock for either is refused");
 
     // ---- More variants for an existing reference ----
-    const add = (productId: string, variants: Row[], user = owner, operation = keys()) => call("POST", `/products/${productId}/variants/bulk`, { ...operation, variants }, user);
     const versionBefore = (await db.inventoryProduct.findUniqueOrThrow({ where: { id: forro.id } })).version;
     const extra = await add(forro.id, [{ sku: "FOR-13P-13", attributes: [{ name: "Diseño", value: "Arcoíris" }], price: "35000", cost: "17000", initialStock: 2 }, { sku: "FOR-13P-14", attributes: [{ name: "Diseño", value: "Neón" }] }]);
     assert.equal(extra.status, 200, JSON.stringify(extra.body));

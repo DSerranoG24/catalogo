@@ -3,7 +3,8 @@
 // every variant is on its own. Money stays as text of digits; arithmetic is BigInt; the server checks everything again.
 import { amountText, parseAmountText } from "./pos-ui.mjs";
 
-export const QUICK_MAX = 50;
+// I-9: up to 100 variants per operation (the API's QUICK_VARIANTS_MAX); 50 before.
+export const QUICK_MAX = 100;
 export const ATTRIBUTES_MAX = 3;
 /** Fields of a row that the common values fill. */
 export const COMMON_FIELDS = ["price", "cost", "minimumStock", "initialStock"];
@@ -43,6 +44,9 @@ const emptyRow = (attributes, common) => ({ key: rowKey(attributes), attributes,
  */
 export function buildRows(attributes, previous, common, removed = []) {
   const total = combinationCount(attributes);
+  // I-9: two attributes with the same name are not combined until the owner says so (see repeatedAttribute).
+  const repeated = repeatedAttribute(attributes);
+  if (repeated) return { rows: [], total, tooMany: false, repeated };
   if (total > QUICK_MAX) return { rows: [], total, tooMany: true };
   const before = new Map(previous.map(row => [row.key, row])), skip = new Set(removed);
   const rows = combinations(attributes).filter(list => !skip.has(rowKey(list))).map(list => {
@@ -90,6 +94,7 @@ export function quickSummary(rows, kind) {
 }
 /** The words of the summary. */
 export function summaryText(summary, kind) {
+  if (!summary.variants) return "Aún no hay variantes para crear.";
   const variants = `Se ${summary.variants === 1 ? "crea 1 variante" : `crean ${summary.variants} variantes`}`;
   if (kind !== "QUANTITY") return `${variants}${kind === "UNIT" ? ", sin existencias: registra los IMEI después" : ", sin existencias"}.`;
   if (!summary.stock) return `${variants}, sin stock inicial.`;
@@ -106,10 +111,11 @@ export function quickRequest({ mode = "new", kind, name, categoryId = null, bran
   // An attribute with a name and no values is left out (the form starts with «Diseño»); values without a name are an error.
   const named = attributes.filter(attribute => splitValues(attribute.values).length);
   if (named.some(attribute => !String(attribute.name ?? "").trim())) errors.push("Escribe el nombre de cada atributo (por ejemplo, Diseño).");
-  const names = named.map(attribute => String(attribute.name ?? "").trim().toLocaleLowerCase("es")).filter(Boolean);
-  if (new Set(names).size !== names.length) errors.push("Dos atributos tienen el mismo nombre.");
+  const repeated = repeatedAttribute(attributes);
+  if (repeated) errors.push(repeatedAttributeText(repeated));
   if (named.some(attribute => String(attribute.name ?? "").trim().length > 40 || splitValues(attribute.values).some(value => value.length > 80))) errors.push("El nombre de un atributo va hasta 40 caracteres y cada valor hasta 80.");
-  if (combinationCount(attributes) > QUICK_MAX) errors.push(`Son ${combinationCount(attributes)} combinaciones: el máximo es ${QUICK_MAX}. Quita valores.`);
+  if (repeated) { /* no rows until the owner chooses */ }
+  else if (combinationCount(attributes) > QUICK_MAX) errors.push(`Son ${combinationCount(attributes)} combinaciones: el máximo es ${QUICK_MAX}. Quita valores.`);
   else if (!rows.length) errors.push("No queda ninguna variante: agrega valores o vuelve a generar las filas.");
   const warranty = whole(common.warrantyDays);
   if (warranty === null || warranty > 3650) errors.push("La garantía va de 0 a 3650 días.");
@@ -179,3 +185,180 @@ export function bulkEditRequest(variants, { change = null, cost = "", minimumSto
   return { errors, body: { items: variants.map(variant => ({ itemId: variant.id, expectedTermsVersion: variant.termsVersion, ...(minimum !== undefined ? { expectedDataVersion: variant.dataVersion } : {}) })),
     ...(change ? { change } : {}), ...(typeof costValue === "bigint" ? { cost: costValue.toString() } : {}), ...(minimum !== undefined ? { minimumStock: minimum } : {}) } };
 }
+
+// ---- I-9: «Lista de variantes» (docs/inventory-v2-contract.md, 9.14) ----
+// One attribute for every row (by default «Modelo»), and per row its name, its code (empty: the automatic SKU) and its initial stock.
+// Price, cost and minimum are the common values, copied (as in I-8b); «Más» lets a row have its own. Pasting several lines in the first
+// cell makes one row per line; tabs split name, code and stock (a copy from Excel).
+
+export const LIST_ATTRIBUTE = "Modelo";
+/** Fields a list row takes from the common values (the initial stock is a column of its own). */
+export const LIST_COMMON_FIELDS = ["price", "cost", "minimumStock"];
+const fold = text => String(text ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("es");
+const typedName = text => String(text ?? "").trim().replace(/\s+/g, " ");
+
+/** Two attributes with the same name (with values), as typed the first time; null if none. */
+export function repeatedAttribute(attributes) {
+  const seen = new Map();
+  for (const attribute of attributes) {
+    const name = typedName(attribute.name);
+    if (!name || !splitValues(attribute.values).length) continue;
+    if (seen.has(fold(name))) return seen.get(fold(name));
+    seen.set(fold(name), name);
+  }
+  return null;
+}
+export const repeatedAttributeText = name => `Repetiste «${name}». ¿Querías variantes separadas? Usa la lista.`;
+/** «Usar la lista»: the values of every attribute with that name, one row each, without repeats. */
+export function valuesOfAttribute(attributes, name) {
+  return splitValues(attributes.filter(attribute => fold(attribute.name) === fold(name)).map(attribute => attribute.values).join("\n"));
+}
+/** «Combinar de todos modos»: the repeated names get a number («Diseño 2»), which the owner can change. */
+export function renameRepeated(attributes) {
+  const counts = new Map();
+  return attributes.map(attribute => {
+    const name = typedName(attribute.name);
+    if (!name || !splitValues(attribute.values).length) return attribute;
+    const count = (counts.get(fold(name)) ?? 0) + 1; counts.set(fold(name), count);
+    return count === 1 ? attribute : { ...attribute, name: `${name} ${count}`.slice(0, 40) };
+  });
+}
+
+let listSequence = 0;
+/** An empty row of the list with the common values. */
+export function listRow(common, values = {}) {
+  return { key: `list-${++listSequence}`, name: "", attributes: [], price: common.price, cost: common.cost, minimumStock: common.minimumStock, initialStock: "",
+    sku: "", barcode: "", touched: [], skuEdited: false, skuState: null, suggested: "", ...values };
+}
+/** A row without anything typed: it is left out. */
+export const blankRow = row => !typedName(row.name) && !row.sku.trim() && !row.barcode.trim() && !String(row.initialStock ?? "").trim();
+
+/**
+ * Text pasted from Excel or from a list → one line per non-empty line, with the cells split by tab: name, code and stock.
+ * A cell that is not there stays undefined (the row keeps what it had).
+ */
+export function parsePaste(text) {
+  const lines = [];
+  for (const raw of String(text ?? "").split(/\r\n|\n|\r/)) {
+    const cells = raw.split("\t").map(cell => cell.trim());
+    if (!cells.some(Boolean)) continue;
+    lines.push({ name: typedName(cells[0]), ...(cells.length > 1 ? { sku: cells[1] } : {}), ...(cells.length > 2 ? { initialStock: cells[2].replace(/[.,]0+$/, "") } : {}) });
+  }
+  return lines;
+}
+/** Several lines or a tab: the paste makes rows (one line without tabs is typed as usual). */
+export const pasteMakesRows = text => /[\t\r\n]/.test(String(text ?? "").replace(/[\r\n]+$/, ""));
+const fillRow = (row, line) => ({ ...row, name: line.name,
+  ...(line.sku !== undefined ? { sku: line.sku, skuEdited: line.sku !== "", skuState: null } : {}),
+  ...(line.initialStock !== undefined ? { initialStock: line.initialStock } : {}) });
+/**
+ * The paste at row `index`: the first line goes to that row, the others become rows right after it; the empty rows after it are dropped.
+ * At most QUICK_MAX rows with something typed: `overflow` says how many lines were left out.
+ */
+export function pasteIntoList(rows, index, text, common) {
+  const lines = parsePaste(text);
+  if (!lines.length) return { rows, pasted: 0, overflow: 0 };
+  const before = rows.slice(0, index), after = rows.slice(index + 1).filter(row => !blankRow(row));
+  const room = Math.max(0, QUICK_MAX - before.filter(row => !blankRow(row)).length - after.length);
+  const kept = lines.slice(0, room);
+  if (!kept.length) return { rows, pasted: 0, overflow: lines.length };
+  const target = rows[index] ?? listRow(common);
+  const next = [...before, fillRow(target, kept[0]), ...kept.slice(1).map(line => fillRow(listRow(common), line)), ...after];
+  return { rows: next, pasted: kept.length, overflow: lines.length - kept.length };
+}
+export const overflowText = (pasted, overflow) =>
+  `Pegaste ${pasted + overflow} filas y el máximo es ${QUICK_MAX} por operación: ${overflow === 1 ? "sobra 1" : `sobran ${overflow}`}. Guarda estas y agrega el resto después con «Agregar variantes».`;
+/** A cell of a list row: the price, cost and minimum count as touched (the common value no longer goes there). */
+export function editListRow(rows, key, field, value) {
+  return rows.map(row => row.key !== key ? row : { ...row, [field]: value, touched: !LIST_COMMON_FIELDS.includes(field) || row.touched.includes(field) ? row.touched : [...row.touched, field],
+    ...(field === "sku" ? { skuEdited: value.trim() !== "", skuState: null } : {}) });
+}
+/** Whether a row has values of its own (shown next to «Más»). */
+export const ownValues = row => LIST_COMMON_FIELDS.some(field => row.touched.includes(field)) || Boolean(row.barcode.trim());
+
+/**
+ * The variants the list gives: the rows with a name, each with its attribute. In «Nuevo producto», a list without names is the product
+ * with a single variant (its first row, without attributes), as a product without variants.
+ */
+export function listVariants(rows, attributeName, mode = "new") {
+  const named = rows.filter(row => typedName(row.name));
+  const attribute = typedName(attributeName);
+  if (!named.length) return mode === "new" && rows[0] ? [{ ...rows[0], attributes: [] }] : [];
+  return named.map(row => ({ ...row, attributes: [{ name: attribute, value: typedName(row.name) }] }));
+}
+/** The rows for POST /inventory/skus/suggest: a code typed is checked; the others get the automatic one. */
+export const listSkuRows = variants => variants.map(row => ({ attributes: row.attributes, sku: row.sku.trim() || null }));
+/** The suggestions, by key, on the rows of the list: the automatic code goes to `suggested`; a typed code gets its state. */
+export function applyListSuggestions(rows, variants, value) {
+  const list = value?.result?.rows;
+  if (!Array.isArray(list) || list.length !== variants.length || !list.every(row => row && typeof row.sku === "string" && typeof row.available === "boolean")) return rows;
+  const byKey = new Map(variants.map((variant, index) => [variant.key, list[index]]));
+  return rows.map(row => {
+    const answer = byKey.get(row.key);
+    return answer ? { ...row, suggested: row.sku.trim() ? row.suggested : answer.sku, skuState: row.sku.trim() ? { available: answer.available, reason: answer.reason ?? null } : null } : row;
+  });
+}
+/** The code a variant is saved with: the typed one or the automatic one. */
+export const listSku = row => row.sku.trim() || row.suggested || "";
+
+/**
+ * The list → the body of POST /inventory/products/quick (or of /variants/bulk), or its errors. The row errors are the ones to show while
+ * typing; `pending` are the ones that only show after trying to save (a row without a name, a code not suggested yet).
+ * `existing` are the names of the variants the reference already has (to add to it).
+ */
+export function listRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributeName, common, rows, existing = [], referenceName = "" }) {
+  const errors = [], rowErrors = {}, pending = {};
+  const add = (target, key, problem) => { (target[key] ??= []).push(problem); };
+  if (mode === "new" && !String(name ?? "").trim()) errors.push("Escribe el nombre del producto.");
+  const variants = listVariants(rows, attributeName, mode);
+  const withAttribute = variants.some(row => row.attributes.length);
+  const attribute = typedName(attributeName);
+  if (withAttribute && !attribute) errors.push("Escribe el nombre del atributo (por ejemplo, Modelo, Diseño o Color).");
+  else if (attribute.length > 40) errors.push("El nombre del atributo va hasta 40 caracteres.");
+  if (!variants.length) errors.push("Escribe al menos una variante.");
+  if (variants.length > QUICK_MAX) errors.push(`Son ${variants.length} variantes y el máximo es ${QUICK_MAX} por operación. Quita ${variants.length - QUICK_MAX === 1 ? "1 fila" : `${variants.length - QUICK_MAX} filas`}.`);
+  const warranty = whole(common.warrantyDays);
+  if (warranty === null || warranty > 3650) errors.push("La garantía va de 0 a 3650 días.");
+  // A row with something typed but no name, when the list has names: it would be left out without saying so.
+  if (withAttribute) for (const row of rows) if (!typedName(row.name) && !blankRow(row)) add(pending, row.key, "Escribe el nombre de la variante o quita la fila.");
+  const names = new Map(), skus = new Map(), taken = new Set(existing.map(fold));
+  const reference = typedName(mode === "new" ? name : referenceName);
+  for (const row of variants) { const key = fold(row.name); if (row.attributes.length) names.set(key, (names.get(key) ?? 0) + 1); const sku = row.sku.trim().toUpperCase(); if (sku) skus.set(sku, (skus.get(sku) ?? 0) + 1); }
+  const body = variants.map(row => {
+    const price = amount(row.price), cost = amount(row.cost), minimum = kind === "SERVICE" ? 0 : whole(row.minimumStock);
+    const stockText = String(row.initialStock ?? "").trim(), initial = kind === "QUANTITY" ? (stockText ? whole(stockText) : 0) : 0;
+    const say = problem => add(rowErrors, row.key, problem);
+    if (row.attributes.length) {
+      const value = typedName(row.name);
+      if (value.length > 80) say("El nombre va hasta 80 caracteres.");
+      else if ((names.get(fold(value)) ?? 0) > 1) say("Nombre repetido en la lista.");
+      else if (taken.has(fold([reference, value].join(" · ")))) say("Ese nombre ya existe en este producto.");
+      else if (reference && [reference, value].join(" · ").length > 160) say("El nombre completo (producto · variante) pasa de 160 caracteres.");
+    }
+    const typed = row.sku.trim();
+    if (typed.length > 80) say("El código va hasta 80 caracteres.");
+    else if (typed && (skus.get(typed.toUpperCase()) ?? 0) > 1) say("Código repetido en la lista.");
+    else if (typed && row.skuState?.reason === "TAKEN") say("Ese código ya existe en tu inventario.");
+    else if (!listSku(row)) add(pending, row.key, "Escribe un código o espera el automático.");
+    if (row.barcode.trim() && !/^[!-~]{1,64}$/.test(row.barcode.trim())) say("El código de barras va sin espacios, hasta 64 caracteres.");
+    if (String(row.price ?? "").trim() && price === null) say("Precio no válido.");
+    if (String(row.cost ?? "").trim() && cost === null) say("Costo no válido.");
+    if (cost !== null && price === null) say("El costo necesita un precio.");
+    if (minimum === null) say("El mínimo es un número entero, 0 o más.");
+    if (initial === null) say("El stock inicial es un número entero, 0 o más.");
+    // I-8c: stock that enters needs its cost (0 is a cost).
+    else if (initial > 0 && cost === null && !String(row.cost ?? "").trim()) say("Con stock inicial, escribe el costo (puede ser 0).");
+    return { sku: listSku(row), ...(row.barcode.trim() ? { barcode: row.barcode.trim() } : {}), attributes: row.attributes, condition: common.condition, minimumStock: minimum ?? 0,
+      ...(warranty !== null ? { warrantyDays: warranty } : {}), ...(price !== null ? { price: price.toString() } : {}), ...(cost !== null ? { cost: cost.toString() } : {}), initialStock: initial ?? 0 };
+  });
+  const marked = new Set([...Object.keys(rowErrors), ...Object.keys(pending)]).size;
+  if (marked) errors.push(marked === 1 ? "Revisa la fila marcada." : `Revisa las ${marked} filas marcadas.`);
+  const summary = quickSummary(variants.map(row => ({ ...row, initialStock: kind === "QUANTITY" ? (String(row.initialStock ?? "").trim() || "0") : "0" })), kind);
+  if (errors.length) return { errors, rowErrors, pending, body: null, variants, summary };
+  const product = { name: String(name).trim(), kind, categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
+  return { errors, rowErrors, pending, variants, summary, body: mode === "new" ? { product, variants: body } : { variants: body } };
+}
+/** The attribute the list uses to add to a reference: the first one of its variants, else «Modelo». */
+export const listAttributeOf = product => product?.variants?.find(variant => variant.attributes.length)?.attributes[0]?.name ?? LIST_ATTRIBUTE;
+/** The names of the variants a reference already has: to mark a name that already exists. */
+export const existingNames = product => (product?.variants ?? []).map(variant => variant.name);

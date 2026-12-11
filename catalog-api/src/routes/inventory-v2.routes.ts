@@ -141,7 +141,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/categories/:id/delete", authentication, body, route((owner, req) => repository.deleteCategory(owner, id(req), deleteCategorySchema.parse(req.body))));
   router.get("/products", authentication, route((owner, req) => repository.listProducts(owner, productListSchema.parse(req.query)), true));
   router.post("/products", authentication, body, route((owner, req) => repository.createProduct(owner, createProductSchema.parse(req.body))));
-  // I-8b: more than 50 rows get their own message, before the body is read in detail.
+  // I-8b: more than QUICK_VARIANTS_MAX rows (100 since I-9) get their own message, before the body is read in detail.
   const limit = (req: AuthenticatedRequest) => { if (Array.isArray(req.body?.variants) && req.body.variants.length > QUICK_VARIANTS_MAX) throw new InventoryV2Error("VARIANT_LIMIT", { max: QUICK_VARIANTS_MAX }); };
   router.post("/products/quick", authentication, express.json({ limit: "256kb" }), route((owner, req) => { limit(req); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
   router.post("/skus/suggest", authentication, body, route((owner, req) => repository.suggestSkus(owner, skuSuggestSchema.parse(req.body))));

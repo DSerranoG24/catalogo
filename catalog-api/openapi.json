@@ -3969,7 +3969,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "{operationId, requestId?, product:{name, kind?, categoryId?, brand?, description?}, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 50)}"
+                "description": "{operationId, requestId?, product:{name, kind?, categoryId?, brand?, description?}, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 100 desde I-9)}"
               }
             }
           }
@@ -3979,7 +3979,7 @@
             "description": "{result:{result:{product, variantIds, entries:[{variantId, sku, quantity, unitCost}], totals:{variants, stock, valueAtCost, entriesWithoutCost}}, idempotent}}"
           },
           "400": {
-            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, COST_REQUIRED (skus: stock inicial sin costo), VARIANT_NAME_TOO_LONG"
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 100; max en la respuesta), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, COST_REQUIRED (skus: stock inicial sin costo), VARIANT_NAME_TOO_LONG"
           },
           "401": {
             "description": "AUTH_REQUIRED"
@@ -4022,7 +4022,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "{operationId, requestId?, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 50)}"
+                "description": "{operationId, requestId?, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 100 desde I-9)}"
               }
             }
           }
@@ -4032,7 +4032,7 @@
             "description": "{result:{result:{product, variantIds, entries:[{variantId, sku, quantity, unitCost}], totals:{variants, stock, valueAtCost, entriesWithoutCost}}, idempotent}}"
           },
           "400": {
-            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 50), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, COST_REQUIRED (skus: stock inicial sin costo), VARIANT_NAME_TOO_LONG"
+            "description": "INVALID_INVENTORY_INPUT, VARIANT_LIMIT (más de 100; max en la respuesta), VARIANT_REPEATED (names), SKU_REPEATED (skus), BARCODE_REPEATED (barcodes), STOCK_NOT_ALLOWED, COST_REQUIRED (skus: stock inicial sin costo), VARIANT_NAME_TOO_LONG"
           },
           "401": {
             "description": "AUTH_REQUIRED"
@@ -4569,7 +4569,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "{name, rows:[{attributes, sku?}] (1 a 50)}"
+                "description": "{name, rows:[{attributes, sku?}] (1 a 100 desde I-9)}"
               }
             }
           }

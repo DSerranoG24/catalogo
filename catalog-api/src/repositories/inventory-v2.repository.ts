@@ -482,7 +482,7 @@ export function makeInventoryV2Repository(database = prisma) {
 
   return {
     // ---- I-8b: quick creation (contract 9.11) ----
-    /** A reference with up to 50 variants, their prices and initial stock in one transaction; a repeated operation answers the same. */
+    /** A reference with up to QUICK_VARIANTS_MAX (100 since I-9) variants, their prices and initial stock in one transaction; a repeated operation answers the same. */
     quickCreateProduct(ownerId: string, input: z.infer<typeof quickCreateSchema>) {
       return write(ownerId, input.operationId, "INVENTORY_PRODUCT_QUICK_CREATE", ownerId, input, "money", async tx => {
         await category(tx, ownerId, input.product.categoryId);
