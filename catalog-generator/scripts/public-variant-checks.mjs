@@ -34,6 +34,17 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
   const shot = async (name, full = true) => fs.writeFileSync(path.join(screenshots, `${name}.png`), await picture(full));
   await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 
+  const linkAudit = async () => { const audit = await evaluate(`(${auditThemeContrast.toString()})("main section > div:last-child a:last-child",false)`); assert.ok(audit.checked); return audit.failures; };
+  /** «Seguir explorando», also with the pointer over it. */
+  async function legible(label) {
+    assert.deepEqual(await linkAudit(), [], `${label} link contrast`);
+    const point = await evaluate("(()=>{const a=document.querySelector('main section > div:last-child a:last-child');a.style.transition='none';a.scrollIntoView({block:'center',behavior:'instant'});const r=a.getBoundingClientRect();return {x:r.x+20,y:r.y+r.height/2}})()");
+    await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    assert.ok(await evaluate("document.querySelector('main section > div:last-child a:last-child').matches(':hover')"), `${label} hover`);
+    assert.deepEqual(await linkAudit(), [], `${label} link contrast with the pointer`);
+    await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 }); await evaluate("scrollTo({top:0,behavior:'instant'})");
+  }
+
   // ---- 8 variants: the same page as before, in every template and palette ----
   assert.ok(recordAt || compareAt, "VARIANT_BASELINE_REQUIRED");
   const baseline = recordAt ? {} : JSON.parse(gunzipSync(fs.readFileSync(compareAt)));
@@ -42,7 +53,10 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
     await size(width);
     for (const publicId of pages) {
       await open(publicId, FEW);
+      // C-9 gives «Seguir explorando» a legible colour in TECH and GRID without a palette: with the colour of before, all the rest is the same.
+      if (!recordAt) await evaluate(`(()=>{const m=document.querySelector('main'),a=document.querySelector('main section > div:last-child a:last-child');if(m.dataset.catalogThemed||!${/^(TECH|GRID)/.test(publicId)})return;a.style.transition='none';a.style.color='#31483b';return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))})()`);
       const rows = await evaluate(snapshot), pixels = createHash("sha256").update(await picture(true)).digest("hex"), label = `${publicId}:${width}`;
+      if (!recordAt) { await evaluate("document.querySelector('main section > div:last-child a:last-child').style.color=''"); await legible(label); }
       if (!publicId.includes("~")) await shot(`${recordAt ? "antes" : "despues"}-8-${publicId}-${width}`);
       if (recordAt) { baseline[label] = { rows: rows.length, styles: createHash("sha256").update(rows.join("\n")).digest("hex"), pixels }; continue; }
       const before = baseline[label]; assert.ok(before, `${label} has a baseline`);
@@ -62,7 +76,7 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
   const state = () => evaluate(`(()=>{const p=document.querySelector('[data-variant-picker]'),b=document.activeElement;return {
     options:[...p.querySelectorAll('input[type="radio"]')].map(i=>i.parentElement.querySelector('span').textContent),notes:[...p.querySelectorAll('input[type="radio"]')].map(i=>i.parentElement.querySelectorAll('span')[1]?.textContent??''),
     chosen:p.querySelector('[data-variant-chosen]')?.textContent??null,count:p.querySelector('[data-variant-count]')?.textContent??null,all:p.querySelector('[data-variant-all]')?.textContent??null,ask:p.querySelector('[data-variant-ask]')?.href??null,
-    focus:b?.type==='radio'?b.parentElement.querySelector('span').textContent:b?.type==='search'?'search':b?.textContent??null,state:document.querySelector('[data-product-availability]').textContent}})()`);
+    focus:b?.type==='radio'?b.parentElement.querySelector('span').textContent:b?.type==='search'?'search':b?.textContent??null,state:document.querySelector('[data-product-availability]').textContent,checked:p.querySelectorAll('input[type="radio"]:checked').length,button:document.querySelector('main section > div:last-child button:last-of-type')&&[...document.querySelectorAll('main section > div:last-child > div:last-child button')][0].textContent}})()`);
   const until = async (test, label) => { try { await poll(async () => test(await state())); } catch { throw new Error(`${label}: ${JSON.stringify(await state()).slice(0, 300)}`); } };
   const fits = async label => assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"), `${label} fits`);
   const contrast = async (label, selector) => { const audit = await evaluate(`(${auditThemeContrast.toString()})(${JSON.stringify(selector)},true)`); assert.deepEqual(audit.failures, [], `${label} ${selector} contrast`); return audit.minimum ?? 99; };
@@ -74,7 +88,8 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
     await command("Input.dispatchKeyEvent", { type: "keyDown", ...event, text: key === "Enter" ? "\r" : key === " " ? " " : undefined }); await command("Input.dispatchKeyEvent", { type: "keyUp", ...event });
   };
   // The focused option is whole in sight and not under the chosen one.
-  const clear = async label => assert.ok(await evaluate("(()=>{const r=document.activeElement.getBoundingClientRect(),c=document.querySelector('[data-variant-chosen]').getBoundingClientRect();return r.bottom<=innerHeight&&(r.top>=c.bottom||r.bottom<=c.top)})()"), `${label} focus not covered`);
+  const apart = "(r=>{const c=document.querySelector('[data-variant-chosen]').getBoundingClientRect(),w=document.querySelector('main > a[href^=\"https://wa.me/\"]').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&(r.top>=c.bottom||r.bottom<=c.top)&&(r.bottom<=w.top||r.right<=w.left||r.top>=w.bottom||r.left>=w.right)})";
+  const clear = async label => assert.ok(await evaluate(`${apart}(document.activeElement.getBoundingClientRect())`), `${label} focus not covered ${JSON.stringify(await evaluate("[...[document.activeElement,document.querySelector('[data-variant-chosen]'),document.querySelector('main > a[href^=\"https://wa.me/\"]')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.right,r.bottom].map(Math.round)}),scrollY,document.documentElement.scrollHeight]"))}`);
   const soldOut = ["Redmi 7", "Redmi 10", "Redmi Note 13 Pro", "iPhone 11 Pro Max"].filter(label => LOTS_LABELS.includes(label));
   const inOrder = [...LOTS_LABELS.filter(label => !soldOut.includes(label)), ...soldOut];
   let minimum = 99, audited = 0;
@@ -85,7 +100,8 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
     for (const publicId of pages) {
       const label = `${publicId}:${width}`; await open(publicId, LOTS); await fits(label);
       const before = await state();
-      assert.deepEqual([before.options, before.chosen, before.count, before.all, before.ask], [inOrder.slice(0, 12), "Elegida: Redmi 8", "67 opciones, se muestran 12", "Ver todas (67)", null], label);
+      assert.deepEqual([before.options, before.chosen, before.count, before.all, before.ask], [inOrder.slice(0, 12), "Aún no has elegido tu modelo", "67 opciones, se muestran 12", "Ver todas (67)", null], label);
+      assert.deepEqual([before.checked, before.button], [0, "Elige tu modelo"], label);
       minimum = Math.min(minimum, await contrast(label, picker), await contrast(label, field));
       assert.ok(await evaluate(`[...document.querySelectorAll('${picker} label:has(input),${picker} input[type="search"],${picker} button')].every(e=>e.getBoundingClientRect().height>=44)`), `${label} touch targets`);
       if (!publicId.includes("~")) await shot(`despues-67-${publicId}-${width}`);
@@ -102,11 +118,20 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
     const template = { 320: "BEAUTY", 375: "TECH", 1280: "FASHION" }[width], cart = `/c/${template}/carrito`;
     await size(width); await open(template, LOTS);
     assert.deepEqual(await evaluate(`({label:document.querySelector('${field}').labels[0].textContent,role:document.querySelector('[data-variant-count]').getAttribute('role'),described:document.querySelector('${field}').getAttribute('aria-describedby')===document.querySelector('[data-variant-count]').id})`), { label: "Busca tu modelo", role: "status", described: true });
+    // The line over the name is the brand; the category is in the path and on the photo.
+    assert.deepEqual(await evaluate("[document.querySelector('h1').previousElementSibling.textContent,document.querySelector('main > div > div > span:last-child').textContent]"), ["Marca", "Forros"]);
+    // Nothing is chosen: the button of the cart does not add, it goes to the search.
+    await clickText("Elige tu modelo"); await until(now => now.focus === "search", "the button goes to the search");
+    assert.deepEqual(await evaluate(`[location.pathname,sessionStorage.getItem('catalogo-cart-${template}')]`), [`/c/${template}/producto/${LOTS}`, null]);
+    await choose("Redmi 8"); await until(now => now.chosen === "Elegida: Redmi 8" && now.button === "Añadir al pedido+", "first choice");
     // Search: without capitals, accents, spaces nor hyphens; the sold-out one last, with its label.
     await fill(field, "note13"); await until(now => now.count === "2 resultados", "note13");
     let now = await state(); assert.deepEqual([now.options, now.notes, now.all], [["Redmi Note 13", "Redmi Note 13 Pro"], ["", "Agotado"], null]);
     await shot(`buscar-note13-${width}`);
     for (const [query, found] of [["g54", "Moto G-54"], ["TELEFONO", "Teléfono básico"], ["camón-20", "Camón 20"]]) { await fill(field, query); await until(now => now.count === "1 resultado" && now.options[0] === found, query); }
+    // I-10: «A37» finds the forro «A36», and says why.
+    await fill(field, "a37"); await until(now => now.count === "1 resultado" && now.options[0] === "Galaxy A36" && now.notes[0] === "Sirve para Galaxy A37", "a37"); await fits(`a37 ${width}`); await contrast(`a37 ${width}`, picker);
+    await shot(`sirve-para-a37-${width}`);
     await fill(field, "galaxy"); await until(now => now.all === "Ver todas (18)" && now.count === "18 resultados, se muestran 12", "galaxy");
     // The chosen one stays in sight though the search leaves it out.
     assert.equal((await state()).chosen, "Elegida: Redmi 8");
@@ -118,6 +143,11 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
     await evaluate(`document.querySelector('${field}').select()`); await command("Input.insertText", { text: " " }); await until(now => now.all === "Ver todas (67)", "cleared");
     await evaluate("document.querySelector('[data-variant-all]').click()"); await until(now => now.options.length === 67, "all");
     now = await state(); assert.deepEqual([now.options, now.all, now.count], [inOrder, null, "67 opciones"]); await fits(`all ${width}`);
+    // On a phone every option can be left clear of the WhatsApp button, and below the last one there is room for it.
+    if (width < 640) {
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('${picker} input[type="radio"]')].filter(i=>{i.scrollIntoView({block:'end',behavior:'instant'});return !${apart}(i.getBoundingClientRect())}).map(i=>i.value)`), [], `clear of WhatsApp ${width}`);
+      const room = await evaluate(`document.querySelector('${picker}').getBoundingClientRect().bottom-Math.max(...[...document.querySelectorAll('${picker} label')].map(l=>l.getBoundingClientRect().bottom))`); assert.ok(room >= 76, `room below ${room}`);
+    }
     await choose("Honor X8"); await until(now => now.chosen === "Elegida: Honor X8", "chosen");
     await evaluate("[...document.querySelectorAll('[data-variant-picker] label')].find(l=>l.textContent==='Honor X8').scrollIntoView({block:'end',behavior:'instant'})");
     const top = await evaluate("document.querySelector('[data-variant-chosen]').getBoundingClientRect().top");
@@ -128,7 +158,7 @@ export async function verifyPublicVariants({ command, evaluate, poll, base, fold
     const item = Object.keys(await evaluate(`JSON.parse(sessionStorage.getItem('catalogo-cart-${template}')).items`)); assert.deepEqual(item, [`00000000-0000-4000-8000-${String(6700 + 66).padStart(12, "0")}`]);
 
     // Only with the keyboard: search, choose, see all and add.
-    await open(template, LOTS); await evaluate("sessionStorage.clear()");
+    await open(template, LOTS); await evaluate("sessionStorage.clear()"); assert.equal((await state()).checked, 0);
     for (let n = 0; n < 12 && (await state()).focus !== "search"; n++) await press("Tab");
     assert.equal((await state()).focus, "search"); await command("Input.insertText", { text: "iphone 15" }); await until(now => now.count === "3 resultados", "keyboard search");
     await press("Tab"); assert.equal((await state()).focus, "iPhone 15"); await press(" "); await until(now => now.chosen === "Elegida: iPhone 15", "space"); await clear("space");

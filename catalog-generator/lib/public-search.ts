@@ -19,17 +19,19 @@ export function matchesStoreSearch(product: PublicProduct, query: string) {
 export const MANY_VARIANTS = 12;
 /** Without accents, capitals, spaces, hyphens or other signs: «note13» is in «Redmi Note 13». The + stays: «S23+» is not «S23». */
 const compact = (value: string) => plain(value).replace(/[^\p{L}\p{N}+]+/gu, "");
+/** `fits`: the models the variant was found by when its own label does not match («Sirve para Galaxy A37», I-10). */
+export type FoundVariant = { variant: PublicVariant; fits: string[] };
 /**
- * The texts a variant is found by: only the label the buyer sees. Extension point: to find it also by the models it fits (I-10: «A37»
- * finds the forro «A36»), add `...variant.compatibleModels` here.
+ * The variants whose label, or one of the models they also fit, has every word of the query. The ones found by their label go first, and
+ * the sold-out ones last. `searching`: the query has something to look for.
  */
-const variantSearchTexts = (variants: PublicVariant[], variant: PublicVariant): string[] => [variantText(variants, variant.id)];
-/** The variants with every word of the query, the sold-out ones last. `searching`: the query has something to look for. */
 export function searchVariants(variants: PublicVariant[], query: string) {
   const words = query.split(/\s+/).map(compact).filter(Boolean);
-  const found = variants.filter(variant => {
-    const texts = variantSearchTexts(variants, variant).map(compact).join(" ");
-    return words.every(word => texts.includes(word));
+  // Each text apart: «Redmi 13» is not a «Redmi 12» that fits a «Galaxy A13».
+  const matches = (text: string) => { const value = compact(text); return words.every(word => value.includes(word)); };
+  const rows = variants.flatMap((variant): (FoundVariant & { order: number })[] => {
+    const own = matches(variantText(variants, variant.id)), fits = own ? [] : variant.compatibleModels.filter(matches);
+    return own || fits.length ? [{ variant, fits, order: (variant.availability === "OUT" ? 2 : 0) + (own ? 0 : 1) }] : [];
   });
-  return { searching: words.length > 0, found: [...found.filter(item => item.availability !== "OUT"), ...found.filter(item => item.availability === "OUT")] };
+  return { searching: words.length > 0, found: rows.sort((left, right) => left.order - right.order).map(({ variant, fits }): FoundVariant => ({ variant, fits })) };
 }

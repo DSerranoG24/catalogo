@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PublicCatalog, PublicProduct, rememberPublicCatalogTemplate } from "@/lib/api";
 import FloatingWhatsAppButton from "@/components/public/FloatingWhatsAppButton";
@@ -10,6 +10,7 @@ import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
 import { CATALOG_CART, VARIANT_CART, parsePublicCart, serializePublicCart, setPublicCartQuantity } from "@/lib/public-cart.mjs";
 import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
+import { MANY_VARIANTS } from "@/lib/public-search";
 import { initialVariant } from "@/lib/public-store";
 import { publicWhatsAppHref } from "@/lib/public-whatsapp";
 import PublicVariantPicker from "./PublicVariantPicker";
@@ -28,8 +29,10 @@ export default function PublicProductDetailPage({
   const router = useRouter();
   // Store from the inventory: the price, the photos and the stock are the ones of the chosen variant, which is what the cart keeps.
   const variants = product.variants;
-  const [variantId, setVariantId] = useState(() => variants ? initialVariant(variants).id : null);
+  // C-9: with many, the buyer chooses; until then the page shows the product, with its lowest price.
+  const [variantId, setVariantId] = useState(() => variants && variants.length <= MANY_VARIANTS ? initialVariant(variants).id : null);
   const variant = variants?.find(item => item.id === variantId);
+  const choosing = Boolean(variants && !variant), searchField = useRef<HTMLInputElement>(null);
   const shown = variant ?? product, cartVersion = variants ? VARIANT_CART : CATALOG_CART;
   const productName = variants && variant?.label ? `${product.name} · ${variant.label}` : product.name;
   const [selectedImage, setSelectedImage] = useState(0);
@@ -53,6 +56,7 @@ export default function PublicProductDetailPage({
   }, [cartStorageKey, cartVersion, shown.id]);
 
   function addToOrder() {
+    if (choosing) { searchField.current?.focus(); return; }
     let storedCart = parsePublicCart(null, cartVersion);
     try {
       storedCart = parsePublicCart(sessionStorage.getItem(cartStorageKey), cartVersion);
@@ -119,7 +123,7 @@ export default function PublicProductDetailPage({
             <h1 className={`mt-3 text-balance font-serif text-4xl leading-[1.08] sm:text-5xl ${isTech ? "font-sans font-semibold tracking-tight text-[var(--catalog-text,#ffffff)]" : "text-[var(--catalog-text,#322c29)]"}`}>{product.name}</h1>
             {product.model && <p className={`mt-3 text-sm ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : "text-[var(--catalog-text-muted,#68756e)]"}`}>Modelo {product.model}</p>}
             <div className="mt-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <p className={`text-2xl font-bold tabular-nums ${isOnSale ? "text-[var(--catalog-danger,#c62828)]" : isTech ? "text-[var(--catalog-text,#ffffff)]" : "text-[var(--catalog-text,#202b27)]"}`}>${shown.price.toLocaleString("es-CO")}</p>
+              <p className={`text-2xl font-bold tabular-nums ${isOnSale ? "text-[var(--catalog-danger,#c62828)]" : isTech ? "text-[var(--catalog-text,#ffffff)]" : "text-[var(--catalog-text,#202b27)]"}`}>{choosing && product.priceFrom && "Desde "}${shown.price.toLocaleString("es-CO")}</p>
               {isOnSale && <>
                 <p className="text-base tabular-nums text-[var(--catalog-text-muted,#737d77)] line-through">${shown.regularPrice!.toLocaleString("es-CO")}</p>
                 <span className="bg-[var(--catalog-danger,#c62828)] px-2 py-1 text-xs font-bold tabular-nums text-[var(--catalog-danger-label,#ffffff)]">-{shown.discountPercent}%</span>
@@ -129,7 +133,7 @@ export default function PublicProductDetailPage({
             {shown.availability && <p data-product-availability={shown.availability} aria-live="polite" className={`mt-3 text-sm font-semibold ${bodyText}`}>{cartAvailabilityText(shown)}</p>}
             {/* I-10: the models the chosen variant also fits. */}
             {variant && variant.compatibleModels.length > 0 && <p data-also-fits className={`mt-3 text-sm ${bodyText}`}><span className="font-semibold">También sirve para:</span> {variant.compatibleModels.join(", ")}</p>}
-            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${optionSurface} ${bodyText}`} muted={mutedText}
+            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={variantId} searchField={searchField} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${optionSurface} ${bodyText}`} muted={mutedText}
               askHref={query => publicWhatsAppHref(catalog.whatsappPhone, `Hola, me interesa ${product.name}. Busqué «${query}» en la tienda y no lo encontré. ¿Lo tienen?`)} />}
             <div className={`my-6 border-y py-5 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
               <h2 className={`text-xs font-semibold uppercase ${accent}`}>Detalles</h2>
@@ -137,9 +141,9 @@ export default function PublicProductDetailPage({
             </div>
             <div className="mt-auto space-y-3">
               <button type="button" onClick={addToOrder} className={`flex min-h-12 w-full items-center justify-center gap-2 px-5 text-sm font-semibold text-[var(--catalog-on-primary,#ffffff)] transition ${action}`}>
-                {added ? "Añadir otra unidad" : "Añadir al pedido"}<span aria-hidden="true">+</span>
+                {choosing ? "Elige tu modelo" : <>{added ? "Añadir otra unidad" : "Añadir al pedido"}<span aria-hidden="true">+</span></>}
               </button>
-              <Link href={quantity > 0 ? `/c/${encodeURIComponent(publicId)}/carrito` : `/c/${encodeURIComponent(publicId)}`} className="flex min-h-11 items-center justify-center border border-[var(--catalog-border,#aebbb0)] px-5 text-sm font-semibold text-[var(--catalog-text,#31483b)] transition hover:bg-[var(--catalog-surface-alpha-70,color-mix(in_oklab,var(--color-white)_70%,transparent))]">
+              <Link href={quantity > 0 ? `/c/${encodeURIComponent(publicId)}/carrito` : `/c/${encodeURIComponent(publicId)}`} className={`flex min-h-11 items-center justify-center border border-[var(--catalog-border,#aebbb0)] px-5 text-sm font-semibold transition ${isTech ? "text-[var(--catalog-text,#e5f2ff)] hover:bg-[var(--catalog-surface-alpha-70,color-mix(in_oklab,var(--color-white)_10%,transparent))]" : "text-[var(--catalog-text,#31483b)] hover:bg-[var(--catalog-surface-alpha-70,color-mix(in_oklab,var(--color-white)_70%,transparent))]"}`}>
                 {quantity > 0 ? `Ver carrito · ${quantity} ${quantity === 1 ? "unidad" : "unidades"}` : "Seguir explorando"}
               </Link>
             </div>

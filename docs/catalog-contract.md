@@ -217,13 +217,16 @@ Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/
 
 - **Hasta 12 variantes:** todas como botones, en el orden de la API, igual que antes.
 - **Más de 12:**
-  - «Elegida: …» arriba del selector; queda fija al borde de la pantalla mientras se recorre la lista, también si la búsqueda deja fuera a la elegida.
+  - La ficha abre sin variante elegida (decisión del dueño, 14/12/2026): muestra el precio más bajo, con «Desde» si varían, y el botón del carrito dice «Elige tu modelo». Al pulsarlo lleva al campo de búsqueda, sin añadir nada.
+  - «Elegida: …» arriba del selector («Aún no has elegido tu modelo» al abrir); queda fija al borde de la pantalla mientras se recorre la lista, también si la búsqueda deja fuera a la elegida.
   - «Busca tu modelo» filtra al escribir por la etiqueta de la variante. Cada palabra debe estar, sin tildes, mayúsculas, espacios ni guiones («note13» encuentra «Redmi Note 13»). El signo + sí cuenta («S23+»).
   - Se muestran las 12 primeras y «Ver todas (67)»; con una búsqueda, las 12 primeras de los resultados. Al escribir se vuelve a las 12 primeras.
   - Las agotadas van al final, con «Agotado». Se pueden elegir y pedir (D4).
   - Sin resultados: «No encontramos ese modelo. Escríbenos por WhatsApp.» y el botón «Preguntar por WhatsApp», con el producto y lo buscado en el mensaje. Si la tienda no tiene WhatsApp, solo la primera frase.
 - **Accesibilidad:** el campo tiene etiqueta y el número de resultados está en un `role="status"`. Las variantes son botones de opción nativos (Tab, espacio y flechas). «Ver todas» lleva el foco a la primera que estaba oculta, sin elegirla.
-- **Punto de extensión (I-10), sin implementar:** para que «A37» encuentre la variante «A36» compatible, `variantSearchTexts` debe añadir `variant.compatibleModels`, que la API ya envía. Mientras tanto, la búsqueda de la lista de la tienda sí encuentra el producto por «A37», pero la del selector responde que no encontró ese modelo.
+- **Compatibilidad (I-10):** la búsqueda también mira `compatibleModels`, cada modelo por separado. «A37» encuentra el forro «A36», y el botón dice «Sirve para Galaxy A37» (el nombre del modelo tal como está en Inventario). Van después de los que coinciden por su etiqueta. **Falta un dato en la API:** el detalle envía solo el nombre del modelo, sin marca ni alias, así que «Samsung A37» encuentra el producto en la lista de la tienda pero no la variante en el selector.
+- **WhatsApp en celular:** el selector deja 96 px libres debajo, y toda opción se puede dejar a la vista fuera del botón flotante. El botón sigue fijo, así que puede pasar por encima de una opción mientras se desplaza la página.
+- **Línea sobre el nombre:** es la marca (o el nombre de la tienda si no tiene marca), no la categoría. La categoría está en la ruta («Tienda / Forros») y sobre la foto. Sin categoría, la tienda escribe «Otros».
 
 ## 6. Casos límite
 
@@ -271,7 +274,7 @@ Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/
 | C-8 (publicada, `b2a2b27`; [runbook](despliegue-c-8.md)) | Retirar el interruptor global (D18), los productos, categorías y reseñas del catálogo, «Publicar en catálogo» y la oferta antigua; `/admin` cuenta las tiendas con referencias visibles. | No |
 | C-8b, despliegue 1 (publicada, `3dbab4b`; [runbook](despliegue-c-8b.md)) | El código deja de usar las tablas antiguas y funciona con ellas o sin ellas; se retiran las rutas de catálogos sin uso; «Publica tu tienda» usa la regla de Catálogo. | No |
 | C-8b, despliegue 2 (en pausa hasta después de I-8) | Migración que borra las tablas del catálogo antiguo y `order_items.productId` (4.9). | Sí |
-| C-9 (rama `c-9`, sin publicar) | Selector de variantes con búsqueda cuando son más de 12 (5.1). | No |
+| C-9 (publicada, rama `c-9`) | Selector de variantes con búsqueda, también por compatibilidad, cuando son más de 12 (5.1). | No |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
 

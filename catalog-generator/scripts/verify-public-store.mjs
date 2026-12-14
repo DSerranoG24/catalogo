@@ -54,13 +54,14 @@ try {
 
   // C-9: the search of the selector, in the label shown, without accents, capitals, spaces nor hyphens; the sold-out ones last.
   const labels = ["Redmi Note 13", "Redmi Note 13 Pro", "Moto G-54", "Camón 20", "Galaxy S23+", null, "Galaxy A36"];
-  const many = normalizeStoreProduct({ ...product(1), variants: labels.map((label, n) => variant(20 + n, { label, availability: n === 0 ? "OUT" : "AVAILABLE", compatibleModels: n === 6 ? ["Galaxy A37"] : [] })) }).variants;
-  const find = query => searchVariants(many, query).found.map(item => variantText(many, item.id));
+  const many = normalizeStoreProduct({ ...product(1), variants: labels.map((label, n) => variant(20 + n, { label, availability: n === 0 ? "OUT" : "AVAILABLE", compatibleModels: n === 6 ? ["Galaxy A37", "A57"] : n === 1 ? ["Galaxy A13"] : [] })) }).variants;
+  const find = query => searchVariants(many, query).found.map(({ variant: { id: key }, fits }) => [variantText(many, key), ...fits].join(" > "));
   assert.deepEqual(find("note13"), ["Redmi Note 13 Pro", "Redmi Note 13"]);
   for (const query of ["NOTE 13 pro", "note-13-pro", "redmi pro"]) assert.deepEqual(find(query), ["Redmi Note 13 Pro"], query);
   assert.deepEqual([find("g54"), find("G 54"), find("camon"), find("CAMÓN20"), find("s23+"), find("opción 6"), find("s30")], [["Moto G-54"], ["Moto G-54"], ["Camón 20"], ["Camón 20"], ["Galaxy S23+"], ["Opción 6"], []]);
   for (const query of ["", "  ", "-"]) assert.deepEqual([searchVariants(many, query).searching, find(query).length, find(query).at(-1)], [false, 7, "Redmi Note 13"]);
-  assert.deepEqual(find("a37"), [], "the models it also fits are not searched yet (extension point: variantSearchTexts)");
+  // I-10: also by the models it fits, and it says which; not when the label already matches, nor with words of two texts.
+  assert.deepEqual([find("a37"), find("GALAXY-A37"), find("a36"), find("galaxy"), find("redmi a13")], [["Galaxy A36 > Galaxy A37"], ["Galaxy A36 > Galaxy A37"], ["Galaxy A36"], ["Galaxy S23+", "Galaxy A36", "Redmi Note 13 Pro > Galaxy A13"], []]);
   assert.equal(publicWhatsAppHref("+57 300 000 0000", "Hola «s30» & más"), `https://wa.me/573000000000?text=${encodeURIComponent("Hola «s30» & más")}`);
   assert.equal(publicWhatsAppHref(null, "Hola"), null);
   assert.deepEqual([isStoreProductId(id(1)), isStoreProductId("forro-iphone-13")], [true, false]);
