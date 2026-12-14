@@ -211,6 +211,20 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 - **Crear tienda:** asistente corto (enlace y plantilla, más el nombre y el WhatsApp si «Mi negocio» no los tiene) cuando la cuenta no tiene tienda.
 - Se retira del Catálogo: crear o editar productos, precios, stock, importar/exportar y «Publicar en catálogo».
 
+### 5.1 Selector de variantes en la ficha pública (C-9)
+
+Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/public-search.ts` (`catalog-generator`). Sin cambios de API ni migración.
+
+- **Hasta 12 variantes:** todas como botones, en el orden de la API, igual que antes.
+- **Más de 12:**
+  - «Elegida: …» arriba del selector; queda fija al borde de la pantalla mientras se recorre la lista, también si la búsqueda deja fuera a la elegida.
+  - «Busca tu modelo» filtra al escribir por la etiqueta de la variante. Cada palabra debe estar, sin tildes, mayúsculas, espacios ni guiones («note13» encuentra «Redmi Note 13»). El signo + sí cuenta («S23+»).
+  - Se muestran las 12 primeras y «Ver todas (67)»; con una búsqueda, las 12 primeras de los resultados. Al escribir se vuelve a las 12 primeras.
+  - Las agotadas van al final, con «Agotado». Se pueden elegir y pedir (D4).
+  - Sin resultados: «No encontramos ese modelo. Escríbenos por WhatsApp.» y el botón «Preguntar por WhatsApp», con el producto y lo buscado en el mensaje. Si la tienda no tiene WhatsApp, solo la primera frase.
+- **Accesibilidad:** el campo tiene etiqueta y el número de resultados está en un `role="status"`. Las variantes son botones de opción nativos (Tab, espacio y flechas). «Ver todas» lleva el foco a la primera que estaba oculta, sin elegirla.
+- **Punto de extensión (I-10), sin implementar:** para que «A37» encuentre la variante «A36» compatible, `variantSearchTexts` debe añadir `variant.compatibleModels`, que la API ya envía. Mientras tanto, la búsqueda de la lista de la tienda sí encuentra el producto por «A37», pero la del selector responde que no encontró ese modelo.
+
 ## 6. Casos límite
 
 - Referencia archivada o oculta con pedidos abiertos: el pedido sigue con su copia; la tienda deja de mostrarla.
@@ -257,6 +271,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 | C-8 (publicada, `b2a2b27`; [runbook](despliegue-c-8.md)) | Retirar el interruptor global (D18), los productos, categorías y reseñas del catálogo, «Publicar en catálogo» y la oferta antigua; `/admin` cuenta las tiendas con referencias visibles. | No |
 | C-8b, despliegue 1 (publicada, `3dbab4b`; [runbook](despliegue-c-8b.md)) | El código deja de usar las tablas antiguas y funciona con ellas o sin ellas; se retiran las rutas de catálogos sin uso; «Publica tu tienda» usa la regla de Catálogo. | No |
 | C-8b, despliegue 2 (en pausa hasta después de I-8) | Migración que borra las tablas del catálogo antiguo y `order_items.productId` (4.9). | Sí |
+| C-9 (rama `c-9`, sin publicar) | Selector de variantes con búsqueda cuando son más de 12 (5.1). | No |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
 

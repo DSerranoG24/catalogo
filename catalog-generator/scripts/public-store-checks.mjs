@@ -22,6 +22,16 @@ const cable = () => ({ id: ONLY, label: null, images: [photo("cable")], price: "
 const card = (key, name, category, rows) => { const prices = rows.map(row => Number(row.price)), low = rows[prices.indexOf(Math.min(...prices))]; return {
   id: key, name, brand: "Marca", description: "Descripción de ejemplo", category, images: rows[0].images.slice(0, 1), featured: false, price: { min: low.price, max: String(Math.max(...prices)), listPrice: low.listPrice, offerEndsOn: low.offerEndsOn },
   hasOffer: rows.some(row => row.listPrice), availability: rows.some(row => row.availability === "AVAILABLE") ? "AVAILABLE" : rows.some(row => row.availability === "LOW") ? "LOW" : "OUT", variantCount: rows.length, variantId: rows.length === 1 ? rows[0].id : null }; };
+/** C-9: references only for the selector of variants (they are not in the list of the store): 8 and 67 models, some sold out. */
+export const FEW = id(8), LOTS = id(67);
+export const LOTS_LABELS = [
+  ...[7, 8, 9, 10, 11, 12, 13, 14, 15].map(n => `Redmi ${n}`), ...[8, 9, 10, 11, 12, 13].flatMap(n => [`Redmi Note ${n}`, `Redmi Note ${n} Pro`]),
+  ...["A04", "A05", "A06", "A14", "A15", "A16", "A24", "A25", "A34", "A35", "A36", "A54", "A55", "A56", "S21", "S22", "S23", "S24"].map(n => `Galaxy ${n}`),
+  ...[11, 12, 13, 14, 15].flatMap(n => [`iPhone ${n}`, `iPhone ${n} Pro`, `iPhone ${n} Pro Max`]), ...["E14", "E22", "G-14", "G-24", "G-54", "G-84", "Edge 40", "Edge 50"].map(n => `Moto ${n}`),
+  "Teléfono básico", "Camón 20", "Spark 10", "Realme C55 · Reacondicionado con un nombre largo para comprobar el ajuste", "Honor X8"];
+const LOTS_OUT = new Set([0, 3, 20, 41]);
+const models = (labels, out, base) => labels.map((label, n) => ({ id: id(base + n), label, images: [photo(n % 2 ? "red" : "marble")], price: "35000", listPrice: null, offerEndsOn: null, availability: out.has(n) ? "OUT" : n === 5 ? "LOW" : "AVAILABLE", compatibleModels: label === "Galaxy A36" ? ["Galaxy A37"] : [] }));
+const selectors = { [FEW]: ["Forro antigolpes de 8 modelos", models(LOTS_LABELS.slice(0, 8), LOTS_OUT, 800)], [LOTS]: ["Forro silicona", models(LOTS_LABELS, LOTS_OUT, 6700)] };
 const products = () => [
   { ...card(CASE, "Forro iPhone 13", cases, variants()), modelNames: ["Galaxy A37", "A37", "Galaxy A57"] }, card(CABLE, "Cable", others, [cable()]),
   card(id(3), "Cargador con una oferta en otra variante", others, [{ ...cable(), id: id(31) }, { ...variants()[0], id: id(32), listPrice: "90000", price: "80000" }]),
@@ -32,7 +42,8 @@ function business(publicId) {
   return { source: "INVENTORY", publicId, name: "Catálogo local", slug: "demo", ...none, whatsappPhone: "+573000000000", template, themePreset: preset ?? null, layoutPreset: null };
 }
 function quote(items) {
-  const known = new Map([...variants().map(row => [row.id, [CASE, "Forro iPhone 13", cases, row]]), [ONLY, [CABLE, "Cable", others, cable()]]]);
+  const known = new Map([...variants().map(row => [row.id, [CASE, "Forro iPhone 13", cases, row]]), [ONLY, [CABLE, "Cable", others, cable()]],
+    ...Object.entries(selectors).flatMap(([key, [name, rows]]) => rows.map(row => [row.id, [key, name, cases, row]]))]);
   const missing = items.filter(item => !known.has(item.inventoryItemId)).map(item => item.inventoryItemId);
   if (missing.length) return { status: 404, body: { success: false, code: "VARIANT_NOT_FOUND", message: "Uno o más productos no existen en esta tienda. Retíralos del carrito para continuar.", inventoryItemIds: missing } };
   const lines = items.map(({ inventoryItemId, quantity, unitPrice }) => {
@@ -47,7 +58,8 @@ function quote(items) {
 export function storeResponse(method, url, text) {
   const [publicId, kind, key] = url.pathname.split("/public/catalogs/")[1].split("/").map(decodeURIComponent), catalog = business(publicId);
   if (method === "GET" && kind === "products") {
-    const product = products().find(row => row.id === key), rows = key === CASE ? variants() : [cable()];
+    const selector = selectors[key], rows = selector?.[1] ?? (key === CASE ? variants() : [cable()]);
+    const product = selector ? card(key, selector[0], cases, rows) : products().find(row => row.id === key);
     return product ? { status: 200, body: { success: true, catalog, product: { ...product, variants: rows } } } : { status: 404, body: { success: false } };
   }
   if (method === "GET") return { status: 200, body: { success: true, catalog: url.searchParams.get("view") === "store" ? catalog : { ...catalog, categories: [cases, others], products: products(), featuredProductIds: [], banners: [] } } };

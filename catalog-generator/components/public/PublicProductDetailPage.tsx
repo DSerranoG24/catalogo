@@ -11,6 +11,7 @@ import themeStyles from "./catalog-theme.module.css";
 import { CATALOG_CART, VARIANT_CART, parsePublicCart, serializePublicCart, setPublicCartQuantity } from "@/lib/public-cart.mjs";
 import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
 import { initialVariant } from "@/lib/public-store";
+import { publicWhatsAppHref } from "@/lib/public-whatsapp";
 import PublicVariantPicker from "./PublicVariantPicker";
 
 export default function PublicProductDetailPage({
@@ -128,7 +129,8 @@ export default function PublicProductDetailPage({
             {shown.availability && <p data-product-availability={shown.availability} aria-live="polite" className={`mt-3 text-sm font-semibold ${bodyText}`}>{cartAvailabilityText(shown)}</p>}
             {/* I-10: the models the chosen variant also fits. */}
             {variant && variant.compatibleModels.length > 0 && <p data-also-fits className={`mt-3 text-sm ${bodyText}`}><span className="font-semibold">También sirve para:</span> {variant.compatibleModels.join(", ")}</p>}
-            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${optionSurface} ${bodyText}`} muted={mutedText} />}
+            {variants && (variants.length > 1 || variant?.label) && <PublicVariantPicker variants={variants} selected={shown.id} onSelect={id => { setVariantId(id); setSelectedImage(0); setAdded(false); }} heading={accent} option={`${optionSurface} ${bodyText}`} muted={mutedText}
+              askHref={query => publicWhatsAppHref(catalog.whatsappPhone, `Hola, me interesa ${product.name}. Busqué «${query}» en la tienda y no lo encontré. ¿Lo tienen?`)} />}
             <div className={`my-6 border-y py-5 ${isTech ? "border-[var(--catalog-border-subtle,#26394a)]" : "border-[var(--catalog-border-subtle,#e5d9d0)]"}`}>
               <h2 className={`text-xs font-semibold uppercase ${accent}`}>Detalles</h2>
               <p className={`mt-3 whitespace-pre-line text-sm leading-7 ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : "text-[var(--catalog-text-muted,#756b64)]"}`}>{product.description || "Consulta con la tienda para conocer más detalles de este producto."}</p>

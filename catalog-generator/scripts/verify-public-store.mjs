@@ -12,7 +12,8 @@ const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 try {
   const { normalizePublicCatalog } = require("../lib/public-catalog-data.ts");
   const { asksNewQuote, initialVariant, isStoreProductId, normalizeStoreBusiness, normalizeStoreProduct, requestStoreQuote, variantText } = require("../lib/public-store.ts");
-  const { matchesStoreSearch } = require("../lib/public-search.ts");
+  const { matchesStoreSearch, searchVariants } = require("../lib/public-search.ts");
+  const { publicWhatsAppHref } = require("../lib/public-whatsapp.ts");
   const image = { id: "i", url: "https://example.invalid/i.png", alt: null }, category = { id: "otros", name: "Otros" };
   const product = (n, change = {}) => ({ id: id(n), name: `Referencia ${n}`, brand: null, description: null, category, images: [image], featured: false, price: { min: "40000", max: "60000", listPrice: "50000", offerEndsOn: "2026-12-10" }, hasOffer: true, availability: "LOW", variantCount: 2, variantId: null, ...change });
   const business = { source: "INVENTORY", publicId: "demo", name: "Demo", slug: "demo", template: "TECH", themePreset: null, layoutPreset: null };
@@ -50,6 +51,18 @@ try {
   const withModels = normalizeStoreProduct({ ...product(1), variants: [variant(12, { compatibleModels: ["Galaxy A37", 7, "A57"] })] });
   assert.deepEqual(withModels.variants[0].compatibleModels, ["Galaxy A37", "A57"]);
   assert.equal(normalizeStoreProduct({ ...product(1), variants: [] }), null);
+
+  // C-9: the search of the selector, in the label shown, without accents, capitals, spaces nor hyphens; the sold-out ones last.
+  const labels = ["Redmi Note 13", "Redmi Note 13 Pro", "Moto G-54", "Camón 20", "Galaxy S23+", null, "Galaxy A36"];
+  const many = normalizeStoreProduct({ ...product(1), variants: labels.map((label, n) => variant(20 + n, { label, availability: n === 0 ? "OUT" : "AVAILABLE", compatibleModels: n === 6 ? ["Galaxy A37"] : [] })) }).variants;
+  const find = query => searchVariants(many, query).found.map(item => variantText(many, item.id));
+  assert.deepEqual(find("note13"), ["Redmi Note 13 Pro", "Redmi Note 13"]);
+  for (const query of ["NOTE 13 pro", "note-13-pro", "redmi pro"]) assert.deepEqual(find(query), ["Redmi Note 13 Pro"], query);
+  assert.deepEqual([find("g54"), find("G 54"), find("camon"), find("CAMÓN20"), find("s23+"), find("opción 6"), find("s30")], [["Moto G-54"], ["Moto G-54"], ["Camón 20"], ["Camón 20"], ["Galaxy S23+"], ["Opción 6"], []]);
+  for (const query of ["", "  ", "-"]) assert.deepEqual([searchVariants(many, query).searching, find(query).length, find(query).at(-1)], [false, 7, "Redmi Note 13"]);
+  assert.deepEqual(find("a37"), [], "the models it also fits are not searched yet (extension point: variantSearchTexts)");
+  assert.equal(publicWhatsAppHref("+57 300 000 0000", "Hola «s30» & más"), `https://wa.me/573000000000?text=${encodeURIComponent("Hola «s30» & más")}`);
+  assert.equal(publicWhatsAppHref(null, "Hola"), null);
   assert.deepEqual([isStoreProductId(id(1)), isStoreProductId("forro-iphone-13")], [true, false]);
 
   // Each store reads only its own cart.

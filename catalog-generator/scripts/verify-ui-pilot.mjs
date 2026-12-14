@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { cardFixture, verifyPublicCards } from "./public-product-card-checks.mjs";
 import { themeFixture, verifyPublicThemes } from "./public-theme-checks.mjs";
 import { storeResponse, verifyPublicStore } from "./public-store-checks.mjs";
+import { verifyPublicVariants } from "./public-variant-checks.mjs";
 import { verifyPaletteSettings } from "./palette-settings-checks.mjs";
 import { storeRead } from "./store-fixture.mjs";
 const publicCards = process.argv.includes("--public-cards");
 const publicThemes = process.argv.includes("--public-themes");
-const publicStore = process.argv.includes("--public-store");
+const publicVariants = process.argv.includes("--public-variants");
+const publicStore = publicVariants || process.argv.includes("--public-store");
 const paletteSettings = process.argv.includes("--palette-settings");
 const localThemeApi = process.env.CATALOG_THEME_LOCAL_API;
 if (localThemeApi) {
@@ -221,7 +223,8 @@ try {
   assert.ok(!process.argv.includes("--baseline-css"), "Use --public-cards --card-baseline FILE for visual invariants");
   if (publicCards) result.publicCards = await verifyPublicCards({ command, evaluate, poll, pause: ms => pause(ms), base, folder });
   if (publicThemes) result.publicThemes = await verifyPublicThemes({ command, evaluate, poll, pause, base, folder });
-  if (publicStore) result.publicStore = await verifyPublicStore({ command, evaluate, poll, pause, base, folder, fill, clickText });
+  if (publicVariants) result.publicVariants = await verifyPublicVariants({ command, evaluate, poll, base, folder, fill, clickText });
+  else if (publicStore) result.publicStore = await verifyPublicStore({ command, evaluate, poll, pause, base, folder, fill, clickText });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, ...result }, null, 2));
 } catch (error) {

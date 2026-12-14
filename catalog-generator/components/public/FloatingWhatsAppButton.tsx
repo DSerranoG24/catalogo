@@ -1,4 +1,5 @@
 import { PublicCatalog } from "@/lib/api";
+import { publicWhatsAppHref } from "@/lib/public-whatsapp";
 
 export default function FloatingWhatsAppButton({
   catalog,
@@ -12,7 +13,7 @@ export default function FloatingWhatsAppButton({
   const initialMessage = message?.trim()
     || catalog.whatsappMessage?.trim()
     || `Hola, quisiera más información sobre ${catalog.name}.`;
-  const href = `https://wa.me/${catalog.whatsappPhone.replace(/\D/g, "")}?text=${encodeURIComponent(initialMessage)}`;
+  const href = publicWhatsAppHref(catalog.whatsappPhone, initialMessage) ?? undefined;
 
   return (
     <a
