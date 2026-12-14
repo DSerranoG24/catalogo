@@ -133,7 +133,7 @@ const STOCK = 987_654, MINIMUM = 13_579;
 const ANSWER_KEYS = {
   store: ["source", "publicId", "name", "slug", "description", "logoUrl", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl", "template", "themePreset", "layoutPreset"],
   product: ["id", "name", "brand", "description", "category", "images", "featured", "price", "hasOffer", "availability", "variantCount", "variantLabels", "modelNames", "variantId"],
-  variant: ["id", "label", "images", "price", "listPrice", "offerEndsOn", "availability", "compatibleModels"],
+  variant: ["id", "label", "images", "price", "listPrice", "offerEndsOn", "availability", "compatibleModels", "modelLabels"],
   line: ["inventoryItemId", "quantity", "priceChanged", "subtotal", "variant"],
 };
 const sameKeys = (value: object, keys: string[]) => assert.deepEqual(Object.keys(value).sort(), [...keys].sort());
@@ -190,6 +190,7 @@ test("whitelist: no public answer has a cost, SKU, barcode, IMEI, supplier, buck
     sameKeys(answers.product.body.product, [...ANSWER_KEYS.product, "variants"]); sameKeys(answers.product.body.product.variants[0], ANSWER_KEYS.variant);
     // I-10: the store searches by the names and aliases of the compatible models and shows the canonical ones.
     assert.deepEqual([products[0].modelNames, answers.product.body.product.variants[0].compatibleModels], [["Galaxy A37", "A37"], ["Galaxy A37"]]);
+    assert.deepEqual(answers.product.body.product.variants[0].modelLabels, [{ name: "Galaxy A37", labels: ["Galaxy A37", "A37"] }], "C-9b: only the names, one model at a time");
     for (const { quote } of [answers.quote.body, answers.changed.body]) {
       sameKeys(quote, ["available", "priceChanged", "total", "lines"]); sameKeys(quote.lines[0], ANSWER_KEYS.line);
       sameKeys(quote.lines[0].variant, [...ANSWER_KEYS.variant, "productId", "name", "category"]);

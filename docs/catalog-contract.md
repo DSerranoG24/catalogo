@@ -99,7 +99,7 @@ Por variante: stock disponible `0` → «Agotado»; `≤ umbral` → «Últimas 
 |---|---|
 | `GET /` | `catalog`: `source: "INVENTORY"`, negocio, diseño, `categories` (`id`, `name`), `products`, `featuredProductIds` y `banners`. Cada producto es una referencia: `id`, `name`, `brand`, `description`, `category`, `images` (una), `featured`, `price` (`min`, `max`, `listPrice`, `offerEndsOn`), `hasOffer`, `availability`, `variantCount`, `variantId` (solo si tiene una variante) y, desde C-6, `variantLabels` Desde I-10, `modelNames`: los nombres y alias de los modelos verificados en los que sirven sus variantes, también con la marca delante («Samsung A37»), solo para buscar ([contrato de Inventario, 9.15](inventory-v2-contract.md#915-i-10-implementada-compatibilidades-simples-también-sirve-para)). |
 | `GET /?view=store` | Solo el negocio y el diseño |
-| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn`, `availability` y, desde I-10, `compatibleModels` (nombres de los modelos verificados: «También sirve para») |
+| `GET /products/:productId` | `catalog` (negocio y diseño) y `product`, con `variants`: `id`, `label`, `images`, `price`, `listPrice`, `offerEndsOn`, `availability` y, desde I-10, `compatibleModels` (nombres de los modelos verificados: «También sirve para»). Desde C-9b, `modelLabels`: los mismos modelos, cada uno con `name` y `labels` (nombres y alias, también con la marca delante), solo para buscar en el selector; nunca SKU ni códigos |
 | `POST /quote` | Recibe `items` (`inventoryItemId`, `quantity`, `unitPrice?`). Devuelve `quote`: `available`, `priceChanged`, `total` y `lines` |
 | `POST /orders` | Recibe los datos del cliente e `items` (`inventoryItemId`, `quantity`, `unitPrice` obligatorio) |
 
@@ -213,7 +213,7 @@ Queda vacía tras el borrado de los catálogos antiguos (D2). No se crean produc
 
 ### 5.1 Selector de variantes en la ficha pública (C-9)
 
-Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/public-search.ts` (`catalog-generator`). Sin cambios de API ni migración.
+Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/public-search.ts` (`catalog-generator`). Sin migración; C-9b agrega `modelLabels` al detalle de la API.
 
 - **Hasta 12 variantes:** todas como botones, en el orden de la API, igual que antes.
 - **Más de 12:**
@@ -224,8 +224,9 @@ Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/
   - Las agotadas van al final, con «Agotado». Se pueden elegir y pedir (D4).
   - Sin resultados: «No encontramos ese modelo. Escríbenos por WhatsApp.» y el botón «Preguntar por WhatsApp», con el producto y lo buscado en el mensaje. Si la tienda no tiene WhatsApp, solo la primera frase.
 - **Accesibilidad:** el campo tiene etiqueta y el número de resultados está en un `role="status"`. Las variantes son botones de opción nativos (Tab, espacio y flechas). «Ver todas» lleva el foco a la primera que estaba oculta, sin elegirla.
-- **Compatibilidad (I-10):** la búsqueda también mira `compatibleModels`, cada modelo por separado. «A37» encuentra el forro «A36», y el botón dice «Sirve para Galaxy A37» (el nombre del modelo tal como está en Inventario). Van después de los que coinciden por su etiqueta. **Falta un dato en la API:** el detalle envía solo el nombre del modelo, sin marca ni alias, así que «Samsung A37» encuentra el producto en la lista de la tienda pero no la variante en el selector.
-- **WhatsApp en celular:** el selector deja 96 px libres debajo, y toda opción se puede dejar a la vista fuera del botón flotante. El botón sigue fijo, así que puede pasar por encima de una opción mientras se desplaza la página.
+- **Compatibilidad (I-10):** la búsqueda también mira los modelos en los que sirve cada variante (`modelLabels`), cada uno por separado y con su marca y sus alias. «A37», «Galaxy A37» y «Samsung A37» (C-9b) encuentran el forro «A36», y el botón dice «Sirve para Galaxy A37» (el nombre del modelo tal como está en Inventario). Van después de los que coinciden por su etiqueta. Con una API anterior a C-9b, que no envía `modelLabels`, busca solo por el nombre del modelo. La etiqueta propia de la variante se busca tal como está escrita: «Samsung A36» no encuentra la variante «Galaxy A36» si «Galaxy A36» no está también entre sus compatibilidades.
+- **WhatsApp en celular (C-9b, menos de 640 px de ancho):** el botón flotante nunca tapa el selector. Con el selector a la vista se reduce a un icono de 48 px en la esquina; si el selector llega a la franja inferior donde está el botón, se oculta (tampoco se alcanza con Tab). Al salir de esa zona vuelve completo. No se oculta siempre porque en una ficha con pocas variantes el selector se ve casi todo el tiempo y la tienda se quedaría sin WhatsApp. En pantallas más anchas y en las demás páginas no cambia.
+- **Botón principal en TECH y GRID sin paleta (C-9b):** «Añadir al pedido» y «Elige tu modelo» llevan texto oscuro `#071421` sobre menta: contraste 11,3:1 (14,1:1 con el puntero encima). Antes era blanco. Con paleta no cambia.
 - **Línea sobre el nombre:** es la marca (o el nombre de la tienda si no tiene marca), no la categoría. La categoría está en la ruta («Tienda / Forros») y sobre la foto. Sin categoría, la tienda escribe «Otros».
 
 ## 6. Casos límite
@@ -275,6 +276,7 @@ Código: `components/public/PublicVariantPicker.tsx` y `searchVariants` en `lib/
 | C-8b, despliegue 1 (publicada, `3dbab4b`; [runbook](despliegue-c-8b.md)) | El código deja de usar las tablas antiguas y funciona con ellas o sin ellas; se retiran las rutas de catálogos sin uso; «Publica tu tienda» usa la regla de Catálogo. | No |
 | C-8b, despliegue 2 (en pausa hasta después de I-8) | Migración que borra las tablas del catálogo antiguo y `order_items.productId` (4.9). | Sí |
 | C-9 (publicada, rama `c-9`) | Selector de variantes con búsqueda, también por compatibilidad, cuando son más de 12 (5.1). | No |
+| C-9b (rama `c-9b`, sin publicar) | «Samsung A37» en el selector (`modelLabels` en el detalle), el botón de WhatsApp no tapa las opciones en celular y contraste del botón principal en TECH y GRID sin paleta (5.1). | No |
 
 Cada fase con migración sigue el runbook: consulta previa, el dueño aplica con `prisma migrate deploy`, confirma con SQL y luego autoriza el push.
 

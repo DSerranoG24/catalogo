@@ -50,6 +50,12 @@ try {
   assert.deepEqual(detail.variants.map(item => item.compatibleModels), [[], []]);
   const withModels = normalizeStoreProduct({ ...product(1), variants: [variant(12, { compatibleModels: ["Galaxy A37", 7, "A57"] })] });
   assert.deepEqual(withModels.variants[0].compatibleModels, ["Galaxy A37", "A57"]);
+  // C-9b: each model with its names, aliases and brand. An API before it sends only the names.
+  assert.deepEqual(withModels.variants[0].modelLabels, [{ name: "Galaxy A37", labels: ["Galaxy A37"] }, { name: "A57", labels: ["A57"] }]);
+  const labelled = normalizeStoreProduct({ ...product(1), variants: [variant(13, { label: "Galaxy A36", compatibleModels: ["Galaxy A37", "Redmi 12"], sku: "FOR-A36", modelLabels: [{ name: "Galaxy A37", labels: ["Galaxy A37", "A37", 7, "Samsung Galaxy A37", "Samsung A37"], sku: "FOR-A37" }, { name: "Redmi 12", labels: ["Redmi 12", "Xiaomi Redmi 12"] }, { labels: ["X"] }, "A58"] })] }).variants;
+  assert.deepEqual(labelled[0].modelLabels, [{ name: "Galaxy A37", labels: ["Galaxy A37", "A37", "Samsung Galaxy A37", "Samsung A37"] }, { name: "Redmi 12", labels: ["Redmi 12", "Xiaomi Redmi 12"] }]);
+  for (const [query, fits] of [["Samsung A37", ["Galaxy A37"]], ["samsung-a37", ["Galaxy A37"]], ["Galaxy A37", ["Galaxy A37"]], ["xiaomi 12", ["Redmi 12"]], ["galaxy a36", []]]) assert.deepEqual(searchVariants(labelled, query).found.map(row => row.fits), [fits], query);
+  for (const query of ["Samsung 12", "Xiaomi A37", "FOR-A36", "FOR-A37"]) assert.deepEqual(searchVariants(labelled, query).found, [], query);
   assert.equal(normalizeStoreProduct({ ...product(1), variants: [] }), null);
 
   // C-9: the search of the selector, in the label shown, without accents, capitals, spaces nor hyphens; the sold-out ones last.

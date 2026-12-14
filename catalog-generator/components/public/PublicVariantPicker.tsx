@@ -28,6 +28,26 @@ export default function PublicVariantPicker(props: Props) {
   );
 }
 
+/**
+ * Where the selector is, for the WhatsApp button of the page on a phone (C-9b): "near", in sight; "under", also in the strip at the
+ * bottom where the button is.
+ */
+export type PickerZone = "near" | "under" | undefined;
+export function usePickerZone(): PickerZone {
+  const [inSight, setInSight] = useState(false), [atBottom, setAtBottom] = useState(false);
+  useEffect(() => {
+    const picker = document.querySelector("[data-variant-picker]");
+    if (!picker || typeof IntersectionObserver === "undefined") return;
+    const watch = (set: (value: boolean) => void, rootMargin?: string) => {
+      const observer = new IntersectionObserver(entries => set(entries.at(-1)!.isIntersecting), { rootMargin });
+      observer.observe(picker); return observer;
+    };
+    const observers = [watch(setInSight), watch(setAtBottom, "-85% 0px 0px 0px")];
+    return () => observers.forEach(observer => observer.disconnect());
+  }, []);
+  return atBottom ? "under" : inSight ? "near" : undefined;
+}
+
 /** The price, when the variants do not share it, and the state, when it is not «Disponible». */
 function variantNote(variants: PublicVariant[], variant: PublicVariant) {
   const samePrice = variants.every(item => item.price === variants[0]!.price);

@@ -127,9 +127,9 @@ async function main() {
     await check("Detail: by the id of the reference, with its eligible variants; nothing else is found", async () => {
       const answer = await read(`${id}/products/${cover.id}`); assert.equal(answer.status, 200); clean(answer);
       assert.deepEqual(answer.body.product.variants.map(({ images: _images, ...row }: { images: unknown }) => row), [
-        { id: marble, label: "Mármol negro", price: "40000", listPrice: "50000", offerEndsOn: plus(1), availability: "AVAILABLE", compatibleModels: [] },
-        { id: red, label: "Rojo", price: "45000", listPrice: null, offerEndsOn: null, availability: "LOW", compatibleModels: [] },
-        { id: blue, label: "Azul", price: "60000", listPrice: null, offerEndsOn: null, availability: "OUT", compatibleModels: [] },
+        { id: marble, label: "Mármol negro", price: "40000", listPrice: "50000", offerEndsOn: plus(1), availability: "AVAILABLE", compatibleModels: [], modelLabels: [] },
+        { id: red, label: "Rojo", price: "45000", listPrice: null, offerEndsOn: null, availability: "LOW", compatibleModels: [], modelLabels: [] },
+        { id: blue, label: "Azul", price: "60000", listPrice: null, offerEndsOn: null, availability: "OUT", compatibleModels: [], modelLabels: [] },
       ]);
       const unit = await read(`${id}/products/${phone.id}`); clean(unit);
       assert.equal(unit.body.product.variants[0].label, "Negro · Reacondicionado");

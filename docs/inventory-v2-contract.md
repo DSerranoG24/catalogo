@@ -922,7 +922,7 @@ Código:
 #### Tienda (sin SKU)
 
 - **Tarjeta:** `modelNames`, con los nombres y alias de los modelos **verificados** de sus variantes visibles, y también con la marca delante («Samsung A37», salvo si el nombre ya empieza por ella). La búsqueda del navegador (`matchesStoreSearch`, palabra por palabra) los suma al nombre, la marca, la descripción, la categoría y las etiquetas de variante: «Samsung A37» encuentra el forro sin cambiar el navegador. Nunca SKU, código de barras, `searchKey`, ids ni estados. Los alias pueden verse (decisión del dueño, 11/12/2026); el panel lo indica con «Se ve en la tienda».
-- **Detalle:** cada variante trae `compatibleModels` (nombres canónicos de los verificados) y la página muestra «También sirve para: Galaxy A37» para la variante elegida. El selector de C-9 puede leerlo de ahí.
+- **Detalle:** cada variante trae `compatibleModels` (nombres canónicos de los verificados) y la página muestra «También sirve para: Galaxy A37» para la variante elegida. Desde C-9b trae también `modelLabels` (los mismos modelos con sus alias y su marca), con los que busca el selector de la ficha ([contrato del catálogo, 5.1](catalog-contract.md#51-selector-de-variantes-en-la-ficha-pública-c-9)).
 - La lista lee los modelos de toda la cuenta en una sola consulta más (12 en total con 10 000 variantes, `test:store-inventory-postgres`).
 
 #### Pantalla

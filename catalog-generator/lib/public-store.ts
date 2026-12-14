@@ -23,11 +23,17 @@ function pricing(price: string, listPrice: string | null, offerEndsOn: string | 
   const onOffer = regular !== null && regular > current;
   return { price: current, regularPrice: onOffer ? regular : null, discountPercent: onOffer ? Math.max(1, Math.round((regular - current) / regular * 100)) : null, saleEndsAt: null, offerEndsOn: onOffer ? offerEndsOn : null };
 }
+/** C-9b: an API before it sends only the names: the selector searches by them. */
+function modelLabels(value: unknown, names: string[]): PublicVariant["modelLabels"] {
+  if (!Array.isArray(value)) return names.map(name => ({ name, labels: [name] }));
+  return value.flatMap(model => publicRecord(model) && text(model.name) && Array.isArray(model.labels) ? [{ name: model.name, labels: model.labels.filter(text) }] : []);
+}
 function variant(value: unknown): PublicVariant | null {
   if (!publicRecord(value) || !text(value.id) || !optionalText(value.label) || !images(value.images) || !money(value.price)
     || (value.listPrice !== null && !money(value.listPrice)) || !day(value.offerEndsOn) || !availability(value.availability)) return null;
+  const compatibleModels = Array.isArray(value.compatibleModels) ? value.compatibleModels.filter(text) : [];
   return { id: value.id, label: value.label as string | null, images: value.images, availability: value.availability, ...pricing(value.price, value.listPrice, value.offerEndsOn as string | null),
-    compatibleModels: Array.isArray(value.compatibleModels) ? value.compatibleModels.filter(text) : [] };
+    compatibleModels, modelLabels: modelLabels(value.modelLabels, compatibleModels) };
 }
 function product(value: unknown): PublicProduct | null {
   if (!publicRecord(value) || !text(value.id) || !text(value.name) || !optionalText(value.brand) || !optionalText(value.description) || !named(value.category) || !images(value.images)

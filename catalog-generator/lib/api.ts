@@ -107,7 +107,8 @@ export type PublicProduct = {
 
 export type PublicAvailability = "AVAILABLE" | "LOW" | "OUT";
 export type PublicVariant = Pick<PublicProduct, "id" | "images" | "price" | "regularPrice" | "discountPercent" | "saleEndsAt" | "offerEndsOn"> & { label: string | null; availability: PublicAvailability;
-  /** I-10: «También sirve para» (names of models only); [] before I-10. The selector of C-9 reads it too. */ compatibleModels: string[] };
+  /** I-10: «También sirve para» (names of models only); [] before I-10. */ compatibleModels: string[];
+  /** C-9b: the same models with their names, aliases and brand, for the search of the selector. */ modelLabels: { name: string; labels: string[] }[] };
 
 export type PublicCatalogBanner = {
   id: string;

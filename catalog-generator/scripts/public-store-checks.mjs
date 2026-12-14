@@ -30,7 +30,9 @@ export const LOTS_LABELS = [
   ...[11, 12, 13, 14, 15].flatMap(n => [`iPhone ${n}`, `iPhone ${n} Pro`, `iPhone ${n} Pro Max`]), ...["E14", "E22", "G-14", "G-24", "G-54", "G-84", "Edge 40", "Edge 50"].map(n => `Moto ${n}`),
   "Teléfono básico", "Camón 20", "Spark 10", "Realme C55 · Reacondicionado con un nombre largo para comprobar el ajuste", "Honor X8"];
 const LOTS_OUT = new Set([0, 3, 20, 41]);
-const models = (labels, out, base) => labels.map((label, n) => ({ id: id(base + n), label, images: [photo(n % 2 ? "red" : "marble")], price: "35000", listPrice: null, offerEndsOn: null, availability: out.has(n) ? "OUT" : n === 5 ? "LOW" : "AVAILABLE", compatibleModels: label === "Galaxy A36" ? ["Galaxy A37"] : [] }));
+const models = (labels, out, base) => labels.map((label, n) => ({ id: id(base + n), label, images: [photo(n % 2 ? "red" : "marble")], price: "35000", listPrice: null, offerEndsOn: null, availability: out.has(n) ? "OUT" : n === 5 ? "LOW" : "AVAILABLE", compatibleModels: label === "Galaxy A36" ? ["Galaxy A37"] : [],
+  // C-9b: the same model with its alias and its brand.
+  modelLabels: label === "Galaxy A36" ? [{ name: "Galaxy A37", labels: ["Galaxy A37", "A37", "Samsung Galaxy A37", "Samsung A37"] }] : [] }));
 const selectors = { [FEW]: ["Forro antigolpes de 8 modelos", models(LOTS_LABELS.slice(0, 8), LOTS_OUT, 800)], [LOTS]: ["Forro silicona", models(LOTS_LABELS, LOTS_OUT, 6700)] };
 const products = () => [
   { ...card(CASE, "Forro iPhone 13", cases, variants()), modelNames: ["Galaxy A37", "A37", "Galaxy A57"] }, card(CABLE, "Cable", others, [cable()]),

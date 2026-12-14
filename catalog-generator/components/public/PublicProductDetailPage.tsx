@@ -13,7 +13,7 @@ import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
 import { MANY_VARIANTS } from "@/lib/public-search";
 import { initialVariant } from "@/lib/public-store";
 import { publicWhatsAppHref } from "@/lib/public-whatsapp";
-import PublicVariantPicker from "./PublicVariantPicker";
+import PublicVariantPicker, { usePickerZone } from "./PublicVariantPicker";
 
 export default function PublicProductDetailPage({
   publicId,
@@ -35,6 +35,7 @@ export default function PublicProductDetailPage({
   const choosing = Boolean(variants && !variant), searchField = useRef<HTMLInputElement>(null);
   const shown = variant ?? product, cartVersion = variants ? VARIANT_CART : CATALOG_CART;
   const productName = variants && variant?.label ? `${product.name} · ${variant.label}` : product.name;
+  const pickerZone = usePickerZone();
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(0);
   const [added, setAdded] = useState(false);
@@ -79,7 +80,9 @@ export default function PublicProductDetailPage({
   const surface = isTech ? "bg-[var(--catalog-background,#081421)]" : isBeauty ? "bg-[var(--catalog-background,#fff8f6)]" : isFashion ? "bg-[var(--catalog-background,#f7f2ec)]" : "bg-[var(--catalog-background,#f4f3eb)]";
   const foreground = isTech ? "text-[var(--catalog-text,#e5f2ff)]" : isBeauty ? "text-[var(--catalog-text,#552e48)]" : "text-[var(--catalog-text,#322c29)]";
   const accent = isTech ? "text-[var(--catalog-primary,#56e0c0)]" : isBeauty ? "text-[var(--catalog-primary,#b55271)]" : isFashion ? "text-[var(--catalog-primary,#9a554b)]" : "text-[var(--catalog-primary,#ad553b)]";
-  const action = isTech ? "bg-[var(--catalog-primary,#56e0c0)] text-[var(--catalog-on-primary,#071421)] hover:bg-[var(--catalog-primary-hover,#8af3d8)]" : isBeauty ? "bg-[var(--catalog-primary,#b55271)] hover:bg-[var(--catalog-primary-hover,#98425f)]" : isFashion ? "bg-[var(--catalog-primary,#322c29)] hover:bg-[var(--catalog-primary-hover,#4c3f39)]" : "bg-[var(--catalog-primary,#263b31)] hover:bg-[var(--catalog-primary-hover,#192b22)]";
+  const action = isTech ? "bg-[var(--catalog-primary,#56e0c0)] hover:bg-[var(--catalog-primary-hover,#8af3d8)]" : isBeauty ? "bg-[var(--catalog-primary,#b55271)] hover:bg-[var(--catalog-primary-hover,#98425f)]" : isFashion ? "bg-[var(--catalog-primary,#322c29)] hover:bg-[var(--catalog-primary-hover,#4c3f39)]" : "bg-[var(--catalog-primary,#263b31)] hover:bg-[var(--catalog-primary-hover,#192b22)]";
+  // One colour only: with two classes the white one won, and it is not legible on the light button of TECH and GRID (C-9b).
+  const onAction = isTech ? "text-[var(--catalog-on-primary,#071421)]" : "text-[var(--catalog-on-primary,#ffffff)]";
   const optionSurface = isTech ? "border-[var(--catalog-border-subtle,#26394a)] bg-[var(--catalog-surface,#0e1d2b)]" : isBeauty ? "border-[var(--catalog-border-subtle,#efd5dd)] bg-[var(--catalog-surface,#ffffff)]" : "border-[var(--catalog-border-subtle,#e5d9d0)] bg-[var(--catalog-surface,#fffaf6)]";
   const bodyText = isTech ? "text-[var(--catalog-text,#e5f2ff)]" : isBeauty ? "text-[var(--catalog-text,#552e48)]" : "text-[var(--catalog-text,#322c29)]";
   const mutedText = isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : isBeauty ? "text-[var(--catalog-text-muted,#896879)]" : "text-[var(--catalog-text-muted,#766b64)]";
@@ -140,7 +143,7 @@ export default function PublicProductDetailPage({
               <p className={`mt-3 whitespace-pre-line text-sm leading-7 ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : "text-[var(--catalog-text-muted,#756b64)]"}`}>{product.description || "Consulta con la tienda para conocer más detalles de este producto."}</p>
             </div>
             <div className="mt-auto space-y-3">
-              <button type="button" onClick={addToOrder} className={`flex min-h-12 w-full items-center justify-center gap-2 px-5 text-sm font-semibold text-[var(--catalog-on-primary,#ffffff)] transition ${action}`}>
+              <button type="button" onClick={addToOrder} className={`flex min-h-12 w-full items-center justify-center gap-2 px-5 text-sm font-semibold transition ${onAction} ${action}`}>
                 {choosing ? "Elige tu modelo" : <>{added ? "Añadir otra unidad" : "Añadir al pedido"}<span aria-hidden="true">+</span></>}
               </button>
               <Link href={quantity > 0 ? `/c/${encodeURIComponent(publicId)}/carrito` : `/c/${encodeURIComponent(publicId)}`} className={`flex min-h-11 items-center justify-center border border-[var(--catalog-border,#aebbb0)] px-5 text-sm font-semibold transition ${isTech ? "text-[var(--catalog-text,#e5f2ff)] hover:bg-[var(--catalog-surface-alpha-70,color-mix(in_oklab,var(--color-white)_10%,transparent))]" : "text-[var(--catalog-text,#31483b)] hover:bg-[var(--catalog-surface-alpha-70,color-mix(in_oklab,var(--color-white)_70%,transparent))]"}`}>
@@ -150,7 +153,7 @@ export default function PublicProductDetailPage({
           </div>
         </section>
       </div>
-      <FloatingWhatsAppButton catalog={catalog} message={catalog.whatsappMessage?.trim() || `Hola, quisiera más información sobre ${productName}.`} />
+      <FloatingWhatsAppButton catalog={catalog} pickerZone={pickerZone} message={catalog.whatsappMessage?.trim() || `Hola, quisiera más información sobre ${productName}.`} />
     </main>
   );
 }

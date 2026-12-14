@@ -100,6 +100,8 @@ function variantView(reference: StoreReference, variant: StoreVariant, day: stri
     availability: publicAvailability(variant.stock, variant.minimumStock),
     // I-10: «También sirve para: A37» (the selector of C-9 reads it too). Only the canonical names.
     compatibleModels: variant.compatibleModels?.map(model => model.name) ?? [],
+    // C-9b: the same models, each with its names, aliases and brand, for the search of the selector («Samsung A37»), as `modelNames` of the card.
+    modelLabels: variant.compatibleModels?.map(({ name, labels }) => ({ name, labels })) ?? [],
   };
 }
 

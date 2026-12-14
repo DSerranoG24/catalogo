@@ -226,6 +226,10 @@ async function main() {
     assert.ok(!searchable(card).includes("for-a36"), "never by SKU");
     const detail = productPage((await findStoreReference(owner, forro.id, db))!, "2026-12-11", path => path)!;
     assert.deepEqual(detail.variants.map(variant => [variant.label, variant.compatibleModels]), [["Negro", ["Galaxy A37"]], ["Azul", ["Galaxy A37", "Galaxy A56"]], ["Rojo", []]]);
+    // C-9b: and the search of its selector gets each model with its alias and its brand.
+    assert.deepEqual(detail.variants.map(variant => variant.modelLabels.map(model => [model.name, [...model.labels].sort()])), [
+      [["Galaxy A37", ["A37", "Galaxy A37", "Samsung A37", "Samsung Galaxy A37"]]],
+      [["Galaxy A37", ["A37", "Galaxy A37", "Samsung A37", "Samsung Galaxy A37"]], ["Galaxy A56", ["Galaxy A56", "Samsung Galaxy A56"]]], []]);
     assert.ok(!JSON.stringify(detail).includes(modelId));
     // A PENDING one is neither searched nor shown by the store, until it is confirmed.
     const a16 = await db.$transaction(async tx => {
@@ -239,6 +243,7 @@ async function main() {
     const storeDetail = async () => productPage((await findStoreReference(owner, forro.id, db))!, "2026-12-11", path => path)!;
     assert.ok(!(await storeCard()).modelNames.some(name => name.includes("A16")), "the store does not search by a pending one");
     assert.deepEqual((await storeDetail()).variants[0]!.compatibleModels, ["Galaxy A37"], "nor shows it");
+    assert.deepEqual((await storeDetail()).variants[0]!.modelLabels.map(model => model.name), ["Galaxy A37"], "nor searches by it inside the page");
     reply = await call("GET", "/search?q=A16");
     assert.deepEqual(reply.body.result.products[0].variants.map((variant: { matchedModels: string[] }) => variant.matchedModels), [["Galaxy A16"]], "the panel still finds it");
     reply = await add([negro], { modelId: a16.id });
