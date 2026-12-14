@@ -342,7 +342,7 @@ test("I-8b quick creation: 1 to 100 rows since I-9 (101 with its own message), s
   } finally { await api.close(); }
 });
 
-test("I-10b: the quick creation takes models per row and for all of them; up to 30 with its own message; omitted stays omitted", async () => {
+test("I-10b: the quick creation takes models per row and for all of them; up to 10 with its own message; omitted stays omitted", async () => {
   const { repository, calls } = strictRepository({
     quickCreateProduct: () => { throw new InventoryV2Error("MODEL_NOT_FOUND", { modelIds: [itemA] }); },
     addVariants: () => { throw new InventoryV2Error("DEVICE_RETIRED", { modelIds: [itemA] }); },
@@ -351,11 +351,11 @@ test("I-10b: the quick creation takes models per row and for all of them; up to 
   const api = await serve(repository);
   const row = { sku: "FOR-1", attributes: [{ name: "Modelo", value: "A36" }] }, named = { brandName: "  Samsung ", modelName: "Galaxy  A37" };
   try {
-    const many = Array.from({ length: 31 }, (_, index) => ({ brandName: "Samsung", modelName: `A${index}` }));
+    const many = Array.from({ length: 11 }, (_, index) => ({ brandName: "Samsung", modelName: `A${index}` }));
     for (const body of [{ variants: [{ ...row, compatibleModels: many }] }, { variants: [row], compatibleModelsForAll: many }]) for (const path of ["/products/quick", `/products/${productId}/variants/bulk`]) {
       const reply = await api.call(path, "POST", { ...op(), ...(path.endsWith("quick") ? { product: { name: "Forro" } } : {}), ...body });
-      assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "MODEL_LIMIT", 30]);
-      assert.match(String(reply.body?.message), /hasta 30 modelos/);
+      assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "MODEL_LIMIT", 10]);
+      assert.match(String(reply.body?.message), /hasta 10 modelos.*contando los que van para todas/);
     }
     for (const models of [[], [{ modelId: "x" }], [{ brandName: "", modelName: "A37" }], [{ modelName: "A37" }], [{ modelId: itemA, brandName: "Samsung" }], "A37"]) {
       const reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, variants: [{ ...row, compatibleModels: models }] });

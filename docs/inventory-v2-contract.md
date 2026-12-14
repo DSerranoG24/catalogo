@@ -996,13 +996,13 @@ Cuando se envía alguno, la respuesta añade `compatibilities`: `added` (filas c
 - **Verificadas por el dueño**, igual que en I-10: `VERIFIED`, `SELLER_TEST`, la misma nota y los mismos eventos (`SET`, `COMPATIBILITY`, `BRAND`, `BRAND_NAME`, `MODEL`, `MODEL_NAME`). El «Historial» de la ficha las muestra.
 - **Sin duplicar.** Un modelo repetido en la fila y en el campo común cuenta una vez. Una marca o un modelo por nombre se reutiliza si ya existe un nombre o alias igual, **sin distinguir mayúsculas, tildes ni espacios repetidos** (`deviceNameFold`). Los signos sí cuentan: «S20» y «S20+» son modelos distintos. La clave de la base (`normalizedKey`) sí distingue tildes y no cambia; la comparación se hace en la API, bajo el bloqueo `compatibility-v1`. Vale también para «Agregar modelo» de la ficha y para las sugerencias de I-10.
 - **Bloqueos:** con modelos, `money-group`: dinero de la cuenta → identidad → `compatibility-v1`, en el orden de [Agents.md](../Agents.md). Sin modelos, `money`, como antes. No hay bloqueos nuevos.
-- **Topes:** 100 variantes por operación (sin cambios) y **30 modelos por variante**, sumando los comunes (`MODEL_LIMIT`). El cuerpo admite 512 kB (antes 256).
-- **Errores:** 400 `MODEL_LIMIT` (`max: 30`); 404 `MODEL_NOT_FOUND` (también de otra cuenta) y 409 `DEVICE_RETIRED`, los dos con `modelIds` cuando se conocen, para marcar el chip.
+- **Topes:** 100 variantes por operación (sin cambios) y **10 modelos por variante**, contando los comunes (`MODEL_LIMIT`; decisión del dueño del 14/12/2026). «También sirve para» de la ficha no tiene tope: ahí se agrega un modelo por operación. El cuerpo admite 512 kB (antes 256).
+- **Errores:** 400 `MODEL_LIMIT` (`max: 10`, sin crear nada); 404 `MODEL_NOT_FOUND` (también de otra cuenta) y 409 `DEVICE_RETIRED`, los dos con `modelIds` cuando se conocen, para marcar el chip.
 - **`POST /inventory/device-models/resolve`** (nueva, lectura): `names` (1 a 200) → `rows[]` con `name`, `model` (el de la cuenta, o `null`) y `proposal` (`brand`, `model`, `brandExists`). Reconoce «marca + nombre o alias», o solo el nombre si un único modelo lo tiene. El panel la usa para lo pegado y para los modelos nuevos.
-- **`searchKey`:** lo recalcula la base. Los conjuntos se insertan retirados y se activan al final de la misma transacción: así el trigger reescribe cada variante una vez, no una por modelo (el caso extremo bajó de unos 20 s a unos 9,5 s). Nadie ve el estado intermedio.
+- **`searchKey`:** lo recalcula la base. Los conjuntos se insertan retirados y se activan al final de la misma transacción: así el trigger reescribe cada variante una vez, no una por modelo (con 3000 compatibilidades, antes de bajar el tope, pasó de unos 20 s a unos 9,5 s). Nadie ve el estado intermedio.
 - **Eventos** de las escrituras de Inventario v2: se insertan en lotes de 500, no uno por uno.
 
-**Tiempo medido** (PostgreSQL 17 local, HTTP incluido): 100 variantes con 5 modelos cada una (500 compatibilidades), **2,2 s**. El máximo admitido, 100 variantes con 30 modelos (3000 compatibilidades, 310 modelos nuevos), **9,2–9,8 s**. La transacción tiene 30 s de límite.
+**Tiempo medido** (PostgreSQL 17 local, HTTP incluido): 100 variantes con 5 modelos cada una (500 compatibilidades), **2,2–2,3 s**. El máximo admitido, 100 variantes con 10 modelos (1000 compatibilidades, 303 modelos nuevos), **4,6 s**. La transacción tiene 30 s de límite.
 
 #### Pantalla
 
@@ -1015,6 +1015,7 @@ Cuando se envía alguno, la respuesta añade `compatibilities`: `added` (filas c
   - cuatro: Código, Stock y También sirve para.
   - Elegir para una columna lo que ya es otra las intercambia.
 - **Una palabra sola que la cuenta no tiene («X6»)** queda como «falta la marca» y la fila se marca hasta que se escriba.
+- **Tope de 10 por variante:** al pasarse, la fila dice «Son 12 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 2.», y el campo común lo dice debajo si se pasa solo. No se envía nada.
 - **Resumen antes de guardar:** «También sirve para: 14 compatibilidades con 5 modelos. 3 modelos nuevos: …». Si no se pudo consultar la lista de modelos, lo dice y recuerda que al guardar no se duplica ninguno.
 
 #### Despliegue simultáneo

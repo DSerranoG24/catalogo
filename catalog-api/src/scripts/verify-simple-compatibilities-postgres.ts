@@ -303,12 +303,12 @@ async function main() {
     reply = await create("No queda", [line("X-1", "Uno", [named("xiaomi", "redmi note 12"), named("Motorola", "G54")])]);
     assert.deepEqual([reply.status, reply.body.error], [409, "DEVICE_RETIRED"]);
     await db.deviceModel.update({ where: { id: made.compatibilities.createdModels[1].modelId }, data: { retiredAt: null } });
-    reply = await create("No queda", [line("X-1", "Uno", Array.from({ length: 20 }, (_, index) => named("Motorola", `G${index}`)))], { compatibleModelsForAll: Array.from({ length: 11 }, (_, index) => named("Motorola", `E${index}`)) });
-    assert.deepEqual([reply.status, reply.body.error, reply.body.max], [400, "MODEL_LIMIT", 30], "20 of the row and 11 of all of them");
+    reply = await create("No queda", [line("X-1", "Uno", Array.from({ length: 7 }, (_, index) => named("Motorola", `G${index}`)))], { compatibleModelsForAll: Array.from({ length: 4 }, (_, index) => named("Motorola", `E${index}`)) });
+    assert.deepEqual([reply.status, reply.body.error, reply.body.max], [400, "MODEL_LIMIT", 10], "7 of the row and 4 of all of them");
     reply = await create("No queda", [line("N-1", "Uno", [named("Motorola", "G54")])]);
     assert.deepEqual([reply.status, reply.body.error], [409, "SKU_TAKEN"]);
     assert.deepEqual(await state(), afterFirst, "nothing created: no product, variant, entry, brand nor model");
-    passed.push("I-10b: a model of another account, missing or retired, more than 30 models or a taken SKU undo the whole creation, also the brands and models it created");
+    passed.push("I-10b: a model of another account, missing or retired, more than 10 models (own and common) or a taken SKU undo the whole creation, also the brands and models it created");
 
     // Existing models by id and by name; «Agregar variantes»; names pasted.
     const aliasBrand = (await db.deviceModel.findUniqueOrThrow({ where: { id: ownA37 } })).brandId;
@@ -324,24 +324,24 @@ async function main() {
     assert.ok(plain.status === 200 && !("compatibilities" in plain.body.result.result), "without models the answer is the earlier one");
     passed.push("I-10b: «Agregar variantes» reuses models by id, name, alias and without accents; the names pasted are recognised (only the account's own); without models the answer does not change");
 
-    // The limit: 100 variants with 30 models each (20 of their own), 300 models of them new. 101 refused.
-    const big = Array.from({ length: 100 }, (_, index) => line(`B-${index}`, `V${index}`, Array.from({ length: 20 }, (_, at) => named(`Marca ${at % 10}`, `M${(index * 20 + at) % 300}`)), { initialStock: 1 }));
+    // The limit: 100 variants with 10 models each (7 of their own), 303 new models. 101 refused.
+    const big = Array.from({ length: 100 }, (_, index) => line(`B-${index}`, `V${index}`, Array.from({ length: 7 }, (_, at) => (index * 7 + at) % 300).map(model => named(`Marca ${model % 10}`, `M${model}`)), { initialStock: 1 }));
     const usual = Array.from({ length: 100 }, (_, index) => line(`U-${index}`, `V${index}`, Array.from({ length: 4 }, (_, at) => named("Usual", `M${(index + at) % 80}`)), { initialStock: 1 }));
     const usualStart = performance.now();
     reply = await create("Habitual", usual, { compatibleModelsForAll: [named("Usual", "Común")] });
     timings.quickUsualMs = Math.round(performance.now() - usualStart);
     assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added], [200, 500]);
-    const bigCommon = Array.from({ length: 10 }, (_, at) => named("Común", `C${at}`));
+    const bigCommon = Array.from({ length: 3 }, (_, at) => named("Común", `C${at}`));
     const begun = performance.now();
     reply = await create("Grande", big, { compatibleModelsForAll: bigCommon });
     timings.quickModelsMs = Math.round(performance.now() - begun);
-    assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added, reply.body.result?.result.compatibilities?.createdModels.length], [200, 3000, 310], JSON.stringify(reply.body).slice(0, 300));
-    assert.ok(timings.quickModelsMs < 20000, `100 variants with 3000 compatibilities: ${timings.quickModelsMs} ms`);
+    assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added, reply.body.result?.result.compatibilities?.createdModels.length], [200, 1000, 303], JSON.stringify(reply.body).slice(0, 300));
+    assert.ok(timings.quickModelsMs < 20000, `100 variants with 1000 compatibilities: ${timings.quickModelsMs} ms`);
     const beforeMany = await state();
     reply = await create("Pasa", [...big, big[0]!]);
     assert.deepEqual([reply.status, reply.body.error], [400, "VARIANT_LIMIT"]);
     assert.deepEqual(await state(), beforeMany);
-    passed.push(`I-10b: 100 variants with 30 models each (3000 compatibilities, 310 new models) in one operation in ${timings.quickModelsMs} ms; 101 variants refused`);
+    passed.push(`I-10b: 100 variants with 10 models each (1000 compatibilities, 303 new models) in one operation in ${timings.quickModelsMs} ms; 101 variants refused`);
 
     console.log(JSON.stringify({ success: true, stages: passed.length, passed, i10Timings: timings }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }

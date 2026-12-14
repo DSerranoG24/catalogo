@@ -82,7 +82,7 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   COMPATIBILITY_LIMIT: [400, `Puedes agregar un modelo a hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
   MODEL_NOT_FOUND: [404, "No encontramos ese modelo. Búscalo de nuevo."],
   DEVICE_RETIRED: [409, "Ese modelo o su marca ya no están en uso. Elige otro."],
-  MODEL_LIMIT: [400, `Cada variante puede tener hasta ${VARIANT_MODELS_MAX} modelos en «También sirve para».`],
+  MODEL_LIMIT: [400, `Cada variante puede tener hasta ${VARIANT_MODELS_MAX} modelos en «También sirve para», contando los que van para todas. No se creó nada: quita algunos.`],
   COMPATIBILITY_NOT_FOUND: [404, "Esta variante no tiene ese modelo. Recarga la ficha."],
 };
 
@@ -157,7 +157,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
     if (variants.length > QUICK_VARIANTS_MAX) throw new InventoryV2Error("VARIANT_LIMIT", { max: QUICK_VARIANTS_MAX });
     if ([req.body.compatibleModelsForAll, ...variants.map(row => row?.compatibleModels)].some(list => Array.isArray(list) && list.length > VARIANT_MODELS_MAX)) throw new InventoryV2Error("MODEL_LIMIT", { max: VARIANT_MODELS_MAX });
   };
-  // 100 rows with 30 models each fit in 512 KB (256 KB before I-10b).
+  // 100 rows with VARIANT_MODELS_MAX models each, with long names, fit in 512 KB (256 KB before I-10b).
   const quickBody = express.json({ limit: "512kb" });
   router.post("/products/quick", authentication, quickBody, route((owner, req) => { limit(req); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
   router.post("/skus/suggest", authentication, body, route((owner, req) => repository.suggestSkus(owner, skuSuggestSchema.parse(req.body))));

@@ -1244,6 +1244,16 @@ try {
       assert.equal(await summaryOf(), `También sirve para: 5 compatibilidades con 3 modelos. Modelo nuevo: Samsung S${n}.`);
       await evaluate(`document.querySelector('[data-common-values]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-para-todas`);
+      // More than 10 models per variant, counting the common ones: said under the field and in each row over it; nothing can be saved.
+      await paste("#list-1-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
+      await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Son 11 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 1.")&&!document.querySelector('[data-list-errors="0"]')`, "tope en la fila");
+      await evaluate(`document.querySelector('[data-list-row="1"]').scrollIntoView({block:"center"})`);
+      await shot(`${tag}-tope-de-modelos`);
+      for (let i = 0; i < 9; i++) await click(`document.querySelector('[data-models-field="list-1-models"] [data-drop-model]')`, "quitar");
+      await paste("#common-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
+      await waitFor(`document.querySelector('[data-for-all-problem]')?.innerText==="Son 11 modelos y el máximo es 10 por variante: quita 1."`, "tope en el campo común");
+      for (let i = 0; i < 9; i++) await click(`document.querySelector('[data-models-field="common-models"] li:last-child [data-drop-model]')`, "quitar");
+      await waitFor(`!document.querySelector('[data-for-all-problem]')&&document.querySelectorAll('[data-models-field="common-models"] [data-form-model]').length===2`, "campo común como antes");
       // Pasted from Excel: name, stock and models separated by comma. The columns are asked as in I-9.
       await paste("#list-2-name", [`A16\t3\tSamsung S${n}, Motorola G${n}`, `A26\t2\tmotorola g${n}; X${n}`, "A06\t1\t"].join("\r\n"));
       await waitFor(`document.querySelectorAll('[data-list-row]').length===5&&document.querySelector('[data-paste-column="3"] [data-column-as="models"]')?.getAttribute('aria-pressed')==="true"`, "tercera columna: modelos");

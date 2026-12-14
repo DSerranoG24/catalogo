@@ -11,7 +11,7 @@ import { ATTRIBUTES_MAX, PHOTO_NOTICE, PHOTOS_MAX, QUICK_MAX, applyCommonToAll, 
   existingNames, listAttributeOf, listRequest, listRow, listSkuRows, parseQuickResult, quickRequest, quickSummary, renameRepeated, repeatedAttributeText, setCommon, skuRows, summaryText,
   valuesOfAttribute, blankRow, type AttributeDraft, type Common, type CommonField, type ListRow, type QuickRow } from "@/lib/inventory-quick-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
-import { RESOLVE_MAX, applyResolved, localProposal, foldName, modelsSummary, modelsSummaryText, newModelsText, parseResolvedModels, replaceModel, textsToCheck, type FormModel, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
+import { MODELS_MAX, RESOLVE_MAX, modelsProblem, applyResolved, localProposal, foldName, modelsSummary, modelsSummaryText, newModelsText, parseResolvedModels, replaceModel, textsToCheck, type FormModel, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
 import { VariantList } from "./quick-list";
 import { ModelsField } from "./quick-models";
 
@@ -68,6 +68,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
   const request = isList ? list : combineRequest;
   const summary = isList ? list.summary : quickSummary(rows, kind);
   const modelCounts = useMemo(() => modelsSummary(isList ? list.variants.map(row => row.models) : rows.map(() => []), forAll), [isList, list, rows, forAll]);
+  const forAllProblem = modelsProblem(forAll);
   const count = isList ? list.variants.length : rows.length;
   const errors = tried ? request.errors : [], rowErrors: Record<string, string[]> = tried ? request.rowErrors : {};
   // I-9: the list is checked while typing; a row without a name or a code not suggested yet is marked only after trying to save.
@@ -272,7 +273,8 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
             {Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
         </div>
         <div data-for-all><ModelsField id="common-models" label="Todas sirven también para (opcional)" name="Todas sirven también para" models={forAll} failedIds={failedModels} onChange={setForAll} onReplace={replaceEverywhere} />
-          <p className="mt-1 text-sm text-[var(--vy-text-muted)]">Se suma a lo que tenga cada fila en «También sirve para».</p></div>
+          <p className="mt-1 text-sm text-[var(--vy-text-muted)]">Se suma a lo que tenga cada fila en «También sirve para». Hasta {MODELS_MAX} modelos por variante, contando estos.</p>
+          {forAllProblem && <p role="alert" data-for-all-problem className="mt-1 text-sm font-semibold text-[#B42318]">{forAllProblem}</p>}</div>
         {question && <div role="status" data-common-question className="space-y-2 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm text-[#7A2E0E]">
           <p>Cambiaste el {COMMON_LABELS[question.field]} para todas. {question.differing === 1 ? "1 fila tiene otro valor que escribiste a mano." : `${question.differing} filas tienen otro valor que escribiste a mano.`} ¿Dónde lo aplico?</p>
           <div className="flex flex-wrap gap-2">

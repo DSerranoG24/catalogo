@@ -13,8 +13,8 @@ export const SIMPLE_EVIDENCE = { evidenceType: "SELLER_TEST" as const, note: "Ag
 export const SIMPLE_REMOVAL_REASON = "Quitada por el dueño en «También sirve para».";
 /** At most 100 variants per operation, as the quick creation (I-9). */
 export const COMPATIBILITY_VARIANTS_MAX = 100;
-/** I-10b: at most 30 models per variant in a quick creation, its own and those of all the rows together. */
-export const VARIANT_MODELS_MAX = 30;
+/** I-10b: at most 10 models per variant in a quick creation, its own and those of all the rows together (owner's decision of 14/12/2026). */
+export const VARIANT_MODELS_MAX = 10;
 /** I-10b: names per request of «which models are these» (the panel asks in parts). */
 export const RESOLVE_NAMES_MAX = 200;
 
