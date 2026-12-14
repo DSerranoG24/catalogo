@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { deviceNameKey } from "../schemas/compatibility.schema";
-import type { addCompatibilitySchema, candidatesSchema, CompatibleModelInput, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
+import type { addCompatibilitySchema, candidatesSchema, CompatibleModelInput, removeCompatibilitiesSchema, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
 import { CANDIDATES_PAGE, compatibleView, deviceNameFold, findKnownName, resolveDeviceNames, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, VARIANT_MODELS_MAX, type CompatibleModel } from "../services/item-compatibilities";
 import { attributesOf, searchNormalize } from "../services/inventory-v2";
 import { modelMatcher } from "../services/model-match";
@@ -240,6 +240,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
     /**
      * I-10c (contract 9.17): the variants of the account that are of a model, by their name (model-match.ts) or because they already have it
      * VERIFIED, in order of product. Only active products by quantity: a phone with IMEI or a service is not something that «fits».
+     * I-10d (9.18), `having`: the ones that have it in «También sirve para», «sin confirmar» too, in any product: what can be taken out.
      */
     compatibilityCandidates(ownerId: string, query: z.infer<typeof candidatesSchema>) {
       return read(async tx => {
@@ -254,26 +255,27 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
         const typed = "modelId" in query ? null : query;
         const brandNames = known?.brandNames ?? brands.find(brand => brand.names.some(name => deviceNameFold(name) === deviceNameFold(typed!.brandName)))?.names ?? [typed!.brandName];
         const matcher = modelMatcher({ names: known?.names ?? [typed!.modelName], brandNames }, models.filter(model => model !== known));
-        const verified = known ? Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
-          WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL AND c."modelId" = ${known.modelId} AND c.status::text = 'VERIFIED')` : Prisma.sql`false`;
+        const has = (status: Prisma.Sql) => known ? Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
+          WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL AND c."modelId" = ${known.modelId} AND c.status::text IN (${status}))` : Prisma.sql`false`;
+        const verified = has(Prisma.sql`'VERIFIED'`), having = query.having === "true";
         const byKey = matcher.keys.map(key => Prisma.sql`i."searchKey" LIKE ${`%${key}%`}`);
-        const rows = await tx.$queryRaw<{ id: string; name: string; sku: string; stock: number; productId: string; productName: string; productBrand: string | null; categoryId: string | null; categoryName: string | null; compatible: boolean;
+        const rows = await tx.$queryRaw<{ id: string; name: string; sku: string; stock: number; productId: string; archived: boolean; productName: string; productBrand: string | null; categoryId: string | null; categoryName: string | null; compatible: boolean;
           attribute1Name: string | null; attribute1Value: string | null; attribute2Name: string | null; attribute2Value: string | null; attribute3Name: string | null; attribute3Value: string | null }[]>`
           SELECT i.id, i.name, i.sku, i.stock, i."attribute1Name", i."attribute1Value", i."attribute2Name", i."attribute2Value", i."attribute3Name", i."attribute3Value",
-                 p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
+                 p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", (p.status <> 'ACTIVE') AS archived, g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
             FROM inventory_items i
             JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
             LEFT JOIN inventory_categories g ON g.id = p."categoryId" AND g."ownerId" = p."ownerId"
-           WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND (${Prisma.join([...byKey, verified], " OR ")})
+           WHERE i."userId" = ${ownerId} AND ${having ? has(Prisma.sql`'PENDING', 'VERIFIED'`) : Prisma.sql`p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND (${Prisma.join([...byKey, verified], " OR ")})`}
            ORDER BY p.name, p.id, i."createdAt", i.id`;
         const all = rows.flatMap(row => {
           const attributes = attributesOf(row), named = matcher.reason({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });
-          return named || row.compatible ? [{ row, attributes, reasons: [...(named ? [named] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
+          return having || named || row.compatible ? [{ row, attributes, reasons: [...(named ? [named] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
         });
         const page = all.slice((query.page - 1) * CANDIDATES_PAGE, query.page * CANDIDATES_PAGE), fits = await compatibleModelsFor(tx, ownerId, page.map(({ row }) => row.id));
         return {
           model: { modelId: known?.modelId ?? null, name: known?.names[0] ?? typed!.modelName, brand: brandNames[0] ?? "" },
-          variants: page.map(({ row, attributes, reasons }) => ({ id: row.id, name: row.name, sku: row.sku, stock: row.stock, attributes, reasons, product: { id: row.productId, name: row.productName },
+          variants: page.map(({ row, attributes, reasons }) => ({ id: row.id, name: row.name, sku: row.sku, stock: row.stock, attributes, reasons, product: { id: row.productId, name: row.productName, archived: row.archived },
             category: row.categoryId ? { id: row.categoryId, name: row.categoryName } : null, compatibleModels: (fits.get(row.id) ?? []).map(compatibleView) })),
           total: all.length, page: query.page, pageSize: CANDIDATES_PAGE, hasMore: all.length > query.page * CANDIDATES_PAGE,
         };
@@ -331,6 +333,31 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
           removed = true;
         }
         return { result: { removed, variant: (await variantResult(tx, ownerId, [itemId]))[0]! }, events };
+      });
+    },
+    /**
+     * I-10d (contract 9.18): one model out of 1..100 variants, as `removeCompatibility` and in one idempotent operation. A variant that no
+     * longer has it stays as it was and is named in `notThere`; one of another account refuses the whole operation.
+     */
+    removeCompatibilities(ownerId: string, input: z.infer<typeof removeCompatibilitiesSchema>) {
+      return write(ownerId, input.operationId, "COMPATIBILITY_SIMPLE_REMOVE", ownerId, input, "group", async tx => {
+        await variantsOf(tx, ownerId, input.itemIds);
+        const model = await tx.deviceModel.findFirst({ where: { id: input.modelId, ownerId }, select: {
+          names: { where: { ownerId, isCanonical: true }, take: 1, select: { label: true } },
+          brand: { select: { names: { where: { ownerId, isCanonical: true }, take: 1, select: { label: true } } } } } });
+        if (!model) fail("MODEL_NOT_FOUND", { modelIds: [input.modelId] });
+        const names = { name: model!.names[0]?.label ?? "", brand: model!.brand.names[0]?.label ?? "" };
+        const rows = await tx.itemCompatibility.findMany({ where: { ownerId, modelId: input.modelId, status: { in: ["PENDING", "VERIFIED"] }, set: { ownerId, retiredAt: null, inventoryItemId: { in: input.itemIds } } }, include: { set: { select: { inventoryItemId: true } } } });
+        const byItem = new Map(rows.map(({ set, ...row }) => [set.inventoryItemId, row])), events: EventDraft[] = [], notThere: string[] = [];
+        for (const itemId of input.itemIds) {
+          const row = byItem.get(itemId);
+          if (!row) { notThere.push(itemId); continue; }
+          const set = await touchSet(tx, ownerId, itemId, events);
+          const updated = await tx.itemCompatibility.update({ where: { id_ownerId: { id: row.id, ownerId } }, data: {
+            status: "WITHDRAWN", reviewReason: SIMPLE_REMOVAL_REASON, verifiedAt: null, verifiedById: null, updatedById: ownerId, version: { increment: 1 } } });
+          events.push({ setId: set.id, entityKind: "COMPATIBILITY", entityId: row.id, eventType: "STATUS_CHANGED", before: rowView(row, names), after: rowView(updated, names) });
+        }
+        return { result: { model: { modelId: input.modelId, ...names }, removed: input.itemIds.length - notThere.length, notThere }, events };
       });
     },
     /** «Historial»: what was added and taken out, newest first. Only dates, the action and the model's name. */

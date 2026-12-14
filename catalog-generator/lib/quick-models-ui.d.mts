@@ -3,7 +3,8 @@ export const MODELS_MAX: number;
 export const RESOLVE_MAX: number;
 export type ModelInput = { modelId: string } | { brandName: string; modelName: string };
 /** A model of a row of the quick form (or of all of them). `text`: what is checked; `named`: the brand and model the owner wrote. */
-export type FormModel = { key: string; label: string; state: "known" | "new" | "noBrand" | "checking"; model: ModelInput | null; text: string; named: { brandName: string; modelName: string } | null };
+export type FormModel = { key: string; label: string; state: "known" | "new" | "noBrand" | "checking"; model: ModelInput | null; text: string; named: { brandName: string; modelName: string } | null; was?: string };
+export function dropModel(list: FormModel[], key: string): FormModel[];
 export type ResolvedModels = Map<string, { model: { modelId: string; name: string; brand: string } | null; proposal: { brand: string; model: string } }>;
 export type ModelsSummary = { added: number; models: number; created: string[]; checking: boolean };
 export function foldName(text: string): string;

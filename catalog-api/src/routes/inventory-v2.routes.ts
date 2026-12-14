@@ -5,7 +5,7 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitySchema,
+  addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitiesSchema, removeCompatibilitySchema,
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
@@ -79,7 +79,7 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   IMAGE_INVALID: [400, "La foto debe ser JPG, PNG o WebP de hasta 5 MB."],
   IMAGE_UPLOAD_FAILED: [503, "No se pudo subir la foto. Intenta de nuevo."],
   // I-10: «También sirve para» (contract 9.15).
-  COMPATIBILITY_LIMIT: [400, `Puedes agregar un modelo a hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
+  COMPATIBILITY_LIMIT: [400, `Puedes agregar o quitar un modelo en hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
   MODEL_NOT_FOUND: [404, "No encontramos ese modelo. Búscalo de nuevo."],
   DEVICE_RETIRED: [409, "Ese modelo o su marca ya no están en uso. Elige otro."],
   MODEL_LIMIT: [400, `Cada variante puede tener hasta ${VARIANT_MODELS_MAX} modelos en «También sirve para», contando los que van para todas. No se creó nada: quita algunos.`],
@@ -181,6 +181,11 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/compatibilities", authentication, body, route((owner, req) => {
     if (Array.isArray(req.body?.itemIds) && req.body.itemIds.length > COMPATIBILITY_VARIANTS_MAX) throw new InventoryV2Error("COMPATIBILITY_LIMIT", { max: COMPATIBILITY_VARIANTS_MAX });
     return repository.addCompatibility(owner, addCompatibilitySchema.parse(req.body));
+  }));
+  // I-10d: the model out of many variants (contract 9.18).
+  router.post("/compatibilities/remove", authentication, body, route((owner, req) => {
+    if (Array.isArray(req.body?.itemIds) && req.body.itemIds.length > COMPATIBILITY_VARIANTS_MAX) throw new InventoryV2Error("COMPATIBILITY_LIMIT", { max: COMPATIBILITY_VARIANTS_MAX });
+    return repository.removeCompatibilities(owner, removeCompatibilitiesSchema.parse(req.body));
   }));
   router.post("/variants/:id/compatibilities/remove", authentication, body, route((owner, req) => repository.removeCompatibility(owner, id(req), removeCompatibilitySchema.parse(req.body))));
   router.get("/variants/:id/compatibilities/history", authentication, route((owner, req) => repository.compatibilityHistory(owner, id(req), compatibilityHistorySchema.parse(req.query).page), true));

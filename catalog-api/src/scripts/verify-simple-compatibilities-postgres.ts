@@ -455,6 +455,43 @@ async function main() {
     assert.deepEqual([await shopState(), await db.itemCompatibility.count({ where: { ownerId: stranger } })], [closed, 0], "nothing of that batch");
     passed.push("I-10c: a variant with 10 models stays as it was and is named; one of another account refuses its whole batch with 404");
 
+    // ---- I-10d (contract 9.18): one model out of many variants. ----
+    const holders = async (query: string, user = shop) => candidates(`${query}&having=true`, user), takeOut = (itemIds: string[], modelId: string, operation = keys(), user = shop) => call("POST", "/compatibilities/remove", { ...operation, requestId: randomUUID(), itemIds, modelId }, user);
+    const pendingItem = silicone.ids[5]!, rest = { silicone: silicone.ids[2]! };
+    assert.equal((await add([pendingItem], { modelId: a37Id }, shop)).status, 200);
+    await db.itemCompatibility.updateMany({ where: { ownerId: shop, modelId: a37Id, set: { inventoryItemId: pendingItem } }, data: { status: "PENDING", evidenceType: null, note: null, verifiedAt: null, verifiedById: null } });
+    const having = await holders(`modelId=${a37Id}`), holding = await db.itemCompatibility.findMany({ where: { ownerId: shop, modelId: a37Id, status: { in: ["PENDING", "VERIFIED"] } }, select: { set: { select: { inventoryItemId: true } } } });
+    assert.deepEqual(having.variants.map(row => row.id).sort(), holding.map(row => row.set.inventoryItemId).sort());
+    assert.deepEqual([having.total, having.pages, having.variants.find(row => row.id === pendingItem)?.reasons, having.variants.every(row => row.compatibleModels.some(entry => entry.modelId === a37Id))], [252, 2, [], true]);
+    assert.equal((await holders("brandName=Samsung&modelName=A37")).total, 252, "by name"); assert.equal((await holders("brandName=Nokia&modelName=3310")).total, 0, "a model the account does not have");
+    reply = await call("GET", `/compatibilities/candidates?modelId=${a37Id}&having=true`, undefined, stranger); assert.deepEqual([reply.status, reply.body.error], [404, "MODEL_NOT_FOUND"]);
+
+    const intact = await shopState(), foreign = (await candidates("brandName=Samsung&modelName=A36", stranger)).variants[0]!.id;
+    for (const [ids, modelId, user, code] of [[[many[0]!, foreign], a37Id, shop, "VARIANT_NOT_FOUND"], [[foreign], a37Id, stranger, "MODEL_NOT_FOUND"], [[many[0]!], randomUUID(), shop, "MODEL_NOT_FOUND"]] as const) {
+      reply = await takeOut([...ids], modelId, keys(), user); assert.deepEqual([reply.status, reply.body.error], [404, code]);
+    }
+    assert.deepEqual(await shopState(), intact, "nothing of those batches");
+    passed.push("I-10d: the variants that have a model, «sin confirmar» too; another account's variant or model refuses the whole batch with 404");
+
+    const others = async () => (await db.itemCompatibility.findMany({ where: { ownerId: shop, modelId: { not: a37Id } }, orderBy: { id: "asc" }, select: { id: true, version: true, status: true } }));
+    const before37 = await others(), kept = [many[0]!, rest.silicone], out = having.variants.map(row => row.id).filter(id => !kept.includes(id)), parts = [out.slice(0, 100), out.slice(100, 200), out.slice(200)].map(ids => ({ ids, operation: keys() }));
+    const takenMs: number[] = [], takeStart = performance.now(), taken: { removed: number; notThere: string[] }[] = [];
+    for (const part of parts.slice(0, 2)) { const at = performance.now(), answer = await takeOut(part.ids, a37Id, part.operation); takenMs.push(Math.round(performance.now() - at)); assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 300)); taken.push(answer.body.result.result); }
+    const halfway = await shopState(), replayed = await takeOut(parts[1]!.ids, a37Id, parts[1]!.operation);
+    assert.deepEqual([replayed.status, replayed.body.result.idempotent, replayed.body.result.result.removed], [200, true, 100]); assert.deepEqual(await shopState(), halfway, "the batch whose answer was lost is not applied twice");
+    // Meanwhile one of the last batch was taken out in its ficha.
+    assert.equal((await call("POST", `/variants/${parts[2]!.ids[0]}/compatibilities/remove`, { ...keys(), modelId: a37Id }, shop)).status, 200);
+    { const at = performance.now(), answer = await takeOut(parts[2]!.ids, a37Id, parts[2]!.operation); takenMs.push(Math.round(performance.now() - at)); taken.push(answer.body.result.result); }
+    timings.remove250Ms = Math.round(performance.now() - takeStart); timings.remove250BatchMaxMs = Math.max(...takenMs);
+    assert.deepEqual([taken.map(part => part.removed), taken.flatMap(part => part.notThere)], [[100, 100, 49], [parts[2]!.ids[0]]]);
+    assert.deepEqual((await holders(`modelId=${a37Id}`)).variants.map(row => row.id).sort(), [...kept].sort(), "only the unticked ones keep it");
+    assert.deepEqual(await others(), before37, "the other models stay as they were");
+    for (const id of [out[0]!, out.at(-1)!]) assert.ok(!(await searchKey(id)).includes("a37"), "the search no longer finds it"); assert.ok((await searchKey(kept[0]!)).includes("a37"));
+    const history = await call("GET", `/variants/${out[0]}/compatibilities/history`, undefined, shop); assert.deepEqual([history.body.result.items[0].action, history.body.result.items[0].model], ["REMOVED", "A37"]);
+    // Put back with the bulk action: the same rows, verified again.
+    const count = (await shopState()).rows; assert.equal((await add(out.slice(0, 100), { modelId: a37Id }, shop)).body.result.result.added, 100); assert.equal((await shopState()).rows, count);
+    passed.push(`I-10d: a model out of 250 variants in 3 batches in ${timings.remove250Ms} ms (the slowest ${timings.remove250BatchMaxMs} ms), cut and resumed; one that no longer had it is named; the unticked ones and the other models stay; the history says so and it can be added again`);
+
     console.log(JSON.stringify({ success: true, stages: passed.length, passed, i10Timings: timings }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }
 }

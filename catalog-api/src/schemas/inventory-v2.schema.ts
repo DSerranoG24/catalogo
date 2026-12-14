@@ -230,11 +230,16 @@ export const addCompatibilitySchema = z.object({ ...operation, itemIds: z.array(
   // I-10c: a variant that would pass VARIANT_MODELS_MAX stays as it was and is named in the answer. Omitted = no limit, as in the ficha.
   skipOverLimit: z.literal(true).optional() }).strict();
 /** I-10c: the model whose variants are looked for, by id or by brand and name (it need not exist: a read creates nothing). */
+const candidatesPage = { page: z.coerce.number().int().min(1).max(10000).default(1),
+  // I-10d: only the variants that have the model in «También sirve para», to take it out. Omitted = the ones that are of it.
+  having: z.literal("true").optional() };
 export const candidatesSchema = z.union([
-  z.object({ modelId: z.uuid(), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict(),
-  z.object({ brandName: deviceText(100), modelName: deviceText(160), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict(),
+  z.object({ modelId: z.uuid(), ...candidatesPage }).strict(),
+  z.object({ brandName: deviceText(100), modelName: deviceText(160), ...candidatesPage }).strict(),
 ]);
 export const removeCompatibilitySchema = z.object({ ...operation, modelId: z.uuid() }).strict();
+/** I-10d: one model out of 1 to 100 variants. */
+export const removeCompatibilitiesSchema = z.object({ ...operation, itemIds: z.array(z.uuid()).min(1).max(COMPATIBILITY_VARIANTS_MAX).refine(ids => new Set(ids).size === ids.length), modelId: z.uuid() }).strict();
 export const deviceSuggestSchema = z.object({ q: z.string().trim().min(1).max(160) }).strict();
 export const compatibilityHistorySchema = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
 export { COMPATIBILITY_VARIANTS_MAX };

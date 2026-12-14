@@ -38,7 +38,8 @@ function read(url) {
   if (p === "/api/inventory/compatibilities/candidates") {
     const model = q.get("modelId") ? models.find(row => row.modelId === q.get("modelId")) : { modelId: null, brand: q.get("brandName"), name: q.get("modelName") }, page = Number(q.get("page")), size = 120;
     if (!model) throw new Fail(404, "MODEL_NOT_FOUND");
-    const all = variants.filter(v => v.id !== gone).map(v => ({ ...v, reasons: [...(model.name === "A36" ? v.reasons : []), ...(v.fits.some(fit => fit.modelId === model.modelId) ? ["COMPATIBLE"] : [])] })).filter(v => v.reasons.length);
+    const having = q.get("having") === "true";
+    const all = having ? variants.filter(v => v.id !== gone && v.fits.some(fit => fit.modelId === model.modelId)).map(v => ({ ...v, reasons: ["COMPATIBLE"] })) : variants.filter(v => v.id !== gone).map(v => ({ ...v, reasons: [...(model.name === "A36" ? v.reasons : []), ...(v.fits.some(fit => fit.modelId === model.modelId) ? ["COMPATIBLE"] : [])] })).filter(v => v.reasons.length);
     return { model, variants: all.slice((page - 1) * size, page * size).map(({ fits, ...v }) => ({ ...v, compatibleModels: fits.map(view) })), total: all.length, page, pageSize: size, hasMore: all.length > page * size };
   }
   // The inventory list behind the link, enough to open it.
@@ -46,6 +47,15 @@ function read(url) {
   if (p === "/api/inventory/products") return { products: [], page: 1, hasMore: false };
   if (p === "/api/inventory/summary") throw new Fail(404, "NOT_FOUND");
   return null;
+}
+function takeOut(body) {
+  const kept = receipts.get(body.operationId), hash = JSON.stringify([body.itemIds, body.modelId]);
+  if (kept) { if (kept.hash !== hash) throw new Fail(409, "IDEMPOTENCY_CONFLICT"); return { result: kept.result, idempotent: true }; }
+  if (body.itemIds.some(id => id === gone || !variants.some(v => v.id === id))) throw new Fail(404, "VARIANT_NOT_FOUND");
+  const notThere = [];
+  for (const id of body.itemIds) { const v = variants.find(row => row.id === id), at = v.fits.findIndex(fit => fit.modelId === body.modelId); if (at < 0) notThere.push(id); else v.fits.splice(at, 1); }
+  const result = { model: models.find(row => row.modelId === body.modelId), removed: body.itemIds.length - notThere.length, notThere }; receipts.set(body.operationId, { hash, result });
+  return { result, idempotent: false };
 }
 function apply(body) {
   const kept = receipts.get(body.operationId), hash = JSON.stringify([body.itemIds, body.model]);
@@ -68,8 +78,8 @@ async function api(req, res) {
     if (req.method === "GET") { const result = read(url); if (!result) { unknown.push(url.pathname); return reply({}, 404); } return reply({ result }); }
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
     if (url.pathname === "/api/inventory/device-models/resolve") return reply({ result: { rows: body.names.map(name => { const words = name.split(" "), model = models.find(row => `${row.brand} ${row.name}`.toLowerCase() === name.toLowerCase()) ?? null; return { name, model, proposal: { brand: words.length > 1 ? words[0] : "", model: words.slice(words.length > 1 ? 1 : 0).join(" "), brandExists: true } }; }) } });
-    if (url.pathname === "/api/inventory/compatibilities") {
-      writes.push(body); const result = apply(body);
+    if (url.pathname === "/api/inventory/compatibilities" || url.pathname === "/api/inventory/compatibilities/remove") {
+      writes.push(body); const result = url.pathname.endsWith("/remove") ? takeOut(body) : apply(body);
       if (dropNext && writes.length === dropNext) { dropNext = 0; req.socket.destroy(); return; } // applied, the answer lost
       await new Promise(resolve => setTimeout(resolve, 80)); return reply({ result });
     }
@@ -162,6 +172,26 @@ try {
       assert.ok(variants.every(v => v.fits.length === 1), "once each"); assert.equal(models.filter(m => m.name === "A37").length, 1);
       assert.equal(await evaluate("sessionStorage.length"), 0, "nothing is kept once it ends"); await shot(`${tag}-5-terminado`);
       checks.push(`${tag} px: 250 variants in 3 batches; the answer of the second lost, reloaded and resumed with the same key: one compatibility per variant`);
+    }
+
+    // I-10d: «Quitar un modelo»: the variants that have it, one unticked, in 3 batches with the answer of the second lost and a reload.
+    for (const width of [1440, 375]) {
+      const tag = String(width), { a36, a56 } = seed(true), a37 = addModel("Samsung", "A37"); variants.forEach((v, n) => { v.fits = n < 221 ? [a56, a37] : [a56]; }); variants[0].product.archived = true;
+      await viewport(width); await go("/dashboard/inventario/compatibilidades"); await waitFor(one("#origin-model"), "paso 1"); await click(one('[data-mode="remove"]'), "Quitar un modelo"); await waitText("¿Qué modelo quieres quitar?");
+      await fill("#origin-model", "samsung a36"); await pick(`[data-model-option="${a36.modelId}"]`, "Samsung A36"); await waitText("Ninguna variante tiene Samsung A36 en «También sirve para».");
+      await click("[...document.querySelectorAll('[data-step=\"1\"] button')].find(b=>b.textContent==='Cambiar')", "Cambiar"); await fill("#origin-model", "a37"); await pick(`[data-model-option="${a37.modelId}"]`, "Samsung A37"); await waitFor(`${one("[data-chosen]")}?.textContent==='221 de 221 marcadas'`, "solo las que lo tienen");
+      await waitText("Desmarca las que deben conservarlo."); assert.equal(await evaluate("Boolean(document.querySelector('#target-models'))"), false, "no model to add"); await waitText("Archivado");
+      await click(row("A36 Color 1"), "conservar una"); await waitText("Se quitará Samsung A37 de 220 variantes de 5 productos."); await noOverflow(`${tag} removal`); await targets(`${tag} removal`); await shot(`${tag}-7-quitar`);
+      await evaluate(`${one("[data-apply]")}.scrollIntoView({block:'center'})`); assert.equal(writes.length, 0, "nothing is written before confirming");
+      dropNext = 2; await click(one("[data-apply]"), "Quitar de 220"); await waitFor(one('[data-plan="stopped"][data-action="remove"]'), "cortado"); await waitText("100 de 220 listas · lote 2 de 3"); await shot(`${tag}-8-quitar-a-medias`);
+      await go("/dashboard/inventario/compatibilidades"); await waitText("Quedó a medias"); await waitText("Quitar Samsung A37. Lo que ya se quitó queda guardado."); await click(one("[data-resume]"), "Continuar"); await waitFor(one('[data-plan="done"]'), "listo");
+      await waitText("Se quitó Samsung A37 de 220 variantes de 5 productos."); await noOverflow(`${tag} removed`); await shot(`${tag}-9-quitado`);
+      assert.deepEqual(writes.map(body => body.itemIds.length), [100, 100, 100, 20]); assert.equal(writes[1].operationId, writes[2].operationId); assert.ok(writes.every(body => body.modelId === a37.modelId && !("model" in body) && body.requestId));
+      assert.deepEqual(variants.filter(v => v.fits.some(fit => fit.name === "A37")).map(v => v.id), [variants[0].id], "only the unticked one keeps it"); assert.ok(variants.every(v => v.fits.some(fit => fit.name === "A56")), "the other models stay");
+      assert.equal(await evaluate("sessionStorage.length"), 0);
+      // Back to adding, the screen starts over.
+      await click(one("[data-again]"), "Elegir otro modelo"); await click(one('[data-mode="add"]'), "Agregar un modelo"); await waitText("¿Qué modelo tienes?");
+      checks.push(`${tag} px: «Quitar un modelo»: 221 variants that have it, one unticked, 3 batches, the answer of the second lost, reloaded and resumed; the other models and the unticked one stay`);
     }
 
     // A variant deleted meanwhile: that batch is refused whole and the list is reviewed again.

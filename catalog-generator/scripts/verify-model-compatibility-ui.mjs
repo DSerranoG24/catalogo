@@ -1,8 +1,8 @@
 // Inventario I-10c (docs/inventory-v2-contract.md, 9.17): the pure rules of «Compatibilidades por modelo».
 import assert from "node:assert/strict";
-import { applySummary, batchBody, batchKey, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, resultLine, rowState,
+import { applySummary, batchBody, batchKey, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makePlan, makeRemovalPlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, parseRemoval, removalBody, removalLine, removedLine, removes, planDone, planResult, planSize, readPlan, resultLine, rowState,
   summaryLine, withBatch } from "../lib/model-compatibility-ui.mjs";
-import { knownModel, namedModel } from "../lib/quick-models-ui.mjs";
+import { applyResolved, dropModel, knownModel, namedModel, pastedModels } from "../lib/quick-models-ui.mjs";
 
 const model = (modelId, name, pending = false) => ({ modelId, name, brand: "Samsung", pending });
 const raw = (id, extra = {}) => ({ id, name: `Forro · ${id}`, sku: id.toUpperCase(), stock: 1, attributes: [{ name: "Modelo", value: `A36 ${id}` }], reasons: ["NAME"], product: { id: "p1", name: "Forros Silicona" }, category: { id: "c1", name: "Forros" }, compatibleModels: [], ...extra });
@@ -53,5 +53,23 @@ const result = planResult(plan);
 assert.equal(resultLine(result.models[0]), "Se agregó Samsung A37 a 247 variantes de 5 productos. 3 ya lo tenían.");
 assert.deepEqual([result.products.map(product => product.variants), result.left.map(row => row.id).sort()], [[50, 50, 50, 50, 49], ["ten", "v249"]]);
 for (const broken of ["{", "[]", JSON.stringify({ ...plan, done: [], batches: [{ key: "k" }] })]) { store.set("catalogo-model-compatibility-v1", broken); assert.equal(readPlan(storage, "u1"), null); }
+// I-10d: the same plan to take a model out, with its own version, body and texts.
+assert.equal(candidatesPath({ modelId: "m37" }, 1, true), "/inventory/compatibilities/candidates?modelId=m37&page=1&having=true");
+assert.deepEqual(parseCandidates(page([raw("a", { product: { id: "p9", name: "Viejo", archived: true } }), raw("b")])).variants.map(row => row.archived), [true, false]);
+let removal = makeRemovalPlan({ base, account: "u1", source: "Samsung A37", modelId: "m37", rows: many });
+assert.deepEqual([removes(removal), removes(plan), removal.version, removal.batches.map(batch => batch.itemIds.length)], [true, false, 2, [100, 100, 50]]);
+assert.deepEqual(removalBody(removal.batches[1]), { operationId: batchKey(base, 1), itemIds: many.slice(100, 200).map(row => row.id), modelId: "m37" });
+assert.equal(removalLine("Samsung A37", many), "Se quitará Samsung A37 de 250 variantes de 5 productos."); assert.equal(removalLine("Samsung A37", many.slice(0, 1)), "Se quitará Samsung A37 de 1 variante de 1 producto."); assert.equal(removalLine("Samsung A37", []), "No hay variantes marcadas.");
+const out = (removed, notThere = []) => parseRemoval({ result: { result: { removed, notThere } } });
+for (const bad of [null, { result: { result: { removed: 1 } } }, { result: { result: { added: 1, alreadyThere: 0, overLimit: [] } } }]) assert.throws(() => parseRemoval(bad), /No se pudo validar/);
+removal = withBatch(removal, out(100)); keepPlan(storage, removal); assert.deepEqual(readPlan(storage, "u1"), removal, "resumed after reloading");
+removal = withBatch(withBatch(removal, out(99, ["v100"])), out(50)); keepPlan(storage, removal); assert.equal(readPlan(storage, "u1"), null);
+assert.equal(removedLine(planResult(removal).models[0]), "Se quitó Samsung A37 de 249 variantes de 5 productos. 1 ya no lo tenía.");
+assert.deepEqual([planResult(removal).products.map(product => product.variants), planResult(removal).left], [[49, 50, 50, 50, 50], []], "one that no longer had it is not counted in its product");
+assert.equal(removedLine(planResult(withBatch(makeRemovalPlan({ base, account: "u1", source: "Samsung A37", modelId: "m37", rows: many.slice(0, 2) }), out(0, ["v0", "v1"]))).models[0]), "Samsung A37 no se quitó de ninguna variante. 2 ya no lo tenían.");
+
+// The × of a chip pressed just when its check ends: the chip shown had the earlier key.
+const [shown, stays] = pastedModels("Samsung A37, Tope M0"), resolved = applyResolved([shown, stays], new Map([["samsung a37", { model: { modelId: "m37", name: "A37", brand: "Samsung" }, proposal: { brand: "Samsung", model: "A37" } }], ["tope m0", { model: null, proposal: { brand: "Tope", model: "M0" } }]]));
+assert.deepEqual(dropModel(resolved, shown.key).map(entry => entry.label), ["Tope M0"]); assert.deepEqual(dropModel(resolved, "m37").map(entry => entry.label), ["Tope M0"]); assert.equal(dropModel(resolved, "otro").length, 2);
 keepPlan({ setItem() { throw new Error("full"); }, removeItem() { throw new Error("denied"); } }, { ...plan, done: [] });
-console.log("PASS I-10c: candidates, limit of 10, batches of 100 with derived keys, the plan to resume and the result");
+console.log("PASS I-10c: candidates, limit of 10, batches of 100 with derived keys, the plan to resume and the result; I-10d: taking a model out with the same plan");

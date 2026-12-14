@@ -176,7 +176,7 @@ Se ejecutan **de una en una** (comparten puertos) y sobre el `.next` ya construi
 | Interfaz común y apariencia | Con `$env:NEXT_PUBLIC_CATALOG_API_URL = 'https://127.0.0.1:4317/api'` | `node scripts/verify-ui-pilot.mjs --https-api`, solo o con `--palette-settings`, `--public-cards`, `--public-themes`, `--public-store` | Pasan |
 
 - `test:business-browser` recorre Ajustes → Mi negocio a 1440 y 375 px: propuesta, errores por campo, respuesta perdida, logo, conflicto de versión y API sin publicar. El resumen de Diseño y el asistente con y sin ficha están en `test:store-browser`. Usa la misma variable de capturas.
-- `test:model-compatibility-browser` recorre «Compatibilidades por modelo» a 1440 y 375 px, con 11 y con 250 variantes, un corte y la reanudación. Con `COMPAT_SCREENSHOTS=<carpeta fuera del repositorio>` guarda capturas.
+- `test:model-compatibility-browser` recorre «Compatibilidades por modelo» a 1440 y 375 px, con 11 y con 250 variantes, un corte y la reanudación, y «Quitar un modelo» (I-10d). Con `COMPAT_SCREENSHOTS=<carpeta fuera del repositorio>` guarda capturas.
 - `test:store-browser` recorre el asistente, las cuatro pestañas, la vista previa, el borrador y el borrado a 1440 y 375 px. Con `STORE_SCREENSHOTS=<carpeta fuera del repositorio>` guarda capturas.
 - **Retiradas en C-6**, porque su pantalla ya no existe: `test:import-browser`, `verify-product-bulk-browser.mjs`, `verify-product-offer-browser.mjs` y la opción `--panel` de `verify-ui-pilot.mjs`. `test:import-browser` también miraba el aviso «Verificación de correo» del panel, que se queda sin prueba de navegador.
 - Borra la variable al terminar (`Remove-Item Env:NEXT_PUBLIC_CATALOG_API_URL`) y reconstruye: esos builds no se publican.

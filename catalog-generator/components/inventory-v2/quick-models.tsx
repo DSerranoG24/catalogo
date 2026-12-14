@@ -2,7 +2,7 @@
 
 import { useState, type ClipboardEvent } from "react";
 import { Loader2, Pencil, X } from "lucide-react";
-import { addModels, isModelList, namedModel, pastedModels, pickedModel, type FormModel } from "@/lib/quick-models-ui.mjs";
+import { addModels, dropModel, isModelList, namedModel, pastedModels, pickedModel, type FormModel } from "@/lib/quick-models-ui.mjs";
 import { AddModelField, NewModelEditor } from "./compatibility";
 import { focus } from "./shared";
 
@@ -39,7 +39,7 @@ export function ModelsField({ id, label, name, models, alsoForAll = [], compact 
         {editable ? <button type="button" data-edit-model onClick={() => edit(model)} aria-label={model.state === "new" ? `Cambiar la marca de ${model.label}, modelo nuevo` : `Escribir la marca de ${model.label}`}
           className={`inline-flex min-h-9 min-w-0 items-center gap-1 rounded-full px-2 ${focus}`}>{text}<Pencil aria-hidden="true" className="size-3.5 shrink-0" /></button>
           : <span className="inline-flex min-w-0 items-center gap-1 px-2">{text}{model.state === "checking" && <Loader2 aria-label="Comprobando" className="size-3.5 shrink-0 motion-safe:animate-spin" />}</span>}
-        <button type="button" data-drop-model aria-label={`Quitar ${model.label}`} onClick={() => { onChange(current => current.filter(other => other.key !== model.key)); if (editing?.key === model.key) setEditing(null); }}
+        <button type="button" data-drop-model aria-label={`Quitar ${model.label}`} onClick={() => { onChange(current => dropModel(current, model.key)); if (editing?.key === model.key) setEditing(null); }}
           className={`grid size-9 shrink-0 place-items-center rounded-full hover:bg-black/5 ${focus}`}><X aria-hidden="true" className="size-4" /></button>
       </li>; })}</ul>}
   </div>;

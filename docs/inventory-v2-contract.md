@@ -1031,7 +1031,7 @@ Pruebas:
 
 ### 9.17 I-10c implementada (compatibilidades por modelo, en todos los productos)
 
-Implementada el 14/12/2026 en la rama `i-10c`, sobre `main` (`ff07974`). **Sin migración.** Caso del dueño: agregar «A37» de una vez a todas las variantes de «Samsung A36», en todos los forros, desmarcando las que no sirvan.
+Implementada el 14/12/2026 en la rama `i-10c`, sobre `main` (`ff07974`), y publicada en `main` el mismo día (`c2ad86a`). **Sin migración.** Caso del dueño: agregar «A37» de una vez a todas las variantes de «Samsung A36», en todos los forros, desmarcando las que no sirvan.
 
 **Decisión del dueño (14/12/2026), opción a:** se aplica una vez, a lo que existe en ese momento. No es una regla: una variante creada después no lo hereda.
 
@@ -1079,7 +1079,7 @@ Botón «Compatibilidades por modelo» en Inventario, junto a «Categorías».
 
 - **Lotes:** uno por modelo y 100 variantes. La clave de cada lote sale de una sola para toda la acción (`batchKey`), así que un lote repetido no se aplica dos veces.
 - **Si se corta,** la pantalla dice «Quedó a medias: 100 de 250 listas» y «Continuar» sigue desde ahí, también al recargar: el plan queda en `sessionStorage` de esa pestaña y esa cuenta (ids y nombres de productos, sin datos personales) y se borra al terminar. Si se pierde, empezar de nuevo tampoco duplica.
-- **Deshacer:** no hay acción masiva para quitar (era opcional; queda como deuda). Cada modelo se quita en la ficha de su variante.
+- **Deshacer:** con «Quitar un modelo» desde I-10d ([9.18](#918-i-10d-implementada-quitar-un-modelo-de-muchas-variantes)).
 
 **Tiempo medido** (PostgreSQL 17 local, HTTP incluido): leer 257 candidatas, 45 ms; agregar un modelo a 250 variantes en 3 lotes, 2,1 s (el más lento, 0,8 s).
 
@@ -1090,6 +1090,38 @@ Sin migración: se puede publicar en cualquier orden. La API nueva no cambia nad
 Pruebas:
 - API: `src/services/model-match.test.ts` (la regla), `src/routes/inventory-v2.routes.test.ts` y `test:simple-compatibilities-postgres` (4 etapas nuevas: candidatas; 250 variantes en 3 lotes con corte y reanudación; «A37» encuentra las elegidas y ninguna desmarcada; tope de 10 y variante ajena).
 - Frontend: `scripts/verify-model-compatibility-ui.mjs` y `test:model-compatibility-browser` a 1440 y 375 px.
+
+### 9.18 I-10d implementada (quitar un modelo de muchas variantes)
+
+Implementada el 14/12/2026 en la rama `i-10d`, sobre `main` (`c2ad86a`). **Sin migración.** Decisión del dueño: el mismo flujo de [9.17](#917-i-10c-implementada-compatibilidades-por-modelo-en-todos-los-productos), al revés.
+
+#### API
+
+| Ruta | Entrada | Respuesta | Errores |
+| --- | --- | --- | --- |
+| `GET /inventory/compatibilities/candidates` (la de I-10c) | nuevo `having=true` opcional | la misma, solo con las variantes que tienen el modelo. `product.archived` dice si el producto está archivado | los de I-10c |
+| `POST /inventory/compatibilities/remove` (nueva) | `operationId`, `requestId?`, `itemIds` (1 a 100, sin repetir) y `modelId` | `model`, `removed` y `notThere[]` (ids que ya no lo tenían) | 400 `COMPATIBILITY_LIMIT` (más de 100); 404 `VARIANT_NOT_FOUND` o `MODEL_NOT_FOUND` (también de otra cuenta); 409 `IDEMPOTENCY_CONFLICT` |
+
+- **Qué variantes salen con `having`:** las que lo tienen en «También sirve para», confirmado o «sin confirmar», de cualquier tipo de producto y también archivado. No cuenta el nombre: una variante llamada «A37» que no lo tiene en la lista no sale, porque no hay nada que quitar.
+- Quitar hace lo mismo que la ficha (I-10): la fila pasa a `WITHDRAWN`, con su evento en el historial, y sale de la búsqueda y de la tienda. Nada se borra; si se agrega otra vez, vuelve la misma fila.
+- Una operación por lote, todo o nada: una variante ajena o borrada rechaza el lote entero. Una que ya no lo tiene no es un error.
+- No cambia nombres, precios, existencias ni los demás modelos.
+
+#### Pantalla
+
+«Compatibilidades por modelo» empieza con «Agregar un modelo» o «Quitar un modelo». Para quitar: elegir el modelo, revisar las variantes que lo tienen (todas marcadas; se desmarcan las que deben conservarlo) y confirmar: «Se quitará Samsung A37 de 34 variantes de 6 productos.».
+
+Los lotes, las claves, «Continuar» y la reanudación al recargar son los de I-10c. El plan guardado lleva `version: 2`: el panel de I-10c, que solo sabe agregar, no lo toma por suyo.
+
+**Corrección incluida (I-10b):** al pegar modelos, pulsar ✕ justo cuando terminaba la comprobación no quitaba el modelo (cambiaba su clave interna). Ahora sí (`dropModel`).
+
+**Tiempo medido** (PostgreSQL 17 local, HTTP incluido): quitar un modelo de 250 variantes en 3 lotes, 2,1 s (el más lento, 0,9 s).
+
+#### Despliegue simultáneo
+
+Sin migración, en cualquier orden. La API nueva no cambia nada para el panel anterior. El panel nuevo con la API anterior recibe 400 al pedir `having` y lo dice; no llega a escribir.
+
+Pruebas: `src/routes/inventory-v2.routes.test.ts`, `test:simple-compatibilities-postgres` (2 etapas nuevas), `scripts/verify-model-compatibility-ui.mjs` y `test:model-compatibility-browser` a 1440 y 375 px.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

@@ -40,6 +40,8 @@ export function addModels(list, added) {
   for (const model of added) if (!keys.has(model.key)) { keys.add(model.key); next.push(model); }
   return next;
 }
+/** Without the model of a chip. While it is checked its key changes: `was` is the earlier one, so a click at that moment also counts. */
+export const dropModel = (list, key) => list.filter(model => model.key !== key && model.was !== key);
 /** A corrected model (its brand, for example) in the place of the earlier one. */
 export const replaceModel = (list, key, model) => list.some(entry => entry.key === key) ? addModels([], list.map(entry => entry.key === key ? model : entry)) : list;
 
@@ -67,9 +69,8 @@ export function applyResolved(list, answers) {
   return addModels([], list.map(model => {
     const answer = model.state === "checking" ? answers.get(foldName(model.text)) : undefined;
     if (!answer) return model;
-    if (answer.model) return knownModel(answer.model);
-    if (model.named) return namedModel(model.named.brandName, model.named.modelName);
-    return namedModel(answer.proposal.brand, answer.proposal.model);
+    const found = answer.model ? knownModel(answer.model) : model.named ? namedModel(model.named.brandName, model.named.modelName) : namedModel(answer.proposal.brand, answer.proposal.model);
+    return found.key === model.key ? found : { ...found, was: model.key };
   }));
 }
 

@@ -480,3 +480,24 @@ test("I-10c «Compatibilidades por modelo»: the candidates by id or by name, a 
     assert.equal((calls[2]!.args[1] as { skipOverLimit: boolean }).skipOverLimit, true);
   } finally { await api.close(); }
 });
+
+test("I-10d «Quitar un modelo»: 1 to 100 variants of the session's account, strict body; the list of the ones that have it", async () => {
+  const modelId = "00000000-0000-4000-8000-0000000000c1";
+  const { repository, calls } = strictRepository({
+    compatibilityCandidates: () => ({ model: { modelId, name: "A37", brand: "Samsung" }, variants: [], total: 0, page: 1, pageSize: 200, hasMore: false }),
+    removeCompatibilities: () => ({ removed: 1, notThere: [] }),
+  });
+  const api = await serve(repository), ids = Array.from({ length: 101 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`);
+  try {
+    let reply = await api.call("/compatibilities/remove", "POST", { ...op(), itemIds: ids, modelId });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "COMPATIBILITY_LIMIT", 100]);
+    for (const bad of [{ itemIds: [], modelId }, { itemIds: [itemA, itemA], modelId }, { itemIds: [itemA] }, { itemIds: [itemA], modelId: "x" }, { itemIds: [itemA], modelId, ownerId: owner }, { itemIds: [itemA], modelId, skipOverLimit: true }])
+      assert.equal((await api.call("/compatibilities/remove", "POST", { ...op(), ...bad })).status, 400, JSON.stringify(bad));
+    assert.equal((await api.call(`/compatibilities/candidates?modelId=${modelId}&having=false`)).status, 400);
+    assert.equal(calls.length, 0);
+    reply = await api.call("/compatibilities/remove", "POST", { ...op(), itemIds: ids.slice(0, 100), modelId }); assert.equal(reply.status, 200);
+    assert.equal((await api.call(`/compatibilities/candidates?modelId=${modelId}&having=true`)).status, 200);
+    assert.deepEqual(calls.map(call => [call.method, call.args[0]]), [["removeCompatibilities", owner], ["compatibilityCandidates", owner]]);
+    assert.deepEqual(calls[1]!.args[1], { modelId, page: 1, having: "true" });
+  } finally { await api.close(); }
+});

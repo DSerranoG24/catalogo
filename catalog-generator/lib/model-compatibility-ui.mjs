@@ -8,8 +8,8 @@ const text = value => typeof value === "string";
 const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const int = value => Number.isSafeInteger(value);
 
-/** The query of GET /inventory/compatibilities/candidates for a model by id or by brand and name. */
-export const candidatesPath = (model, page) => `/inventory/compatibilities/candidates?${new URLSearchParams({ ...model, page: String(page) })}`;
+/** The query of GET /inventory/compatibilities/candidates for a model by id or by brand and name. `having` (I-10d): the variants that have it. */
+export const candidatesPath = (model, page, having = false) => `/inventory/compatibilities/candidates?${new URLSearchParams({ ...model, page: String(page), ...(having ? { having: "true" } : {}) })}`;
 export function parseCandidates(value) {
   const result = value?.result;
   if (!object(result) || !object(result.model) || !text(result.model.name) || !text(result.model.brand) || !Array.isArray(result.variants) || !int(result.total) || typeof result.hasMore !== "boolean") invalid("la lista de variantes");
@@ -18,7 +18,7 @@ export function parseCandidates(value) {
     variants: result.variants.map(raw => {
       if (!object(raw) || !text(raw.id) || !text(raw.name) || !text(raw.sku) || !object(raw.product) || !text(raw.product.id) || !text(raw.product.name) || !Array.isArray(raw.attributes) || !Array.isArray(raw.reasons)) invalid("una variante");
       const value = raw.attributes.filter(pair => object(pair) && text(pair.value)).map(pair => pair.value).join(" · ");
-      return { id: raw.id, label: value || raw.name, sku: raw.sku, productId: raw.product.id, productName: raw.product.name, category: object(raw.category) && text(raw.category.id) && text(raw.category.name) ? { id: raw.category.id, name: raw.category.name } : null,
+      return { id: raw.id, label: value || raw.name, sku: raw.sku, productId: raw.product.id, productName: raw.product.name, archived: raw.product.archived === true, category: object(raw.category) && text(raw.category.id) && text(raw.category.name) ? { id: raw.category.id, name: raw.category.name } : null,
         reasons: raw.reasons.filter(reason => Object.hasOwn(REASONS, reason)), models: parseCompatibleModels(raw.compatibleModels) };
     }),
   };
@@ -32,7 +32,7 @@ export const mergeCandidates = (list, added) => { const seen = new Set(list.map(
 /** The variants by product, in the order of the API. */
 export function groupByProduct(rows) {
   const groups = new Map();
-  for (const row of rows) { const group = groups.get(row.productId) ?? { id: row.productId, name: row.productName, category: row.category, rows: [] }; group.rows.push(row); groups.set(row.productId, group); }
+  for (const row of rows) { const group = groups.get(row.productId) ?? { id: row.productId, name: row.productName, archived: row.archived, category: row.category, rows: [] }; group.rows.push(row); groups.set(row.productId, group); }
   return [...groups.values()];
 }
 /** The categories of the list; «none» when some product has none. */
@@ -83,6 +83,27 @@ export function makePlan({ base, account, source, summary }) {
   for (const row of [...summary.models.flatMap(entry => entry.rows), ...summary.overLimit]) names[row.id] = [row.label, row.productId, row.productName];
   return { version: 1, account, source, batches, names, done: [], already: Object.fromEntries(summary.models.map(entry => [entry.model.label, entry.already])), left: summary.overLimit.map(row => row.id) };
 }
+/**
+ * I-10d: the plan to take one model out of the chosen variants, in the same batches. Version 2: a page open with the previous panel, which only
+ * adds, does not take it as its own.
+ */
+export function makeRemovalPlan({ base, account, source, modelId, rows }) {
+  const plan = makePlan({ base, account, source, summary: { models: [{ model: { model: { modelId }, label: source }, rows, already: 0 }], overLimit: [] } });
+  return { ...plan, version: 2 };
+}
+export const removes = plan => plan.version === 2;
+export const removalBody = batch => ({ operationId: batch.key, itemIds: batch.itemIds, modelId: batch.model.modelId });
+/** The answer of a batch of POST /inventory/compatibilities/remove. */
+export function parseRemoval(value) {
+  const result = value?.result?.result;
+  if (!object(result) || !int(result.removed) || !Array.isArray(result.notThere)) invalid("la respuesta");
+  const notThere = result.notThere.filter(text);
+  return { added: result.removed, already: notThere.length, overLimit: [], created: false, notThere };
+}
+/** «Se quitará Samsung A37 de 34 variantes de 6 productos.» */
+export const removalLine = (label, rows) => rows.length ? `Se quitará ${label} de ${some(rows.length, "variante", "variantes")} de ${some(productsOf(rows), "producto", "productos")}.` : "No hay variantes marcadas.";
+export const removedLine = entry => `${entry.added ? `Se quitó ${entry.label} de ${some(entry.added, "variante", "variantes")} de ${some(entry.products, "producto", "productos")}.` : `${entry.label} no se quitó de ninguna variante.`}${entry.already ? ` ${entry.already} ya no lo ${entry.already === 1 ? "tenía" : "tenían"}.` : ""}`;
+
 export const batchBody = batch => ({ operationId: batch.key, itemIds: batch.itemIds, model: batch.model, skipOverLimit: true });
 export const planSize = plan => plan.batches.reduce((total, batch) => total + batch.itemIds.length, 0);
 export const planDone = plan => plan.batches.slice(0, plan.done.length).reduce((total, batch) => total + batch.itemIds.length, 0);
@@ -103,9 +124,9 @@ export function planResult(plan) {
     plan.batches.forEach((batch, index) => {
       const answer = plan.done[index];
       if (!answer || batch.label !== label) return;
-      const out = new Set(answer.overLimit);
+      const out = new Set(answer.overLimit), gone = new Set(answer.notThere ?? []);
       entry.added += answer.added; entry.already += answer.already; entry.created ||= answer.created;
-      for (const id of batch.itemIds) { if (out.has(id)) { left.add(id); continue; }
+      for (const id of batch.itemIds) { if (out.has(id)) { left.add(id); continue; } if (gone.has(id)) continue;
         const [, productId, productName] = plan.names[id]; entry.products.add(productId);
         const product = products.get(productId) ?? { id: productId, name: productName, variants: new Set() }; product.variants.add(id); products.set(productId, product); }
     });
@@ -120,7 +141,7 @@ const STORE = "catalogo-model-compatibility-v1";
 export function readPlan(storage, account) {
   try {
     const plan = JSON.parse(storage.getItem(STORE) ?? "null");
-    const ok = object(plan) && plan.version === 1 && plan.account === account && text(plan.source) && Array.isArray(plan.batches) && Array.isArray(plan.done) && Array.isArray(plan.left) && object(plan.names) && object(plan.already) && !finished(plan)
+    const ok = object(plan) && (plan.version === 1 || plan.version === 2) && plan.account === account && text(plan.source) && Array.isArray(plan.batches) && Array.isArray(plan.done) && Array.isArray(plan.left) && object(plan.names) && object(plan.already) && !finished(plan)
       && plan.batches.every(batch => object(batch) && text(batch.key) && text(batch.label) && object(batch.model) && Array.isArray(batch.itemIds) && batch.itemIds.every(id => Array.isArray(plan.names[id])));
     return ok ? plan : null;
   } catch { return null; }
