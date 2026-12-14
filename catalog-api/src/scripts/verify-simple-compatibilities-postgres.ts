@@ -395,6 +395,16 @@ async function main() {
     assert.deepEqual((await candidates("brandName=Samsung&modelName=A36", stranger)).total, 1, "each account its own");
     passed.push("I-10c candidates: by name (with or without brand and spaces, the model in the variant or in the product) and by a verified compatibility, with their reason; not «A36s», «A365», «Redmi A36», phones with IMEI, services nor another account's; a read that creates nothing");
 
+    // «A36 5G»: in the list with its own reason; not once the account has that model.
+    const fast = await make("Vidrio 5G", ["A36 5G", "A36 4G"]);
+    seen = await candidates(`modelId=${a36Id}`);
+    assert.deepEqual([seen.total, seen.variants.find(row => row.id === fast.ids[0])?.reasons, seen.variants.some(row => row.id === fast.ids[1])], [8, ["NAME_5G"], false]);
+    assert.equal((await add([glass56.ids[1]!], { brandName: "Samsung", modelName: "Galaxy A36 5G" }, shop)).status, 200);
+    seen = await candidates(`modelId=${a36Id}`);
+    assert.deepEqual([seen.total, seen.variants.some(row => row.id === fast.ids[0])], [7, false]);
+    assert.deepEqual((await candidates("brandName=Samsung&modelName=A36%205G")).variants.filter(row => row.reasons.includes("NAME")).map(row => row.id), [fast.ids[0]]);
+    passed.push("I-10c: «A36 5G» is listed for the A36 with its own reason, and no longer once the account has the model «A36 5G»");
+
     // 250 variants in 3 batches of 100, 100 and 50 with their own keys; cut after the second one (its answer lost) and resumed.
     const many: string[] = [];
     for (let n = 0; n < 5; n++) many.push(...(await make(`Forro diseño ${n}`, Array.from({ length: 50 }, (_, index) => `A36 ${["Negro", "Azul", "Rojo", "Verde", "Gris"][index % 5]} ${index}`))).ids);

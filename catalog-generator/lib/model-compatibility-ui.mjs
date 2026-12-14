@@ -19,12 +19,14 @@ export function parseCandidates(value) {
       if (!object(raw) || !text(raw.id) || !text(raw.name) || !text(raw.sku) || !object(raw.product) || !text(raw.product.id) || !text(raw.product.name) || !Array.isArray(raw.attributes) || !Array.isArray(raw.reasons)) invalid("una variante");
       const value = raw.attributes.filter(pair => object(pair) && text(pair.value)).map(pair => pair.value).join(" · ");
       return { id: raw.id, label: value || raw.name, sku: raw.sku, productId: raw.product.id, productName: raw.product.name, category: object(raw.category) && text(raw.category.id) && text(raw.category.name) ? { id: raw.category.id, name: raw.category.name } : null,
-        reasons: raw.reasons.filter(reason => reason === "NAME" || reason === "COMPATIBLE"), models: parseCompatibleModels(raw.compatibleModels) };
+        reasons: raw.reasons.filter(reason => Object.hasOwn(REASONS, reason)), models: parseCompatibleModels(raw.compatibleModels) };
     }),
   };
 }
 /** Why a variant is in the list. */
-export const REASONS = { NAME: "nombre", COMPATIBLE: "ya compatible" };
+export const REASONS = { NAME: "nombre", NAME_5G: "nombre (5G)", COMPATIBLE: "ya compatible" };
+/** «A36 5G» for the A36, only by its name: it may be another phone, so it starts unticked (owner's decision of 14/12/2026). */
+export const doubtful = row => row.reasons.length === 1 && row.reasons[0] === "NAME_5G";
 /** The pages put together, each variant once (a product added meanwhile may move the pages). */
 export const mergeCandidates = (list, added) => { const seen = new Set(list.map(row => row.id)); return [...list, ...added.filter(row => !seen.has(row.id) && seen.add(row.id))]; };
 /** The variants by product, in the order of the API. */

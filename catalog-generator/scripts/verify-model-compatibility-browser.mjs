@@ -16,7 +16,7 @@ function seed(many) {
   models = []; variants = []; receipts.clear(); writes.length = 0;
   const a36 = addModel("Samsung", "A36"), a56 = addModel("Samsung", "A56"), others = Array.from({ length: 10 }, (_, n) => addModel("Motorola", `G${n}`));
   const product = (name, category, values, fits = () => []) => { const id = randomUUID(); values.forEach((value, n) => variants.push({ id: randomUUID(), name: `${name} · ${value}`, sku: `${name.replace(/[^A-Za-z]/g, "").slice(0, 6).toUpperCase()}-${n}`, stock: 3,
-    attributes: [{ name: "Modelo", value }], product: { id, name }, category, reasons: /A ?36/i.test(value) ? ["NAME"] : [], fits: fits(value, n) })); };
+    attributes: [{ name: "Modelo", value }], product: { id, name }, category, reasons: /A36 5G/i.test(value) ? ["NAME_5G"] : /A ?36/i.test(value) ? ["NAME"] : [], fits: fits(value, n) })); };
   if (many) for (let n = 0; n < 5; n++) product(`Forro diseño ${n + 1}`, forros, Array.from({ length: 50 }, (_, at) => `A36 Color ${at + 1}`));
   else {
     product("Forro Mariposa", forros, ["A36 Rosado", "A36 Azul", "A36 Lila"]);
@@ -137,6 +137,17 @@ try {
     seed(false); models.splice(0, 1); await go("/dashboard/inventario/compatibilidades"); await fill("#origin-model", "Samsung A36"); await pick('[data-model-option="create"]', "Buscar Samsung A36"); await waitText("Son 10 variantes de 4 productos"); assert.equal(models.some(m => m.name === "A36"), false);
     await click("[...document.querySelectorAll('[data-step=\"1\"] button')].find(b=>b.textContent==='Cambiar')", "Cambiar"); await fill("#origin-model", "Nokia 3310"); await pick('[data-model-option="create"]', "Buscar Nokia 3310"); await waitText("No encontramos variantes de Nokia 3310");
     checks.push("A model that the account does not have is looked for by name without creating it; without results it says where it looked");
+
+    // «A36 5G»: listed with its own reason and unticked; ticked by hand it stays so when the list is read again.
+    for (const width of [1440, 375]) {
+      const { a36 } = seed(false); variants.push({ ...variants[0], id: randomUUID(), name: "Estuche · A36 5G", sku: "EST-5G", attributes: [{ name: "Modelo", value: "A36 5G" }], product: variants.at(-1).product, category: null, reasons: ["NAME_5G"], fits: [] });
+      await viewport(width); await go("/dashboard/inventario/compatibilidades"); await fill("#origin-model", "a36"); await pick(`[data-model-option="${a36.modelId}"]`, "Samsung A36"); await waitText("Son 12 variantes de 5 productos");
+      await waitFor(`${one("[data-chosen]")}.textContent==='11 de 12 marcadas'`, "la 5G desmarcada"); assert.equal(await evaluate(`${row("A36 5G")}.checked`), false); assert.ok((await textOf('[data-candidate="A36 5G"]')).includes("nombre (5G)")); await waitFor(one("[data-doubtful]"), "aviso 5G");
+      await noOverflow(`${width} 5G`); await shot(`${width}-6-5g`); await click(row("A36 5G"), "marcar A36 5G"); await waitFor(`${one("[data-chosen]")}.textContent==='12 de 12 marcadas'`, "marcada a mano");
+      await fill("#target-models", "samsung a56"); await pick(`[data-model-option="${models.find(m => m.name === "A56").modelId}"]`, "Samsung A56"); await waitFor(one("[data-apply]"), "confirmar");
+      gone = variants[0].id; await click(one("[data-apply]"), "Agregar"); await click(one("[data-review]"), "Revisar de nuevo"); gone = null; await waitFor(`/^\\d+ de \\d+ marcadas$/.test(${one("[data-chosen]")}?.textContent??'')`, "lista de nuevo"); assert.equal(await evaluate(`${row("A36 5G")}.checked`), true, "what the owner ticked stays");
+    }
+    checks.push("«A36 5G» is listed as «nombre (5G)» and unticked, with a note; ticked by hand it stays ticked");
 
     // 250 variants: 3 batches; the answer of the second is lost, the page is reloaded and it goes on from there.
     for (const width of [1440, 375]) {

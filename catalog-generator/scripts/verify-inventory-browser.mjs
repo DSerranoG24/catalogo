@@ -1245,14 +1245,17 @@ try {
       await evaluate(`document.querySelector('[data-common-values]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-para-todas`);
       // More than 10 models per variant, counting the common ones: said under the field and in each row over it; nothing can be saved.
+      // One at a time, waiting for each: with the machine busy, two clicks could fall on the same chip.
+      const dropModels = async (field, button) => { for (let i = 0; i < 9; i++) { const count = await evaluate(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length`);
+        await click(`document.querySelector('[data-models-field="${field}"] ${button}')`, "quitar"); await waitFor(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length===${count - 1}`, "modelo quitado"); } };
       await paste("#list-1-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
       await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Son 11 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 1.")&&!document.querySelector('[data-list-errors="0"]')`, "tope en la fila");
       await evaluate(`document.querySelector('[data-list-row="1"]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-tope-de-modelos`);
-      for (let i = 0; i < 9; i++) await click(`document.querySelector('[data-models-field="list-1-models"] [data-drop-model]')`, "quitar");
+      await dropModels("list-1-models", "[data-drop-model]");
       await paste("#common-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
       await waitFor(`document.querySelector('[data-for-all-problem]')?.innerText==="Son 11 modelos y el máximo es 10 por variante: quita 1."`, "tope en el campo común");
-      for (let i = 0; i < 9; i++) await click(`document.querySelector('[data-models-field="common-models"] li:last-child [data-drop-model]')`, "quitar");
+      await dropModels("common-models", "li:last-child [data-drop-model]");
       await waitFor(`!document.querySelector('[data-for-all-problem]')&&document.querySelectorAll('[data-models-field="common-models"] [data-form-model]').length===2`, "campo común como antes");
       // Pasted from Excel: name, stock and models separated by comma. The columns are asked as in I-9.
       await paste("#list-2-name", [`A16\t3\tSamsung S${n}, Motorola G${n}`, `A26\t2\tmotorola g${n}; X${n}`, "A06\t1\t"].join("\r\n"));

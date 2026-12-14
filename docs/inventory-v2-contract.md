@@ -1046,18 +1046,23 @@ Una variante entra si cumple cualquiera de estas condiciones, y la fila dice cu�
 - **«nombre»:** su nombre contiene el modelo **como palabras completas**:
   1. Se comparan el nombre del producto y los valores de los atributos, en palabras, sin tildes ni mayúsculas. Espacios, guiones y barras separan palabras, y las palabras seguidas se unen: «A 36», «A-36» y «a36» son iguales. «A36s», «A365» y «A136» son otra palabra y no entran.
   2. Valen el nombre y los alias del modelo, con o sin la marca: «A36», «Samsung A36», «Galaxy A36», «SamsungA36». «Galaxy», «Moto», «iPhone» y «Pixel» equivalen a su marca.
-  3. **No entra si la palabra siguiente la hace otro teléfono:** Pro, Max, Plus, +, Ultra, Lite, Mini, FE, SE, Neo, Prime, Power, Edge, 4G, 5G, una letra de versión (S, C, T, I, R), un año (2024)…
+  3. **No entra si la palabra siguiente la hace otro teléfono:** Pro, Max, Plus, +, Ultra, Lite, Mini, FE, SE, Neo, Prime, Power, Edge, 4G, una letra de versión (S, C, T, I, R), un año (2024)…
   4. **No entra si otra marca va justo antes** («Redmi A36») o si el producto nombra otra marca y no la del modelo («Forros Xiaomi» · «A36»). Tampoco «Tab A36» (otra línea).
   5. Un modelo que sin marca es solo un número o empieza por número («13», «13 Pro») necesita la marca al lado o en el nombre del producto: «iPhone 13» o «Forros iPhone» · «13».
   6. Si la variante tiene un atributo «Modelo», decide ese atributo: en «Forros A36 y A37», la variante «A37» no es del A36.
 
-Solo entran productos activos por cantidad. Los celulares con IMEI y los servicios no: no son algo que «sirva» para otro modelo.
+- **«nombre (5G)»** (decisión del dueño del 14/12/2026): el nombre dice el modelo seguido de «5G» («A36 5G», «A36 (5G)», «Forro A36 5G» · «Negro»), porque muchos lo escriben así. Sale en la lista **desmarcada**.
+  - Si la cuenta tiene en uso un modelo propio con 5G («A36 5G» o «Galaxy A36 5G», de la misma marca, también como alias), la variante es de ese otro modelo y no entra.
+  - Si ya es compatible con el modelo, sale marcada, con los dos motivos. Si «A36 5G» es un alias del propio «A36», el motivo es «nombre».
+  - «A36 4G», «A36s 5G» y «A36 5G Pro» siguen fuera.
+
+Solo entran productos activos por cantidad (confirmado por el dueño). Los celulares con IMEI y los servicios no: no son algo que «sirva» para otro modelo.
 
 #### API
 
 | Ruta | Entrada | Respuesta | Errores |
 | --- | --- | --- | --- |
-| `GET /inventory/compatibilities/candidates` (nueva, lectura) | `modelId`, o `brandName` y `modelName`; `page?` | `model` (`modelId` o `null`, `name`, `brand`), `variants[]` (`id`, `name`, `sku`, `stock`, `attributes`, `reasons`: `NAME` y/o `COMPATIBLE`, `product`, `category`, `compatibleModels`), `total`, `page`, `pageSize` (200) y `hasMore` | 400 `INVALID_INVENTORY_QUERY`; 404 `MODEL_NOT_FOUND` (también de otra cuenta) |
+| `GET /inventory/compatibilities/candidates` (nueva, lectura) | `modelId`, o `brandName` y `modelName`; `page?` | `model` (`modelId` o `null`, `name`, `brand`), `variants[]` (`id`, `name`, `sku`, `stock`, `attributes`, `reasons`: `NAME` o `NAME_5G`, y/o `COMPATIBLE`, `product`, `category`, `compatibleModels`), `total`, `page`, `pageSize` (200) y `hasMore` | 400 `INVALID_INVENTORY_QUERY`; 404 `MODEL_NOT_FOUND` (también de otra cuenta) |
 | `POST /inventory/compatibilities` (la de I-10) | nuevo campo opcional `skipOverLimit: true` | añade `overLimit[]` (ids que no se tocaron) | los de I-10 |
 
 - La lectura no escribe nada: un modelo que la cuenta no tiene se busca por su nombre, sin crearlo. La base preselecciona con `searchKey` y la regla decide en la API.
@@ -1068,7 +1073,7 @@ Solo entran productos activos por cantidad. Los celulares con IMEI y los servici
 
 Botón «Compatibilidades por modelo» en Inventario, junto a «Categorías».
 1. **¿Qué modelo tienes?** El mismo autocompletado; si no existe, «Buscar «Samsung A36»».
-2. **Revisa las variantes:** por producto, todas marcadas. Se desmarca una, un producto entero o todo. Los filtros por producto y categoría solo cambian lo que se ve; los botones actúan sobre lo filtrado y el contador dice cuántas marcadas quedan fuera del filtro.
+2. **Revisa las variantes:** por producto, todas marcadas menos las de «nombre (5G)». Se desmarca una, un producto entero o todo. Los filtros por producto y categoría solo cambian lo que se ve; los botones actúan sobre lo filtrado y el contador dice cuántas marcadas quedan fuera del filtro.
 3. **¿Para qué otros modelos sirven?** Uno o varios, con chips, y se pueden crear. La fila dice «Ya lo tiene» o «Queda fuera: tendría 11 modelos y el máximo es 10». Con varios modelos, la variante que no los admite todos queda fuera entera.
 4. **Confirma:** «Se agregará Samsung A37 a 34 variantes de 6 productos. 3 ya lo tienen.». Después, lo que se hizo, por modelo y por producto, y las que quedaron fuera.
 

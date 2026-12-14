@@ -1,6 +1,6 @@
 // Inventario I-10c (docs/inventory-v2-contract.md, 9.17): the pure rules of «Compatibilidades por modelo».
 import assert from "node:assert/strict";
-import { applySummary, batchBody, batchKey, candidatesPath, categoriesOf, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, resultLine, rowState,
+import { applySummary, batchBody, batchKey, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, resultLine, rowState,
   summaryLine, withBatch } from "../lib/model-compatibility-ui.mjs";
 import { knownModel, namedModel } from "../lib/quick-models-ui.mjs";
 
@@ -11,6 +11,7 @@ const page = (variants, extra = {}) => ({ result: { model: { modelId: null, name
 assert.equal(candidatesPath({ brandName: "Samsung", modelName: "A36 & más" }, 2), "/inventory/compatibilities/candidates?brandName=Samsung&modelName=A36+%26+m%C3%A1s&page=2");
 const parsed = parseCandidates(page([raw("a"), raw("b", { attributes: [], reasons: ["COMPATIBLE", "X"], category: null, product: { id: "p2", name: "Vidrio" } })]));
 assert.deepEqual(parsed.variants.map(row => [row.label, row.reasons, row.category?.name ?? null]), [["A36 a", ["NAME"], "Forros"], ["Forro · b", ["COMPATIBLE"], null]]);
+assert.deepEqual([["NAME"], ["NAME_5G"], ["NAME_5G", "COMPATIBLE"], ["COMPATIBLE"]].map(reasons => doubtful(parseCandidates(page([raw("x", { reasons })])).variants[0])), [false, true, false, false], "«5G» only by the name starts unticked");
 for (const bad of [null, {}, page([{ id: "x" }]), page([], { hasMore: 1 })]) assert.throws(() => parseCandidates(bad), /No se pudo validar/);
 assert.deepEqual(mergeCandidates(parsed.variants, parseCandidates(page([raw("b"), raw("c")])).variants).map(row => row.id), ["a", "b", "c"]);
 assert.deepEqual(groupByProduct(parsed.variants).map(group => [group.name, group.rows.length]), [["Forros Silicona", 1], ["Vidrio", 1]]);

@@ -253,7 +253,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
         // A model that the account does not have yet is looked for by the name written, with the other names of its brand.
         const typed = "modelId" in query ? null : query;
         const brandNames = known?.brandNames ?? brands.find(brand => brand.names.some(name => deviceNameFold(name) === deviceNameFold(typed!.brandName)))?.names ?? [typed!.brandName];
-        const matcher = modelMatcher({ names: known?.names ?? [typed!.modelName], brandNames });
+        const matcher = modelMatcher({ names: known?.names ?? [typed!.modelName], brandNames }, models.filter(model => model !== known));
         const verified = known ? Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
           WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL AND c."modelId" = ${known.modelId} AND c.status::text = 'VERIFIED')` : Prisma.sql`false`;
         const byKey = matcher.keys.map(key => Prisma.sql`i."searchKey" LIKE ${`%${key}%`}`);
@@ -267,8 +267,8 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
            WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND (${Prisma.join([...byKey, verified], " OR ")})
            ORDER BY p.name, p.id, i."createdAt", i.id`;
         const all = rows.flatMap(row => {
-          const attributes = attributesOf(row), named = matcher.matches({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });
-          return named || row.compatible ? [{ row, attributes, reasons: [...(named ? ["NAME" as const] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
+          const attributes = attributesOf(row), named = matcher.reason({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });
+          return named || row.compatible ? [{ row, attributes, reasons: [...(named ? [named] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
         });
         const page = all.slice((query.page - 1) * CANDIDATES_PAGE, query.page * CANDIDATES_PAGE), fits = await compatibleModelsFor(tx, ownerId, page.map(({ row }) => row.id));
         return {

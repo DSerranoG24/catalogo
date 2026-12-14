@@ -1,6 +1,7 @@
 import type { CompatibleModel } from "./item-compatibilities-ui.mjs";
 import type { FormModel, ModelInput } from "./quick-models-ui.mjs";
-export type Candidate = { id: string; label: string; sku: string; productId: string; productName: string; category: { id: string; name: string } | null; reasons: ("NAME" | "COMPATIBLE")[]; models: CompatibleModel[] };
+export type Reason = "NAME" | "NAME_5G" | "COMPATIBLE";
+export type Candidate = { id: string; label: string; sku: string; productId: string; productName: string; category: { id: string; name: string } | null; reasons: Reason[]; models: CompatibleModel[] };
 export type CandidatePage = { model: { modelId: string | null; name: string; brand: string }; total: number; hasMore: boolean; variants: Candidate[] };
 export type ProductGroup = { id: string; name: string; category: { id: string; name: string } | null; rows: Candidate[] };
 export type RowState = { missing: FormModel[]; has: FormModel[]; overLimit: boolean; total: number };
@@ -10,7 +11,8 @@ export type BatchAnswer = { added: number; already: number; overLimit: string[];
 export type Batch = { key: string; model: ModelInput | null; label: string; itemIds: string[] };
 export type Plan = { version: 1; account: string; source: string; batches: Batch[]; names: Record<string, [string, string, string]>; done: BatchAnswer[]; already: Record<string, number>; left: string[] };
 export type ResultEntry = { label: string; added: number; already: number; products: number; created: boolean };
-export const REASONS: Record<"NAME" | "COMPATIBLE", string>;
+export const REASONS: Record<Reason, string>;
+export function doubtful(row: Candidate): boolean;
 export function candidatesPath(model: ModelInput, page: number): string;
 export function parseCandidates(value: unknown): CandidatePage;
 export function mergeCandidates(list: Candidate[], added: Candidate[]): Candidate[];

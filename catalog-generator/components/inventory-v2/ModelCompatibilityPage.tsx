@@ -7,7 +7,7 @@ import { apiRequest, useStoredSession } from "@/lib/api";
 import { inventoryFailure } from "@/lib/inventory-v2-ui.mjs";
 import { modelLabel } from "@/lib/item-compatibilities-ui.mjs";
 import { applyResolved, foldName, localProposal, modelsProblem, newModelsText, parseResolvedModels, pickedModel, replaceModel, textsToCheck, type FormModel, type ModelInput, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
-import { applySummary, batchBody, candidatesPath, categoriesOf, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, REASONS, resultLine, rowState,
+import { applySummary, batchBody, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, REASONS, resultLine, rowState,
   summaryLine, withBatch, type Candidate, type Plan, type ProductGroup } from "@/lib/model-compatibility-ui.mjs";
 import { AddModelField } from "./compatibility";
 import { ModelsField } from "./quick-models";
@@ -46,7 +46,7 @@ function Group({ group, off, models, onToggle }: { group: ProductGroup; off: Set
       return <li key={row.id}><label data-candidate={row.label} className="flex min-h-12 cursor-pointer items-start gap-3 px-4 py-3">
         <input type="checkbox" checked={checked} onChange={event => onToggle([row.id], event.target.checked)} className="mt-0.5 size-5 shrink-0" />
         <span className="min-w-0 flex-1 space-y-1">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-semibold wrap-anywhere">{row.label}</span>{row.reasons.map(reason => <Pill key={reason} tone={reason === "NAME" ? "muted" : "ok"}>{REASONS[reason]}</Pill>)}</span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-semibold wrap-anywhere">{row.label}</span>{row.reasons.map(reason => <Pill key={reason} tone={reason === "COMPATIBLE" ? "ok" : "muted"}>{REASONS[reason]}</Pill>)}</span>
           <span className="block text-xs text-[var(--vy-text-muted)] wrap-anywhere">{row.sku}{row.models.length ? ` · Sirve para ${row.models.map(modelLabel).join(", ")}` : ""}</span>
           {state?.overLimit ? <span data-over-limit className="block text-sm font-semibold text-[#B42318]">Queda fuera: tendría {state.total} modelos y el máximo es 10.</span>
             : state && state.has.length > 0 && <span data-has className="block text-sm font-semibold text-[#067647]">{models.length === 1 ? "Ya lo tiene" : `Ya tiene ${state.has.map(model => model.label).join(", ")}`}</span>}
@@ -67,6 +67,7 @@ export default function ModelCompatibilityPage() {
   const [off, setOff] = useState<Set<string>>(new Set()), [models, setModels] = useState<FormModel[]>([]);
   const [productId, setProductId] = useState(""), [categoryId, setCategoryId] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null), [running, setRunning] = useState(false), [unchecked, setUnchecked] = useState(false);
+  const asked = useRef(new Set<string>());
   const busy = useRef(false), done = useRef<HTMLHeadingElement>(null);
   const command = useInventoryCommand(undefined, () => { if (plan) void run(plan); });
 
@@ -85,6 +86,9 @@ export default function ModelCompatibilityPage() {
           const answer = parseCandidates(await apiRequest<unknown>(candidatesPath(origin.model, page)));
           if (!active) return;
           rows = mergeCandidates(rows, answer.variants);
+          // «5G» starts unticked, once: reviewing the list again keeps what the owner ticked.
+          const fresh = rows.filter(row => doubtful(row) && !asked.current.has(row.id)).map(row => row.id);
+          if (fresh.length) { for (const id of fresh) asked.current.add(id); setOff(value => new Set([...value, ...fresh])); }
           setList({ nonce, rows, total: answer.total, ready: !answer.hasMore, label: modelLabel(answer.model), modelId: answer.model.modelId, error: null });
           if (!answer.hasMore) return;
         }
@@ -114,7 +118,7 @@ export default function ModelCompatibilityPage() {
   const problem = modelsProblem(models), checking = models.some(model => model.state === "checking");
   const total = summary.models.reduce((sum, entry) => sum + entry.rows.length, 0), created = models.filter(model => model.state === "new").map(model => model.label);
 
-  function start(model: ModelInput, text: string) { setOrigin({ model, label: text, nonce: Date.now() }); setOff(new Set()); setProductId(""); setCategoryId(""); }
+  function start(model: ModelInput, text: string) { asked.current = new Set(); setOrigin({ model, label: text, nonce: Date.now() }); setOff(new Set()); setProductId(""); setCategoryId(""); }
   function reset() { setOrigin(null); setList(null); setModels([]); setOff(new Set()); setPlan(null); command.clearFailure(); if (account) keepPlan(window.sessionStorage, null); }
   /** The list again, with what was unticked still unticked. */
   function review(keepModels: boolean) {
@@ -182,6 +186,7 @@ export default function ModelCompatibilityPage() {
 
       {current && rows.length > 0 && <Step number={2} title="Revisa las variantes">
         <p className="text-sm text-[var(--vy-text-muted)]">Son {variantsText(current.total)} de {productsText(products.length)}. Desmarca las que no sirvan: según el diseño o el material, puede que un forro no le quede al otro modelo.</p>
+        {rows.some(doubtful) && <p data-doubtful className="text-sm font-semibold text-[var(--vy-text)]">Las que dicen «{REASONS.NAME_5G}» vienen desmarcadas: márcalas si son del mismo teléfono.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={label}>Producto<select data-filter-product value={productId} onChange={event => setProductId(event.target.value)} className={select}><option value="">Todos</option>{products.map(group => <option key={group.id} value={group.id}>{group.name} ({group.rows.length})</option>)}</select></label>
           <label className={label}>Categoría<select data-filter-category value={categoryId} onChange={event => setCategoryId(event.target.value)} className={select}><option value="">Todas</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
