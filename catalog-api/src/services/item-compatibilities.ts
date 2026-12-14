@@ -15,6 +15,8 @@ export const SIMPLE_REMOVAL_REASON = "Quitada por el dueño en «También sirve 
 export const COMPATIBILITY_VARIANTS_MAX = 100;
 /** I-10b: at most 10 models per variant in a quick creation, its own and those of all the rows together (owner's decision of 14/12/2026). */
 export const VARIANT_MODELS_MAX = 10;
+/** I-10c: variants per page of «Compatibilidades por modelo» (the panel reads them all before choosing). */
+export const CANDIDATES_PAGE = 200;
 /** I-10b: names per request of «which models are these» (the panel asks in parts). */
 export const RESOLVE_NAMES_MAX = 200;
 

@@ -1029,6 +1029,63 @@ Pruebas:
 - API: `src/services/item-compatibilities.test.ts`, `src/routes/inventory-v2.routes.test.ts` y `test:simple-compatibilities-postgres` (6 etapas nuevas: por fila y comunes, sin duplicar marcas ni modelos; «A37» y «Samsung A37» encuentran las variantes nuevas; idempotencia; un modelo no válido deshace todo; reutilización y nombres pegados; 100 variantes con su tiempo y 101 rechazadas).
 - Frontend: `scripts/verify-item-compatibilities-ui.mjs`, `scripts/verify-inventory-quick-ui.mjs` y `test:inventory-browser` a 1440 y 375 px (modelos en una fila, campo común, pegado con la columna de modelos, marca que falta, resumen, una sola operación, búsqueda y «Agregar variantes»).
 
+### 9.17 I-10c implementada (compatibilidades por modelo, en todos los productos)
+
+Implementada el 14/12/2026 en la rama `i-10c`, sobre `main` (`ff07974`). **Sin migración.** Caso del dueño: agregar «A37» de una vez a todas las variantes de «Samsung A36», en todos los forros, desmarcando las que no sirvan.
+
+**Decisión del dueño (14/12/2026), opción a:** se aplica una vez, a lo que existe en ese momento. No es una regla: una variante creada después no lo hereda.
+
+Código:
+- API: `src/services/model-match.ts` (la regla, pura), `compatibilityCandidates` y `addCompatibility` (`src/repositories/item-compatibilities.repository.ts`).
+- Panel: `app/dashboard/inventario/compatibilidades`, `components/inventory-v2/ModelCompatibilityPage.tsx` y `lib/model-compatibility-ui.mjs` (reglas puras).
+
+#### Qué variantes son de un modelo
+
+Una variante entra si cumple cualquiera de estas condiciones, y la fila dice cuál:
+- **«ya compatible»:** tiene ese modelo `VERIFIED` en «También sirve para». Una `PENDING` no cuenta.
+- **«nombre»:** su nombre contiene el modelo **como palabras completas**:
+  1. Se comparan el nombre del producto y los valores de los atributos, en palabras, sin tildes ni mayúsculas. Espacios, guiones y barras separan palabras, y las palabras seguidas se unen: «A 36», «A-36» y «a36» son iguales. «A36s», «A365» y «A136» son otra palabra y no entran.
+  2. Valen el nombre y los alias del modelo, con o sin la marca: «A36», «Samsung A36», «Galaxy A36», «SamsungA36». «Galaxy», «Moto», «iPhone» y «Pixel» equivalen a su marca.
+  3. **No entra si la palabra siguiente la hace otro teléfono:** Pro, Max, Plus, +, Ultra, Lite, Mini, FE, SE, Neo, Prime, Power, Edge, 4G, 5G, una letra de versión (S, C, T, I, R), un año (2024)…
+  4. **No entra si otra marca va justo antes** («Redmi A36») o si el producto nombra otra marca y no la del modelo («Forros Xiaomi» · «A36»). Tampoco «Tab A36» (otra línea).
+  5. Un modelo que sin marca es solo un número o empieza por número («13», «13 Pro») necesita la marca al lado o en el nombre del producto: «iPhone 13» o «Forros iPhone» · «13».
+  6. Si la variante tiene un atributo «Modelo», decide ese atributo: en «Forros A36 y A37», la variante «A37» no es del A36.
+
+Solo entran productos activos por cantidad. Los celulares con IMEI y los servicios no: no son algo que «sirva» para otro modelo.
+
+#### API
+
+| Ruta | Entrada | Respuesta | Errores |
+| --- | --- | --- | --- |
+| `GET /inventory/compatibilities/candidates` (nueva, lectura) | `modelId`, o `brandName` y `modelName`; `page?` | `model` (`modelId` o `null`, `name`, `brand`), `variants[]` (`id`, `name`, `sku`, `stock`, `attributes`, `reasons`: `NAME` y/o `COMPATIBLE`, `product`, `category`, `compatibleModels`), `total`, `page`, `pageSize` (200) y `hasMore` | 400 `INVALID_INVENTORY_QUERY`; 404 `MODEL_NOT_FOUND` (también de otra cuenta) |
+| `POST /inventory/compatibilities` (la de I-10) | nuevo campo opcional `skipOverLimit: true` | añade `overLimit[]` (ids que no se tocaron) | los de I-10 |
+
+- La lectura no escribe nada: un modelo que la cuenta no tiene se busca por su nombre, sin crearlo. La base preselecciona con `searchKey` y la regla decide en la API.
+- **`skipOverLimit`:** una variante que pasaría de 10 modelos queda como estaba y vuelve en `overLimit`. Se comprueba bajo el bloqueo `compatibility-v1`, no solo en el panel. Sin el campo, el cuerpo, su hash y la respuesta son los de I-10 (la ficha sigue sin tope).
+- Una variante ajena o borrada: 404 `VARIANT_NOT_FOUND` y no cambia nada de ese lote.
+
+#### Pantalla
+
+Botón «Compatibilidades por modelo» en Inventario, junto a «Categorías».
+1. **¿Qué modelo tienes?** El mismo autocompletado; si no existe, «Buscar «Samsung A36»».
+2. **Revisa las variantes:** por producto, todas marcadas. Se desmarca una, un producto entero o todo. Los filtros por producto y categoría solo cambian lo que se ve; los botones actúan sobre lo filtrado y el contador dice cuántas marcadas quedan fuera del filtro.
+3. **¿Para qué otros modelos sirven?** Uno o varios, con chips, y se pueden crear. La fila dice «Ya lo tiene» o «Queda fuera: tendría 11 modelos y el máximo es 10». Con varios modelos, la variante que no los admite todos queda fuera entera.
+4. **Confirma:** «Se agregará Samsung A37 a 34 variantes de 6 productos. 3 ya lo tienen.». Después, lo que se hizo, por modelo y por producto, y las que quedaron fuera.
+
+- **Lotes:** uno por modelo y 100 variantes. La clave de cada lote sale de una sola para toda la acción (`batchKey`), así que un lote repetido no se aplica dos veces.
+- **Si se corta,** la pantalla dice «Quedó a medias: 100 de 250 listas» y «Continuar» sigue desde ahí, también al recargar: el plan queda en `sessionStorage` de esa pestaña y esa cuenta (ids y nombres de productos, sin datos personales) y se borra al terminar. Si se pierde, empezar de nuevo tampoco duplica.
+- **Deshacer:** no hay acción masiva para quitar (era opcional; queda como deuda). Cada modelo se quita en la ficha de su variante.
+
+**Tiempo medido** (PostgreSQL 17 local, HTTP incluido): leer 257 candidatas, 45 ms; agregar un modelo a 250 variantes en 3 lotes, 2,1 s (el más lento, 0,8 s).
+
+#### Despliegue simultáneo
+
+Sin migración: se puede publicar en cualquier orden. La API nueva no cambia nada para el panel anterior. El panel nuevo con la API anterior recibe 404 al buscar variantes y lo dice; no llega a escribir.
+
+Pruebas:
+- API: `src/services/model-match.test.ts` (la regla), `src/routes/inventory-v2.routes.test.ts` y `test:simple-compatibilities-postgres` (4 etapas nuevas: candidatas; 250 variantes en 3 lotes con corte y reanudación; «A37» encuentra las elegidas y ninguna desmarcada; tope de 10 y variante ajena).
+- Frontend: `scripts/verify-model-compatibility-ui.mjs` y `test:model-compatibility-browser` a 1440 y 375 px.
+
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
 - Ventas, Cartera, lotes y publicaciones existentes siguen igual tras I-1 (mismas pruebas en verde).

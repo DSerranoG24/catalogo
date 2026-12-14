@@ -1,0 +1,56 @@
+// Inventario I-10c (docs/inventory-v2-contract.md, 9.17): the pure rules of «Compatibilidades por modelo».
+import assert from "node:assert/strict";
+import { applySummary, batchBody, batchKey, candidatesPath, categoriesOf, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, resultLine, rowState,
+  summaryLine, withBatch } from "../lib/model-compatibility-ui.mjs";
+import { knownModel, namedModel } from "../lib/quick-models-ui.mjs";
+
+const model = (modelId, name, pending = false) => ({ modelId, name, brand: "Samsung", pending });
+const raw = (id, extra = {}) => ({ id, name: `Forro · ${id}`, sku: id.toUpperCase(), stock: 1, attributes: [{ name: "Modelo", value: `A36 ${id}` }], reasons: ["NAME"], product: { id: "p1", name: "Forros Silicona" }, category: { id: "c1", name: "Forros" }, compatibleModels: [], ...extra });
+const page = (variants, extra = {}) => ({ result: { model: { modelId: null, name: "A36", brand: "Samsung" }, variants, total: variants.length, page: 1, pageSize: 200, hasMore: false, ...extra } });
+
+assert.equal(candidatesPath({ brandName: "Samsung", modelName: "A36 & más" }, 2), "/inventory/compatibilities/candidates?brandName=Samsung&modelName=A36+%26+m%C3%A1s&page=2");
+const parsed = parseCandidates(page([raw("a"), raw("b", { attributes: [], reasons: ["COMPATIBLE", "X"], category: null, product: { id: "p2", name: "Vidrio" } })]));
+assert.deepEqual(parsed.variants.map(row => [row.label, row.reasons, row.category?.name ?? null]), [["A36 a", ["NAME"], "Forros"], ["Forro · b", ["COMPATIBLE"], null]]);
+for (const bad of [null, {}, page([{ id: "x" }]), page([], { hasMore: 1 })]) assert.throws(() => parseCandidates(bad), /No se pudo validar/);
+assert.deepEqual(mergeCandidates(parsed.variants, parseCandidates(page([raw("b"), raw("c")])).variants).map(row => row.id), ["a", "b", "c"]);
+assert.deepEqual(groupByProduct(parsed.variants).map(group => [group.name, group.rows.length]), [["Forros Silicona", 1], ["Vidrio", 1]]);
+assert.deepEqual(categoriesOf(parsed.variants), [{ id: "c1", name: "Forros" }, { id: "none", name: "Sin categoría" }]);
+assert.deepEqual([filterRows(parsed.variants, "", "none"), filterRows(parsed.variants, "p1", ""), filterRows(parsed.variants, "p1", "none")].map(rows => rows.map(row => row.id)), [["b"], ["a"], []]);
+
+// What each variant gets: already there, «sin confirmar» (adding confirms it) and the limit of 10, with the ones it has.
+const a37 = knownModel(model("m37", "A37")), a57 = namedModel("Samsung", "A57");
+const rows = parseCandidates(page([raw("a"), raw("has", { compatibleModels: [model("m37", "A37")] }), raw("pending", { product: { id: "p2", name: "Mariposa" }, compatibleModels: [model("m37", "A37", true)] }),
+  raw("nine", { compatibleModels: Array.from({ length: 9 }, (_, n) => model(`x${n}`, `X${n}`)) }), raw("ten", { compatibleModels: Array.from({ length: 10 }, (_, n) => model(`x${n}`, `X${n}`)) }), raw("tenHas", { compatibleModels: [model("m37", "A37"), ...Array.from({ length: 9 }, (_, n) => model(`x${n}`, `X${n}`))] })])).variants;
+assert.deepEqual(rows.map(row => { const state = rowState(row, [a37]); return [state.missing.length, state.overLimit]; }), [[1, false], [0, false], [1, false], [1, false], [1, true], [0, false]]);
+let summary = applySummary(rows, [a37]);
+assert.equal(summaryLine(summary.models[0]), "Se agregará Samsung A37 a 3 variantes de 2 productos. 2 ya lo tienen.");
+assert.deepEqual(summary.overLimit.map(row => row.id), ["ten"]);
+assert.equal(overLimitText(1), "1 variante queda fuera: con esto pasaría de 10 modelos en «También sirve para»."); assert.ok(overLimitText(3, true).startsWith("3 variantes quedaron fuera: con esto pasarían"));
+summary = applySummary(rows, [a37, a57]);
+assert.deepEqual([summary.models.map(entry => entry.rows.map(row => row.id)), summary.overLimit.map(row => row.id)], [[["a", "pending"], ["a", "has", "pending"]], ["nine", "ten", "tenHas"]], "with two models, one that does not fit leaves the variant out");
+assert.equal(summaryLine(applySummary(rows.slice(1, 2), [a37]).models[0]), "No hay variantes a las que agregar Samsung A37. 1 ya lo tiene.");
+
+// The batches: 100 variants each, keys from one base, always the same ones.
+const base = "11111111-2222-4333-8444-abcdefabcdef";
+assert.deepEqual([batchKey(base, 0), batchKey(base, 258)], ["11111111-2222-4333-8444-abcdefab0000", "11111111-2222-4333-8444-abcdefab0102"]);
+for (const bad of [[base, -1], [base, 65536], ["x", 1]]) assert.throws(() => batchKey(...bad));
+const many = parseCandidates(page(Array.from({ length: 250 }, (_, n) => raw(`v${n}`, { product: { id: `p${n % 5}`, name: `Forro ${n % 5}` } })))).variants;
+let plan = makePlan({ base, account: "u1", source: "Samsung A36", summary: applySummary([...many, rows[1], rows[4]], [a37]) });
+assert.deepEqual([plan.batches.map(batch => batch.itemIds.length), new Set(plan.batches.map(batch => batch.key)).size, planSize(plan), planDone(plan)], [[100, 100, 50], 3, 250, 0]);
+assert.deepEqual(Object.keys(batchBody(plan.batches[0])), ["operationId", "itemIds", "model", "skipOverLimit"]); assert.deepEqual(batchBody(plan.batches[0]).model, { modelId: "m37" });
+const answer = (added, already, overLimit = []) => parseBatch({ result: { result: { added, alreadyThere: already, overLimit, created: { model: false } } } });
+assert.throws(() => parseBatch({ result: { result: { added: 1, alreadyThere: 0 } } }));
+
+// Kept in the tab for its account; gone when it ends.
+const store = new Map(), storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) };
+plan = withBatch(withBatch(plan, answer(100, 0)), answer(98, 2)); keepPlan(storage, plan);
+assert.deepEqual([planDone(plan), finished(plan)], [200, false]);
+assert.deepEqual(readPlan(storage, "u1"), plan); assert.equal(readPlan(storage, "u2"), null, "not for another account");
+assert.ok(!/fixture@|email/i.test([...store.values()].join()), "only ids and names of products");
+plan = withBatch(plan, answer(49, 0, ["v249"])); keepPlan(storage, plan); assert.deepEqual([finished(plan), store.size], [true, 0]);
+const result = planResult(plan);
+assert.equal(resultLine(result.models[0]), "Se agregó Samsung A37 a 247 variantes de 5 productos. 3 ya lo tenían.");
+assert.deepEqual([result.products.map(product => product.variants), result.left.map(row => row.id).sort()], [[50, 50, 50, 50, 49], ["ten", "v249"]]);
+for (const broken of ["{", "[]", JSON.stringify({ ...plan, done: [], batches: [{ key: "k" }] })]) { store.set("catalogo-model-compatibility-v1", broken); assert.equal(readPlan(storage, "u1"), null); }
+keepPlan({ setItem() { throw new Error("full"); }, removeItem() { throw new Error("denied"); } }, { ...plan, done: [] });
+console.log("PASS I-10c: candidates, limit of 10, batches of 100 with derived keys, the plan to resume and the result");

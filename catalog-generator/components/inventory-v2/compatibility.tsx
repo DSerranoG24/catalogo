@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { History, Plus, Smartphone, X } from "lucide-react";
+import { History, Plus, Search, Smartphone, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import { COMPATIBILITY_MAX, addedText, confirmedText, storeNote, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseDeviceSuggest, suggestionOptions,
@@ -39,8 +39,9 @@ export function NewModelEditor({ id, initial, title, action, disabled = false, n
 /**
  * «Agregar modelo»: one field with the account's models and brands (by name or alias, without accents nor spaces) and, when the
  * model is not there, «Crear "Samsung A37"» with the brand on one line that can be changed. `compact`: a cell of the list (I-10b).
+ * `lookup` (I-10c): only to look a model up: one that the account does not have is given back by name and nothing is created.
  */
-export function AddModelField({ id, label: title = "Agregar modelo", compact = false, existingIds = [], disabled = false, onPick, onPaste, onEmptyEnter }: { id: string; label?: string; compact?: boolean; existingIds?: string[]; disabled?: boolean;
+export function AddModelField({ id, label: title = "Agregar modelo", compact = false, lookup = false, existingIds = [], disabled = false, onPick, onPaste, onEmptyEnter }: { id: string; label?: string; compact?: boolean; lookup?: boolean; existingIds?: string[]; disabled?: boolean;
   onPick: (picked: PickedModel) => void; onPaste?: (event: ClipboardEvent<HTMLInputElement>) => boolean; onEmptyEnter?: () => void }) {
   const [query, setQuery] = useState(""), [open, setOpen] = useState(false), [active, setActive] = useState(0);
   const [result, setResult] = useState<{ query: string; value: DeviceSuggest | null; error: string } | null>(null);
@@ -65,6 +66,8 @@ export function AddModelField({ id, label: title = "Agregar modelo", compact = f
     const entry = entries[index];
     if (!entry) return;
     if (entry.kind === "model") { onPick({ model: { modelId: entry.model.modelId }, label: modelLabel(entry.model) }); setQuery(""); setOpen(false); return; }
+    const body = lookup ? createBody(entry.create.brand, entry.create.model) : null;
+    if (body) { onPick({ model: body, label: `${body.brandName} ${body.modelName}` }); setQuery(""); setOpen(false); return; }
     setCreating({ ...entry.create }); setOpen(false);
   }
   function onKey(event: KeyboardEvent<HTMLInputElement>) {
@@ -85,11 +88,11 @@ export function AddModelField({ id, label: title = "Agregar modelo", compact = f
         className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm ${index === active ? "bg-[#E8EFFE]" : ""}`}>
         {entry.kind === "model" ? <><Smartphone aria-hidden="true" className="size-4 shrink-0 text-[var(--vy-text-muted)]" /><span className="min-w-0"><span className="block font-semibold">{modelLabel(entry.model)}</span>
           {entry.model.alias && <span className="block text-xs text-[var(--vy-text-muted)]">También «{entry.model.alias}»</span>}</span></>
-          : <><Plus aria-hidden="true" className="size-4 shrink-0 text-[var(--vy-blue-600)]" /><span className="font-semibold text-[var(--vy-blue-700)]">Crear «{[entry.create.brand, entry.create.model].filter(Boolean).join(" ")}»</span></>}
+          : <>{lookup ? <Search aria-hidden="true" className="size-4 shrink-0 text-[var(--vy-blue-600)]" /> : <Plus aria-hidden="true" className="size-4 shrink-0 text-[var(--vy-blue-600)]" />}<span className="font-semibold text-[var(--vy-blue-700)]">{lookup ? "Buscar" : "Crear"} «{[entry.create.brand, entry.create.model].filter(Boolean).join(" ")}»</span></>}
       </li>)}
       {current?.value && !entries.length && <li role="option" aria-selected="false" aria-disabled="true" className="px-3 py-2 text-sm text-[var(--vy-text-muted)]">Ya está en la lista.</li>}
     </ul>}
-    {creating && <NewModelEditor id={id} initial={creating} title={`Modelo nuevo${creating.brandExists ? "" : " y marca nueva"}: revisa la marca antes de crearlo.`} action="Crear" disabled={disabled} narrow={compact}
+    {creating && <NewModelEditor id={id} initial={creating} title={lookup ? "Escribe la marca para buscarlo." : `Modelo nuevo${creating.brandExists ? "" : " y marca nueva"}: revisa la marca antes de crearlo.`} action={lookup ? "Buscar" : "Crear"} disabled={disabled} narrow={compact}
       onSave={body => { onPick({ model: body, label: `${body.brandName} ${body.modelName}` }); setCreating(null); setQuery(""); }} onCancel={() => setCreating(null)} />}
   </div>;
 }

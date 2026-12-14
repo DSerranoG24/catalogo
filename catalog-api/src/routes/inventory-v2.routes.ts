@@ -5,7 +5,7 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  addCompatibilitySchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitySchema,
+  addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitySchema,
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
@@ -176,6 +176,8 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   // I-10: «También sirve para» (contract 9.15).
   router.get("/device-models/suggest", authentication, route((owner, req) => repository.suggestDeviceModels(owner, deviceSuggestSchema.parse(req.query).q), true));
   router.post("/device-models/resolve", authentication, body, route((owner, req) => repository.resolveDeviceModels(owner, resolveModelsSchema.parse(req.body).names)));
+  // I-10c: the variants of a model in every product, to choose from (contract 9.17). It writes nothing.
+  router.get("/compatibilities/candidates", authentication, route((owner, req) => repository.compatibilityCandidates(owner, candidatesSchema.parse(req.query)), true));
   router.post("/compatibilities", authentication, body, route((owner, req) => {
     if (Array.isArray(req.body?.itemIds) && req.body.itemIds.length > COMPATIBILITY_VARIANTS_MAX) throw new InventoryV2Error("COMPATIBILITY_LIMIT", { max: COMPATIBILITY_VARIANTS_MAX });
     return repository.addCompatibility(owner, addCompatibilitySchema.parse(req.body));

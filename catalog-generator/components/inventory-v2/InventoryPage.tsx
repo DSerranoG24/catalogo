@@ -196,6 +196,8 @@ export default function InventoryPage() {
         <option value="">Categoría: Todas</option><option value="none">Sin categoría</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
       </select>
       <button type="button" data-open-categories onClick={() => setDialog("categories")} className={`${secondary} min-h-12 rounded-2xl`}><Settings2 aria-hidden="true" className="size-5" />Categorías</button>
+      {/* I-10c: one compatible model to every variant of another, in every product. */}
+      <Link href="/dashboard/inventario/compatibilidades" data-open-model-compatibility className={`${secondary} min-h-12 rounded-2xl`}><Link2 aria-hidden="true" className="size-5" />Compatibilidades por modelo</Link>
     </div>
     <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar productos">
       {CHIPS.map(item => { const figures = summary && summary !== "unavailable" ? summary : null;

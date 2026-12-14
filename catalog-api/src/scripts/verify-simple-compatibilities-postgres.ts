@@ -348,6 +348,103 @@ async function main() {
     assert.deepEqual(await state(), beforeMany);
     passed.push(`I-10b: 100 variants with 10 models each (1000 compatibilities, 303 new models) in one operation in ${timings.quickModelsMs} ms; 101 variants refused`);
 
+    // ---- I-10c (contract 9.17): one model to every variant of another, in every product. An account of its own. ----
+    const shop = await account("Cuarta"), stranger = await account("Quinta");
+    type Found = { id: string; name: string; reasons: string[]; product: { id: string; name: string }; category: { name: string } | null; compatibleModels: { modelId: string; name: string }[] };
+    const make = async (name: string, values: string[], attribute = "Modelo", extra: object = {}, user = shop) => {
+      const answer = await call("POST", "/products/quick", { ...keys(), product: { name, ...extra }, variants: values.map((value, index) => ({ sku: `${name}-${index}`.replace(/[^A-Za-z0-9-]/g, "").toUpperCase(), attributes: [{ name: attribute, value }], price: "20000" })) }, user);
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      return { id: answer.body.result.result.product.id as string, ids: answer.body.result.result.variantIds as string[] };
+    };
+    const candidates = async (query: string, user = shop) => {
+      const variants: Found[] = []; let page = 1, total = 0, model: { modelId: string | null; name: string; brand: string };
+      for (;;) {
+        const answer = await call("GET", `/compatibilities/candidates?${query}&page=${page}`, undefined, user);
+        assert.equal(answer.status, 200, JSON.stringify(answer.body));
+        variants.push(...answer.body.result.variants); ({ total, model } = answer.body.result);
+        if (!answer.body.result.hasMore) return { variants, total, model: model!, pages: page };
+        page++;
+      }
+    };
+    const shopState = async () => ({ sets: await db.compatibilitySet.count({ where: { ownerId: shop } }), rows: await db.itemCompatibility.count({ where: { ownerId: shop } }), events: await db.compatibilityEvent.count({ where: { ownerId: shop } }),
+      receipts: await db.compatibilityOperation.count({ where: { ownerId: shop } }), models: await db.deviceModel.count({ where: { ownerId: shop } }) });
+    const names = (rows: Found[]) => rows.map(row => row.name).sort();
+
+    const category = await call("POST", "/categories", { ...keys(), name: "Forros" }, shop);
+    const silicone = await make("Forros Silicona", ["A36", "Galaxy A36", "samsung a36", "A 36", "A36s", "A365", "A56"], "Modelo", { categoryId: category.body.result.result.category.id });
+    const butterfly = await make("Forro Mariposa Samsung A36", ["Rosado", "Azul"], "Color"), glass56 = await make("Vidrio", ["A56", "Redmi A36"]);
+    await make("Forros Silicona", ["A36"], "Modelo", {}, stranger);
+    await call("POST", "/products/quick", { ...keys(), product: { name: "Samsung A36", kind: "UNIT" }, variants: [{ sku: "CEL-A36", attributes: [], price: "900000" }] }, shop);
+    await call("POST", "/products/quick", { ...keys(), product: { name: "Cambio de pantalla A36", kind: "SERVICE" }, variants: [{ sku: "SRV-A36", attributes: [], price: "200000" }] }, shop);
+    const quiet = await shopState();
+    let seen = await candidates("brandName=Samsung&modelName=A36");
+    assert.deepEqual(names(seen.variants), ["Forro Mariposa Samsung A36 · Azul", "Forro Mariposa Samsung A36 · Rosado", "Forros Silicona · A 36", "Forros Silicona · A36", "Forros Silicona · Galaxy A36", "Forros Silicona · samsung a36"]);
+    assert.ok(seen.variants.every(row => row.reasons.join() === "NAME"));
+    assert.deepEqual([seen.model, seen.total, seen.variants.find(row => row.product.id === silicone.id)!.category?.name], [{ modelId: null, name: "A36", brand: "Samsung" }, 6, "Forros"]);
+    assert.deepEqual(await shopState(), quiet, "looking for a model that does not exist creates nothing");
+    // «Vidrio · A56» already fits the A36 (verified); a pending one does not count.
+    reply = await add([glass56.ids[0]!], { brandName: "Samsung", modelName: "A36" }, shop);
+    const a36Id = reply.body.result.result.model.modelId as string;
+    assert.equal((await add([silicone.ids[0]!], { modelId: a36Id }, shop)).status, 200);
+    seen = await candidates(`modelId=${a36Id}`);
+    assert.deepEqual(seen.variants.filter(row => row.reasons.includes("COMPATIBLE")).map(row => [row.name, row.reasons]), [["Forros Silicona · A36", ["NAME", "COMPATIBLE"]], ["Vidrio · A56", ["COMPATIBLE"]]]);
+    assert.equal(seen.total, 7);
+    assert.deepEqual((await candidates("brandName=SAMSUNG&modelName=a36")).model.modelId, a36Id, "the same model by name");
+    reply = await call("GET", `/compatibilities/candidates?modelId=${a36Id}`, undefined, stranger);
+    assert.deepEqual([reply.status, reply.body.error], [404, "MODEL_NOT_FOUND"]);
+    assert.deepEqual((await candidates("brandName=Samsung&modelName=A36", stranger)).total, 1, "each account its own");
+    passed.push("I-10c candidates: by name (with or without brand and spaces, the model in the variant or in the product) and by a verified compatibility, with their reason; not «A36s», «A365», «Redmi A36», phones with IMEI, services nor another account's; a read that creates nothing");
+
+    // 250 variants in 3 batches of 100, 100 and 50 with their own keys; cut after the second one (its answer lost) and resumed.
+    const many: string[] = [];
+    for (let n = 0; n < 5; n++) many.push(...(await make(`Forro diseño ${n}`, Array.from({ length: 50 }, (_, index) => `A36 ${["Negro", "Azul", "Rojo", "Verde", "Gris"][index % 5]} ${index}`))).ids);
+    seen = await candidates(`modelId=${a36Id}`);
+    assert.deepEqual([seen.total, seen.pages, new Set(seen.variants.map(row => row.id)).size], [257, 2, 257]);
+    const readStart = performance.now(); await candidates(`modelId=${a36Id}`); timings.candidates257Ms = Math.round(performance.now() - readStart);
+    const already = many.slice(0, 3);
+    assert.equal((await add(already, { brandName: "Samsung", modelName: "A37" }, shop)).status, 200);
+    const a37Id = (await db.deviceModelName.findFirstOrThrow({ where: { ownerId: shop, label: "A37" } })).modelId;
+    const unticked = many.slice(-2), chosen = [...many.slice(0, -2), silicone.ids[1]!, butterfly.ids[0]!], batches = [chosen.slice(0, 100), chosen.slice(100, 200), chosen.slice(200)].map(itemIds => ({ itemIds, operation: keys() }));
+    assert.deepEqual(batches.map(batch => batch.itemIds.length), [100, 100, 50]);
+    const apply = (batch: { itemIds: string[]; operation: object }, user = shop) => call("POST", "/compatibilities", { ...batch.operation, requestId: randomUUID(), itemIds: batch.itemIds, model: { modelId: a37Id }, skipOverLimit: true }, user);
+    const applyStart = performance.now(), done: { added: number; alreadyThere: number; overLimit: string[] }[] = [], times: number[] = [];
+    for (const batch of batches.slice(0, 2)) { const at = performance.now(); const answer = await apply(batch); times.push(Math.round(performance.now() - at)); assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 300)); done.push(answer.body.result.result); }
+    const cut = await shopState();
+    const again = await apply(batches[1]!);
+    assert.deepEqual([again.status, again.body.result.idempotent, again.body.result.result.added], [200, true, 100]); assert.deepEqual(await shopState(), cut, "the batch whose answer was lost is not applied twice");
+    { const at = performance.now(); const answer = await apply(batches[2]!); times.push(Math.round(performance.now() - at)); done.push(answer.body.result.result); }
+    timings.apply250Ms = Math.round(performance.now() - applyStart); timings.apply250BatchMaxMs = Math.max(...times);
+    assert.deepEqual([done.map(part => part.added), done.map(part => part.alreadyThere), done.flatMap(part => part.overLimit)], [[97, 100, 50], [3, 0, 0], []]);
+    assert.equal(await db.itemCompatibility.count({ where: { ownerId: shop, modelId: a37Id } }), 250, "one per variant");
+    // From the start with other keys (another tab): nothing is duplicated either.
+    const full = await shopState();
+    assert.deepEqual([(await apply({ itemIds: batches[0]!.itemIds, operation: keys() })).body.result.result.alreadyThere, (await shopState()).rows], [100, full.rows]);
+    passed.push(`I-10c: 250 variants in 3 batches in ${timings.apply250Ms} ms (the slowest ${timings.apply250BatchMaxMs} ms), cut and resumed without duplicates; 3 already had it`);
+
+    // «A37» finds every chosen variant and none of the unticked ones.
+    const found = new Set<string>();
+    for (let page = 1; ; page++) {
+      const answer = await call("GET", `/products?q=A37&page=${page}`, undefined, shop);
+      for (const product of answer.body.result.products) for (const variant of product.variants) if (variant.matchedModels.length) found.add(variant.id);
+      if (!answer.body.result.hasMore) break;
+    }
+    assert.deepEqual([...found].sort(), [...chosen].sort());
+    for (const id of unticked) assert.ok(!(await searchKey(id)).includes("a37"), "an unticked one does not have it");
+    passed.push("I-10c: «A37» finds the 250 chosen variants and none of the unticked ones");
+
+    // The limit of 10 per variant, and another account's variant.
+    for (let n = 0; n < 8; n++) assert.equal((await add([silicone.ids[0]!], { brandName: "Motorola", modelName: `G${n}` }, shop)).status, 200);
+    assert.equal((await add([silicone.ids[0]!], { brandName: "Motorola", modelName: "G8" }, shop)).status, 200);
+    reply = await apply({ itemIds: [silicone.ids[0]!, silicone.ids[2]!, many[0]!], operation: keys() });
+    assert.deepEqual([reply.body.result.result.added, reply.body.result.result.alreadyThere, reply.body.result.result.overLimit], [1, 1, [silicone.ids[0]]], "one with 10 stays as it was");
+    reply = await call("POST", "/compatibilities", { ...keys(), itemIds: [silicone.ids[0]!], model: { modelId: a36Id }, skipOverLimit: true }, shop);
+    assert.deepEqual([reply.body.result.result.alreadyThere, reply.body.result.result.overLimit], [1, []], "full, but it already had it");
+    const strange = (await candidates("brandName=Samsung&modelName=A36", stranger)).variants[0]!.id, closed = await shopState();
+    reply = await apply({ itemIds: [silicone.ids[3]!, strange], operation: keys() });
+    assert.deepEqual([reply.status, reply.body.error], [404, "VARIANT_NOT_FOUND"]);
+    assert.deepEqual([await shopState(), await db.itemCompatibility.count({ where: { ownerId: stranger } })], [closed, 0], "nothing of that batch");
+    passed.push("I-10c: a variant with 10 models stays as it was and is named; one of another account refuses its whole batch with 404");
+
     console.log(JSON.stringify({ success: true, stages: passed.length, passed, i10Timings: timings }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }
 }

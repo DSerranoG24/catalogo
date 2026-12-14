@@ -226,7 +226,14 @@ export type ProductListQuery = z.infer<typeof productListSchema>;
 
 // ---- I-10: «También sirve para» (contract 9.15) ----
 /** One to 100 variants (the panel checks the limit first with its own message: VARIANT_LIMIT). */
-export const addCompatibilitySchema = z.object({ ...operation, itemIds: z.array(z.uuid()).min(1).max(COMPATIBILITY_VARIANTS_MAX).refine(ids => new Set(ids).size === ids.length), model: compatibleModelInput }).strict();
+export const addCompatibilitySchema = z.object({ ...operation, itemIds: z.array(z.uuid()).min(1).max(COMPATIBILITY_VARIANTS_MAX).refine(ids => new Set(ids).size === ids.length), model: compatibleModelInput,
+  // I-10c: a variant that would pass VARIANT_MODELS_MAX stays as it was and is named in the answer. Omitted = no limit, as in the ficha.
+  skipOverLimit: z.literal(true).optional() }).strict();
+/** I-10c: the model whose variants are looked for, by id or by brand and name (it need not exist: a read creates nothing). */
+export const candidatesSchema = z.union([
+  z.object({ modelId: z.uuid(), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict(),
+  z.object({ brandName: deviceText(100), modelName: deviceText(160), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict(),
+]);
 export const removeCompatibilitySchema = z.object({ ...operation, modelId: z.uuid() }).strict();
 export const deviceSuggestSchema = z.object({ q: z.string().trim().min(1).max(160) }).strict();
 export const compatibilityHistorySchema = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();

@@ -1,0 +1,216 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, CheckCircle2, ChevronDown, Link2 } from "lucide-react";
+import { apiRequest, useStoredSession } from "@/lib/api";
+import { inventoryFailure } from "@/lib/inventory-v2-ui.mjs";
+import { modelLabel } from "@/lib/item-compatibilities-ui.mjs";
+import { applyResolved, foldName, localProposal, modelsProblem, newModelsText, parseResolvedModels, pickedModel, replaceModel, textsToCheck, type FormModel, type ModelInput, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
+import { applySummary, batchBody, candidatesPath, categoriesOf, filterRows, finished, groupByProduct, keepPlan, makePlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, planDone, planResult, planSize, readPlan, REASONS, resultLine, rowState,
+  summaryLine, withBatch, type Candidate, type Plan, type ProductGroup } from "@/lib/model-compatibility-ui.mjs";
+import { AddModelField } from "./compatibility";
+import { ModelsField } from "./quick-models";
+import { Notice, Pill, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
+
+const select = `min-h-11 w-full min-w-0 rounded-xl border border-[var(--vy-field-border)] bg-white px-3 text-[var(--vy-text)] ${focus}`;
+const variantsText = (count: number) => count === 1 ? "1 variante" : `${count} variantes`;
+const productsText = (count: number) => count === 1 ? "1 producto" : `${count} productos`;
+
+function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+  return <section aria-labelledby={`step-${number}`} data-step={number} className="space-y-4 rounded-3xl bg-white p-4 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] sm:p-6">
+    <h2 id={`step-${number}`} className="flex items-center gap-3 text-lg font-bold text-[var(--vy-text)]"><span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-[#E8EFFE] text-sm text-[var(--vy-blue-700)]">{number}</span>{title}</h2>
+    {children}
+  </section>;
+}
+
+/** A checkbox that also says «some of them». */
+function GroupCheckbox({ checked, some, name, onChange }: { checked: boolean; some: boolean; name: string; onChange: (checked: boolean) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (ref.current) ref.current.indeterminate = some && !checked; }, [some, checked]);
+  return <input ref={ref} type="checkbox" aria-label={`Todas las variantes de ${name}`} checked={checked} onChange={event => onChange(event.target.checked)} className="size-5 shrink-0" />;
+}
+
+function Group({ group, off, models, onToggle }: { group: ProductGroup; off: Set<string>; models: FormModel[]; onToggle: (ids: string[], on: boolean) => void }) {
+  const [open, setOpen] = useState(true);
+  const on = group.rows.filter(row => !off.has(row.id)).length;
+  return <li data-candidate-product={group.name} className="rounded-2xl border border-[var(--vy-border)]">
+    <div className="flex items-center gap-3 rounded-t-2xl bg-[var(--vy-surface-soft)] px-3 py-2">
+      <label className="grid min-h-11 place-items-center px-1"><GroupCheckbox name={group.name} checked={on === group.rows.length} some={on > 0} onChange={value => onToggle(group.rows.map(row => row.id), value)} /></label>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={`flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl text-left ${focus}`}>
+        <span className="min-w-0"><span className="block font-bold wrap-anywhere">{group.name}</span><span className="block text-xs text-[var(--vy-text-muted)]">{group.category?.name ?? "Sin categoría"} · {on} de {group.rows.length} marcadas</span></span>
+        <ChevronDown aria-hidden="true" className={`size-5 shrink-0 text-[var(--vy-text-muted)] ${open ? "rotate-180" : ""}`} /></button>
+    </div>
+    {open && <ul className="divide-y divide-[var(--vy-border)]">{group.rows.map(row => {
+      const state = models.length ? rowState(row, models) : null, checked = !off.has(row.id);
+      return <li key={row.id}><label data-candidate={row.label} className="flex min-h-12 cursor-pointer items-start gap-3 px-4 py-3">
+        <input type="checkbox" checked={checked} onChange={event => onToggle([row.id], event.target.checked)} className="mt-0.5 size-5 shrink-0" />
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-semibold wrap-anywhere">{row.label}</span>{row.reasons.map(reason => <Pill key={reason} tone={reason === "NAME" ? "muted" : "ok"}>{REASONS[reason]}</Pill>)}</span>
+          <span className="block text-xs text-[var(--vy-text-muted)] wrap-anywhere">{row.sku}{row.models.length ? ` · Sirve para ${row.models.map(modelLabel).join(", ")}` : ""}</span>
+          {state?.overLimit ? <span data-over-limit className="block text-sm font-semibold text-[#B42318]">Queda fuera: tendría {state.total} modelos y el máximo es 10.</span>
+            : state && state.has.length > 0 && <span data-has className="block text-sm font-semibold text-[#067647]">{models.length === 1 ? "Ya lo tiene" : `Ya tiene ${state.has.map(model => model.label).join(", ")}`}</span>}
+        </span>
+      </label></li>; })}</ul>}
+  </li>;
+}
+
+/**
+ * Inventario I-10c (docs/inventory-v2-contract.md, 9.17): choose a model, review every variant of it in all the products, choose the models to
+ * add and confirm. It is applied once, to what there is now: in batches of 100 (the bulk action of I-10), each with its own key, so it
+ * can be resumed, also after reloading, without duplicates.
+ */
+export default function ModelCompatibilityPage() {
+  const account = useStoredSession()?.user.id ?? null;
+  const [origin, setOrigin] = useState<{ model: ModelInput; label: string; nonce: number } | null>(null);
+  const [list, setList] = useState<{ nonce: number; rows: Candidate[]; total: number; ready: boolean; label: string; modelId: string | null; error: ReturnType<typeof inventoryFailure> | null } | null>(null);
+  const [off, setOff] = useState<Set<string>>(new Set()), [models, setModels] = useState<FormModel[]>([]);
+  const [productId, setProductId] = useState(""), [categoryId, setCategoryId] = useState("");
+  const [plan, setPlan] = useState<Plan | null>(null), [running, setRunning] = useState(false), [unchecked, setUnchecked] = useState(false);
+  const busy = useRef(false), done = useRef<HTMLHeadingElement>(null);
+  const command = useInventoryCommand(undefined, () => { if (plan) void run(plan); });
+
+  // What was left halfway in this tab, by this account.
+  useEffect(() => { if (account) { const kept = readPlan(window.sessionStorage, account); if (kept) queueMicrotask(() => setPlan(current => current ?? kept)); } }, [account]);
+
+  // Every page of the candidates: the owner reviews the whole list, so nothing is applied before it is complete.
+  useEffect(() => {
+    if (!origin) return;
+    let active = true;
+    const { nonce } = origin;
+    void (async () => {
+      let rows: Candidate[] = [];
+      try {
+        for (let page = 1; ; page++) {
+          const answer = parseCandidates(await apiRequest<unknown>(candidatesPath(origin.model, page)));
+          if (!active) return;
+          rows = mergeCandidates(rows, answer.variants);
+          setList({ nonce, rows, total: answer.total, ready: !answer.hasMore, label: modelLabel(answer.model), modelId: answer.model.modelId, error: null });
+          if (!answer.hasMore) return;
+        }
+      } catch (cause) { if (active) setList({ nonce, rows: [], total: 0, ready: false, label: origin.label, modelId: null, error: inventoryFailure(cause) }); }
+    })();
+    return () => { active = false; };
+  }, [origin]);
+
+  // A model written with another brand or pasted is looked up among the account's (as in the quick creation, I-10b).
+  const toCheck = textsToCheck([models]), checkKey = JSON.stringify(toCheck);
+  useEffect(() => {
+    if (!toCheck.length) return;
+    let active = true;
+    apiRequest<unknown>("/inventory/device-models/resolve", { method: "POST", body: JSON.stringify({ names: toCheck }) }).then(value => parseResolvedModels(value, toCheck)).then(
+      answers => { if (active) { setUnchecked(false); setModels(current => applyResolved(current, answers)); } },
+      () => { if (active) { setUnchecked(true); setModels(current => applyResolved(current, new Map(toCheck.map(text => [foldName(text), { model: null, proposal: localProposal(text) }])) as ResolvedModels)); } });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- checkKey is what is asked.
+  }, [checkKey]);
+
+  const current = list && origin && list.nonce === origin.nonce ? list : null;
+  const rows = useMemo(() => current?.rows ?? [], [current]);
+  const products = useMemo(() => groupByProduct(rows), [rows]), categories = useMemo(() => categoriesOf(rows), [rows]);
+  const shown = useMemo(() => filterRows(rows, productId, categoryId), [rows, productId, categoryId]), filtered = Boolean(productId || categoryId);
+  const chosen = useMemo(() => rows.filter(row => !off.has(row.id)), [rows, off]), shownChosen = shown.filter(row => !off.has(row.id)).length;
+  const summary = useMemo(() => applySummary(chosen, models), [chosen, models]);
+  const problem = modelsProblem(models), checking = models.some(model => model.state === "checking");
+  const total = summary.models.reduce((sum, entry) => sum + entry.rows.length, 0), created = models.filter(model => model.state === "new").map(model => model.label);
+
+  function start(model: ModelInput, text: string) { setOrigin({ model, label: text, nonce: Date.now() }); setOff(new Set()); setProductId(""); setCategoryId(""); }
+  function reset() { setOrigin(null); setList(null); setModels([]); setOff(new Set()); setPlan(null); command.clearFailure(); if (account) keepPlan(window.sessionStorage, null); }
+  /** The list again, with what was unticked still unticked. */
+  function review(keepModels: boolean) {
+    setPlan(null); command.clearFailure(); keepPlan(window.sessionStorage, null);
+    if (!keepModels) setModels([]);
+    setOrigin(value => value && { ...value, nonce: Date.now() });
+  }
+  function toggle(ids: string[], on: boolean) { setOff(value => { const next = new Set(value); for (const id of ids) { if (on) next.delete(id); else next.add(id); } return next; }); }
+
+  async function run(from: Plan) {
+    if (busy.current) return;
+    busy.current = true; setRunning(true);
+    let at = from; setPlan(at); keepPlan(window.sessionStorage, at);
+    try {
+      while (!finished(at)) {
+        const batch = at.batches[at.done.length]!;
+        const sent = await command.send({ action: "modelCompatibility", resourceId: batch.key, path: "/inventory/compatibilities", label: "Agregando…", body: batchBody(batch) }, reply => { at = withBatch(at, parseBatch(reply)); setPlan(at); keepPlan(window.sessionStorage, at); });
+        if (!sent) return;
+      }
+      requestAnimationFrame(() => done.current?.focus());
+    } finally { busy.current = false; setRunning(false); }
+  }
+  function confirm() {
+    if (!account || !total || problem || checking || !current?.ready) return;
+    void run(makePlan({ base: crypto.randomUUID(), account, source: current.label, summary }));
+  }
+
+  const result = plan ? planResult(plan) : null, complete = Boolean(plan && finished(plan));
+  return <main className="vy-theme mx-auto w-full max-w-5xl space-y-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4" data-model-compatibility>
+    <Link href="/dashboard/inventario" className={ghost}><ArrowLeft aria-hidden="true" className="size-5" />Inventario</Link>
+    <div className="flex min-w-0 items-center gap-4">
+      <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-2xl bg-[linear-gradient(135deg,#EEF4FF,#D6E2FF)] text-[var(--vy-blue-600)] shadow-[0_12px_24px_-16px_rgba(4,80,229,0.7)]"><Link2 className="size-7" /></span>
+      <div className="min-w-0"><h1 className="text-2xl font-bold tracking-tight text-[var(--vy-text)] sm:text-4xl">Compatibilidades por modelo</h1><p className="text-base text-[var(--vy-text-muted)]">Agrega un modelo a todas las variantes de otro, en todos tus productos a la vez.</p></div>
+    </div>
+
+    {plan && result ? <section aria-labelledby="plan-title" data-plan={complete ? "done" : running ? "running" : "stopped"} className="space-y-4 rounded-3xl bg-white p-4 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] sm:p-6">
+      <h2 id="plan-title" ref={done} tabIndex={-1} className="flex items-center gap-2 text-xl font-bold outline-none">{complete && <CheckCircle2 aria-hidden="true" className="size-6 shrink-0 text-[#067647]" />}{complete ? "Listo" : running ? "Agregando…" : "Quedó a medias"}</h2>
+      {!complete && <div className="space-y-2">
+        <p role="status" data-progress className="font-semibold">{planDone(plan)} de {planSize(plan)} listas{plan.batches.length > 1 ? ` · lote ${Math.min(plan.done.length + 1, plan.batches.length)} de ${plan.batches.length}` : ""}</p>
+        <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-[#E6EEFF]"><div className="h-full rounded-full bg-[var(--vy-blue-600)]" style={{ width: `${Math.round(planDone(plan) / planSize(plan) * 100)}%` }} /></div>
+        {running ? <p className="text-sm text-[var(--vy-text-muted)]">No cierres esta página. Si se corta, podrás continuar desde aquí.</p>
+          : <p className="text-sm text-[var(--vy-text-muted)]">Variantes de {plan.source}. Lo que ya se agregó queda guardado. Al continuar no se repite nada.</p>}
+      </div>}
+      {!running && command.failure?.code !== "VARIANT_NOT_FOUND" && command.failureView}
+      {!running && command.failure?.code === "VARIANT_NOT_FOUND" && <Notice title="Una de las variantes ya no está" detail="El inventario cambió mientras tanto. Ese lote no se aplicó. Revisa la lista de nuevo y confirma las que faltan: las que ya lo tienen no se repiten." />}
+      {(complete || plan.done.length > 0) && <ul data-result className="space-y-1">{result.models.filter(entry => complete || entry.added || entry.already).map(entry => <li key={entry.label} className="font-semibold">{resultLine(entry)}</li>)}</ul>}
+      {complete && result.products.length > 0 && <div><h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Por producto</h3>
+        <ul data-result-products className="mt-2 divide-y divide-[var(--vy-border)] rounded-2xl border border-[var(--vy-border)]">{result.products.map(product => <li key={product.id} className="flex items-center justify-between gap-3 px-4 py-2"><Link href={`/dashboard/inventario?producto=${product.id}`} className={`inline-flex min-h-11 min-w-0 items-center font-semibold text-[var(--vy-blue-700)] underline wrap-anywhere ${focus}`}>{product.name}</Link><span className="shrink-0 text-sm text-[var(--vy-text-muted)]">{variantsText(product.variants)}</span></li>)}</ul></div>}
+      {complete && result.left.length > 0 && <div data-result-left className="rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-4 text-sm text-[#7A2E0E]"><p className="font-semibold">{overLimitText(result.left.length, true)}</p>
+        <ul className="mt-1 list-disc pl-5">{result.left.slice(0, 20).map(row => <li key={row.id}>{row.productName} · {row.label}</li>)}</ul>{result.left.length > 20 && <p>Y {result.left.length - 20} más.</p>}</div>}
+      {!running && <div className="flex flex-wrap gap-3">
+        {complete ? <><button type="button" data-again onClick={reset} className={primary}>Elegir otro modelo</button>{origin && <button type="button" onClick={() => review(false)} className={`${secondary} min-h-12`}>Agregar otro a la misma lista</button>}</>
+          : <>{command.failure?.code !== "VARIANT_NOT_FOUND" && command.failure?.action !== "retry" && <button type="button" data-resume onClick={() => void run(plan)} className={primary}>Continuar</button>}
+            {origin ? <button type="button" data-review onClick={() => review(true)} className={`${secondary} min-h-12`}>Revisar la lista de nuevo</button> : <button type="button" data-discard onClick={reset} className={`${secondary} min-h-12`}>Dejarlo así</button>}</>}
+      </div>}
+    </section> : <>
+      <Step number={1} title="¿Qué modelo tienes?">
+        {origin ? <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--vy-surface-soft)] p-3"><span className="text-sm">Variantes de</span><span data-origin className="rounded-full bg-[#F4F3FF] px-3 py-1 text-sm font-semibold text-[#5925DC]">{current?.label ?? origin.label}</span>
+          <button type="button" onClick={reset} className={`${ghost} ml-auto text-sm`}>Cambiar</button></div>
+          : <><AddModelField id="origin-model" label="Modelo" lookup onPick={picked => start(picked.model, picked.label)} /><p className="text-sm text-[var(--vy-text-muted)]">Por ejemplo, «Samsung A36». Buscamos sus variantes en todos tus productos.</p></>}
+        {origin && !current && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Buscando variantes…</p>}
+        {current?.error && <Notice title={current.error.title} detail={current.error.detail}><button type="button" onClick={() => review(true)} className={secondary}>Reintentar</button></Notice>}
+        {current?.ready && !rows.length && <p data-no-candidates className="rounded-2xl border border-dashed border-[var(--vy-border)] px-4 py-6 text-center text-sm text-[var(--vy-text-muted)]">No encontramos variantes de {current.label}. Buscamos el modelo en el nombre de la variante y del producto, y en «También sirve para».</p>}
+      </Step>
+
+      {current && rows.length > 0 && <Step number={2} title="Revisa las variantes">
+        <p className="text-sm text-[var(--vy-text-muted)]">Son {variantsText(current.total)} de {productsText(products.length)}. Desmarca las que no sirvan: según el diseño o el material, puede que un forro no le quede al otro modelo.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className={label}>Producto<select data-filter-product value={productId} onChange={event => setProductId(event.target.value)} className={select}><option value="">Todos</option>{products.map(group => <option key={group.id} value={group.id}>{group.name} ({group.rows.length})</option>)}</select></label>
+          <label className={label}>Categoría<select data-filter-category value={categoryId} onChange={event => setCategoryId(event.target.value)} className={select}><option value="">Todas</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" data-chosen className="mr-auto font-semibold">{chosen.length} de {rows.length} marcadas{filtered && chosen.length > shownChosen ? ` (${chosen.length - shownChosen} fuera del filtro)` : ""}</p>
+          <button type="button" data-untick-all disabled={!shownChosen} onClick={() => toggle(shown.map(row => row.id), false)} className={secondary}>{filtered ? "Desmarcar las del filtro" : "Desmarcar todo"}</button>
+          <button type="button" data-tick-all disabled={shownChosen === shown.length} onClick={() => toggle(shown.map(row => row.id), true)} className={secondary}>{filtered ? "Marcar las del filtro" : "Marcar todo"}</button>
+        </div>
+        {!current.ready && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando… {rows.length} de {current.total}</p>}
+        {shown.length ? <ul aria-label="Variantes por producto" className="space-y-3">{groupByProduct(shown).map(group => <Group key={group.id} group={group} off={off} models={problem || checking ? [] : models} onToggle={toggle} />)}</ul> : <p className="text-sm text-[var(--vy-text-muted)]">Ninguna variante con ese filtro.</p>}
+      </Step>}
+
+      {current?.ready && rows.length > 0 && <Step number={3} title="¿Para qué otros modelos sirven?">
+        <ModelsField id="target-models" label="Agregar modelo" name="Modelos que se van a agregar" models={models} alsoForAll={current.modelId ? [pickedModel({ model: { modelId: current.modelId }, label: current.label })] : []} failedIds={new Set()}
+          onChange={setModels} onReplace={(key, model) => setModels(value => replaceModel(value, key, model))} />
+        {problem && <p role="alert" className="text-sm font-semibold text-[#B42318]">{problem}</p>}
+        {unchecked && created.length > 0 && <p className="text-sm text-[var(--vy-text-muted)]">No pudimos comprobar si ya los tienes. Al guardar no se duplica ninguno.</p>}
+      </Step>}
+
+      {current?.ready && rows.length > 0 && models.length > 0 && !problem && <Step number={4} title="Confirma">
+        <div data-summary aria-live="polite" className="space-y-2">
+          {checking ? <p className="text-sm text-[var(--vy-text-muted)]">Comprobando los modelos…</p> : !chosen.length ? <p>No hay variantes marcadas.</p> : summary.models.map(entry => <p key={entry.model.key} className="font-semibold">{summaryLine(entry)}</p>)}
+          {!checking && created.length > 0 && <p className="text-sm">{newModelsText(created)}</p>}
+          {!checking && summary.overLimit.length > 0 && <p data-summary-left className="rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm font-semibold text-[#7A2E0E]">{overLimitText(summary.overLimit.length)}</p>}
+        </div>
+        <p className="text-sm text-[var(--vy-text-muted)]">Se aplica una vez, a lo que tienes ahora. Las variantes que crees después no lo heredan. También se verá en tu tienda.</p>
+        <button type="button" data-apply disabled={!total || checking || !account} onClick={confirm} className={`${primary} w-full sm:w-auto`}>{total ? `Agregar a ${variantsText(new Set(summary.models.flatMap(entry => entry.rows.map(row => row.id))).size)}` : "Nada por agregar"}</button>
+      </Step>}
+    </>}
+  </main>;
+}

@@ -458,3 +458,25 @@ test("I-10 «También sirve para»: 1 to 100 variants (101 with its own message)
     assert.deepEqual(calls.map(call => call.args[0]), [owner, owner, owner, owner]);
   } finally { await api.close(); }
 });
+
+test("I-10c «Compatibilidades por modelo»: the candidates by id or by name, a read of the session's account; the limit of 10 is opt-in", async () => {
+  const modelId = "00000000-0000-4000-8000-0000000000c1";
+  const { repository, calls } = strictRepository({
+    compatibilityCandidates: () => ({ model: { modelId, name: "A36", brand: "Samsung" }, variants: [], total: 0, page: 1, pageSize: 200, hasMore: false }),
+    addCompatibility: () => ({ added: 0, overLimit: [itemA] }),
+  });
+  const api = await serve(repository);
+  try {
+    for (const query of ["", "?modelId=x", "?brandName=Samsung", "?modelName=A36", `?modelId=${modelId}&modelName=A36`, `?modelId=${modelId}&page=0`, `?modelId=${modelId}&ownerId=${owner}`]) {
+      const reply = await api.call(`/compatibilities/candidates${query}`);
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_QUERY"], query);
+    }
+    assert.equal((await api.call("/compatibilities", "POST", { ...op(), itemIds: [itemA], model: { modelId }, skipOverLimit: false })).status, 400);
+    assert.equal(calls.length, 0);
+    assert.equal((await api.call(`/compatibilities/candidates?modelId=${modelId}&page=2`)).status, 200);
+    assert.equal((await api.call("/compatibilities/candidates?brandName=%20Samsung&modelName=A36")).status, 200);
+    assert.equal((await api.call("/compatibilities", "POST", { ...op(), itemIds: [itemA], model: { modelId }, skipOverLimit: true })).status, 200);
+    assert.deepEqual(calls.map(call => call.args.slice(0, 2)).slice(0, 2), [[owner, { modelId, page: 2 }], [owner, { brandName: "Samsung", modelName: "A36", page: 1 }]]);
+    assert.equal((calls[2]!.args[1] as { skipOverLimit: boolean }).skipOverLimit, true);
+  } finally { await api.close(); }
+});

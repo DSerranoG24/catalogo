@@ -5,9 +5,10 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { deviceNameKey } from "../schemas/compatibility.schema";
-import type { addCompatibilitySchema, CompatibleModelInput, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
-import { compatibleView, findKnownName, resolveDeviceNames, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, VARIANT_MODELS_MAX, type CompatibleModel } from "../services/item-compatibilities";
-import { searchNormalize } from "../services/inventory-v2";
+import type { addCompatibilitySchema, candidatesSchema, CompatibleModelInput, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
+import { CANDIDATES_PAGE, compatibleView, deviceNameFold, findKnownName, resolveDeviceNames, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, VARIANT_MODELS_MAX, type CompatibleModel } from "../services/item-compatibilities";
+import { attributesOf, searchNormalize } from "../services/inventory-v2";
+import { modelMatcher } from "../services/model-match";
 
 type Tx = Prisma.TransactionClient;
 type EventDraft = { setId?: string; entityKind: string; entityId: string; eventType: string; before?: unknown; after: unknown };
@@ -173,6 +174,14 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
     const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: itemIds } }, select: { id: true } });
     if (items.length !== itemIds.length) fail("VARIANT_NOT_FOUND");
   }
+  /** The models in use of the account with all their names, and the names of their brands (the canonical first). */
+  async function modelsInUse(tx: Tx, ownerId: string) {
+    const brands = await tx.deviceBrand.findMany({ where: { ownerId, retiredAt: null }, select: { id: true, names: namesInUse(ownerId) } });
+    const models = await tx.deviceModel.findMany({ where: { ownerId, retiredAt: null, brand: { retiredAt: null } }, select: { id: true, brandId: true, names: namesInUse(ownerId) } });
+    const labels = new Map(brands.map(brand => [brand.id, brand.names.map(name => name.label)]));
+    return { brands: [...labels.values()].map(names => ({ names })),
+      models: models.filter(model => model.names.length).map(model => ({ modelId: model.id, brandId: model.brandId, names: model.names.map(name => name.label), brandNames: labels.get(model.brandId) ?? [] })) };
+  }
   async function variantResult(tx: Tx, ownerId: string, itemIds: string[]) {
     const models = await compatibleModelsFor(tx, ownerId, itemIds);
     return itemIds.map(id => ({ id, compatibleModels: (models.get(id) ?? []).map(compatibleView) }));
@@ -224,11 +233,50 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
     /** I-10b: which models of the account are the names written or pasted in the form (a read); for the others, what would be created. */
     resolveDeviceModels(ownerId: string, names: string[]) {
       return read(async tx => {
-        const brands = await tx.deviceBrand.findMany({ where: { ownerId, retiredAt: null }, select: { id: true, names: namesInUse(ownerId) } });
-        const models = await tx.deviceModel.findMany({ where: { ownerId, retiredAt: null, brand: { retiredAt: null } }, select: { id: true, brandId: true, names: namesInUse(ownerId) } });
-        const labels = new Map(brands.map(brand => [brand.id, brand.names.map(name => name.label)]));
-        return { rows: resolveDeviceNames(names, models.filter(model => model.names.length).map(model => ({ modelId: model.id, brandId: model.brandId, names: model.names.map(name => name.label), brandNames: labels.get(model.brandId) ?? [] })),
-          [...labels.values()].map(names => ({ names }))) };
+        const { models, brands } = await modelsInUse(tx, ownerId);
+        return { rows: resolveDeviceNames(names, models, brands) };
+      });
+    },
+    /**
+     * I-10c (contract 9.17): the variants of the account that are of a model, by their name (model-match.ts) or because they already have it
+     * VERIFIED, in order of product. Only active products by quantity: a phone with IMEI or a service is not something that «fits».
+     */
+    compatibilityCandidates(ownerId: string, query: z.infer<typeof candidatesSchema>) {
+      return read(async tx => {
+        const { models, brands } = await modelsInUse(tx, ownerId);
+        let known: (typeof models)[number] | undefined;
+        if ("modelId" in query) { known = models.find(model => model.modelId === query.modelId); if (!known) fail("MODEL_NOT_FOUND"); }
+        else {
+          const found = resolveDeviceNames([`${query.brandName} ${query.modelName}`], models, brands)[0]!.model;
+          known = models.find(model => model.modelId === found?.modelId);
+        }
+        // A model that the account does not have yet is looked for by the name written, with the other names of its brand.
+        const typed = "modelId" in query ? null : query;
+        const brandNames = known?.brandNames ?? brands.find(brand => brand.names.some(name => deviceNameFold(name) === deviceNameFold(typed!.brandName)))?.names ?? [typed!.brandName];
+        const matcher = modelMatcher({ names: known?.names ?? [typed!.modelName], brandNames });
+        const verified = known ? Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
+          WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL AND c."modelId" = ${known.modelId} AND c.status::text = 'VERIFIED')` : Prisma.sql`false`;
+        const byKey = matcher.keys.map(key => Prisma.sql`i."searchKey" LIKE ${`%${key}%`}`);
+        const rows = await tx.$queryRaw<{ id: string; name: string; sku: string; stock: number; productId: string; productName: string; productBrand: string | null; categoryId: string | null; categoryName: string | null; compatible: boolean;
+          attribute1Name: string | null; attribute1Value: string | null; attribute2Name: string | null; attribute2Value: string | null; attribute3Name: string | null; attribute3Value: string | null }[]>`
+          SELECT i.id, i.name, i.sku, i.stock, i."attribute1Name", i."attribute1Value", i."attribute2Name", i."attribute2Value", i."attribute3Name", i."attribute3Value",
+                 p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
+            FROM inventory_items i
+            JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+            LEFT JOIN inventory_categories g ON g.id = p."categoryId" AND g."ownerId" = p."ownerId"
+           WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND (${Prisma.join([...byKey, verified], " OR ")})
+           ORDER BY p.name, p.id, i."createdAt", i.id`;
+        const all = rows.flatMap(row => {
+          const attributes = attributesOf(row), named = matcher.matches({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });
+          return named || row.compatible ? [{ row, attributes, reasons: [...(named ? ["NAME" as const] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
+        });
+        const page = all.slice((query.page - 1) * CANDIDATES_PAGE, query.page * CANDIDATES_PAGE), fits = await compatibleModelsFor(tx, ownerId, page.map(({ row }) => row.id));
+        return {
+          model: { modelId: known?.modelId ?? null, name: known?.names[0] ?? typed!.modelName, brand: brandNames[0] ?? "" },
+          variants: page.map(({ row, attributes, reasons }) => ({ id: row.id, name: row.name, sku: row.sku, stock: row.stock, attributes, reasons, product: { id: row.productId, name: row.productName },
+            category: row.categoryId ? { id: row.categoryId, name: row.categoryName } : null, compatibleModels: (fits.get(row.id) ?? []).map(compatibleView) })),
+          total: all.length, page: query.page, pageSize: CANDIDATES_PAGE, hasMore: all.length > query.page * CANDIDATES_PAGE,
+        };
       });
     },
     /** One model to 1..100 variants: one idempotent operation. VERIFIED with the seller's test; a removed one comes back VERIFIED. */
@@ -240,7 +288,11 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
         const model = resolved.models[0]!, created = { brand: resolved.createdBrands.length > 0, model: resolved.createdModels.length > 0 };
         const verified = verifiedBy(ownerId, new Date());
         let added = 0, already = 0;
+        // I-10c: checked here, under the lock: another tab may have added models since the list was read.
+        const fits = input.skipOverLimit ? await compatibleModelsFor(tx, ownerId, input.itemIds) : null, overLimit: string[] = [];
         for (const itemId of input.itemIds) {
+          const has = fits?.get(itemId) ?? [];
+          if (has.length >= VARIANT_MODELS_MAX && !has.some(row => row.modelId === model.modelId)) { overLimit.push(itemId); continue; }
           const current = await tx.compatibilitySet.findFirst({ where: { ownerId, inventoryItemId: itemId }, select: { id: true } });
           const row = current ? await tx.itemCompatibility.findFirst({ where: { ownerId, setId: current.id, modelId: model.modelId } }) : null;
           if (row?.status === "VERIFIED") { already++; continue; }
@@ -255,7 +307,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
           }
           added++;
         }
-        return { result: { model: compatibleView({ ...model, pending: false }), created, added, alreadyThere: already, variants: await variantResult(tx, ownerId, input.itemIds) }, events };
+        return { result: { model: compatibleView({ ...model, pending: false }), created, added, alreadyThere: already, ...(fits ? { overLimit } : {}), variants: await variantResult(tx, ownerId, input.itemIds) }, events };
       });
     },
     /** Takes a model out of a variant: WITHDRAWN. Out already (or never there and the model exists): nothing changes. */
