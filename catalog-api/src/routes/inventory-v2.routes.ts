@@ -5,10 +5,11 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  addCompatibilitySchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, removeCompatibilitySchema,
+  addCompatibilitySchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitySchema,
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
+import { VARIANT_MODELS_MAX } from "../services/item-compatibilities";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
 import { createProductImageSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
 import { upload } from "../middlewares/upload.middleware";
@@ -81,6 +82,7 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   COMPATIBILITY_LIMIT: [400, `Puedes agregar un modelo a hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
   MODEL_NOT_FOUND: [404, "No encontramos ese modelo. Búscalo de nuevo."],
   DEVICE_RETIRED: [409, "Ese modelo o su marca ya no están en uso. Elige otro."],
+  MODEL_LIMIT: [400, `Cada variante puede tener hasta ${VARIANT_MODELS_MAX} modelos en «También sirve para».`],
   COMPATIBILITY_NOT_FOUND: [404, "Esta variante no tiene ese modelo. Recarga la ficha."],
 };
 
@@ -148,15 +150,23 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.get("/products", authentication, route((owner, req) => repository.listProducts(owner, productListSchema.parse(req.query)), true));
   router.post("/products", authentication, body, route((owner, req) => repository.createProduct(owner, createProductSchema.parse(req.body))));
   // I-8b: more than QUICK_VARIANTS_MAX rows (100 since I-9) get their own message, before the body is read in detail.
-  const limit = (req: AuthenticatedRequest) => { if (Array.isArray(req.body?.variants) && req.body.variants.length > QUICK_VARIANTS_MAX) throw new InventoryV2Error("VARIANT_LIMIT", { max: QUICK_VARIANTS_MAX }); };
-  router.post("/products/quick", authentication, express.json({ limit: "256kb" }), route((owner, req) => { limit(req); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
+  // I-10b: more than VARIANT_MODELS_MAX models in a row, or for all of them, too.
+  const limit = (req: AuthenticatedRequest) => {
+    const variants: unknown = req.body?.variants;
+    if (!Array.isArray(variants)) return;
+    if (variants.length > QUICK_VARIANTS_MAX) throw new InventoryV2Error("VARIANT_LIMIT", { max: QUICK_VARIANTS_MAX });
+    if ([req.body.compatibleModelsForAll, ...variants.map(row => row?.compatibleModels)].some(list => Array.isArray(list) && list.length > VARIANT_MODELS_MAX)) throw new InventoryV2Error("MODEL_LIMIT", { max: VARIANT_MODELS_MAX });
+  };
+  // 100 rows with 30 models each fit in 512 KB (256 KB before I-10b).
+  const quickBody = express.json({ limit: "512kb" });
+  router.post("/products/quick", authentication, quickBody, route((owner, req) => { limit(req); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
   router.post("/skus/suggest", authentication, body, route((owner, req) => repository.suggestSkus(owner, skuSuggestSchema.parse(req.body))));
   router.post("/products/store-visibility", authentication, body, route((owner, req) => repository.setStoreVisibility(owner, storeVisibilitySchema.parse(req.body))));
   router.get("/products/:id", authentication, route((owner, req) => repository.getProduct(owner, id(req))));
   router.patch("/products/:id", authentication, body, route((owner, req) => repository.updateProduct(owner, id(req), updateProductSchema.parse(req.body))));
   router.post("/products/:id/archive", authentication, body, route((owner, req) => repository.archiveProduct(owner, id(req), archiveProductSchema.parse(req.body))));
   router.post("/products/:id/variants", authentication, body, route((owner, req) => repository.createVariant(owner, id(req), createVariantSchema.parse(req.body))));
-  router.post("/products/:id/variants/bulk", authentication, express.json({ limit: "256kb" }), route((owner, req) => { limit(req); return repository.addVariants(owner, id(req), addVariantsSchema.parse(req.body)); }));
+  router.post("/products/:id/variants/bulk", authentication, quickBody, route((owner, req) => { limit(req); return repository.addVariants(owner, id(req), addVariantsSchema.parse(req.body)); }));
   router.post("/products/:id/group", authentication, body, route((owner, req) => repository.groupVariants(owner, id(req), groupVariantsSchema.parse(req.body))));
   router.post("/variants/:id/buckets", authentication, body, route((owner, req) => repository.bucketAction(owner, id(req), bucketActionSchema.parse(req.body))));
   router.patch("/variants/:id", authentication, body, route((owner, req) => repository.updateVariant(owner, id(req), updateVariantSchema.parse(req.body))));
@@ -165,6 +175,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.get("/summary", authentication, route((owner, req) => { if (Object.keys(req.query).length) throw new z.ZodError([]); return repository.summary(owner); }, true));
   // I-10: «También sirve para» (contract 9.15).
   router.get("/device-models/suggest", authentication, route((owner, req) => repository.suggestDeviceModels(owner, deviceSuggestSchema.parse(req.query).q), true));
+  router.post("/device-models/resolve", authentication, body, route((owner, req) => repository.resolveDeviceModels(owner, resolveModelsSchema.parse(req.body).names)));
   router.post("/compatibilities", authentication, body, route((owner, req) => {
     if (Array.isArray(req.body?.itemIds) && req.body.itemIds.length > COMPATIBILITY_VARIANTS_MAX) throw new InventoryV2Error("COMPATIBILITY_LIMIT", { max: COMPATIBILITY_VARIANTS_MAX });
     return repository.addCompatibility(owner, addCompatibilitySchema.parse(req.body));

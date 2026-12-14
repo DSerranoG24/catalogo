@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { inventoryFailure } from "../lib/inventory-v2-ui.mjs";
 import { applyCommonToAll, applyListSuggestions, applySkuSuggestions, blankRow, buildRows, bulkEditRequest, combinationCount, combinations, commonFromVariant, createdMessage, defaultWarranty, editListRow, editRow,
-  existingNames, listAttributeOf, listRequest, listRow, listSkuRows, listVariants, overflowText, ownValues, parsePaste, pasteColumns, pasteIntoList, secondColumnAs, pasteMakesRows, QUICK_MAX, quickRequest, quickSummary,
+  existingNames, listAttributeOf, listRequest, listRow, listSkuRows, listVariants, overflowText, ownValues, parsePaste, guessColumns, pasteIntoList, columnAs, applyColumns, pasteMakesRows, QUICK_MAX, quickRequest, quickSummary,
   renameRepeated, repeatedAttribute, setCommon, skuRows, splitValues, summaryText, valuesOfAttribute } from "../lib/inventory-quick-ui.mjs";
 
 // Inventario I-8b (docs/inventory-v2-contract.md, 9.11): the rules of «Nuevo producto» with quick variants.
@@ -97,10 +97,9 @@ assert.match(bulkEditRequest([variant("a", { price: null, termsVersion: null })]
 assert.deepEqual(bulkEditRequest([variant("a")], { minimumStock: "2" }, "SERVICE").errors, ["Un servicio no lleva stock mínimo."]);
 // ---- I-9: the list of variants ----
 // Pasting: one line per row, tabs split name, code and stock; empty lines and spaces left out; Windows and old Mac line ends.
-assert.deepEqual(parsePaste("IP 17 Pro Max\nRedmi Note 13\n\n  \nA15  "), [{ name: "IP 17 Pro Max" }, { name: "Redmi Note 13" }, { name: "A15" }], "a list without tabs: names only");
-assert.deepEqual(parsePaste("IP 17\t00228\t3\r\nRedmi  Note 13\t00229\t0\r\n\t\t\r\n"), [{ name: "IP 17", sku: "00228", initialStock: "3" }, { name: "Redmi Note 13", sku: "00229", initialStock: "0" }], "from Excel: name, code (zeros kept) and stock");
-assert.deepEqual(parsePaste("A\t\t5\rB\tB-1"), [{ name: "A", sku: "", initialStock: "5" }, { name: "B", sku: "B-1" }], "an empty code stays empty (automatic); two columns: name and code");
-assert.deepEqual(parsePaste("A\t1\t4,0"), [{ name: "A", sku: "1", initialStock: "4" }], "a stock Excel wrote as 4,0");
+assert.deepEqual(parsePaste("IP 17 Pro Max\nRedmi Note 13\n\n  \nA15  "), [{ name: "IP 17 Pro Max", cells: [] }, { name: "Redmi Note 13", cells: [] }, { name: "A15", cells: [] }], "a list without tabs: names only");
+assert.deepEqual(parsePaste("IP 17\t00228\t3\r\nRedmi  Note 13\t00229\t0\r\n\t\t\r\n"), [{ name: "IP 17", cells: ["00228", "3"] }, { name: "Redmi Note 13", cells: ["00229", "0"] }], "from Excel: name, code (zeros kept) and stock");
+assert.deepEqual(parsePaste("A\t\t5\rB\tB-1"), [{ name: "A", cells: ["", "5"] }, { name: "B", cells: ["B-1"] }], "an empty code stays empty (automatic); two columns: name and code");
 assert.deepEqual([pasteMakesRows("IP 17"), pasteMakesRows("IP 17\n"), pasteMakesRows("IP 17\nIP 16"), pasteMakesRows("IP 17\t3")], [false, false, true, true], "one line without tabs is typed as usual");
 const listCommon = { ...common, initialStock: "0" };
 const list = [listRow(listCommon), listRow(listCommon), listRow(listCommon)];
@@ -117,16 +116,28 @@ assert.deepEqual(middle.rows.map(row => row.name), ["Arriba", "Uno", "Dos", "Aba
 const tooMuch = pasteIntoList([listRow(listCommon, { name: "Ya" }), listRow(listCommon)], 1, Array.from({ length: 105 }, (_, i) => `M${i}`).join("\n"), listCommon);
 assert.deepEqual([tooMuch.rows.length, tooMuch.pasted, tooMuch.overflow, tooMuch.rows.at(-1).name], [100, 99, 6, "M98"]);
 assert.equal(overflowText(99, 6), "Pegaste 105 filas y el máximo es 100 por operación: sobran 6. Guarda estas y agrega el resto después con «Agregar variantes».");
-assert.deepEqual(pasteIntoList(list, 0, "\n \n", listCommon), { rows: list, pasted: 0, overflow: 0 }, "only empty lines: nothing");
+assert.deepEqual(pasteIntoList(list, 0, "\n \n", listCommon), { rows: list, pasted: 0, overflow: 0, columns: null }, "only empty lines: nothing");
 // Two columns: code by default; the owner can say the second one is the stock (and back).
-assert.deepEqual([pasteColumns("A\nB"), pasteColumns("A\t1\nB"), pasteColumns("A\t00228\t3\nB\t1")], [1, 2, 3]);
-assert.equal(pasted.secondColumn, null, "three columns: no question");
+assert.deepEqual(["A\nB", "A\t1\nB", "A\t00228\t3\nB\t1"].map(text => guessColumns(parsePaste(text))), [[], ["sku"], ["sku", "initialStock"]]);
+assert.equal(pasted.columns, null, "name, code and stock: no question");
+assert.equal(pasteIntoList(list, 0, "A\t1\t4,0", listCommon).rows[0].initialStock, "4", "a stock Excel wrote as 4,0");
 const two = pasteIntoList(list, 0, "IP 17\t3\nIP 16\t0\nA15", listCommon);
 assert.deepEqual(two.rows.map(row => [row.name, row.sku, row.initialStock]), [["IP 17", "3", ""], ["IP 16", "0", ""], ["A15", "", ""]], "the code by default");
-assert.deepEqual(Object.values(two.secondColumn), ["3", "0", ""]);
-const asStock = secondColumnAs(two.rows, two.secondColumn, "initialStock");
+assert.deepEqual([two.columns.roles, Object.values(two.columns.cells)], [["sku"], [["3"], ["0"], []]]);
+const asStock = applyColumns(two.rows, columnAs(two.columns, 0, "initialStock"));
 assert.deepEqual(asStock.map(row => [row.sku, row.skuEdited, row.initialStock]), [["", false, "3"], ["", false, "0"], ["", false, ""]], "as stock: the code back to automatic");
-assert.deepEqual(secondColumnAs(asStock, two.secondColumn, "sku").map(row => [row.sku, row.skuEdited, row.initialStock]), [["3", true, ""], ["0", true, ""], ["", false, ""]], "and back to code");
+assert.deepEqual(applyColumns(asStock, columnAs(two.columns, 0, "sku")).map(row => [row.sku, row.skuEdited, row.initialStock]), [["3", true, ""], ["0", true, ""], ["", false, ""]], "and back to code");
+// I-10b: a column with the models, separated by comma.
+const names = row => row.models.map(model => model.label);
+const withModels = pasteIntoList(list, 0, "A36\tSamsung A37, Samsung A57\nA56\tSamsung A37\nA16", listCommon);
+assert.deepEqual([withModels.columns.roles, withModels.rows.map(names), withModels.rows.map(row => row.sku)], [["models"], [["Samsung A37", "Samsung A57"], ["Samsung A37"], []], ["", "", ""]], "a second column with lists: the models");
+assert.deepEqual(applyColumns(withModels.rows, columnAs(withModels.columns, 0, "sku")).map(row => [row.sku, names(row).length])[0], ["Samsung A37, Samsung A57", 0], "the owner may say it is the code");
+const third = pasteIntoList(list, 0, "A36\t12\tSamsung A37\nA56\t3\t", listCommon);
+assert.deepEqual([third.columns.roles, third.rows.map(row => [row.sku, row.initialStock, names(row)])], [["sku", "models"], [["12", "", ["Samsung A37"]], ["3", "", []]]]);
+assert.deepEqual(applyColumns(third.rows, columnAs(third.columns, 0, "initialStock")).map(row => [row.sku, row.initialStock, names(row)]), [["", "12", ["Samsung A37"]], ["", "3", []]], "name, stock and models");
+assert.deepEqual(columnAs(third.columns, 0, "models").roles, ["models", "sku"], "two columns are never the same thing: they swap");
+const four = pasteIntoList(list, 0, "A36\tF-1\t4\tSamsung A37; Motorola G54", listCommon);
+assert.deepEqual([four.columns.roles, four.rows[0].sku, four.rows[0].initialStock, names(four.rows[0])], [["sku", "initialStock", "models"], "F-1", "4", ["Samsung A37", "Motorola G54"]]);
 // Own values («Más»): the field stops following the common value; name, code and stock are not common values.
 let own = editListRow(pasted.rows, pasted.rows[1].key, "price", "39.000");
 own = editListRow(own, own[2].key, "initialStock", "7");

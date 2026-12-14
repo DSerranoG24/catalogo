@@ -247,6 +247,102 @@ async function main() {
     assert.deepEqual((await storeDetail()).variants[0]!.compatibleModels, ["Galaxy A37", "Galaxy A16"]);
     passed.push("The store: the card searches by the names and aliases of the models (also with the brand before them, never SKU, ids nor statuses); only verified ones (a pending one appears once confirmed); the detail shows «También sirve para» per variant");
 
+    // ---- I-10b (contract 9.16): the models at the creation, in the same operation. An account of its own, so the stages above keep their counts. ----
+    const maker = await account("Tercera");
+    const state = async () => ({ products: await db.inventoryProduct.count({ where: { ownerId: maker } }), items: await db.inventoryItem.count({ where: { userId: maker } }), movements: await db.inventoryMovement.count({ where: { item: { userId: maker } } }),
+      sets: await db.compatibilitySet.count({ where: { ownerId: maker } }), rows: await db.itemCompatibility.count({ where: { ownerId: maker } }), events: await db.compatibilityEvent.count({ where: { ownerId: maker } }),
+      receipts: await db.compatibilityOperation.count({ where: { ownerId: maker } }), models: await db.deviceModel.count({ where: { ownerId: maker } }), brands: await db.deviceBrand.count({ where: { ownerId: maker } }) });
+    type Named = { modelId: string } | { brandName: string; modelName: string };
+    const named = (brandName: string, modelName: string): Named => ({ brandName, modelName });
+    const create = (name: string, variants: object[], rest: object = {}, operation = keys()) => call("POST", "/products/quick", { ...operation, product: { name }, variants, ...rest }, maker);
+    const line = (sku: string, value: string, compatibleModels?: Named[], rest: object = {}) => ({ sku, attributes: [{ name: "Modelo", value }], price: "25000", cost: "9000", ...(compatibleModels ? { compatibleModels } : {}), ...rest });
+    const labels = (product: { variants: { compatibleModels: { name: string; brand: string; pending: boolean }[] }[] }) => product.variants.map(variant => variant.compatibleModels.map(model => `${model.brand} ${model.name}${model.pending ? "?" : ""}`));
+
+    // Own and common models; a new brand and model once, though written with other capitals and accents.
+    const firstKeys = keys();
+    const firstRows = [line("N-1", "A36", [named("Samsung", "Galaxy A37"), named("Xiaomi", "Redmi Note 12")], { initialStock: 4 }), line("N-2", "A56", [named("SÁMSUNG", "gálaxy a37")]), line("N-3", "A16")];
+    reply = await create("Forro nuevo", firstRows, { compatibleModelsForAll: [named("samsung", "Galaxy A57"), named("Samsung", "GALAXY A37")] }, firstKeys);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    const made = reply.body.result.result;
+    assert.deepEqual(labels(made.product), [["Samsung Galaxy A37", "Xiaomi Redmi Note 12", "Samsung Galaxy A57"], ["Samsung Galaxy A37", "Samsung Galaxy A57"], ["Samsung Galaxy A57", "Samsung Galaxy A37"]]);
+    assert.deepEqual([made.compatibilities.added, made.compatibilities.models, made.compatibilities.createdBrands, made.compatibilities.createdModels.map((model: { name: string }) => model.name)], [7, 3, ["Samsung", "Xiaomi"], ["Galaxy A37", "Redmi Note 12", "Galaxy A57"]]);
+    const afterFirst = await state();
+    assert.deepEqual(afterFirst, { products: 1, items: 3, movements: 1, sets: 3, rows: 7, events: 2 * 2 + 3 * 2 + 3 + 7, receipts: 1, models: 3, brands: 2 });
+    const verifiedRows = await db.itemCompatibility.findMany({ where: { ownerId: maker } });
+    assert.ok(verifiedRows.every(row => row.status === "VERIFIED" && row.evidenceType === "SELLER_TEST" && row.verifiedById === maker && row.verifiedAt && row.version === 1), "verified by the owner, as in the ficha");
+    reply = await call("GET", `/variants/${made.variantIds[1]}/compatibilities/history`, undefined, maker);
+    assert.deepEqual(reply.body.result.items.map((item: { action: string; model: string }) => [item.action, item.model]).sort(), [["ADDED", "Galaxy A37"], ["ADDED", "Galaxy A57"]], "the history of the ficha");
+    passed.push("I-10b: models per row and for all of them in the creation, verified by the owner with their events; the same model twice (capitals, accents, row and common) counts once; new brands and models created once");
+
+    // «A37» finds the new variants.
+    for (const q of ["A37", "samsung a37"]) {
+      reply = await call("GET", `/products?q=${encodeURIComponent(q)}`, undefined, maker);
+      assert.deepEqual(reply.body.result.products.map((product: { id: string; variants: { matchedModels: string[] }[] }) => [product.id, product.variants.map(variant => variant.matchedModels)]), [[made.product.id, [["Galaxy A37"], ["Galaxy A37"], ["Galaxy A37"]]]], q);
+    }
+    reply = await call("GET", "/search?q=A37", undefined, maker);
+    assert.deepEqual(reply.body.result.products.map((product: { id: string }) => product.id), [made.product.id]);
+    passed.push("I-10b: after the creation «A37» and «samsung a37» find the new variants in Inventario, and «A37» in Vender");
+
+    // Idempotency.
+    reply = await create("Forro nuevo", firstRows, { compatibleModelsForAll: [named("samsung", "Galaxy A57"), named("Samsung", "GALAXY A37")] }, firstKeys);
+    assert.deepEqual([reply.status, reply.body.result.idempotent, reply.body.result.result.variantIds, reply.body.result.result.compatibilities], [200, true, made.variantIds, made.compatibilities]);
+    reply = await create("Forro nuevo", firstRows, {}, firstKeys);
+    assert.deepEqual([reply.status, reply.body.error], [409, "IDEMPOTENCY_CONFLICT"], "the same operation with other models");
+    assert.deepEqual(await state(), afterFirst);
+    passed.push("I-10b: a repetition answers the same without writing; the same operation with other models is refused");
+
+    // A wrong model undoes everything: brands, models, variants and entries.
+    const ownA37 = made.compatibilities.createdModels[0].modelId as string;
+    for (const [bad, code] of [[modelId, "MODEL_NOT_FOUND"], [randomUUID(), "MODEL_NOT_FOUND"]] as const) {
+      reply = await create("No queda", [line("X-1", "Uno", [named("Motorola", "G54")], { initialStock: 2 }), line("X-2", "Dos", [{ modelId: ownA37 }, { modelId: bad }])]);
+      assert.deepEqual([reply.status, reply.body.error, reply.body.modelIds], [404, code, [bad]]);
+      reply = await call("POST", `/products/${made.product.id}/variants/bulk`, { ...keys(), variants: [line("X-3", "Tres", [named("Motorola", "G54")])], compatibleModelsForAll: [{ modelId: bad }] }, maker);
+      assert.deepEqual([reply.status, reply.body.error], [404, code]);
+    }
+    await db.deviceModel.update({ where: { id: made.compatibilities.createdModels[1].modelId }, data: { retiredAt: new Date() } });
+    reply = await create("No queda", [line("X-1", "Uno", [named("xiaomi", "redmi note 12"), named("Motorola", "G54")])]);
+    assert.deepEqual([reply.status, reply.body.error], [409, "DEVICE_RETIRED"]);
+    await db.deviceModel.update({ where: { id: made.compatibilities.createdModels[1].modelId }, data: { retiredAt: null } });
+    reply = await create("No queda", [line("X-1", "Uno", Array.from({ length: 20 }, (_, index) => named("Motorola", `G${index}`)))], { compatibleModelsForAll: Array.from({ length: 11 }, (_, index) => named("Motorola", `E${index}`)) });
+    assert.deepEqual([reply.status, reply.body.error, reply.body.max], [400, "MODEL_LIMIT", 30], "20 of the row and 11 of all of them");
+    reply = await create("No queda", [line("N-1", "Uno", [named("Motorola", "G54")])]);
+    assert.deepEqual([reply.status, reply.body.error], [409, "SKU_TAKEN"]);
+    assert.deepEqual(await state(), afterFirst, "nothing created: no product, variant, entry, brand nor model");
+    passed.push("I-10b: a model of another account, missing or retired, more than 30 models or a taken SKU undo the whole creation, also the brands and models it created");
+
+    // Existing models by id and by name; «Agregar variantes»; names pasted.
+    const aliasBrand = (await db.deviceModel.findUniqueOrThrow({ where: { id: ownA37 } })).brandId;
+    await db.deviceModelName.create({ data: { ownerId: maker, brandId: aliasBrand, modelId: ownA37, label: "A37", normalizedKey: "a37" } });
+    reply = await call("POST", `/products/${made.product.id}/variants/bulk`, { ...keys(), variants: [line("N-4", "A26", [{ modelId: ownA37 }, named("Samsung", "A37")]), line("N-5", "A06")], compatibleModelsForAll: [named("XIAOMI", "Rédmi Note 12")] }, maker);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.deepEqual([labels(reply.body.result.result.product).slice(3), reply.body.result.result.compatibilities], [[["Samsung Galaxy A37", "Xiaomi Redmi Note 12"], ["Xiaomi Redmi Note 12"]], { added: 3, models: 2, createdModels: [], createdBrands: [] }]);
+    reply = await call("POST", "/device-models/resolve", { names: ["SAMSUNG á37", "a37", "Redmi Note 12", "Samsung A99", "G54"] }, maker);
+    assert.deepEqual(reply.body.result.rows.map((row: { model: { name: string } | null; proposal: { brand: string; brandExists: boolean } }) => row.model?.name ?? [row.proposal.brand, row.proposal.brandExists]), ["Galaxy A37", "Galaxy A37", "Redmi Note 12", ["Samsung", true], ["", false]]);
+    reply = await call("POST", "/device-models/resolve", { names: ["Samsung A37"] }, other);
+    assert.equal(reply.body.result.rows[0].model, null, "another account's models are not seen");
+    const plain = await create("Sin modelos", [line("P-1", "Uno")]);
+    assert.ok(plain.status === 200 && !("compatibilities" in plain.body.result.result), "without models the answer is the earlier one");
+    passed.push("I-10b: «Agregar variantes» reuses models by id, name, alias and without accents; the names pasted are recognised (only the account's own); without models the answer does not change");
+
+    // The limit: 100 variants with 30 models each (20 of their own), 300 models of them new. 101 refused.
+    const big = Array.from({ length: 100 }, (_, index) => line(`B-${index}`, `V${index}`, Array.from({ length: 20 }, (_, at) => named(`Marca ${at % 10}`, `M${(index * 20 + at) % 300}`)), { initialStock: 1 }));
+    const usual = Array.from({ length: 100 }, (_, index) => line(`U-${index}`, `V${index}`, Array.from({ length: 4 }, (_, at) => named("Usual", `M${(index + at) % 80}`)), { initialStock: 1 }));
+    const usualStart = performance.now();
+    reply = await create("Habitual", usual, { compatibleModelsForAll: [named("Usual", "Común")] });
+    timings.quickUsualMs = Math.round(performance.now() - usualStart);
+    assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added], [200, 500]);
+    const bigCommon = Array.from({ length: 10 }, (_, at) => named("Común", `C${at}`));
+    const begun = performance.now();
+    reply = await create("Grande", big, { compatibleModelsForAll: bigCommon });
+    timings.quickModelsMs = Math.round(performance.now() - begun);
+    assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added, reply.body.result?.result.compatibilities?.createdModels.length], [200, 3000, 310], JSON.stringify(reply.body).slice(0, 300));
+    assert.ok(timings.quickModelsMs < 20000, `100 variants with 3000 compatibilities: ${timings.quickModelsMs} ms`);
+    const beforeMany = await state();
+    reply = await create("Pasa", [...big, big[0]!]);
+    assert.deepEqual([reply.status, reply.body.error], [400, "VARIANT_LIMIT"]);
+    assert.deepEqual(await state(), beforeMany);
+    passed.push(`I-10b: 100 variants with 30 models each (3000 compatibilities, 310 new models) in one operation in ${timings.quickModelsMs} ms; 101 variants refused`);
+
     console.log(JSON.stringify({ success: true, stages: passed.length, passed, i10Timings: timings }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }
 }

@@ -132,6 +132,29 @@ const insertQuick = (p, rows) => {
   }
   return { variantIds, entries, totals: { variants: rows.length, stock, valueAtCost: value.toString(), entriesWithoutCost: withoutCost } };
 };
+// I-10b (contract 9.16): the models of the rows and of all of them, in the same operation; names compared without capitals nor accents.
+const foldDevice = text => text.normalize("NFD").replace(/\p{Mn}/gu, "").trim().replace(/\s+/g, " ").toLowerCase();
+const quickModels = body => {
+  if (!body.compatibleModelsForAll && !body.variants.some(r => r.compatibleModels)) return null;
+  const createdModels = [], planned = [...models];
+  const perRow = body.variants.map(r => [...new Set([...(r.compatibleModels ?? []), ...(body.compatibleModelsForAll ?? [])].map(input => {
+    const known = input.modelId ? planned.find(m => m.id === input.modelId) : planned.find(m => foldDevice(m.brand) === foldDevice(input.brandName) && [m.name, m.alias].filter(Boolean).some(n => foldDevice(n) === foldDevice(input.modelName)));
+    if (known) return known;
+    if (input.modelId) throw new Fail(404, "MODEL_NOT_FOUND", { modelIds: [input.modelId] });
+    const model = { id: randomUUID(), name: input.modelName, alias: "", brand: input.brandName }; planned.push(model); createdModels.push(model); return model;
+  }))]);
+  return { perRow, createdModels };
+};
+const addQuickModels = (plan, variantIds) => {
+  if (!plan) return {};
+  models.push(...plan.createdModels); let added = 0;
+  variantIds.forEach((itemId, at) => plan.perRow[at].forEach(m => { compat.push({ itemId, modelId: m.id, status: "VERIFIED" }); compatEvents.push({ itemId, id: randomUUID(), occurredAt: now(), action: "ADDED", model: m.name }); added++; }));
+  return { compatibilities: { added, models: new Set(plan.perRow.flat()).size, createdModels: plan.createdModels.map(m => ({ modelId: m.id, name: m.name, brand: m.brand })), createdBrands: [] } };
+};
+const resolveNames = names => names.map(name => {
+  const words = name.trim().split(/\s+/), model = models.find(m => [m.name, m.alias].filter(Boolean).some(n => [n, `${m.brand} ${n}`].some(full => foldDevice(full) === foldDevice(name))));
+  return { name, model: model ? { modelId: model.id, name: model.name, brand: model.brand } : null, proposal: { brand: words.length > 1 ? words[0] : "", model: words.length > 1 ? words.slice(1).join(" ") : words[0], brandExists: false } };
+});
 const skuWords = text => [...text].map(c => { const i = FROM.indexOf(c); return i < 0 ? c : TO[i]; }).join("").toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
 const skuCode = (words, first, rest, max) => words.map((w, i) => /\d/.test(w) ? w.slice(0, 5) : w.slice(0, i ? rest : first)).join("").slice(0, max);
 const suggestSkus = body => {
@@ -221,17 +244,18 @@ function mutate(method, url, body) {
     if (count) throw new Fail(409, "CATEGORY_IN_USE", { productCount: count });
     categories.splice(categories.indexOf(c), 1); return { deleted: { id: c.id } };
   });
+  if (method === "POST" && p === "/api/inventory/device-models/resolve") return { status: 200, body: { result: { rows: resolveNames(body.names) } } };
   if (method === "POST" && p === "/api/inventory/skus/suggest") return { status: 200, body: { result: { rows: suggestSkus(body) } } };
   if (method === "POST" && p === "/api/inventory/products/quick") return writeOnce(body, () => {
     if (body.product.categoryId && !categories.some(c => c.id === body.product.categoryId)) throw new Fail(404, "CATEGORY_NOT_FOUND");
-    quickCheck(body.product.kind, body.variants, []);
+    quickCheck(body.product.kind, body.variants, []); const plan = quickModels(body);
     const created = product(body.product.name, { kind: body.product.kind, brand: body.product.brand, description: body.product.description, categoryId: body.product.categoryId });
-    const result = insertQuick(created, body.variants); return { product: view(created), ...result };
+    const result = insertQuick(created, body.variants), added = addQuickModels(plan, result.variantIds); return { product: view(created), ...result, ...added };
   });
   if ((m = p.match(/^\/api\/inventory\/products\/([^/]+)\/variants\/bulk$/)) && method === "POST") return writeOnce(body, () => {
     const target = ownedProduct(m[1]); if (target.status === "ARCHIVED") throw new Fail(409, "PRODUCT_ARCHIVED");
-    quickCheck(target.kind, body.variants, variantsOf(target).map(v => quickKey(v.attributes)));
-    const result = insertQuick(target, body.variants); target.version++; return { product: view(target), ...result };
+    quickCheck(target.kind, body.variants, variantsOf(target).map(v => quickKey(v.attributes))); const plan = quickModels(body);
+    const result = insertQuick(target, body.variants), added = addQuickModels(plan, result.variantIds); target.version++; return { product: view(target), ...result, ...added };
   });
   if (method === "POST" && p === "/api/inventory/products") return writeOnce(body, () => {
     // I-3 sends no kind for a product by quantity; I-7 sends kind SERVICE for a service.
@@ -1050,15 +1074,15 @@ try {
       if (width === 1440) {
         await paste("#list-0-name", five.map((name, i) => `${name}\t\t${i + 1}`).join("\n"));
         await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5`, "cinco filas");
-        assert.equal(await evaluate(`Boolean(document.querySelector('[data-second-column]'))`), false, "three columns: no question");
+        assert.equal(await evaluate(`Boolean(document.querySelector('[data-paste-column]'))`), false, "three columns: no question");
       } else {
         // Two columns (name and stock): the second is the code by default; one line asks, and «Stock» moves it.
         await paste("#list-0-name", five.map((name, i) => `${name}\t${i + 1}`).join("\n"));
-        await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5&&document.querySelector('[data-second-as="sku"]')?.getAttribute('aria-pressed')==="true"&&document.querySelector('#list-0-sku').value==="1"`, "código por defecto");
+        await waitFor(`document.querySelectorAll('[data-add-variants] [data-list-row]').length===5&&document.querySelector('[data-paste-column="2"] [data-column-as="sku"]')?.getAttribute('aria-pressed')==="true"&&document.querySelector('#list-0-sku').value==="1"`, "código por defecto");
         await noOverflow("375 px second column");
-        await evaluate(`document.querySelector('[data-second-column]').scrollIntoView({block:"center"})`);
+        await evaluate(`document.querySelector('[data-paste-column="2"]').scrollIntoView({block:"center"})`);
         await shot("375-segunda-columna");
-        await click(`document.querySelector('[data-second-as="initialStock"]')`, "Stock");
+        await click(`document.querySelector('[data-paste-column="2"] [data-column-as="initialStock"]')`, "Stock");
         await waitFor(`[0,1,2,3,4].every(i=>document.querySelector('#list-'+i+'-initialStock').value===String(i+1)&&document.querySelector('#list-'+i+'-sku').value==="")`, "la segunda columna como stock");
       }
       if (width === 1440) {
@@ -1179,6 +1203,100 @@ try {
       await fill("#inventory-search", " ");
       checks.push(`I-10 at ${tag} px: «También sirve para» in the ficha: «Agregar modelo» offers the account's iPhone 14 (added, chip with ×), «Crear "Samsung ${newName}"» with the brand on one line (created and added), × takes iPhone 14 out; «Historial» lists the three steps; «Agregar compatibilidad» for the 3 selected variants is one operation (2 added, 1 already had it); searching «${short}» shows «Sirve para ${newName}» on the forro A36; the list's selection opens the same dialog; no statuses nor evidences on screen`);
     }
+    // 12f. I-10b (contract 9.16): the models while creating, at 1440 and 375 px: typed in a row, the common field, a pasted column, the
+    // brand that is missing, the summary and one POST; then «A37» finds the new variants.
+    const chipsOf = id => evaluate(`[...document.querySelectorAll('[data-models-field="${id}"] [data-form-model]')].map(c=>[c.dataset.formModel,c.dataset.state])`);
+    const summaryOf = () => evaluate(`(document.querySelector('[data-models-summary]')?.innerText??"").replace(/\\s+/g," ").trim()`);
+    const key = async (name, windowsVirtualKeyCode) => { for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode, ...(name === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }); };
+    for (const width of [1440, 375]) {
+      const tag = String(width), n = width === 1440 ? "71" : "72", newName = `Forro Suave ${tag}`;
+      await viewport(width);
+      await go("/dashboard/inventario");
+      await waitFor(`document.querySelector('[data-product-row]')`, `lista ${tag}`);
+      await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
+      await waitFor(`document.querySelector('[data-new-product] [data-variant-list]')`, "lista de variantes");
+      await fill("#new-product-name", newName); await fill("#common-price", "20000");
+      // Typed in a row: one of the account, and a new one (its brand is the first word, on its own line; Enter creates it and does not send the form).
+      await fill("#list-0-name", "A36"); await fill("#list-1-name", "A56");
+      await fill("#list-0-models", "iphone 14");
+      await pick(`[data-model-option="${models[1].id}"]`, "iPhone 14 en la fila");
+      await waitFor(`document.querySelector('[data-models-field="list-0-models"] [data-form-model="Apple iPhone 14"][data-state="known"]')`, "chip de la fila");
+      await fill("#list-0-models", `Samsung S${n}`);
+      await waitFor(`document.querySelector('[data-model-option="create"]')`, "crear en la fila");
+      await evaluate(`document.querySelector('[data-list-row="0"]').scrollIntoView({block:"center"})`);
+      if (width === 375) await noOverflow("375 px models of a row");
+      await shot(`${tag}-modelos-en-la-fila`);
+      await evaluate(`document.querySelector('#list-0-models').focus()`); await key("Enter", 13);
+      await waitFor(`document.querySelector('[data-create-brand]')?.value==="Samsung"&&document.querySelector('[data-create-name]')?.value==="S${n}"`, "marca de la primera palabra");
+      await evaluate(`document.querySelector('[data-create-name]').focus()`); await key("Enter", 13);
+      await waitFor(`document.querySelector('[data-models-field="list-0-models"] [data-form-model="Samsung S${n}"][data-state="new"]')`, "modelo nuevo en la fila");
+      assert.equal(mutations.filter(m => m.path.endsWith("/products/quick") && m.body.product?.name === newName).length, 0, "Enter creates the chip, it does not send");
+      // Escape closes the suggestions, not the form.
+      await fill("#list-1-models", "iphone"); await waitFor(`document.querySelector('[data-model-option]')`, "sugerencias");
+      await evaluate(`document.querySelector('#list-1-models').focus()`); await key("Escape", 27);
+      await waitFor(`!document.querySelector('[data-model-options]')&&document.querySelector('[data-new-product]')`, "Escape cierra solo la lista");
+      await fill("#list-1-models", " ");
+      // The common field: the same new model again (counts once in the first row) and the other iPhone.
+      await fill("#common-models", "iphone 13 pro");
+      await pick(`[data-model-option="${models[0].id}"]`, "iPhone 13 Pro para todas");
+      assert.equal(await paste("#common-models", `sámsung s${n}, Samsung S${n}`), false, "a list pasted in the field makes chips");
+      await waitFor(`document.querySelectorAll('[data-models-field="common-models"] [data-form-model]').length===2&&!document.querySelector('[data-state="checking"]')`, "dos modelos para todas");
+      assert.equal(await summaryOf(), `También sirve para: 5 compatibilidades con 3 modelos. Modelo nuevo: Samsung S${n}.`);
+      await evaluate(`document.querySelector('[data-common-values]').scrollIntoView({block:"center"})`);
+      await shot(`${tag}-para-todas`);
+      // Pasted from Excel: name, stock and models separated by comma. The columns are asked as in I-9.
+      await paste("#list-2-name", [`A16\t3\tSamsung S${n}, Motorola G${n}`, `A26\t2\tmotorola g${n}; X${n}`, "A06\t1\t"].join("\r\n"));
+      await waitFor(`document.querySelectorAll('[data-list-row]').length===5&&document.querySelector('[data-paste-column="3"] [data-column-as="models"]')?.getAttribute('aria-pressed')==="true"`, "tercera columna: modelos");
+      await click(`document.querySelector('[data-paste-column="2"] [data-column-as="initialStock"]')`, "2.ª columna: Stock");
+      await waitFor(`document.querySelector('#list-2-initialStock').value==="3"&&document.querySelector('#list-2-sku').value===""&&!document.querySelector('[data-state="checking"]')`, "stock y modelos en su sitio");
+      assert.deepEqual([await chipsOf("list-2-models"), await chipsOf("list-3-models"), await chipsOf("list-4-models")],
+        [[[`Samsung S${n}`, "new"], [`Motorola G${n}`, "new"]], [[`Motorola G${n}`, "new"], [`X${n}`, "noBrand"]], []]);
+      await fill("#common-cost", "8000");
+      await waitFor(`(document.querySelector('[data-list-errors="3"]')?.innerText??"").includes("Escribe la marca de «X${n}».")`, "falta la marca");
+      if (width === 375) await noOverflow("375 px pasted models");
+      await evaluate(`document.querySelector('[data-paste-column="2"]').scrollIntoView({block:"end"})`);
+      await shot(`${tag}-pegar-modelos`);
+      await click(`document.querySelector('[data-models-field="list-3-models"] [data-state="noBrand"] [data-edit-model]')`, "escribir la marca");
+      await fill("[data-create-brand]", "Xiaomi");
+      await click(`document.querySelector('[data-create-confirm]')`, "Guardar");
+      await waitFor(`document.querySelector('[data-models-field="list-3-models"] [data-form-model="Xiaomi X${n}"][data-state="new"]')&&!document.querySelector('[data-list-errors]')`, "marca escrita");
+      await waitFor(`[...document.querySelectorAll('[data-new-product] [id$="-sku"][id^="list-"]')].every(i=>i.dataset.suggested)`, "códigos automáticos");
+      const said = await summaryOf();
+      assert.ok(said.startsWith("También sirve para: 14 compatibilidades con 5 modelos. 3 modelos nuevos: "), said);
+      await noOverflow(`${tag} px summary`);
+      await evaluate(`document.querySelector('[data-quick-summary]').scrollIntoView({block:"end"})`);
+      await shot(`${tag}-resumen-compatibilidades`);
+      await evaluate(`document.querySelector('[data-variant-list]').scrollIntoView({block:"start"})`);
+      await shot(`${tag}-lista-con-modelos`);
+      const modelsBefore = models.length;
+      await click(`document.querySelector('[data-submit-product]')`, "Crear producto con 5 variantes");
+      await waitText("Producto creado con 5 variantes y 6 unidades en existencia. Quedaron 14 compatibilidades en «También sirve para».");
+      const sent = last("/products/quick").body;
+      assert.equal(sent.compatibleModelsForAll.length, 2);
+      assert.deepEqual(sent.variants.map(v => v.compatibleModels?.length ?? 0), [2, 0, 2, 2, 0]);
+      assert.deepEqual(sent.variants[3].compatibleModels[1], { brandName: "Xiaomi", modelName: `X${n}` });
+      assert.equal(mutations.filter(m => m.path.endsWith("/inventory/compatibilities") && JSON.stringify(m.body).includes(`X${n}`)).length, 0, "one operation: no other write");
+      assert.equal(models.length, modelsBefore + 3, "three new models, once each");
+      await go("/dashboard/inventario");
+      await waitFor(`document.querySelector('[data-product-row]')`, "lista");
+      await fill("#inventory-search", `G${n}`);
+      await waitFor(`(document.querySelector('[data-product-row] [data-row-serves]')?.textContent??"").toLowerCase()==="sirve para g${n}"`, "la búsqueda las encuentra");
+      await fill("#inventory-search", " ");
+      // «Agregar variantes»: the same column and the common field.
+      const target = products.find(p => p.name === newName);
+      await go(`/dashboard/inventario?producto=${target.id}`);
+      await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent===${JSON.stringify(newName)}`, "ficha");
+      await click(inPanel("[data-add-variant]"), "Agregar variantes");
+      await waitFor(`document.querySelector('[data-add-variants] #list-0-models')&&document.querySelector('[data-add-variants] #common-models')`, "columna y campo común");
+      await paste("#list-0-name", `S24\tapple iphone 14, Samsung S${n}\nS25\tiPhone 14`);
+      await waitFor(`document.querySelectorAll('[data-add-variants] [data-state="known"]').length===3&&document.querySelector('[data-paste-column="2"] [data-column-as="models"]')?.getAttribute('aria-pressed')==="true"`, "todos de la cuenta");
+      assert.equal(await summaryOf(), "También sirve para: 3 compatibilidades con 2 modelos que ya tienes.");
+      await waitFor(`[...document.querySelectorAll('[data-add-variants] [id$="-sku"][id^="list-"]')].every(i=>i.dataset.suggested)`, "códigos automáticos");
+      await click(`document.querySelector('[data-add-variants] [data-submit-product]')`, "Agregar 2 variantes");
+      await waitText("Variantes agregadas con 2 variantes");
+      assert.deepEqual(last("/variants/bulk").body.variants.map(v => v.compatibleModels.map(m => m.modelId === models[1].id)), [[true, false], [true]]);
+      checks.push(`I-10b at ${tag} px: «También sirve para» in the list: one of the account and «Crear "Samsung S${n}"» typed in a row (Enter and Escape stay in the field); «Todas sirven también para» with a pasted list; three columns pasted (name, stock, models) with «La 2.ª / 3.ª columna es»; a model without brand is marked in its row and gets it from its chip; the summary says 14 compatibilities and the 3 new models; one POST creates everything and the search finds it; «Agregar variantes» recognises the pasted models of the account`);
+    }
     await noRawCodes();
     const screen = await text();
     for (const word of ["Pendiente", "Verificada", "Retirada", "Rechazada", "evidencia", "COMPATIBILITY_"]) assert.ok(!screen.includes(word), `no ${word} on screen`);
@@ -1200,7 +1318,7 @@ try {
 
     await noRawCodes();
     assert.deepEqual(unknown, [], "every request was expected");
-    assert.ok(mutations.filter(m => !m.path.endsWith("/movements") && !m.path.endsWith("/skus/suggest")).every(m => m.body.operationId && m.body.requestId), "v2 writes carry operationId and requestId");
+    assert.ok(mutations.filter(m => !m.path.endsWith("/movements") && !m.path.endsWith("/skus/suggest") && !m.path.endsWith("/device-models/resolve")).every(m => m.body.operationId && m.body.requestId), "v2 writes carry operationId and requestId");
   });
   console.log(JSON.stringify({ success: true, checks, productionAccess: false }, null, 2));
 } catch (error) {

@@ -2,6 +2,7 @@
 // without a browser. The common values are copied to each row (owner's decision of 09/12/2026: copied, not inherited); after saving,
 // every variant is on its own. Money stays as text of digits; arithmetic is BigInt; the server checks everything again.
 import { amountText, parseAmountText } from "./pos-ui.mjs";
+import { modelsBody, modelsProblem, pastedModels } from "./quick-models-ui.mjs";
 
 // I-9: up to 100 variants per operation (the API's QUICK_VARIANTS_MAX); 50 before.
 export const QUICK_MAX = 100;
@@ -105,7 +106,7 @@ export function summaryText(summary, kind) {
  * The form → the body of POST /inventory/products/quick (or of /variants/bulk without `product`), or the errors to show: general ones
  * and, per row (by key), the ones of that row.
  */
-export function quickRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributes, common, rows }) {
+export function quickRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributes, common, rows, forAll = [] }) {
   const errors = [], rowErrors = {};
   if (mode === "new" && !String(name ?? "").trim()) errors.push("Escribe el nombre del producto.");
   // An attribute with a name and no values is left out (the form starts with «Diseño»); values without a name are an error.
@@ -140,10 +141,18 @@ export function quickRequest({ mode = "new", kind, name, categoryId = null, bran
     return { sku: row.sku.trim(), ...(row.barcode.trim() ? { barcode: row.barcode.trim() } : {}), attributes: row.attributes, condition: common.condition, minimumStock: minimum ?? 0,
       ...(warranty !== null ? { warrantyDays: warranty } : {}), ...(price !== null ? { price: price.toString() } : {}), ...(cost !== null ? { cost: cost.toString() } : {}), initialStock: initial ?? 0 };
   });
+  errors.push(...forAllErrors(forAll));
   if (Object.keys(rowErrors).length) errors.push(Object.keys(rowErrors).length === 1 ? "Revisa la fila marcada." : `Revisa las ${Object.keys(rowErrors).length} filas marcadas.`);
   if (errors.length) return { errors, rowErrors, body: null };
   const product = { name: String(name).trim(), kind, categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
-  return { errors, rowErrors, body: mode === "new" ? { product, variants } : { variants } };
+  return { errors, rowErrors, body: { ...(mode === "new" ? { product } : {}), variants, ...forAllBody(forAll) } };
+}
+// I-10b: «Todas sirven también para». Sent only when there is something, so a creation without models is the earlier one.
+const forAllBody = forAll => forAll.length ? { compatibleModelsForAll: modelsBody(forAll) } : {};
+const CHECKING = "Espera un momento: se están comprobando los modelos.";
+function forAllErrors(forAll) {
+  const problem = modelsProblem(forAll);
+  return [...(problem ? [`Todas sirven también para: ${problem}`] : []), ...(forAll.some(model => model.state === "checking") ? [CHECKING] : [])];
 }
 /** The rows for POST /inventory/skus/suggest: a SKU typed by hand is checked; the others get one. */
 export const skuRows = rows => rows.map(row => ({ attributes: row.attributes, sku: row.skuEdited ? row.sku.trim() : null }));
@@ -157,10 +166,14 @@ export function applySkuSuggestions(rows, value) {
 export function parseQuickResult(value) {
   const result = value?.result?.result;
   if (!result || typeof result !== "object" || typeof result.product?.id !== "string" || !Array.isArray(result.variantIds) || !result.totals) throw new Error("No se pudo validar la respuesta.");
-  return { productId: result.product.id, variantIds: result.variantIds, totals: result.totals };
+  return { productId: result.product.id, variantIds: result.variantIds, totals: result.totals, compatibilities: Number.isSafeInteger(result.compatibilities?.added) ? { added: result.compatibilities.added } : null };
 }
 /** What the page says after saving. */
-export function createdMessage(kind, totals, mode = "new") {
+export function createdMessage(kind, totals, mode = "new", compatibilities = null) {
+  const base = createdText(kind, totals, mode);
+  return compatibilities?.added ? `${base} ${compatibilities.added === 1 ? "Quedó 1 compatibilidad" : `Quedaron ${compatibilities.added} compatibilidades`} en «También sirve para».` : base;
+}
+function createdText(kind, totals, mode) {
   const what = mode === "new" ? "Producto creado" : totals.variants === 1 ? "Variante agregada" : "Variantes agregadas";
   const count = `${totals.variants} ${totals.variants === 1 ? "variante" : "variantes"}`;
   if (kind === "UNIT") return `${what} con ${count}. Registra los IMEI de cada equipo en la pestaña Equipos.`;
@@ -228,64 +241,67 @@ let listSequence = 0;
 /** An empty row of the list with the common values. */
 export function listRow(common, values = {}) {
   return { key: `list-${++listSequence}`, name: "", attributes: [], price: common.price, cost: common.cost, minimumStock: common.minimumStock, initialStock: "",
-    sku: "", barcode: "", touched: [], skuEdited: false, skuState: null, suggested: "", ...values };
+    sku: "", barcode: "", touched: [], skuEdited: false, skuState: null, suggested: "", models: [], ...values };
 }
 /** A row without anything typed: it is left out. */
-export const blankRow = row => !typedName(row.name) && !row.sku.trim() && !row.barcode.trim() && !String(row.initialStock ?? "").trim();
+export const blankRow = row => !typedName(row.name) && !row.sku.trim() && !row.barcode.trim() && !String(row.initialStock ?? "").trim() && !row.models?.length;
 
 /**
- * Text pasted from Excel or from a list → one line per non-empty line, with the cells split by tab: name, code and stock.
- * A cell that is not there stays undefined (the row keeps what it had).
+ * Text pasted from Excel or from a list → one line per non-empty line, with the cells split by tab: the name and up to three more
+ * columns (code, stock and, since I-10b, the models of «También sirve para»).
  */
 export function parsePaste(text) {
   const lines = [];
   for (const raw of String(text ?? "").split(/\r\n|\n|\r/)) {
     const cells = raw.split("\t").map(cell => cell.trim());
-    if (!cells.some(Boolean)) continue;
-    lines.push({ name: typedName(cells[0]), ...(cells.length > 1 ? { sku: cells[1] } : {}), ...(cells.length > 2 ? { initialStock: cells[2].replace(/[.,]0+$/, "") } : {}) });
+    if (cells.some(Boolean)) lines.push({ name: typedName(cells[0]), cells: cells.slice(1, 4) });
   }
   return lines;
 }
 /** Several lines or a tab: the paste makes rows (one line without tabs is typed as usual). */
 export const pasteMakesRows = text => /[\t\r\n]/.test(String(text ?? "").replace(/[\r\n]+$/, ""));
-const fillRow = (row, line) => ({ ...row, name: line.name,
-  ...(line.sku !== undefined ? { sku: line.sku, skuEdited: line.sku !== "", skuState: null } : {}),
-  ...(line.initialStock !== undefined ? { initialStock: line.initialStock } : {}) });
+const asStock = cell => cell.replace(/[.,]0+$/, "");
+const COLUMN_ROLES = ["sku", "initialStock", "models"];
+/**
+ * What each column after the name is, until the owner says otherwise: code and stock, as in I-9. I-10b: a second column with lists («A37,
+ * A57») or a third one that is not a number are the models; a fourth one always is.
+ */
+export function guessColumns(lines) {
+  const count = Math.max(0, ...lines.map(line => line.cells.length)), column = at => lines.map(line => line.cells[at] ?? "").filter(Boolean);
+  if (count === 1) return [column(0).some(cell => /[,;]\s*\p{L}/u.test(cell)) ? "models" : "sku"];
+  if (count === 2) return ["sku", column(1).some(cell => /\p{L}/u.test(cell)) ? "models" : "initialStock"];
+  return COLUMN_ROLES.slice(0, count);
+}
+/** The cells of a row in their fields. `reset`: the fields without a column go back to empty (the owner changed what a column is). */
+function fillCells(row, cells, roles, reset) {
+  const cell = role => { const at = roles.indexOf(role); return at === -1 ? (reset ? "" : undefined) : cells[at] ?? (reset ? "" : undefined); };
+  const sku = cell("sku"), stock = cell("initialStock"), models = cell("models");
+  return { ...row, ...(sku !== undefined ? { sku, skuEdited: sku !== "", skuState: null } : {}), ...(stock !== undefined ? { initialStock: asStock(stock) } : {}),
+    ...(models !== undefined ? { models: pastedModels(models) } : {}) };
+}
 /**
  * The paste at row `index`: the first line goes to that row, the others become rows right after it; the empty rows after it are dropped.
  * At most QUICK_MAX rows with something typed: `overflow` says how many lines were left out.
  */
 export function pasteIntoList(rows, index, text, common) {
   const lines = parsePaste(text);
-  if (!lines.length) return { rows, pasted: 0, overflow: 0 };
+  if (!lines.length) return { rows, pasted: 0, overflow: 0, columns: null };
   const before = rows.slice(0, index), after = rows.slice(index + 1).filter(row => !blankRow(row));
   const room = Math.max(0, QUICK_MAX - before.filter(row => !blankRow(row)).length - after.length);
   const kept = lines.slice(0, room);
-  if (!kept.length) return { rows, pasted: 0, overflow: lines.length, secondColumn: null };
+  if (!kept.length) return { rows, pasted: 0, overflow: lines.length, columns: null };
   const target = rows[index] ?? listRow(common);
-  const filled = [fillRow(target, kept[0]), ...kept.slice(1).map(line => fillRow(listRow(common), line))];
-  // Two columns: the second is the code by default; the form asks in one line whether it is the stock (owner's decision of 11/12/2026).
-  const secondColumn = pasteColumns(text) === 2 ? Object.fromEntries(filled.map((row, at) => [row.key, kept[at].sku ?? ""])) : null;
-  return { rows: [...before, ...filled, ...after], pasted: kept.length, overflow: lines.length - kept.length, secondColumn };
+  const roles = guessColumns(lines), fill = (row, line) => fillCells({ ...row, name: line.name }, line.cells, roles, false);
+  const filled = [fill(target, kept[0]), ...kept.slice(1).map(line => fill(listRow(common), line))];
+  // The form asks in one line what each column is (owner's decision of 11/12/2026 for two columns; I-10b: also when one is the models).
+  // Name, code and stock, as always: nothing to ask.
+  const ask = roles.length === 1 || roles.includes("models");
+  return { rows: [...before, ...filled, ...after], pasted: kept.length, overflow: lines.length - kept.length, columns: ask ? { roles, cells: Object.fromEntries(filled.map((row, at) => [row.key, kept[at].cells])) } : null };
 }
-/** The most cells a pasted line has (1 = a list, 2 = name and code or stock, 3 = name, code and stock). */
-export function pasteColumns(text) {
-  let most = 0;
-  for (const raw of String(text ?? "").split(/\r\n|\n|\r/)) if (raw.trim()) most = Math.max(most, raw.split("\t").length);
-  return most;
-}
-/**
- * The answer to «La segunda columna es: Código / Stock» for the rows of the last paste (`values`: their second cell, by key): as code it
- * goes to the code (and the stock is left empty); as stock, to the initial stock (and the code goes back to automatic).
- */
-export function secondColumnAs(rows, values, as) {
-  return rows.map(row => {
-    if (!(row.key in values)) return row;
-    const value = values[row.key];
-    return as === "initialStock" ? { ...row, initialStock: value.replace(/[.,]0+$/, ""), sku: "", skuEdited: false, skuState: null }
-      : { ...row, sku: value, skuEdited: value !== "", skuState: null, initialStock: "" };
-  });
-}
+/** The answer to «La 2.ª columna es: …»: another column with that role takes the earlier one of this. */
+export const columnAs = (columns, at, role) => ({ ...columns, roles: columns.roles.map((other, index) => index === at ? role : other === role ? columns.roles[at] : other) });
+/** The rows of the last paste with their cells where the columns say; a field without a column goes back to empty (the code, to automatic). */
+export const applyColumns = (rows, columns) => rows.map(row => row.key in columns.cells ? fillCells(row, columns.cells[row.key], columns.roles, true) : row);
 export const overflowText = (pasted, overflow) =>
   `Pegaste ${pasted + overflow} filas y el máximo es ${QUICK_MAX} por operación: ${overflow === 1 ? "sobra 1" : `sobran ${overflow}`}. Guarda estas y agrega el resto después con «Agregar variantes».`;
 /** A cell of a list row: the price, cost and minimum count as touched (the common value no longer goes there). */
@@ -326,7 +342,7 @@ export const listSku = row => row.sku.trim() || row.suggested || "";
  * typing; `pending` are the ones that only show after trying to save (a row without a name, a code not suggested yet).
  * `existing` are the names of the variants the reference already has (to add to it).
  */
-export function listRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributeName, common, rows, existing = [], referenceName = "" }) {
+export function listRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributeName, common, rows, existing = [], referenceName = "", forAll = [] }) {
   const errors = [], rowErrors = {}, pending = {};
   const add = (target, key, problem) => { (target[key] ??= []).push(problem); };
   if (mode === "new" && !String(name ?? "").trim()) errors.push("Escribe el nombre del producto.");
@@ -368,15 +384,20 @@ export function listRequest({ mode = "new", kind, name, categoryId = null, brand
     if (initial === null) say("El stock inicial es un número entero, 0 o más.");
     // I-8c: stock that enters needs its cost (0 is a cost).
     else if (initial > 0 && cost === null && !String(row.cost ?? "").trim()) say("Con stock inicial, escribe el costo (puede ser 0).");
+    const models = row.models ?? [], modelProblem = modelsProblem(models, forAll);
+    if (modelProblem) say(modelProblem);
+    if (models.some(model => model.state === "checking")) add(pending, row.key, CHECKING);
     return { sku: listSku(row), ...(row.barcode.trim() ? { barcode: row.barcode.trim() } : {}), attributes: row.attributes, condition: common.condition, minimumStock: minimum ?? 0,
-      ...(warranty !== null ? { warrantyDays: warranty } : {}), ...(price !== null ? { price: price.toString() } : {}), ...(cost !== null ? { cost: cost.toString() } : {}), initialStock: initial ?? 0 };
+      ...(warranty !== null ? { warrantyDays: warranty } : {}), ...(price !== null ? { price: price.toString() } : {}), ...(cost !== null ? { cost: cost.toString() } : {}), initialStock: initial ?? 0,
+      ...(models.length ? { compatibleModels: modelsBody(models) } : {}) };
   });
+  errors.push(...forAllErrors(forAll));
   const marked = new Set([...Object.keys(rowErrors), ...Object.keys(pending)]).size;
   if (marked) errors.push(marked === 1 ? "Revisa la fila marcada." : `Revisa las ${marked} filas marcadas.`);
   const summary = quickSummary(variants.map(row => ({ ...row, initialStock: kind === "QUANTITY" ? (String(row.initialStock ?? "").trim() || "0") : "0" })), kind);
   if (errors.length) return { errors, rowErrors, pending, body: null, variants, summary };
   const product = { name: String(name).trim(), kind, categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
-  return { errors, rowErrors, pending, variants, summary, body: mode === "new" ? { product, variants: body } : { variants: body } };
+  return { errors, rowErrors, pending, variants, summary, body: { ...(mode === "new" ? { product } : {}), variants: body, ...forAllBody(forAll) } };
 }
 /** The attribute the list uses to add to a reference: the first one of its variants, else «Modelo». */
 export const listAttributeOf = product => product?.variants?.find(variant => variant.attributes.length)?.attributes[0]?.name ?? LIST_ATTRIBUTE;

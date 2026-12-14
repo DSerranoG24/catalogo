@@ -2,6 +2,10 @@
 import assert from "node:assert/strict";
 import { COMPATIBILITY_MAX, addedText, compactKey, confirmedText, storeNote, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseCompatibilityRemove,
   parseCompatibleModels, parseDeviceSuggest, parseMatchedModels, servesForText, suggestionOptions } from "../lib/item-compatibilities-ui.mjs";
+import { applyResolved, foldName, isModelList, knownModel, localProposal, modelsProblem, modelsSummary, modelsSummaryText, MODELS_MAX, namedModel, newModelsText, parseResolvedModels, pastedModels, pickedModel, replaceModel,
+  splitModelNames, textsToCheck } from "../lib/quick-models-ui.mjs";
+import { blankRow, createdMessage, listRequest, listRow, quickRequest } from "../lib/inventory-quick-ui.mjs";
+import { inventoryFailure } from "../lib/inventory-v2-ui.mjs";
 import { parseProduct } from "../lib/inventory-v2-ui.mjs";
 
 const a37 = { modelId: "m1", name: "Galaxy A37", brand: "Samsung", pending: false }, a37b = { modelId: "m2", name: "A37", brand: "Samsung", pending: false };
@@ -51,3 +55,56 @@ assert.throws(() => parseCompatibilityHistory({ result: { items: [{ id: "e", occ
 assert.equal(COMPATIBILITY_MAX, 100);
 assert.equal(limitText(101), "Elegiste 101 variantes. Puedes agregar un modelo a hasta 100 a la vez.");
 console.log("I-10 «También sirve para» (panel): ok");
+
+// ---- I-10b (contract 9.16): the models in «Nuevo producto» and «Agregar variantes» ----
+const samsung = { modelId: "a37", name: "Galaxy A37", brand: "Samsung" };
+assert.deepEqual(splitModelNames(" Samsung A37,  samsung  á37 ;iPhone 13\n,"), ["Samsung A37", "iPhone 13"], "commas, semicolons and lines; a repeat without capitals nor accents once");
+assert.notEqual(foldName("Galaxy S20"), foldName("Galaxy S20+"), "signs count");
+assert.deepEqual([isModelList("Samsung A37"), isModelList("A37, A57"), isModelList("A37\n")], [false, true, false]);
+assert.deepEqual(localProposal("Motorola Moto G54"), { brand: "Motorola", model: "Moto G54" });
+// Pasted: checked against the account's models; known, new (first word = brand) or without brand.
+let chips = pastedModels("samsung a37, Motorola G54, A99");
+assert.deepEqual(chips.map(model => model.state), ["checking", "checking", "checking"]);
+const texts = textsToCheck([chips, pastedModels("SAMSUNG A37")]);
+assert.deepEqual(texts.map(foldName), ["samsung a37", "motorola g54", "a99"], "each text once");
+const answers = parseResolvedModels({ result: { rows: [{ name: texts[0], model: samsung, proposal: { brand: "Samsung", model: "a37" } }, { name: texts[1], model: null, proposal: { brand: "Motorola", model: "G54" } }, { name: texts[2], model: null, proposal: { brand: "", model: "A99" } }] } }, texts);
+chips = applyResolved(chips, answers);
+assert.deepEqual(chips.map(model => [model.label, model.state, model.model]), [["Samsung Galaxy A37", "known", { modelId: "a37" }], ["Motorola G54", "new", { brandName: "Motorola", modelName: "G54" }], ["A99", "noBrand", null]]);
+assert.equal(applyResolved(chips, answers), chips, "nothing to check: the same list");
+assert.throws(() => parseResolvedModels({ result: { rows: [] } }, texts), /modelos/);
+assert.equal(modelsProblem(chips), "Escribe la marca de «A99».");
+// The brand, written once, goes wherever that model is; a model named by the owner that exists becomes the account's.
+const fixed = replaceModel(chips, chips[2].key, namedModel("Samsung", "A99", "checking"));
+assert.deepEqual([fixed[2].label, fixed[2].state, replaceModel(chips, "otro", fixed[2]) === chips], ["Samsung A99", "checking", true]);
+assert.deepEqual(applyResolved(fixed, new Map([["samsung a99", { model: samsung, proposal: { brand: "Samsung", model: "A99" } }]])).map(model => model.label), ["Samsung Galaxy A37", "Motorola G54"], "the same model once");
+assert.equal(applyResolved(fixed, new Map([["samsung a99", { model: null, proposal: { brand: "x", model: "y" } }]]))[2].label, "Samsung A99", "the brand and model written by the owner stay");
+assert.equal(pickedModel({ model: { modelId: "a37" }, label: "Samsung Galaxy A37" }).state, "known");
+assert.equal(pickedModel({ model: { brandName: "Samsung", modelName: "A99" }, label: "Samsung A99" }).state, "checking");
+// What is created: row and common together, the same model once.
+const ready = chips.slice(0, 2), all = [namedModel("MOTOROLA", "g54"), namedModel("Xiaomi", "Note 13")];
+const summary = modelsSummary([ready, [], [ready[0]]], all);
+assert.deepEqual(summary, { added: 3 + 2 + 3, models: 3, created: ["Motorola G54", "Xiaomi Note 13"], checking: false });
+assert.equal(modelsSummaryText(summary), "8 compatibilidades con 3 modelos.");
+assert.equal(newModelsText(summary.created), "2 modelos nuevos: Motorola G54, Xiaomi Note 13.");
+assert.equal(modelsSummaryText(modelsSummary([[knownModel(samsung)]])), "1 compatibilidad con 1 modelo que ya tienes.");
+assert.equal(modelsSummaryText(modelsSummary([[]])), "");
+assert.match(modelsProblem(Array.from({ length: 20 }, (_, i) => namedModel("M", `a${i}`)), Array.from({ length: 11 }, (_, i) => namedModel("M", `b${i}`))), /más de 30/);
+assert.equal(MODELS_MAX, 30);
+// The bodies: only what is used; what is missing stops the creation with its text in the row.
+const common = { price: "25.000", cost: "", minimumStock: "0", initialStock: "0", warrantyDays: "0", condition: "NEW" };
+const form = { mode: "new", kind: "QUANTITY", name: "Forro", attributeName: "Modelo", common };
+let request = listRequest({ ...form, rows: [listRow(common, { name: "A36", sku: "A", models: ready }), listRow(common, { name: "A56", sku: "B" })], forAll: all.slice(1) });
+assert.deepEqual([request.body.variants[0].compatibleModels, "compatibleModels" in request.body.variants[1], request.body.compatibleModelsForAll], [[{ modelId: "a37" }, { brandName: "Motorola", modelName: "G54" }], false, [{ brandName: "Xiaomi", modelName: "Note 13" }]]);
+request = listRequest({ ...form, rows: [listRow(common, { name: "A36", sku: "A" })] });
+assert.deepEqual(Object.keys(request.body), ["product", "variants"], "without models, the body of always");
+request = listRequest({ ...form, rows: [listRow(common, { name: "A36", sku: "A", models: chips })] });
+assert.deepEqual([request.body, Object.values(request.rowErrors)], [null, [["Escribe la marca de «A99»."]]]);
+request = listRequest({ ...form, rows: [listRow(common, { name: "A36", sku: "A", models: pastedModels("X 1") })] });
+assert.deepEqual([request.body, Object.values(request.pending)], [null, [["Espera un momento: se están comprobando los modelos."]]]);
+assert.equal(listRequest({ ...form, rows: [listRow(common, { name: "A36", sku: "A" })], forAll: chips.slice(2) }).errors[0], "Todas sirven también para: Escribe la marca de «A99».");
+assert.equal(blankRow(listRow(common, { models: ready })), false, "a row with only models is not empty");
+const combined = quickRequest({ mode: "add", kind: "QUANTITY", attributes: [], common, rows: [{ key: "k", attributes: [], price: "1.000", cost: "", minimumStock: "0", initialStock: "0", sku: "A", barcode: "", touched: [], skuEdited: true, skuState: null }], forAll: all });
+assert.deepEqual([combined.body.compatibleModelsForAll.length, "product" in combined.body], [2, false], "also with the combinations");
+assert.match(createdMessage("QUANTITY", { variants: 2, stock: 3 }, "new", { added: 8 }), /en existencia\. Quedaron 8 compatibilidades en «También sirve para»\.$/);
+assert.match(inventoryFailure({ status: 400, code: "MODEL_LIMIT" }).detail, /30 modelos/);
+console.log("I-10b «También sirve para» al crear: ok");

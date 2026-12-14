@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isoDate } from "./expense.schema";
 import { deviceText } from "./compatibility.schema";
-import { COMPATIBILITY_VARIANTS_MAX } from "../services/item-compatibilities";
+import { COMPATIBILITY_VARIANTS_MAX, RESOLVE_NAMES_MAX, VARIANT_MODELS_MAX } from "../services/item-compatibilities";
 
 // Inventario v2, I-2 (docs/inventory-v2-contract.md). Strict bodies; money as strings of COP digits.
 const operation = { operationId: z.uuid(), requestId: z.uuid().optional() };
@@ -17,6 +17,18 @@ export const attributesSchema = z.array(z.object({ name: text(40), value: text(8
 export const skuSchema = z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).pipe(z.string().max(80));
 export const barcodeSchema = z.union([z.null(), z.string().trim().regex(/^[!-~]{1,64}$/)]);
 export const conditionSchema = z.enum(["NEW", "USED", "REFURBISHED"]);
+
+// ---- Compatible models (I-10, contract 9.15; also in the quick creation since I-10b, 9.16) ----
+/** An existing model of the account, or a brand and model by name (both reused when they exist, created when not). */
+const compatibleModelInput = z.union([
+  z.object({ modelId: z.uuid() }).strict(),
+  z.object({ brandName: deviceText(100), modelName: deviceText(160) }).strict(),
+]);
+/** I-10b: the models of a row of the quick creation, or of all of them. Omitted = none, so the bodies of the earlier panel keep their hash. */
+const compatibleModels = z.array(compatibleModelInput).min(1).max(VARIANT_MODELS_MAX).optional();
+export type CompatibleModelInput = z.infer<typeof compatibleModelInput>;
+/** I-10b: names written or pasted in the form: which models of the account they are. */
+export const resolveModelsSchema = z.object({ names: z.array(deviceText(261)).min(1).max(RESOLVE_NAMES_MAX) }).strict();
 
 // ---- Categories ----
 export const createCategorySchema = z.object({ ...operation, name: text(80), icon: optionalText(40).optional() }).strict();
@@ -69,7 +81,7 @@ export const createProductSchema = z.object({
  * since I-9 (the list of variants: e.g. a case for 67 phone models); 50 before.
  */
 export const QUICK_VARIANTS_MAX = 100;
-export const quickVariantSchema = z.object({ ...variantFields, initialStock: quantity.default(0) }).strict().refine(costNeedsPrice, { message: "El costo necesita un precio", path: ["cost"] });
+export const quickVariantSchema = z.object({ ...variantFields, initialStock: quantity.default(0), compatibleModels }).strict().refine(costNeedsPrice, { message: "El costo necesita un precio", path: ["cost"] });
 const quickVariants = z.array(quickVariantSchema).min(1).max(QUICK_VARIANTS_MAX);
 export const quickCreateSchema = z.object({
   ...operation,
@@ -81,8 +93,10 @@ export const quickCreateSchema = z.object({
     description: optionalText(2000).optional(),
   }).strict(),
   variants: quickVariants,
+  /** I-10b: «Todas sirven también para»: added to the models of every row. */
+  compatibleModelsForAll: compatibleModels,
 }).strict();
-export const addVariantsSchema = z.object({ ...operation, variants: quickVariants }).strict();
+export const addVariantsSchema = z.object({ ...operation, variants: quickVariants, compatibleModelsForAll: compatibleModels }).strict();
 /** I-8b: SKU suggestions (a read): rows with a SKU are checked; rows without one get a free one, unique in the account and in the list. */
 export const skuSuggestSchema = z.object({
   name: text(160),
@@ -211,11 +225,6 @@ export type UnitInput = z.infer<typeof unitInputSchema>;
 export type ProductListQuery = z.infer<typeof productListSchema>;
 
 // ---- I-10: «También sirve para» (contract 9.15) ----
-/** An existing model of the account, or a brand and model by name (both reused when they exist, created when not). */
-const compatibleModelInput = z.union([
-  z.object({ modelId: z.uuid() }).strict(),
-  z.object({ brandName: deviceText(100), modelName: deviceText(160) }).strict(),
-]);
 /** One to 100 variants (the panel checks the limit first with its own message: VARIANT_LIMIT). */
 export const addCompatibilitySchema = z.object({ ...operation, itemIds: z.array(z.uuid()).min(1).max(COMPATIBILITY_VARIANTS_MAX).refine(ids => new Set(ids).size === ids.length), model: compatibleModelInput }).strict();
 export const removeCompatibilitySchema = z.object({ ...operation, modelId: z.uuid() }).strict();

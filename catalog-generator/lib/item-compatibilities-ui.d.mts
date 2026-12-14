@@ -20,3 +20,5 @@ export function addedText(result: CompatibilityAdd, label?: string): string;
 export function limitText(count: number): string;
 export function confirmedText(label: string): string;
 export function storeNote(models: { pending: boolean }[]): string;
+/** What «Agregar modelo» gives back: an existing model, or a brand and a model by name (created when missing). */
+export type PickedModelInput = { model: { modelId: string } | { brandName: string; modelName: string }; label: string };

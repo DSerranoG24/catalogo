@@ -1,0 +1,26 @@
+import type { PickedModelInput } from "./item-compatibilities-ui.mjs";
+export const MODELS_MAX: number;
+export const RESOLVE_MAX: number;
+export type ModelInput = { modelId: string } | { brandName: string; modelName: string };
+/** A model of a row of the quick form (or of all of them). `text`: what is checked; `named`: the brand and model the owner wrote. */
+export type FormModel = { key: string; label: string; state: "known" | "new" | "noBrand" | "checking"; model: ModelInput | null; text: string; named: { brandName: string; modelName: string } | null };
+export type ResolvedModels = Map<string, { model: { modelId: string; name: string; brand: string } | null; proposal: { brand: string; model: string } }>;
+export type ModelsSummary = { added: number; models: number; created: string[]; checking: boolean };
+export function foldName(text: string): string;
+export function splitModelNames(text: string): string[];
+export function isModelList(text: string): boolean;
+export function knownModel(model: { modelId: string; name: string; brand: string }): FormModel;
+export function namedModel(brand: string, model: string, state?: "new" | "checking"): FormModel;
+export function pickedModel(picked: PickedModelInput): FormModel;
+export function pastedModels(text: string): FormModel[];
+export function addModels(list: FormModel[], added: FormModel[]): FormModel[];
+export function replaceModel(list: FormModel[], key: string, model: FormModel): FormModel[];
+export function textsToCheck(lists: FormModel[][]): string[];
+export function parseResolvedModels(value: unknown, texts: string[]): ResolvedModels;
+export function localProposal(text: string): { brand: string; model: string };
+export function applyResolved(list: FormModel[], answers: ResolvedModels): FormModel[];
+export function modelsProblem(own: FormModel[], forAll?: FormModel[]): string | null;
+export function modelsBody(list: FormModel[]): ModelInput[];
+export function modelsSummary(rows: FormModel[][], forAll?: FormModel[]): ModelsSummary;
+export function modelsSummaryText(summary: ModelsSummary): string;
+export function newModelsText(created: string[]): string;

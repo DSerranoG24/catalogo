@@ -1,4 +1,5 @@
 import type { Attribute, Condition, Kind, PriceChange, Variant } from "./inventory-v2-ui.mjs";
+import type { FormModel } from "./quick-models-ui.mjs";
 export const QUICK_MAX: number;
 export const ATTRIBUTES_MAX: number;
 export type CommonField = "price" | "cost" | "minimumStock" | "initialStock";
@@ -24,21 +25,24 @@ export function commonFromVariant(variant: Variant): Common;
 export type QuickSummary = { variants: number; stock: number; valueAtCost: string; withoutCost: number };
 export function quickSummary(rows: QuickRow[], kind: Kind): QuickSummary;
 export function summaryText(summary: QuickSummary, kind: Kind): string;
-export function quickRequest(input: { mode?: "new" | "add"; kind: Kind; name?: string; categoryId?: string | null; brand?: string; description?: string; attributes: AttributeDraft[]; common: Common; rows: QuickRow[] }):
+export function quickRequest(input: { mode?: "new" | "add"; kind: Kind; name?: string; categoryId?: string | null; brand?: string; description?: string; attributes: AttributeDraft[]; common: Common; rows: QuickRow[]; forAll?: FormModel[] }):
   { errors: string[]; rowErrors: Record<string, string[]>; body: Record<string, unknown> | null };
 export function skuRows(rows: QuickRow[]): { attributes: Attribute[]; sku: string | null }[];
 export function applySkuSuggestions(rows: QuickRow[], value: unknown): QuickRow[];
 export type QuickTotals = { variants: number; stock: number; valueAtCost: string; entriesWithoutCost: number };
-export function parseQuickResult(value: unknown): { productId: string; variantIds: string[]; totals: QuickTotals };
-export function createdMessage(kind: Kind, totals: QuickTotals, mode?: "new" | "add"): string;
+export function parseQuickResult(value: unknown): { productId: string; variantIds: string[]; totals: QuickTotals; compatibilities: { added: number } | null };
+export function createdMessage(kind: Kind, totals: QuickTotals, mode?: "new" | "add", compatibilities?: { added: number } | null): string;
 export function bulkEditRequest(variants: Variant[], input: { change?: PriceChange | null; cost?: string; minimumStock?: string }, kind?: Kind): { errors: string[]; body: Record<string, unknown> | null };
 
 // ---- I-9: «Lista de variantes» ----
 export const LIST_ATTRIBUTE: string;
 export type ListField = "price" | "cost" | "minimumStock";
 export const LIST_COMMON_FIELDS: ListField[];
-export type ListRow = QuickRow & { name: string; suggested: string };
-export type PastedLine = { name: string; sku?: string; initialStock?: string };
+export type ListRow = QuickRow & { name: string; suggested: string; models: FormModel[] };
+export type PastedLine = { name: string; cells: string[] };
+export type ColumnRole = "sku" | "initialStock" | "models";
+/** The columns after the name of the last paste: what each one is and the cells of each row, by key. */
+export type PastedColumns = { roles: ColumnRole[]; cells: Record<string, string[]> };
 export function repeatedAttribute(attributes: AttributeDraft[]): string | null;
 export function repeatedAttributeText(name: string): string;
 export function valuesOfAttribute(attributes: AttributeDraft[], name: string): string[];
@@ -47,9 +51,10 @@ export function listRow(common: Common, values?: Partial<ListRow>): ListRow;
 export function blankRow(row: ListRow): boolean;
 export function parsePaste(text: string): PastedLine[];
 export function pasteMakesRows(text: string): boolean;
-export function pasteIntoList(rows: ListRow[], index: number, text: string, common: Common): { rows: ListRow[]; pasted: number; overflow: number; secondColumn?: Record<string, string> | null };
-export function pasteColumns(text: string): number;
-export function secondColumnAs(rows: ListRow[], values: Record<string, string>, as: "sku" | "initialStock"): ListRow[];
+export function pasteIntoList(rows: ListRow[], index: number, text: string, common: Common): { rows: ListRow[]; pasted: number; overflow: number; columns: PastedColumns | null };
+export function guessColumns(lines: PastedLine[]): ColumnRole[];
+export function columnAs(columns: PastedColumns, at: number, role: ColumnRole): PastedColumns;
+export function applyColumns(rows: ListRow[], columns: PastedColumns): ListRow[];
 export function overflowText(pasted: number, overflow: number): string;
 export function editListRow(rows: ListRow[], key: string, field: "name" | "sku" | "initialStock" | "price" | "cost" | "minimumStock" | "barcode", value: string): ListRow[];
 export function ownValues(row: ListRow): boolean;
@@ -58,6 +63,6 @@ export function listSkuRows(variants: ListRow[]): { attributes: Attribute[]; sku
 export function applyListSuggestions(rows: ListRow[], variants: ListRow[], value: unknown): ListRow[];
 export function listSku(row: ListRow): string;
 export function listRequest(input: { mode?: "new" | "add"; kind: Kind; name?: string; categoryId?: string | null; brand?: string; description?: string; attributeName: string; common: Common; rows: ListRow[];
-  existing?: string[]; referenceName?: string }): { errors: string[]; rowErrors: Record<string, string[]>; pending: Record<string, string[]>; body: Record<string, unknown> | null; variants: ListRow[]; summary: QuickSummary };
+  existing?: string[]; referenceName?: string; forAll?: FormModel[] }): { errors: string[]; rowErrors: Record<string, string[]>; pending: Record<string, string[]>; body: Record<string, unknown> | null; variants: ListRow[]; summary: QuickSummary };
 export function listAttributeOf(product: { variants: { attributes: Attribute[] }[] } | null | undefined): string;
 export function existingNames(product: { variants: { name: string }[] } | null | undefined): string[];

@@ -406,6 +406,7 @@ const ERRORS = {
   COMPATIBILITY_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes agregar un modelo a hasta 100 variantes a la vez. Quita algunas y agrega el resto después.", action: null },
   MODEL_NOT_FOUND: { title: "No encontramos ese modelo", detail: "Búscalo de nuevo en «Agregar modelo».", action: null },
   DEVICE_RETIRED: { title: "Ese modelo ya no está en uso", detail: "Elige otro modelo o créalo con otro nombre.", action: null },
+  MODEL_LIMIT: { title: "Son demasiados modelos", detail: "Cada variante puede tener hasta 30 modelos en «También sirve para». Quita algunos.", action: null },
   COMPATIBILITY_NOT_FOUND: { title: "La variante ya no tiene ese modelo", detail: "Recarga la ficha para ver la lista actual.", action: "reload" },
   VARIANT_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes crear hasta 100 variantes a la vez. Quita filas o crea el resto después.", action: null },
   VARIANT_REPEATED: { title: "Dos variantes quedan con el mismo nombre", detail: "Cambia sus atributos o quita una. Si agregas a un producto, puede que ya tenga ese diseño.", action: null },

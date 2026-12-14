@@ -1,24 +1,47 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { History, Plus, Smartphone, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import { COMPATIBILITY_MAX, addedText, confirmedText, storeNote, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseDeviceSuggest, suggestionOptions,
-  type CompatibilityHistoryItem, type DeviceSuggest } from "@/lib/item-compatibilities-ui.mjs";
+  type CompatibilityHistoryItem, type DeviceSuggest, type PickedModelInput } from "@/lib/item-compatibilities-ui.mjs";
 import { inventoryFailure, variantLabel, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 
 // Inventario I-10 (docs/inventory-v2-contract.md, 9.15): «También sirve para». The owner never sees statuses nor evidences.
+const compactField = `min-h-11 w-full min-w-0 rounded-xl border border-[var(--vy-field-border)] bg-white px-2.5 text-[var(--vy-text)] ${focus}`;
 type Command = ReturnType<typeof useInventoryCommand>;
-/** What «Agregar modelo» gives back: an existing model, or a brand and a model by name (created when missing). */
-export type PickedModel = { model: { modelId: string } | { brandName: string; modelName: string }; label: string };
+export type PickedModel = PickedModelInput;
+
+/**
+ * The brand and the model of a new one. Not a <form>: the quick creation (I-10b) shows it inside its own. Enter saves it.
+ */
+export function NewModelEditor({ id, initial, title, action, disabled = false, narrow = false, onSave, onCancel }: { id: string; initial: { brand: string; model: string }; title: string; action: string; disabled?: boolean; narrow?: boolean;
+  onSave: (body: { brandName: string; modelName: string }) => void; onCancel: () => void }) {
+  const [brand, setBrand] = useState(initial.brand), [model, setModel] = useState(initial.model);
+  const body = createBody(brand, model);
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); if (body && !disabled) onSave(body); }
+    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); }
+  };
+  return <div role="group" aria-label={title} data-create-model data-escape-local
+    className={`grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] items-end gap-2 rounded-2xl bg-[var(--vy-surface-soft)] p-3 ${narrow ? "" : "sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto_auto]"}`}>
+    <p className="col-span-full text-sm font-semibold">{title}</p>
+    <label htmlFor={`${id}-brand`} className={label}>Marca<input id={`${id}-brand`} data-create-brand maxLength={100} value={brand} onChange={event => setBrand(event.target.value)} onKeyDown={onKey} className={field} /></label>
+    <label htmlFor={`${id}-model`} className={label}>Modelo<input id={`${id}-model`} data-create-name maxLength={160} value={model} onChange={event => setModel(event.target.value)} onKeyDown={onKey} className={field} /></label>
+    <button type="button" data-create-confirm disabled={!body || disabled} onClick={() => { if (body) onSave(body); }} className={`${primary} min-h-11 rounded-xl px-4`}>{action}</button>
+    <button type="button" onClick={onCancel} className={`${ghost} justify-center`}>Cancelar</button>
+    {!brand.trim() && <p className="col-span-full text-sm text-[#B42318]">Escribe la marca del modelo.</p>}
+  </div>;
+}
 
 /**
  * «Agregar modelo»: one field with the account's models and brands (by name or alias, without accents nor spaces) and, when the
- * model is not there, «Crear "Samsung A37"» with the brand on one line that can be changed.
+ * model is not there, «Crear "Samsung A37"» with the brand on one line that can be changed. `compact`: a cell of the list (I-10b).
  */
-export function AddModelField({ id, existingIds = [], disabled = false, onPick }: { id: string; existingIds?: string[]; disabled?: boolean; onPick: (picked: PickedModel) => void }) {
+export function AddModelField({ id, label: title = "Agregar modelo", compact = false, existingIds = [], disabled = false, onPick, onPaste, onEmptyEnter }: { id: string; label?: string; compact?: boolean; existingIds?: string[]; disabled?: boolean;
+  onPick: (picked: PickedModel) => void; onPaste?: (event: ClipboardEvent<HTMLInputElement>) => boolean; onEmptyEnter?: () => void }) {
   const [query, setQuery] = useState(""), [open, setOpen] = useState(false), [active, setActive] = useState(0);
   const [result, setResult] = useState<{ query: string; value: DeviceSuggest | null; error: string } | null>(null);
   const [creating, setCreating] = useState<{ brand: string; model: string; brandExists: boolean } | null>(null);
@@ -46,16 +69,15 @@ export function AddModelField({ id, existingIds = [], disabled = false, onPick }
   }
   function onKey(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setOpen(true); if (entries.length) setActive(value => (value + (event.key === "ArrowDown" ? 1 : -1) + entries.length) % entries.length); }
-    else if (event.key === "Enter") { event.preventDefault(); if (shown && entries.length) choose(Math.min(active, entries.length - 1)); }
+    else if (event.key === "Enter") { event.preventDefault(); if (shown && entries.length) choose(Math.min(active, entries.length - 1)); else if (!typed) onEmptyEnter?.(); }
     else if (event.key === "Escape") setOpen(false);
   }
-  const body = creating ? createBody(creating.brand, creating.model) : null;
-  return <div data-add-model-field className="relative space-y-2">
-    {!creating && <label htmlFor={id} className={label}>Agregar modelo
+  return <div data-add-model-field data-escape-local={shown || undefined} className="relative space-y-2">
+    {!creating && <label htmlFor={id} className={compact ? "grid min-w-0 gap-1 text-xs font-medium" : label}><span className={compact ? "lg:sr-only" : undefined}>{title}</span>
       <input id={id} role="combobox" aria-expanded={shown} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={shown && entries[active] ? `${listId}-${active}` : undefined}
         autoComplete="off" maxLength={160} disabled={disabled} value={query} placeholder="Ej.: Samsung A37" data-add-model
-        onChange={event => { setQuery(event.target.value); setOpen(true); setActive(0); }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={event => { if (!event.currentTarget.closest("[data-add-model-field]")?.contains(event.relatedTarget)) setOpen(false); }} onKeyDown={onKey} className={field} /></label>}
-    {shown && <ul id={listId} role="listbox" aria-label="Modelos" data-model-options className="absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-2xl border border-[var(--vy-border)] bg-white p-1 shadow-xl">
+        onChange={event => { setQuery(event.target.value); setOpen(true); setActive(0); }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={event => { if (!event.currentTarget.closest("[data-add-model-field]")?.contains(event.relatedTarget)) setOpen(false); }} onKeyDown={onKey} onPaste={event => { if (onPaste?.(event)) setQuery(""); }} className={compact ? compactField : field} /></label>}
+    {shown && <ul id={listId} role="listbox" aria-label="Modelos" data-model-options className="absolute left-0 top-full z-20 mt-1 max-h-72 w-full min-w-64 overflow-y-auto rounded-2xl border border-[var(--vy-border)] bg-white p-1 shadow-xl">
       {!current && <li role="option" aria-selected="false" aria-disabled="true" className="px-3 py-2 text-sm text-[var(--vy-text-muted)]">Buscando…</li>}
       {current?.error && <li role="option" aria-selected="false" aria-disabled="true" className="px-3 py-2 text-sm text-[#B42318]">{current.error}</li>}
       {entries.map((entry, index) => <li key={entry.kind === "model" ? entry.model.modelId : "create"} id={`${listId}-${index}`} role="option" aria-selected={index === active}
@@ -67,15 +89,8 @@ export function AddModelField({ id, existingIds = [], disabled = false, onPick }
       </li>)}
       {current?.value && !entries.length && <li role="option" aria-selected="false" aria-disabled="true" className="px-3 py-2 text-sm text-[var(--vy-text-muted)]">Ya está en la lista.</li>}
     </ul>}
-    {creating && <form data-create-model onSubmit={event => { event.preventDefault(); if (!body) return; onPick({ model: body, label: `${body.brandName} ${body.modelName}` }); setCreating(null); setQuery(""); }}
-      className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] items-end gap-2 rounded-2xl bg-[var(--vy-surface-soft)] p-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto_auto]">
-      <p className="col-span-full text-sm font-semibold">Modelo nuevo{creating.brandExists ? "" : " y marca nueva"}: revisa la marca antes de crearlo.</p>
-      <label htmlFor={`${id}-brand`} className={label}>Marca<input id={`${id}-brand`} data-create-brand maxLength={100} value={creating.brand} onChange={event => setCreating({ ...creating, brand: event.target.value })} className={field} /></label>
-      <label htmlFor={`${id}-model`} className={label}>Modelo<input id={`${id}-model`} data-create-name maxLength={160} value={creating.model} onChange={event => setCreating({ ...creating, model: event.target.value })} className={field} /></label>
-      <button type="submit" data-create-confirm disabled={!body || disabled} className={`${primary} min-h-11 rounded-xl px-4`}>Crear</button>
-      <button type="button" onClick={() => setCreating(null)} className={`${ghost} justify-center`}>Cancelar</button>
-      {!creating.brand.trim() && <p className="col-span-full text-sm text-[#B42318]">Escribe la marca del modelo.</p>}
-    </form>}
+    {creating && <NewModelEditor id={id} initial={creating} title={`Modelo nuevo${creating.brandExists ? "" : " y marca nueva"}: revisa la marca antes de crearlo.`} action="Crear" disabled={disabled} narrow={compact}
+      onSave={body => { onPick({ model: body, label: `${body.brandName} ${body.modelName}` }); setCreating(null); setQuery(""); }} onCancel={() => setCreating(null)} />}
   </div>;
 }
 

@@ -1,11 +1,12 @@
 // Inventario I-10 (docs/inventory-v2-contract.md, 9.15): «También sirve para». The owner adds a model to one or many variants (it is
 // VERIFIED with the seller's test as evidence) or takes it out (WITHDRAWN). Rows are never deleted: the history stays in
 // compatibility_events. The search key of each variant is recomputed by the database (trigger item_compatibilities_search_keys).
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { deviceNameKey } from "../schemas/compatibility.schema";
-import type { addCompatibilitySchema, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
-import { compatibleView, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, type CompatibleModel } from "../services/item-compatibilities";
+import type { addCompatibilitySchema, CompatibleModelInput, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
+import { compatibleView, findKnownName, resolveDeviceNames, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, VARIANT_MODELS_MAX, type CompatibleModel } from "../services/item-compatibilities";
 import { searchNormalize } from "../services/inventory-v2";
 
 type Tx = Prisma.TransactionClient;
@@ -59,43 +60,118 @@ function eventModelName(after: unknown) {
   return typeof model.name === "string" ? model.name : null;
 }
 
+const namesInUse = (ownerId: string) => ({ where: { ownerId, retiredAt: null }, orderBy: [{ isCanonical: "desc" as const }, { createdAt: "asc" as const }, { id: "asc" as const }], select: { label: true } });
+/** The brand names of the account, retired ones too: their key stays taken. */
+async function brandNamesOf(tx: Tx, ownerId: string) {
+  const rows = await tx.deviceBrandName.findMany({ where: { ownerId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { brandId: true, label: true, normalizedKey: true, isCanonical: true, retiredAt: true, brand: { select: { retiredAt: true } } } });
+  return rows.map(row => ({ brandId: row.brandId, label: row.label, normalizedKey: row.normalizedKey, isCanonical: row.isCanonical, retired: Boolean(row.retiredAt || row.brand.retiredAt) }));
+}
+type ModelView = { modelId: string; name: string; brand: string };
+/**
+ * The models of a request, by id or by brand and name: an existing name (canonical or alias, without capitals nor accents) is reused; a
+ * new one is created with its events. One answer per input, in order. The caller holds the compatibility lock, so nobody else
+ * creates the same name meanwhile. The number of queries does not grow with the models (I-10b: up to 100 rows in one transaction).
+ */
+async function resolveModels(tx: Tx, ownerId: string, inputs: CompatibleModelInput[], events: EventDraft[], fail: Fail) {
+  const views = new Map<string, ModelView>(), createdBrands: string[] = [], createdModels: ModelView[] = [];
+  const load = async (ids: string[]) => {
+    const rows = await tx.deviceModel.findMany({ where: { ownerId, id: { in: ids } }, select: { id: true, retiredAt: true,
+      names: { where: { ownerId, isCanonical: true, retiredAt: null }, take: 1, select: { label: true } },
+      brand: { select: { retiredAt: true, names: { where: { ownerId, isCanonical: true, retiredAt: null }, take: 1, select: { label: true } } } } } });
+    const missing = ids.filter(id => !rows.some(row => row.id === id));
+    if (missing.length) fail("MODEL_NOT_FOUND", { modelIds: missing });
+    const retired = rows.filter(row => row.retiredAt || row.brand.retiredAt).map(row => row.id);
+    if (retired.length) fail("DEVICE_RETIRED", { modelIds: retired });
+    for (const row of rows) views.set(row.id, { modelId: row.id, name: row.names[0]?.label ?? "", brand: row.brand.names[0]?.label ?? "" });
+  };
+  const named = inputs.flatMap(input => "modelId" in input ? [] : [input]);
+  const idOf = new Map<CompatibleModelInput, string>();
+  for (const input of inputs) if ("modelId" in input) idOf.set(input, input.modelId);
+  if (named.length) {
+    const brands = await brandNamesOf(tx, ownerId);
+    const newBrands: { id: string; nameId: string; label: string; key: string }[] = [];
+    const brandIds = named.map(input => {
+      const key = deviceNameKey(input.brandName), known = findKnownName(brands, input.brandName, key);
+      if (known) { if (known.retired) fail("DEVICE_RETIRED", { brands: [input.brandName] }); return known.brandId; }
+      const brand = { id: randomUUID(), nameId: randomUUID(), label: input.brandName, key };
+      newBrands.push(brand); brands.push({ brandId: brand.id, label: brand.label, normalizedKey: key, isCanonical: true, retired: false });
+      return brand.id;
+    });
+    const brandLabel = new Map<string, string>();
+    for (const row of brands) if (row.isCanonical && !row.retired) brandLabel.set(row.brandId, row.label);
+    const rows = await tx.deviceModelName.findMany({ where: { ownerId, brandId: { in: [...new Set(brandIds)] } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { brandId: true, modelId: true, label: true, normalizedKey: true, isCanonical: true, retiredAt: true, model: { select: { retiredAt: true } } } });
+    const names = rows.map(row => ({ brandId: row.brandId, modelId: row.modelId, label: row.label, normalizedKey: row.normalizedKey, isCanonical: row.isCanonical, retired: Boolean(row.retiredAt || row.model.retiredAt) }));
+    const newModels: { id: string; nameId: string; brandId: string; label: string; key: string }[] = [];
+    for (const [index, input] of named.entries()) {
+      const brandId = brandIds[index]!, key = deviceNameKey(input.modelName);
+      const known = findKnownName(names.filter(row => row.brandId === brandId), input.modelName, key);
+      if (known) { idOf.set(input, known.modelId); continue; }
+      const model = { id: randomUUID(), nameId: randomUUID(), brandId, label: input.modelName, key };
+      newModels.push(model); names.push({ brandId, modelId: model.id, label: model.label, normalizedKey: key, isCanonical: true, retired: false });
+      const view = { modelId: model.id, name: model.label, brand: brandLabel.get(brandId) ?? "" };
+      views.set(model.id, view); createdModels.push(view); idOf.set(input, model.id);
+    }
+    const by = { createdById: ownerId, updatedById: ownerId };
+    if (newBrands.length) {
+      await tx.deviceBrand.createMany({ data: newBrands.map(brand => ({ id: brand.id, ownerId, ...by })) });
+      await tx.deviceBrandName.createMany({ data: newBrands.map(brand => ({ id: brand.nameId, ownerId, brandId: brand.id, label: brand.label, normalizedKey: brand.key, isCanonical: true })) });
+    }
+    for (const brand of newBrands) {
+      createdBrands.push(brand.label);
+      events.push({ entityKind: "BRAND", entityId: brand.id, eventType: "CREATED", after: { id: brand.id, name: brand.label, version: 1, retiredAt: null } },
+        { entityKind: "BRAND_NAME", entityId: brand.nameId, eventType: "CANONICAL_CREATED", after: { id: brand.nameId, label: brand.label, isCanonical: true, retiredAt: null } });
+    }
+    if (newModels.length) {
+      await tx.deviceModel.createMany({ data: newModels.map(model => ({ id: model.id, ownerId, brandId: model.brandId, ...by })) });
+      await tx.deviceModelName.createMany({ data: newModels.map(model => ({ id: model.nameId, ownerId, brandId: model.brandId, modelId: model.id, label: model.label, normalizedKey: model.key, isCanonical: true })) });
+    }
+    for (const model of newModels) events.push(
+      { entityKind: "MODEL", entityId: model.id, eventType: "CREATED", after: { id: model.id, name: model.label, version: 1, retiredAt: null, brandId: model.brandId, brandName: brandLabel.get(model.brandId) ?? "", brandRetiredAt: null, manufacturerCode: null } },
+      { entityKind: "MODEL_NAME", entityId: model.nameId, eventType: "CANONICAL_CREATED", after: { id: model.nameId, label: model.label, isCanonical: true, retiredAt: null } });
+  }
+  const pending = [...new Set(idOf.values())].filter(id => !views.has(id));
+  if (pending.length) await load(pending);
+  return { models: inputs.map(input => views.get(idOf.get(input)!)!), createdBrands, createdModels };
+}
+/** What a compatibility added by the owner keeps: VERIFIED with the seller's test. */
+const verifiedBy = (ownerId: string, now: Date) => ({ status: "VERIFIED" as const, evidenceType: SIMPLE_EVIDENCE.evidenceType, evidenceReference: null, note: SIMPLE_EVIDENCE.note, reviewReason: null, verifiedAt: now, verifiedById: ownerId, updatedById: ownerId });
+
+/**
+ * I-10b (contract 9.16): the models of variants just created in this same transaction. `own` goes with `variantIds` by position and
+ * `forAll` is added to each; the same model twice counts once. Anything wrong throws, so the whole creation is undone.
+ */
+export async function addModelsToNewVariants(tx: Tx, ownerId: string, variantIds: string[], own: (CompatibleModelInput[] | undefined)[], forAll: CompatibleModelInput[] | undefined, fail: Fail) {
+  const events: EventDraft[] = [], common = forAll ?? [];
+  const inputs = [...own.flatMap(list => list ?? []), ...common];
+  const { models, createdBrands, createdModels } = await resolveModels(tx, ownerId, inputs, events, fail);
+  const commonModels = models.slice(inputs.length - common.length);
+  let at = 0;
+  const perVariant = variantIds.map((_, index) => {
+    const mine = models.slice(at, at += own[index]?.length ?? 0);
+    const unique = [...new Map([...mine, ...commonModels].map(model => [model.modelId, model])).values()];
+    if (unique.length > VARIANT_MODELS_MAX) fail("MODEL_LIMIT", { max: VARIANT_MODELS_MAX });
+    return unique;
+  });
+  const now = new Date(), verified = verifiedBy(ownerId, now);
+  const sets = variantIds.flatMap((itemId, index) => perVariant[index]!.length ? [{ id: randomUUID(), itemId, models: perVariant[index]! }] : []);
+  // The database recomputes the search key of a variant on every compatibility. While its set is retired the key does not change, so
+  // the sets are put in use after their rows: one rewrite per variant, not one per model (this same transaction: nobody sees them retired).
+  await tx.compatibilitySet.createMany({ data: sets.map(set => ({ id: set.id, ownerId, inventoryItemId: set.itemId, createdById: ownerId, updatedById: ownerId, retiredAt: now })) });
+  for (const set of sets) events.push({ setId: set.id, entityKind: "SET", entityId: set.id, eventType: "CREATED", after: { id: set.id, version: 1, inventoryItemId: set.itemId } });
+  // One millisecond apart, so the ficha lists them in the order they were written.
+  const rows = sets.flatMap(set => set.models.map((model, index) => ({ model, data: { id: randomUUID(), ownerId, setId: set.id, modelId: model.modelId, createdById: ownerId, createdAt: new Date(now.getTime() + index), ...verified } })));
+  for (let start = 0; start < rows.length; start += 500) await tx.itemCompatibility.createMany({ data: rows.slice(start, start + 500).map(row => row.data) });
+  if (sets.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: sets.map(set => set.id) } }, data: { retiredAt: null } });
+  for (const { model, data } of rows) events.push({ setId: data.setId, entityKind: "COMPATIBILITY", entityId: data.id, eventType: "CREATED", after: rowView({ ...data, version: 1 }, model) });
+  return { events, compatibilities: { added: rows.length, models: new Set(rows.map(row => row.data.modelId)).size, createdModels, createdBrands } };
+}
+
 export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fail) {
   async function variantsOf(tx: Tx, ownerId: string, itemIds: string[]) {
     const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: itemIds } }, select: { id: true } });
     if (items.length !== itemIds.length) fail("VARIANT_NOT_FOUND");
-  }
-  async function modelName(tx: Tx, ownerId: string, modelId: string) {
-    const model = await tx.deviceModel.findFirst({ where: { id: modelId, ownerId }, select: {
-      id: true, retiredAt: true,
-      names: { where: { ownerId, isCanonical: true, retiredAt: null }, take: 1, select: { label: true } },
-      brand: { select: { retiredAt: true, names: { where: { ownerId, isCanonical: true, retiredAt: null }, take: 1, select: { label: true } } } },
-    } });
-    if (!model) return fail("MODEL_NOT_FOUND");
-    if (model.retiredAt || model.brand.retiredAt) fail("DEVICE_RETIRED");
-    return { modelId: model.id, name: model.names[0]?.label ?? "", brand: model.brand.names[0]?.label ?? "" };
-  }
-  /** The brand and the model by name: an existing name (canonical or alias) is reused, a new one is created with its events. */
-  async function resolveByName(tx: Tx, ownerId: string, brandName: string, modelLabel: string, events: EventDraft[]) {
-    const created = { brand: false, model: false };
-    const brandKey = deviceNameKey(brandName);
-    let brandId = (await tx.deviceBrandName.findFirst({ where: { ownerId, normalizedKey: brandKey }, select: { brandId: true } }))?.brandId;
-    if (!brandId) {
-      const brand = await tx.deviceBrand.create({ data: { ownerId, createdById: ownerId, updatedById: ownerId } });
-      const name = await tx.deviceBrandName.create({ data: { ownerId, brandId: brand.id, label: brandName, normalizedKey: brandKey, isCanonical: true } });
-      events.push({ entityKind: "BRAND", entityId: brand.id, eventType: "CREATED", after: { id: brand.id, name: brandName, version: brand.version, retiredAt: null } },
-        { entityKind: "BRAND_NAME", entityId: name.id, eventType: "CANONICAL_CREATED", after: { id: name.id, label: name.label, isCanonical: true, retiredAt: null } });
-      brandId = brand.id; created.brand = true;
-    }
-    const modelKey = deviceNameKey(modelLabel);
-    const existing = await tx.deviceModelName.findFirst({ where: { ownerId, brandId, normalizedKey: modelKey }, select: { modelId: true } });
-    if (existing) return { model: await modelName(tx, ownerId, existing.modelId), created };
-    const model = await tx.deviceModel.create({ data: { ownerId, brandId, createdById: ownerId, updatedById: ownerId } });
-    const name = await tx.deviceModelName.create({ data: { ownerId, brandId, modelId: model.id, label: modelLabel, normalizedKey: modelKey, isCanonical: true } });
-    const view = await modelName(tx, ownerId, model.id);
-    events.push({ entityKind: "MODEL", entityId: model.id, eventType: "CREATED", after: { id: model.id, name: view.name, version: model.version, retiredAt: null, brandId, brandName: view.brand, brandRetiredAt: null, manufacturerCode: null } },
-      { entityKind: "MODEL_NAME", entityId: name.id, eventType: "CANONICAL_CREATED", after: { id: name.id, label: name.label, isCanonical: true, retiredAt: null } });
-    created.model = true;
-    return { model: view, created };
   }
   async function variantResult(tx: Tx, ownerId: string, itemIds: string[]) {
     const models = await compatibleModelsFor(tx, ownerId, itemIds);
@@ -136,13 +212,23 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
            ORDER BY min(CASE WHEN inventory_search_normalize(n.label) = ${compact} THEN 0 WHEN inventory_search_normalize(n.label) LIKE ${`${compact}%`} THEN 1 ELSE 2 END), name, m.id
            LIMIT 10`;
         // The brand of the proposal is reused when its name (or an alias of it) exists: the panel shows the canonical one.
-        const brand = proposal.brand ? await tx.deviceBrandName.findFirst({ where: { ownerId, normalizedKey: deviceNameKey(proposal.brand) },
-          select: { brand: { select: { retiredAt: true, names: { where: { ownerId, isCanonical: true, retiredAt: null }, take: 1, select: { label: true } } } } } }) : null;
-        const brandName = brand && !brand.brand.retiredAt ? brand.brand.names[0]?.label : undefined;
+        const names = proposal.brand ? await brandNamesOf(tx, ownerId) : [];
+        const known = findKnownName(names, proposal.brand, deviceNameKey(proposal.brand));
+        const brandName = known && !known.retired ? names.find(row => row.brandId === known.brandId && row.isCanonical && !row.retired)?.label : undefined;
         return {
           models: models.filter(model => model.name).map(model => ({ modelId: model.modelId, name: model.name!, brand: model.brand ?? "", alias: model.alias })),
           proposal: { brand: brandName ?? proposal.brand, model: proposal.model, brandExists: Boolean(brandName) },
         };
+      });
+    },
+    /** I-10b: which models of the account are the names written or pasted in the form (a read); for the others, what would be created. */
+    resolveDeviceModels(ownerId: string, names: string[]) {
+      return read(async tx => {
+        const brands = await tx.deviceBrand.findMany({ where: { ownerId, retiredAt: null }, select: { id: true, names: namesInUse(ownerId) } });
+        const models = await tx.deviceModel.findMany({ where: { ownerId, retiredAt: null, brand: { retiredAt: null } }, select: { id: true, brandId: true, names: namesInUse(ownerId) } });
+        const labels = new Map(brands.map(brand => [brand.id, brand.names.map(name => name.label)]));
+        return { rows: resolveDeviceNames(names, models.filter(model => model.names.length).map(model => ({ modelId: model.id, brandId: model.brandId, names: model.names.map(name => name.label), brandNames: labels.get(model.brandId) ?? [] })),
+          [...labels.values()].map(names => ({ names }))) };
       });
     },
     /** One model to 1..100 variants: one idempotent operation. VERIFIED with the seller's test; a removed one comes back VERIFIED. */
@@ -150,11 +236,9 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
       return write(ownerId, input.operationId, "COMPATIBILITY_SIMPLE_ADD", ownerId, input, "group", async tx => {
         await variantsOf(tx, ownerId, input.itemIds);
         const events: EventDraft[] = [];
-        const { model, created } = "modelId" in input.model
-          ? { model: await modelName(tx, ownerId, input.model.modelId), created: { brand: false, model: false } }
-          : await resolveByName(tx, ownerId, input.model.brandName, input.model.modelName, events);
-        const now = new Date();
-        const verified = { status: "VERIFIED" as const, evidenceType: SIMPLE_EVIDENCE.evidenceType, evidenceReference: null, note: SIMPLE_EVIDENCE.note, reviewReason: null, verifiedAt: now, verifiedById: ownerId, updatedById: ownerId };
+        const resolved = await resolveModels(tx, ownerId, [input.model], events, fail);
+        const model = resolved.models[0]!, created = { brand: resolved.createdBrands.length > 0, model: resolved.createdModels.length > 0 };
+        const verified = verifiedBy(ownerId, new Date());
         let added = 0, already = 0;
         for (const itemId of input.itemIds) {
           const current = await tx.compatibilitySet.findFirst({ where: { ownerId, inventoryItemId: itemId }, select: { id: true } });

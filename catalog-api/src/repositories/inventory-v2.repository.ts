@@ -20,7 +20,7 @@ import { isStoredFilePath } from "../services/storage-path";
 import { enqueueStoredFiles, isStoredFileInUse } from "./product-image-cleanup.repository";
 import { unitWarranty } from "../services/warranty.service";
 import { compatibleView, matchedModels, type CompatibleModel } from "../services/item-compatibilities";
-import { compatibleModelsFor, makeItemCompatibilityMethods } from "./item-compatibilities.repository";
+import { addModelsToNewVariants, compatibleModelsFor, makeItemCompatibilityMethods } from "./item-compatibilities.repository";
 import type {
   archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput,
@@ -156,13 +156,19 @@ export function searchSql(ownerId: string, q: string, limit: number) {
      LIMIT ${limit}`;
 }
 
-/** "money": the account money lock first (prices that sales read, and stock moves: Agents.md lock order). */
-type Locks = "standard" | "money" | "group";
+/**
+ * "money": the account money lock first (prices that sales read, and stock moves: Agents.md lock order). "group": also the models.
+ * "money-group" (I-10b): a quick creation with compatible models, both in that order.
+ */
+type Locks = "standard" | "money" | "group" | "money-group";
+type QuickModels = Pick<z.infer<typeof addVariantsSchema>, "variants" | "compatibleModelsForAll">;
+const withModels = (input: QuickModels) => Boolean(input.compatibleModelsForAll || input.variants.some(row => row.compatibleModels));
+const quickLocks = (input: QuickModels): Locks => withModels(input) ? "money-group" : "money";
 /** The locks of a write of Inventario v2. The store and «Mi negocio» take them too, with their own receipts (C-7b, store-operations.ts). */
 export async function lockInventoryWrite(tx: Tx, ownerId: string, kind: Locks) {
-  if (kind === "money") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
+  if (kind === "money" || kind === "money-group") await lockAccountForMoney(tx, ownerId); else await lockInventoryOwner(tx, ownerId);
   await lockInventoryIdentity(tx, ownerId);
-  if (kind === "group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
+  if (kind === "group" || kind === "money-group") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('compatibility-v1'), hashtext(${ownerId}))`;
 }
 /**
  * S-2: how a receipt of Inventario keeps an answer that carries IMEI or serial numbers (units received, a supplier's replacement,
@@ -189,10 +195,11 @@ export function makeInventoryWrite(database = prisma) {
       const { result, events = [] } = await work(tx);
       const responseSnapshot = codec ? receiptRef(await codec.toRef(tx, result)) as Prisma.InputJsonObject : json(result);
       await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot } });
-      for (const event of events) await tx.compatibilityEvent.create({ data: {
+      // In parts: a quick creation with models (I-10b) writes one event per compatibility.
+      for (let start = 0; start < events.length; start += 500) await tx.compatibilityEvent.createMany({ data: events.slice(start, start + 500).map(event => ({
         ownerId, operationId, setId: event.setId, actorId: ownerId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
         before: event.before === undefined ? Prisma.DbNull : json(event.before), after: json(event.after),
-      } });
+      })) });
       return { result: JSON.parse(JSON.stringify(result)) as T, idempotent: false };
     }, { timeout: 30000 });
   };
@@ -501,30 +508,39 @@ export function makeInventoryV2Repository(database = prisma) {
       entriesWithoutCost: entries.filter(entry => entry.unitCost === null).length } };
   }
 
+  /** I-10b (contract 9.16): «También sirve para» of the rows just created, in the same transaction. Without models the answer is the earlier one. */
+  async function quickModels(tx: Tx, ownerId: string, variantIds: string[], input: QuickModels) {
+    if (!withModels(input)) return { events: [], added: {} };
+    const { events, compatibilities } = await addModelsToNewVariants(tx, ownerId, variantIds, input.variants.map(row => row.compatibleModels), input.compatibleModelsForAll, fail);
+    return { events, added: { compatibilities } };
+  }
+
   return {
     // I-10: «También sirve para» (contract 9.15).
     ...makeItemCompatibilityMethods(write, read, fail),
     // ---- I-8b: quick creation (contract 9.11) ----
     /** A reference with up to QUICK_VARIANTS_MAX (100 since I-9) variants, their prices and initial stock in one transaction; a repeated operation answers the same. */
     quickCreateProduct(ownerId: string, input: z.infer<typeof quickCreateSchema>) {
-      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_QUICK_CREATE", ownerId, input, "money", async tx => {
+      return write(ownerId, input.operationId, "INVENTORY_PRODUCT_QUICK_CREATE", ownerId, input, quickLocks(input), async tx => {
         await category(tx, ownerId, input.product.categoryId);
         const product = await tx.inventoryProduct.create({ data: { ownerId, name: input.product.name, kind: input.product.kind, categoryId: input.product.categoryId ?? null,
           brand: input.product.brand ?? null, description: input.product.description ?? null } });
         const created = await insertQuickVariants(tx, ownerId, { id: product.id, name: product.name, kind: product.kind }, input.variants);
-        return { result: { product: await productResult(tx, ownerId, product.id), ...created } };
+        const { events, added } = await quickModels(tx, ownerId, created.variantIds, input);
+        return { result: { product: await productResult(tx, ownerId, product.id), ...created, ...added }, events };
       });
     },
     /** More variants for an existing reference, with the same rules; another owner's reference answers as missing. */
     addVariants(ownerId: string, productId: string, input: z.infer<typeof addVariantsSchema>) {
-      return write(ownerId, input.operationId, "INVENTORY_VARIANTS_QUICK_CREATE", productId, input, "money", async tx => {
+      return write(ownerId, input.operationId, "INVENTORY_VARIANTS_QUICK_CREATE", productId, input, quickLocks(input), async tx => {
         const [product] = await lockProducts(tx, ownerId, [productId]);
         if (!product) fail("PRODUCT_NOT_FOUND");
         if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
         const existing = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId }, select: { name: true } });
         const created = await insertQuickVariants(tx, ownerId, product!, input.variants, existing.map(row => row.name));
+        const { events, added } = await quickModels(tx, ownerId, created.variantIds, input);
         await tx.inventoryProduct.update({ where: { id: productId }, data: { version: { increment: 1 } } });
-        return { result: { product: await productResult(tx, ownerId, productId), ...created } };
+        return { result: { product: await productResult(tx, ownerId, productId), ...created, ...added }, events };
       });
     },
     /** SKU suggestions (a read, no receipt): one query of the account's SKUs that could collide with the list. */

@@ -857,7 +857,7 @@ Código: `components/inventory-v2/quick-list.tsx` (la tabla), `components/invent
 - **Nombre del atributo:** uno para todas las filas, «Modelo» por defecto y editable («Diseño», «Color»…). Al agregar a una referencia, el primero de sus variantes.
 - **La tabla:** Nombre de la variante, Código (opcional) y Stock inicial (solo por cantidad; un celular o un servicio no llevan stock). Empieza con 3 filas vacías; «Agregar fila» hasta 100. Una fila vacía se ignora.
   - **Código vacío = SKU automático.** La celda queda vacía y muestra el código que se usará («FORSI-IP17 (automático)»), calculado por `POST /inventory/skus/suggest`. Un código escrito se respeta (los ceros iniciales también) y se comprueba contra la cuenta.
-  - **Pegar:** varias líneas en la primera celda crean una fila por línea, desde esa fila; las filas vacías de debajo se reutilizan. Con tabulaciones (copia de Excel) se reparten en nombre, código y stock. Con dos columnas, una línea pregunta «La 2.ª columna es: Código / Stock», con Código marcado por defecto; «Stock» la pasa al stock inicial y el código vuelve a ser automático (decisión del dueño del 11/12/2026). En productos sin stock (celulares y servicios) no se pregunta. Las líneas vacías se ignoran; «4,0» de Excel cuenta como 4. Una sola línea sin tabulaciones se pega como texto normal. Si no caben (más de 100 filas con algo escrito), se pegan las que caben y se avisa: «Pegaste 105 filas y el máximo es 100 por operación: sobran 5. Guarda estas y agrega el resto después con «Agregar variantes».».
+  - **Pegar:** varias líneas en la primera celda crean una fila por línea, desde esa fila; las filas vacías de debajo se reutilizan. Con tabulaciones (copia de Excel) se reparten en nombre, código y stock. (Desde I-10b, una columna puede ser «También sirve para»: 9.16.) Con dos columnas, una línea pregunta «La 2.ª columna es: Código / Stock», con Código marcado por defecto; «Stock» la pasa al stock inicial y el código vuelve a ser automático (decisión del dueño del 11/12/2026). En productos sin stock (celulares y servicios) no se pregunta. Las líneas vacías se ignoran; «4,0» de Excel cuenta como 4. Una sola línea sin tabulaciones se pega como texto normal. Si no caben (más de 100 filas con algo escrito), se pegan las que caben y se avisa: «Pegaste 105 filas y el máximo es 100 por operación: sobran 5. Guarda estas y agrega el resto después con «Agregar variantes».».
   - **Enter** pasa a la misma celda de la fila siguiente; en la última, agrega una fila. Nunca envía el formulario.
   - **«Más»** despliega precio, costo, mínimo y código de barras propios de la fila; el botón pasa a «Más · propios».
 - **Sin nombres en la lista** («Nuevo producto»): el producto se crea con una sola variante sin atributos, con el código y el stock de la primera fila (lo que antes era «un producto sin variantes»). En «Agregar variantes» hace falta al menos una.
@@ -965,6 +965,68 @@ Pruebas:
   - `scripts/verify-sell-catalog.mjs` («sirve para» en Vender);
   - `test:inventory-browser` a 1440 y 375 px: chips, autocompletado, crear modelo, quitar, historial, «Se ve en la tienda», «sin confirmar» y «Confirmar», la acción masiva desde la ficha y desde la lista, y «Sirve para» al buscar «A37» y «Samsung A37»;
   - `verify-ui-pilot.mjs --https-api --public-store` a 1440 y 375 px: búsqueda «a37» y «Galaxy A57», ninguna por SKU, y «También sirve para» en el detalle.
+
+### 9.16 I-10b implementada (compatibilidades al crear el producto o las variantes)
+
+Implementada el 14/12/2026 en la rama `i-10b`, sobre `main` (`0ac410f`). **Sin migración.** «También sirve para» se registra al crear el producto o al agregar variantes, sin entrar después a cada una.
+
+Código:
+- API: `addModelsToNewVariants` y `resolveModels` (`src/repositories/item-compatibilities.repository.ts`), reglas puras en `src/services/item-compatibilities.ts`, y las dos altas rápidas en `src/repositories/inventory-v2.repository.ts`.
+- Panel: `components/inventory-v2/quick-models.tsx` (chips y campo), `quick-list.tsx` (la columna), `quick.tsx` (campo común y resumen), `lib/quick-models-ui.mjs` y `lib/inventory-quick-ui.mjs` (reglas puras).
+
+#### API
+
+`POST /inventory/products/quick` y `POST /inventory/products/:id/variants/bulk` aceptan dos campos opcionales:
+
+```jsonc
+{
+  "operationId": "…",
+  "product": { "name": "Forro Silicona" },          // solo en /products/quick
+  "variants": [
+    { "sku": "FS-A36", "attributes": [{ "name": "Modelo", "value": "A36" }], "price": "25000", "cost": "9000", "initialStock": 4,
+      "compatibleModels": [{ "modelId": "…" }, { "brandName": "Samsung", "modelName": "A37" }] }   // los de la fila
+  ],
+  "compatibleModelsForAll": [{ "brandName": "Samsung", "modelName": "A57" }]                        // se suman a todas
+}
+```
+
+Cuando se envía alguno, la respuesta añade `compatibilities`: `added` (filas creadas), `models` (modelos distintos), `createdModels` (`modelId`, `name`, `brand`) y `createdBrands` (nombres). Sin esos campos, el cuerpo, su hash y la respuesta son los de I-9.
+
+- **Una sola operación.** Variantes, precios, entradas, marcas, modelos y compatibilidades van en la misma transacción idempotente y con el mismo recibo. Si algo falla, no queda nada: tampoco las marcas ni los modelos nuevos.
+- **Verificadas por el dueño**, igual que en I-10: `VERIFIED`, `SELLER_TEST`, la misma nota y los mismos eventos (`SET`, `COMPATIBILITY`, `BRAND`, `BRAND_NAME`, `MODEL`, `MODEL_NAME`). El «Historial» de la ficha las muestra.
+- **Sin duplicar.** Un modelo repetido en la fila y en el campo común cuenta una vez. Una marca o un modelo por nombre se reutiliza si ya existe un nombre o alias igual, **sin distinguir mayúsculas, tildes ni espacios repetidos** (`deviceNameFold`). Los signos sí cuentan: «S20» y «S20+» son modelos distintos. La clave de la base (`normalizedKey`) sí distingue tildes y no cambia; la comparación se hace en la API, bajo el bloqueo `compatibility-v1`. Vale también para «Agregar modelo» de la ficha y para las sugerencias de I-10.
+- **Bloqueos:** con modelos, `money-group`: dinero de la cuenta → identidad → `compatibility-v1`, en el orden de [Agents.md](../Agents.md). Sin modelos, `money`, como antes. No hay bloqueos nuevos.
+- **Topes:** 100 variantes por operación (sin cambios) y **30 modelos por variante**, sumando los comunes (`MODEL_LIMIT`). El cuerpo admite 512 kB (antes 256).
+- **Errores:** 400 `MODEL_LIMIT` (`max: 30`); 404 `MODEL_NOT_FOUND` (también de otra cuenta) y 409 `DEVICE_RETIRED`, los dos con `modelIds` cuando se conocen, para marcar el chip.
+- **`POST /inventory/device-models/resolve`** (nueva, lectura): `names` (1 a 200) → `rows[]` con `name`, `model` (el de la cuenta, o `null`) y `proposal` (`brand`, `model`, `brandExists`). Reconoce «marca + nombre o alias», o solo el nombre si un único modelo lo tiene. El panel la usa para lo pegado y para los modelos nuevos.
+- **`searchKey`:** lo recalcula la base. Los conjuntos se insertan retirados y se activan al final de la misma transacción: así el trigger reescribe cada variante una vez, no una por modelo (el caso extremo bajó de unos 20 s a unos 9,5 s). Nadie ve el estado intermedio.
+- **Eventos** de las escrituras de Inventario v2: se insertan en lotes de 500, no uno por uno.
+
+**Tiempo medido** (PostgreSQL 17 local, HTTP incluido): 100 variantes con 5 modelos cada una (500 compatibilidades), **2,2 s**. El máximo admitido, 100 variantes con 30 modelos (3000 compatibilidades, 310 modelos nuevos), **9,2–9,8 s**. La transacción tiene 30 s de límite.
+
+#### Pantalla
+
+- **Cuarta columna, «También sirve para (opcional)»,** en la lista de «Nuevo producto» y de «Agregar variantes»: el mismo campo con sugerencias de la ficha y, debajo, los chips. En celular va bajo el código y el stock. Enter con el campo vacío pasa a la fila siguiente; Enter con sugerencias elige; Escape cierra solo las sugerencias. Nada de eso envía ni cierra el formulario.
+- **Modelo nuevo:** «Crear «Samsung A37»» propone la marca de la primera palabra. El chip dice «nuevo» y al tocarlo se cambian la marca y el modelo; el cambio va a todas las filas que lo tienen.
+- **«Todas sirven también para (opcional)»,** en «Valores para todas». Se suma a lo de cada fila y sirve también en «Combinar atributos», que no tiene la columna.
+- **Pegar:** en los dos campos, una lista separada por comas crea un chip por modelo. En la primera celda de la lista, una columna puede traer los modelos separados por coma o punto y coma. «La 2.ª columna es», «La 3.ª columna es» y «La 4.ª columna es» ofrecen Código, Stock y También sirve para. Por defecto:
+  - dos columnas: Código, como en I-9, o También sirve para si alguna celda trae una lista;
+  - tres: Código y Stock sin preguntar, como en I-9; si la tercera trae letras, es También sirve para y se pregunta;
+  - cuatro: Código, Stock y También sirve para.
+  - Elegir para una columna lo que ya es otra las intercambia.
+- **Una palabra sola que la cuenta no tiene («X6»)** queda como «falta la marca» y la fila se marca hasta que se escriba.
+- **Resumen antes de guardar:** «También sirve para: 14 compatibilidades con 5 modelos. 3 modelos nuevos: …». Si no se pudo consultar la lista de modelos, lo dice y recuerda que al guardar no se duplica ninguno.
+
+#### Despliegue simultáneo
+
+Sin migración: se puede publicar en cualquier orden.
+
+- **API nueva con el panel anterior:** sin cambios.
+- **Panel nuevo con la API anterior:** sin modelos, todo funciona. Con modelos, la API anterior no conoce los campos y responde 400 («Revisa los datos»), sin crear nada. Es transitorio: al terminar Render, guardar de nuevo funciona.
+
+Pruebas:
+- API: `src/services/item-compatibilities.test.ts`, `src/routes/inventory-v2.routes.test.ts` y `test:simple-compatibilities-postgres` (6 etapas nuevas: por fila y comunes, sin duplicar marcas ni modelos; «A37» y «Samsung A37» encuentran las variantes nuevas; idempotencia; un modelo no válido deshace todo; reutilización y nombres pegados; 100 variantes con su tiempo y 101 rechazadas).
+- Frontend: `scripts/verify-item-compatibilities-ui.mjs`, `scripts/verify-inventory-quick-ui.mjs` y `test:inventory-browser` a 1440 y 375 px (modelos en una fila, campo común, pegado con la columna de modelos, marca que falta, resumen, una sola operación, búsqueda y «Agregar variantes»).
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

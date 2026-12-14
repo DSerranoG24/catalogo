@@ -11,7 +11,9 @@ import { ATTRIBUTES_MAX, PHOTO_NOTICE, PHOTOS_MAX, QUICK_MAX, applyCommonToAll, 
   existingNames, listAttributeOf, listRequest, listRow, listSkuRows, parseQuickResult, quickRequest, quickSummary, renameRepeated, repeatedAttributeText, setCommon, skuRows, summaryText,
   valuesOfAttribute, blankRow, type AttributeDraft, type Common, type CommonField, type ListRow, type QuickRow } from "@/lib/inventory-quick-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
+import { RESOLVE_MAX, applyResolved, localProposal, foldName, modelsSummary, modelsSummaryText, newModelsText, parseResolvedModels, replaceModel, textsToCheck, type FormModel, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
 import { VariantList } from "./quick-list";
+import { ModelsField } from "./quick-models";
 
 const COMMON_LABELS: Record<CommonField, string> = { price: "precio", cost: "costo", minimumStock: "stock mínimo", initialStock: "stock inicial" };
 const KIND_OPTIONS = [["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."],
@@ -49,6 +51,8 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
   const [attributeName, setAttributeName] = useState(() => listAttributeOf(product));
   const [listRows, setListRows] = useState<ListRow[]>(() => [listRow(common), listRow(common), listRow(common)]);
   const [removed, setRemoved] = useState<string[]>([]);
+  // I-10b: «Todas sirven también para», for the list and for the combinations. `unchecked`: the account's models could not be read.
+  const [forAll, setForAll] = useState<FormModel[]>([]), [unchecked, setUnchecked] = useState(false);
   const [question, setQuestion] = useState<{ field: CommonField; value: string; differing: number } | null>(null);
   // The errors show after the first attempt and follow the form from then on (a fixed field stops being marked).
   const [tried, setTried] = useState(false);
@@ -56,13 +60,14 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
   const command = useInventoryCommand();
   const generated = useMemo(() => buildRows(attributes, rows, common, removed), [attributes, rows, common, removed]);
   const referenceName = product?.name ?? name.trim();
-  const combineRequest = useMemo(() => quickRequest({ mode, kind, name, categoryId, brand, description, attributes, common, rows }), [mode, kind, name, categoryId, brand, description, attributes, common, rows]);
+  const combineRequest = useMemo(() => quickRequest({ mode, kind, name, categoryId, brand, description, attributes, common, rows, forAll }), [mode, kind, name, categoryId, brand, description, attributes, common, rows, forAll]);
   const existing = useMemo(() => existingNames(product), [product]);
-  const list = useMemo(() => listRequest({ mode, kind, name, categoryId, brand, description, attributeName, common, rows: listRows, existing, referenceName: product?.name ?? "" }),
-    [mode, kind, name, categoryId, brand, description, attributeName, common, listRows, existing, product]);
+  const list = useMemo(() => listRequest({ mode, kind, name, categoryId, brand, description, attributeName, common, rows: listRows, existing, referenceName: product?.name ?? "", forAll }),
+    [mode, kind, name, categoryId, brand, description, attributeName, common, listRows, existing, product, forAll]);
   const isList = variantMode === "list";
   const request = isList ? list : combineRequest;
   const summary = isList ? list.summary : quickSummary(rows, kind);
+  const modelCounts = useMemo(() => modelsSummary(isList ? list.variants.map(row => row.models) : rows.map(() => []), forAll), [isList, list, rows, forAll]);
   const count = isList ? list.variants.length : rows.length;
   const errors = tried ? request.errors : [], rowErrors: Record<string, string[]> = tried ? request.rowErrors : {};
   // I-9: the list is checked while typing; a row without a name or a code not suggested yet is marked only after trying to save.
@@ -152,12 +157,47 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     // eslint-disable-next-line react-hooks/exhaustive-deps -- listKey is what the suggestion depends on.
   }, [open, listKey, isList]);
 
+  // I-10b: the names pasted, and the ones created with another brand, are looked up among the account's models: so the summary says which
+  // are new and nothing is duplicated. Without an answer (no connection) the first word is the brand; the creation checks them again.
+  const toCheck = textsToCheck([forAll, ...listRows.map(row => row.models)]);
+  const checkKey = JSON.stringify(toCheck);
+  useEffect(() => {
+    if (!open || !toCheck.length) return;
+    let active = true;
+    const apply = (answers: ResolvedModels) => {
+      setForAll(current => applyResolved(current, answers));
+      setListRows(current => current.map(row => { const models = applyResolved(row.models, answers); return models === row.models ? row : { ...row, models }; }));
+    };
+    void (async () => {
+      const answers: ResolvedModels = new Map(); let failed = false;
+      for (let start = 0; start < toCheck.length; start += RESOLVE_MAX) {
+        const part = toCheck.slice(start, start + RESOLVE_MAX);
+        try { parseResolvedModels(await apiRequest<unknown>("/inventory/device-models/resolve", { method: "POST", body: JSON.stringify({ names: part }) }), part).forEach((answer, key) => answers.set(key, answer)); }
+        catch { failed = true; for (const text of part) answers.set(foldName(text), { model: null, proposal: localProposal(text) }); }
+        if (!active) return;
+      }
+      setUnchecked(failed); apply(answers);
+    })();
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- checkKey is what is asked.
+  }, [open, checkKey]);
+  function replaceEverywhere(key: string, model: FormModel) {
+    setForAll(current => replaceModel(current, key, model));
+    setListRows(current => current.map(row => { const models = replaceModel(row.models, key, model); return models === row.models ? row : { ...row, models }; }));
+  }
+
   // A SKU the server found repeated or taken (SKU_REPEATED, SKU_TAKEN with `skus`) marks its rows until the next attempt.
   const failure = command.failure;
   const failedSkus = useMemo(() => {
     const details = (failure?.details ?? {}) as { skus?: unknown };
     const list = failure && (failure.code === "SKU_TAKEN" || failure.code === "SKU_REPEATED") && Array.isArray(details.skus) ? details.skus.filter((sku): sku is string => typeof sku === "string") : [];
     return { skus: new Set(list), reason: failure?.code === "SKU_REPEATED" ? "REPEATED" : "TAKEN" };
+  }, [failure]);
+
+  // I-10b: the models the server did not find or that are out of use (MODEL_NOT_FOUND, DEVICE_RETIRED with `modelIds`) are marked too.
+  const failedModels = useMemo(() => {
+    const ids = (failure?.details as { modelIds?: unknown } | undefined)?.modelIds;
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
   }, [failure]);
 
   // I-8a: the photos go to «Fotos para todas las variantes», in the order chosen (the first is the main one). Each file has its own
@@ -174,7 +214,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     void command.send({ action: mode === "new" ? "quickCreate" : "variantsBulk", resourceId: product?.id ?? "new", path: mode === "new" ? "/inventory/products/quick" : `/inventory/products/${product!.id}/variants/bulk`,
       label: mode === "new" ? "Creando producto…" : "Agregando variantes…", body: request.body }, async reply => {
       const created = parseQuickResult(reply);
-      let message = createdMessage(kind, created.totals, mode);
+      let message = createdMessage(kind, created.totals, mode, created.compatibilities);
       if (files.length) {
         try { await attachPhotos(created.productId); }
         catch { message = `${message} No se pudo subir la foto: súbela desde la ficha del producto.`; }
@@ -231,6 +271,8 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
           <label htmlFor="common-condition" className={label}>Condición<select id="common-condition" value={common.condition} onChange={e => changeCondition(e.target.value as Condition)} className={panelSelect}>
             {Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
         </div>
+        <div data-for-all><ModelsField id="common-models" label="Todas sirven también para (opcional)" name="Todas sirven también para" models={forAll} failedIds={failedModels} onChange={setForAll} onReplace={replaceEverywhere} />
+          <p className="mt-1 text-sm text-[var(--vy-text-muted)]">Se suma a lo que tenga cada fila en «También sirve para».</p></div>
         {question && <div role="status" data-common-question className="space-y-2 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm text-[#7A2E0E]">
           <p>Cambiaste el {COMMON_LABELS[question.field]} para todas. {question.differing === 1 ? "1 fila tiene otro valor que escribiste a mano." : `${question.differing} filas tienen otro valor que escribiste a mano.`} ¿Dónde lo aplico?</p>
           <div className="flex flex-wrap gap-2">
@@ -250,7 +292,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
               <span><span className="block font-semibold">{title}{value === "combine" && <span className="font-normal text-[var(--vy-text-muted)]"> · avanzado</span>}</span><span className="block text-[var(--vy-text-muted)]">{hint}</span></span></label>)}
         </div>
         {isList && <VariantList rows={listRows} onRowsChange={setListRows} kind={kind} attributeName={attributeName} onAttributeNameChange={setAttributeName} common={common}
-          errors={listErrors} failedSkus={failedSkus} />}
+          errors={listErrors} failedSkus={failedSkus} forAll={forAll} failedModels={failedModels} onReplaceModel={replaceEverywhere} />}
         {isList && mode === "new" && list.variants.length === 1 && !list.variants[0]!.attributes.length && <p data-list-single className="text-sm text-[var(--vy-text-muted)]">Sin nombres en la lista, el producto se crea con una sola variante (sin atributos), con el código y el stock de la primera fila.</p>}
       </fieldset>
 
@@ -316,6 +358,11 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
       <div data-quick-summary role="status" className="rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm">
         <p className="font-semibold">{summaryText(summary, kind)}</p>
         {showStock && summary.stock > 0 && <p className="text-[var(--vy-text-muted)]">Valor a costo: <strong className="text-[var(--vy-text)]">{formatPesos(summary.valueAtCost)}</strong>. Cada fila entra como «Alta inicial» con su costo.</p>}
+        {modelCounts.added > 0 && <div data-models-summary className="mt-1">
+          <p>También sirve para: <strong>{modelsSummaryText(modelCounts)}</strong></p>
+          {modelCounts.created.length > 0 && <p data-new-models className="max-h-32 overflow-y-auto text-[#05603A]">{newModelsText(modelCounts.created)}</p>}
+          {unchecked && <p className="text-[#93370D]">No pudimos comprobar cuáles ya existen. Al guardar no se duplica ninguno.</p>}
+        </div>}
       </div>
       {errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-[#B42318]">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
       {command.failureView}

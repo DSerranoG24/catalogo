@@ -342,6 +342,42 @@ test("I-8b quick creation: 1 to 100 rows since I-9 (101 with its own message), s
   } finally { await api.close(); }
 });
 
+test("I-10b: the quick creation takes models per row and for all of them; up to 30 with its own message; omitted stays omitted", async () => {
+  const { repository, calls } = strictRepository({
+    quickCreateProduct: () => { throw new InventoryV2Error("MODEL_NOT_FOUND", { modelIds: [itemA] }); },
+    addVariants: () => { throw new InventoryV2Error("DEVICE_RETIRED", { modelIds: [itemA] }); },
+    resolveDeviceModels: () => ({ rows: [] }),
+  });
+  const api = await serve(repository);
+  const row = { sku: "FOR-1", attributes: [{ name: "Modelo", value: "A36" }] }, named = { brandName: "  Samsung ", modelName: "Galaxy  A37" };
+  try {
+    const many = Array.from({ length: 31 }, (_, index) => ({ brandName: "Samsung", modelName: `A${index}` }));
+    for (const body of [{ variants: [{ ...row, compatibleModels: many }] }, { variants: [row], compatibleModelsForAll: many }]) for (const path of ["/products/quick", `/products/${productId}/variants/bulk`]) {
+      const reply = await api.call(path, "POST", { ...op(), ...(path.endsWith("quick") ? { product: { name: "Forro" } } : {}), ...body });
+      assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "MODEL_LIMIT", 30]);
+      assert.match(String(reply.body?.message), /hasta 30 modelos/);
+    }
+    for (const models of [[], [{ modelId: "x" }], [{ brandName: "", modelName: "A37" }], [{ modelName: "A37" }], [{ modelId: itemA, brandName: "Samsung" }], "A37"]) {
+      const reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, variants: [{ ...row, compatibleModels: models }] });
+      assert.deepEqual([reply.status, reply.body?.error], [400, "INVALID_INVENTORY_INPUT"], JSON.stringify(models));
+    }
+    for (const names of [[], Array(201).fill("A37"), [""], undefined]) assert.equal((await api.call("/device-models/resolve", "POST", { names })).status, 400);
+    assert.equal(calls.length, 0);
+    let reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, variants: [{ ...row, compatibleModels: [named, { modelId: itemA }] }, { ...row, sku: "FOR-2" }], compatibleModelsForAll: [{ modelId: itemA }] });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.modelIds], [404, "MODEL_NOT_FOUND", [itemA]]);
+    const parsed = calls[0]?.args[1] as { variants: Record<string, unknown>[]; compatibleModelsForAll: unknown };
+    assert.deepEqual(parsed.variants[0]?.compatibleModels, [{ brandName: "Samsung", modelName: "Galaxy A37" }, { modelId: itemA }]);
+    assert.ok(!("compatibleModels" in parsed.variants[1]!), "a row without models keeps its earlier shape (and hash)");
+    assert.deepEqual(parsed.compatibleModelsForAll, [{ modelId: itemA }]);
+    reply = await api.call(`/products/${productId}/variants/bulk`, "POST", { ...op(), variants: [row] });
+    assert.deepEqual([reply.status, reply.body?.error], [409, "DEVICE_RETIRED"]);
+    assert.ok(!("compatibleModelsForAll" in (calls[1]!.args[2] as object)));
+    reply = await api.call("/device-models/resolve", "POST", { names: [" Samsung   A37 "] });
+    assert.equal(reply.status, 200);
+    assert.deepEqual(calls[2], { method: "resolveDeviceModels", args: [owner, ["Samsung A37"]] });
+  } finally { await api.close(); }
+});
+
 test("I-8a: a general photo goes to Storage under the account and the reference; a replay or a failure removes the new file", async () => {
   // A 1×1 PNG: the route checks the content, not only the declared type.
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
