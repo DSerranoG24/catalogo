@@ -556,12 +556,12 @@ try {
     await waitFor(`!document.querySelector('[role="dialog"]')`, "diálogo cerrado");
     await setValue("#inventory-category", forro.categoryId);
     await waitFor(`document.querySelectorAll('[data-product-row]').length===1`, "filtro de categoría");
-    await setValue("#inventory-category", "");
     checks.push("Categories dialog: create three, rename, move up (PUT with the full order), delete an unused one; one in use is refused in Spanish («La categoría tiene productos»); the category filter lists its references");
 
     // 6. The ficha and each tab (keyboard between tabs).
     await waitFor(`document.querySelector('[data-product-row="${forro.id}"]')`, "fila del forro");
     await openProduct("Forro iPhone 13 Pro");
+    await setValue("#inventory-category", ""); // after opening it: without the filter it is on the second page
     assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[role="tab"]')].map(t=>t.textContent)`), ["Variantes", "Existencias", "Ficha", "Movimientos"]);
     assert.deepEqual(await evaluate(`[...${panel}.querySelectorAll('[data-variant-row]')].map(r=>r.innerText.replace(/\\s+/g," ").trim())`),
       ["Transparente FIP13P-TR También: iPhone 13 Pro $ 25.000 $ 12.000 12", "Mármol negro FIP13P-MN También: iPhone 13 Pro $ 35.000 $ 17.000 2", "Silicona azul FIP13P-SA $ 30.000 $ 14.500 0", "MagSafe FIP13P-MS $ 45.000 $ 22.000 6"]);
@@ -679,9 +679,9 @@ try {
     await click(`document.querySelector('[data-chip="damaged"]')`, "Averiados");
     await waitRows(["Forro iPhone 13 Pro"]);
     assert.ok((await evaluate(`document.querySelector('[data-product-row="${forro.id}"] [data-row-damaged]')?.textContent`)).includes("1 averiado"));
-    await click(`document.querySelector('[data-chip="all"]')`, "Todos");
     await noRawCodes();
     await openProduct("Forro iPhone 13 Pro");
+    await click(`document.querySelector('[data-chip="all"]')`, "Todos"); // after opening it: without the filter it is on the second page
     checks.push("I-4 in Existencias: «Existencias por estado» (Disponibles, Averiados, En proveedor) with the six actions; «Marcar averiado» requires a reason; «Dar de baja» shows «Pérdida: $ 24.000» before confirming; «Enviar al proveedor» sends the supplier; an amount above the bucket is refused before sending; the history joins each transfer and shows the loss; the «Averiados» card (units, at supplier, losses of the month) and the «Averiados» chip with «n averiados» in the row");
 
     // 9. I-8b: «Nuevo producto» with quick variants, the common values and the question, a row edited and removed, the summary.
@@ -862,6 +862,7 @@ try {
     assert.deepEqual(last("/images/order").body.imageIds, [g2.id, g1.id]);
     await click(`${panel}.querySelector('[data-general-photo="${g1.id}"] [data-photo-make-main]')`, "Hacer principal");
     await waitText("Foto principal actualizada.");
+    await waitFor(`${panel}.querySelector('[data-general-photo]')?.dataset.generalPhoto===${JSON.stringify(g1.id)}`, "la primera vuelve a ser principal"); // the message comes before the ficha is read again
     assert.deepEqual(await generalIds(), [g1.id, g2.id]);
     // Upload: the file with its own operation; then delete with the impact the server counted.
     await pickFile("[data-general-upload]");
@@ -1245,8 +1246,8 @@ try {
       await evaluate(`document.querySelector('[data-common-values]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-para-todas`);
       // More than 10 models per variant, counting the common ones: said under the field and in each row over it; nothing can be saved.
-      // One at a time, waiting for each: with the machine busy, two clicks could fall on the same chip.
-      const dropModels = async (field, button) => { for (let i = 0; i < 9; i++) { const count = await evaluate(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length`);
+      // Once they are checked (until then a chip may change its key under the click), and one at a time.
+      const dropModels = async (field, button) => { await waitFor(`!document.querySelector('[data-models-field="${field}"] [data-state="checking"]')`, "modelos comprobados"); for (let i = 0; i < 9; i++) { const count = await evaluate(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length`);
         await click(`document.querySelector('[data-models-field="${field}"] ${button}')`, "quitar"); await waitFor(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length===${count - 1}`, "modelo quitado"); } };
       await paste("#list-1-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
       await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Son 11 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 1.")&&!document.querySelector('[data-list-errors="0"]')`, "tope en la fila");
