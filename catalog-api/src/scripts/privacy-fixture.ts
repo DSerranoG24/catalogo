@@ -1,9 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { seedServiceOrders } from "./service-fixture";
 
 /**
  * S-3: one account with marked personal data in every module (Ventas, pagos, abonos, deudas iniciales, Garantías, Inventario con IMEI,
- * Gastos, hojas importadas), plus receipts written before S-2 (the whole answer, with the data) and the events that hang from receipts.
+ * Gastos, hojas importadas, Servicio técnico desde F4-1), plus receipts written before S-2 (the whole answer, with the data) and the events that hang from receipts.
  * Every marked value carries the run's tag or is a number made for this run, so a search by value over the whole database finds
  * any copy left. Only for local rehearsal schemas (createMigratedSchema); import it after the schema exists.
  */
@@ -37,6 +38,8 @@ export function markedValues(label: string, imeiCheckDigitValid: (value: string)
     sheet: `Hoja ${tag}`,
     // The owner's own free text (descriptions of expenses, reasons and notes): the closure anonymizes it, «Anonimizar cliente» keeps it.
     ownerText: `Texto ${tag} propio`,
+    // Servicio técnico (F4-1): the customer's device and its texts, the colleague (a third party) and the device's password.
+    fault: `No carga ${tag} taller`, serviceImei: imei(), serviceSerial: `SV${tag}`, colleague: `Colega ${tag}`, unlock: `clave-${tag}`, sellerPhone: `3${digits(9)}`,
   };
 }
 export type Marked = ReturnType<typeof markedValues>;
@@ -141,6 +144,10 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   await db.$executeRaw`INSERT INTO item_compatibilities (id, "ownerId", "setId", "modelId", status, "createdById", "updatedById", "updatedAt", note, "reviewReason")
     VALUES (${randomUUID()}, ${owner}, ${set}, ${model}, 'REJECTED', ${owner}, ${owner}, now(), ${`Nota ${marked.ownerText}`}, ${`No encaja ${marked.ownerText}`})`;
 
+  // Servicio técnico: a second claim on the phone goes to the workshop and is closed there; the other orders are of the customer.
+  const reopened = json(await s.claims.open(owner, sale1, { operationId: randomUUID(), saleLineId: lineOf(delivered, phone), unitId: unit, customerReason: marked.claimReason } as never));
+  const service = await seedServiceOrders(db, owner, customer, charger, { brand, model }, reopened.result.claim.id, marked);
+
   // Receipts written before S-2: the whole answer, with the data.
   const legacy = { receipt: { customer: { fullName: marked.name, phone: marked.phone }, reference: marked.reference } };
   const hash = () => randomBytes(32).toString("hex");
@@ -167,5 +174,5 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   await db.inventoryWorkbook.create({ data: { userId: owner, snapshot: JSON.stringify({ rows: [[marked.sheet, marked.supplier]] }) } });
   await db.inventoryWorkbookSave.create({ data: { userId: owner, operationId: randomUUID(), hash: hash(), version: 1 } });
 
-  return { owner, customer, phone, charger, unit, toSupplier, sale1, sale2: sale2.id as string, claimId, categoryId, legacyClaim };
+  return { owner, customer, phone, charger, unit, toSupplier, sale1, sale2: sale2.id as string, claimId, categoryId, legacyClaim, brand, model, service };
 }

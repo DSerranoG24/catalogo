@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { presentCustomer } from "../repositories/customer.repository";
+import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
+import { SERVICE_ORDER_TEXTS } from "./privacy-cleanup";
 import { bogotaToday } from "./receivables";
 import { customerFigures } from "./receivables.service";
 
@@ -14,37 +16,51 @@ export class CustomerPrivacyError extends Error {
   constructor(readonly code: string, readonly status: number, readonly details?: Record<string, string | number>) { super(code); }
 }
 
+/** The service orders of a customer (alias x): its own, and those of a claim on one of its sales that carry no customer of their own. */
+const ordersOf = (ownerId: string, customerId: string) => Prisma.sql`x."ownerId" = ${ownerId} AND (x."customerId" = ${customerId} OR (x."customerId" IS NULL AND x."warrantyClaimId" IN (
+  SELECT w.id FROM warranty_claims w JOIN "Sale" v ON v.id = w."saleId" WHERE w."ownerId" = ${ownerId} AND v."customerId" = ${customerId})))`;
+
 /**
  * «Anonimizar cliente» (S-3, docs/s-1-diagnostico.md 9.3 y 11): atiende una solicitud de supresión sin cerrar la cuenta.
  *
  * Una transacción, en el orden de bloqueo de Agents.md: lockAccountForMoney -> pedidos del cliente -> cliente -> sus ventas ->
- * sus reclamos (FOR UPDATE, por id). No tiene recibo de idempotencia: repetirla sobre un cliente ya anonimizado responde el mismo
+ * sus reclamos -> sus órdenes de servicio (FOR UPDATE, por id). No tiene recibo de idempotencia: repetirla sobre un cliente ya anonimizado responde el mismo
  * cliente con idempotent: true y no escribe nada.
  *
  * Se bloquea si el cliente tiene saldo en Cartera (por cobrar, a favor o por cobrar de pedidos: CUSTOMER_HAS_BALANCE) o documentos
- * abiertos que todavía copiarían sus datos (pedidos pendientes o confirmados, ventas en borrador o confirmadas:
- * CUSTOMER_HAS_OPEN_DOCUMENTS).
+ * abiertos que todavía copiarían sus datos (pedidos pendientes o confirmados, ventas en borrador o confirmadas,
+ * órdenes de servicio sin terminar: CUSTOMER_HAS_OPEN_DOCUMENTS).
  *
  * Con el ámbito de privacidad del cliente (SET LOCAL app.privacy_scope), anonimiza la ficha (que queda archivada y ya no cambia) y
  * sus copias en ventas, pedidos, abonos, deudas iniciales, cambios de vencimiento y garantías; borra sus recibos antiguos (anteriores
  * a S-2) y los de pedido-cliente; y deja un registro sin datos personales (cliente, fecha y actor). Los IMEI y seriales de los
  * equipos vendidos y los textos propios del vendedor se conservan (decisión del dueño del 10/12/2026, docs/s-1-diagnostico.md 11.4).
+ *
+ * Servicio técnico (F4-1): de sus órdenes borra nombre, teléfono, textos, contraseña, fotos (con su archivo) y también el IMEI y el serial
+ * de los equipos que trajo (decisión del dueño del 15/12/2026). Si alguna reparación entregada sigue en garantía, la vista previa lo dice
+ * (activeServiceWarranties): después ya no se podrá comprobar por IMEI. Avisa, no bloquea.
  */
 export function makeCustomerPrivacyService(database = prisma) {
   async function preview(tx: Tx, ownerId: string, customerId: string) {
     const customer = await tx.customer.findFirst({ where: { id: customerId, ownerId } });
     if (!customer) throw new CustomerPrivacyError("CUSTOMER_NOT_FOUND", 404);
-    const figures = await customerFigures(tx, ownerId, customerId, bogotaToday(new Date()));
-    const [open] = await tx.$queryRaw<{ orders: number; sales: number }[]>`
+    const today = bogotaToday(new Date());
+    const figures = await customerFigures(tx, ownerId, customerId, today);
+    const [open] = await tx.$queryRaw<{ orders: number; sales: number; serviceOrders: number }[]>`
       SELECT (SELECT COUNT(*) FROM orders o JOIN catalogs c ON c.id = o."catalogId"
                WHERE o."customerId" = ${customerId} AND c."userId" = ${ownerId} AND o.status IN ('PENDING', 'CONFIRMED'))::int AS orders,
-             (SELECT COUNT(*) FROM "Sale" s WHERE s."customerId" = ${customerId} AND s."userId" = ${ownerId} AND s.status IN ('DRAFT', 'CONFIRMED'))::int AS sales`;
+             (SELECT COUNT(*) FROM "Sale" s WHERE s."customerId" = ${customerId} AND s."userId" = ${ownerId} AND s.status IN ('DRAFT', 'CONFIRMED'))::int AS sales,
+             (SELECT COUNT(*) FROM service_orders x WHERE ${ordersOf(ownerId, customerId)} AND x.status NOT IN ('DELIVERED', 'ABANDONED', 'CANCELLED'))::int AS "serviceOrders"`;
+    // Repairs delivered whose warranty has not ended (Bogotá day), the last one to end first.
+    const warranties = await tx.$queryRaw<{ orderId: string; number: number; endsOn: string }[]>`
+      SELECT x.id AS "orderId", x.number, x."warrantyEndsOn"::text AS "endsOn" FROM service_orders x
+       WHERE ${ordersOf(ownerId, customerId)} AND x."warrantyEndsOn" >= ${today}::date ORDER BY x."warrantyEndsOn" DESC, x.number`;
     const balance = { debt: figures.debt, credit: figures.credit, pendingOrderBalance: figures.pendingOrderBalance };
     const blockers = [
       ...(balance.debt !== 0n || balance.credit !== 0n || balance.pendingOrderBalance !== 0n ? ["CUSTOMER_HAS_BALANCE"] : []),
-      ...(open!.orders || open!.sales ? ["CUSTOMER_HAS_OPEN_DOCUMENTS"] : []),
+      ...(open!.orders || open!.sales || open!.serviceOrders ? ["CUSTOMER_HAS_OPEN_DOCUMENTS"] : []),
     ];
-    return { customer, balance, openOrders: open!.orders, openSales: open!.sales, blockers };
+    return { customer, balance, openOrders: open!.orders, openSales: open!.sales, openServiceOrders: open!.serviceOrders, warranties, blockers };
   }
   const money = (b: { debt: bigint; credit: bigint; pendingOrderBalance: bigint }) =>
     ({ debt: b.debt.toString(), credit: b.credit.toString(), pendingOrderBalance: b.pendingOrderBalance.toString() });
@@ -57,8 +73,8 @@ export function makeCustomerPrivacyService(database = prisma) {
         if (!await tx.user.findFirst({ where: { id: ownerId, closedAt: null }, select: { id: true } })) throw new CustomerPrivacyError("ACCOUNT_CLOSED", 401);
         const p = await preview(tx, ownerId, customerId);
         const anonymized = p.customer.anonymizedAt !== null;
-        return { customerId, anonymizedAt: p.customer.anonymizedAt, ...money(p.balance), openOrders: p.openOrders, openSales: p.openSales,
-          blockers: anonymized ? [] : p.blockers, canAnonymize: !anonymized && p.blockers.length === 0 };
+        return { customerId, anonymizedAt: p.customer.anonymizedAt, ...money(p.balance), openOrders: p.openOrders, openSales: p.openSales, openServiceOrders: p.openServiceOrders,
+          activeServiceWarranties: anonymized ? [] : p.warranties, blockers: anonymized ? [] : p.blockers, canAnonymize: !anonymized && p.blockers.length === 0 };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     },
 
@@ -67,16 +83,17 @@ export function makeCustomerPrivacyService(database = prisma) {
       return database.$transaction(async tx => {
         await lockAccountForMoney(tx, ownerId);
         if (!await tx.customer.findFirst({ where: { id: customerId, ownerId }, select: { id: true } })) throw new CustomerPrivacyError("CUSTOMER_NOT_FOUND", 404);
-        // Order -> customer -> sales -> claims, each by id.
+        // Order -> customer -> sales -> claims -> service orders, each by id.
         await tx.$queryRaw`SELECT o.id FROM orders o JOIN catalogs c ON c.id = o."catalogId" WHERE o."customerId" = ${customerId} AND c."userId" = ${ownerId} ORDER BY o.id FOR UPDATE OF o`;
         await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} AND "ownerId" = ${ownerId} FOR UPDATE`;
         const sales = (await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Sale" WHERE "customerId" = ${customerId} AND "userId" = ${ownerId} ORDER BY id FOR UPDATE`).map(r => r.id);
         const claims = sales.length ? (await tx.$queryRaw<{ id: string }[]>`SELECT id FROM warranty_claims WHERE "ownerId" = ${ownerId} AND "saleId" IN (${Prisma.join(sales)}) ORDER BY id FOR UPDATE`).map(r => r.id) : [];
+        const serviceOrders = (await tx.$queryRaw<{ id: string }[]>`SELECT x.id FROM service_orders x WHERE ${ordersOf(ownerId, customerId)} ORDER BY x.id FOR UPDATE`).map(r => r.id);
 
         const p = await preview(tx, ownerId, customerId);
         if (p.customer.anonymizedAt) return { customer: presentCustomer(p.customer), idempotent: true };
         if (p.blockers.includes("CUSTOMER_HAS_BALANCE")) throw new CustomerPrivacyError("CUSTOMER_HAS_BALANCE", 409, money(p.balance));
-        if (p.blockers.includes("CUSTOMER_HAS_OPEN_DOCUMENTS")) throw new CustomerPrivacyError("CUSTOMER_HAS_OPEN_DOCUMENTS", 409, { openOrders: p.openOrders, openSales: p.openSales });
+        if (p.blockers.includes("CUSTOMER_HAS_OPEN_DOCUMENTS")) throw new CustomerPrivacyError("CUSTOMER_HAS_OPEN_DOCUMENTS", 409, { openOrders: p.openOrders, openSales: p.openSales, openServiceOrders: p.openServiceOrders });
 
         await tx.$executeRaw`SELECT set_config('app.privacy_scope', ${`customer:${ownerId}:${customerId}`}, true)`;
         const debts = (await tx.customerOpeningDebt.findMany({ where: { ownerId, customerId }, select: { id: true } })).map(d => d.id);
@@ -110,6 +127,21 @@ export function makeCustomerPrivacyService(database = prisma) {
           await tx.$executeRaw`UPDATE warranty_claims SET ${anon("customerReason")}, ${anon("outOfWarrantyReason")}, ${anon("resolutionReason")} WHERE id IN (${Prisma.join(claims)})`;
           await tx.$executeRaw`UPDATE warranty_claim_events SET ${anon("reason")} WHERE "claimId" IN (${Prisma.join(claims)})`;
           await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'WARRANTY' AND "warrantyClaimId" IN (${Prisma.join(claims)})`;
+        }
+
+        // Servicio técnico: IMEI and serial too. The colleague (a third party) and the copy of the business stay.
+        if (serviceOrders.length) {
+          const ids = Prisma.join(serviceOrders);
+          await tx.$executeRaw`UPDATE service_orders SET "customerNameSnapshot" = CASE WHEN "customerNameSnapshot" IS NULL THEN NULL ELSE privacy_name() END, "customerPhoneSnapshot" = NULL,
+            "unlockSecret" = NULL, "deviceImei" = NULL, "deviceSerial" = NULL, ${Prisma.join(SERVICE_ORDER_TEXTS.map(anon))} WHERE id IN (${ids})`;
+          await tx.$executeRaw`UPDATE service_order_events SET ${anon("reason")} WHERE "orderId" IN (${ids})`;
+          await tx.$executeRaw`UPDATE service_order_notes SET ${anon("body")} WHERE "orderId" IN (${ids})`;
+          await tx.$executeRaw`UPDATE service_order_costs SET ${anon("restockReason")} WHERE "orderId" IN (${ids})`;
+          await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'SERVICE_ORDER' AND "serviceOrderId" IN (${ids})`;
+          // The rows go now; their files, through the cleanup queue.
+          const photos = await tx.serviceOrderPhoto.findMany({ where: { orderId: { in: serviceOrders } }, select: { storagePath: true } });
+          await tx.serviceOrderPhoto.deleteMany({ where: { orderId: { in: serviceOrders } } });
+          await enqueueStoredFiles(tx, photos.map(photo => photo.storagePath));
         }
 
         // Receipts: those of order-customer links, and the old ones (before S-2, with the whole answer) of its own resources.

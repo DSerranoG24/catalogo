@@ -11,7 +11,7 @@ type Tx = Prisma.TransactionClient;
  * elige solo filas que aún no tienen el valor anónimo, así que repetirla, cortarla a la mitad o correrla sobre una cuenta cerrada
  * antes de S-3 da el mismo resultado final.
  *
- * Una tabla nueva con datos personales (por ejemplo Servicio técnico, F4) debe añadirse aquí, en privacy_update_ok (migración) y en
+ * Una tabla nueva con datos personales debe añadirse aquí, en privacy_update_ok (migración) y en
  * «Anonimizar cliente» (customer-privacy.service.ts). Ver Agents.md.
  */
 export const PRIVACY_BATCH = 200;
@@ -22,6 +22,10 @@ const anon = (column: string, value = "privacy_text(id)") => `${q(column)} = CAS
 const dirty = (column: string, value = "privacy_text(id)") => `(${q(column)} IS NOT NULL AND ${q(column)} IS DISTINCT FROM ${value})`;
 const any = (columns: string[]) => columns.map(c => dirty(c)).join(" OR ");
 const sets = (columns: string[]) => columns.map(c => anon(c)).join(", ");
+
+/** Free text of a service order about the customer or their device; «Anonimizar cliente» uses the same list. */
+export const SERVICE_ORDER_TEXTS = ["reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason"];
+const SERVICE_ORDER_SELLER = ["sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"];
 
 /**
  * One step: a statement with $1 = owner and $2 = limit, returning how many rows it touched. With `each`, `sql` selects the ids
@@ -47,7 +51,7 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
   remove("inventory_batch_chunk_receipts", `"batchId", "chunkId"`, `"batchId" IN (SELECT id FROM inventory_batches WHERE "userId" = $1)`),
   remove("inventory_workbook_saves", `"userId", "operationId"`, `"userId" = $1`),
   remove("inventory_workbooks", `"userId"`, `"userId" = $1 AND NOT EXISTS (SELECT 1 FROM inventory_workbook_saves s WHERE s."userId" = inventory_workbooks."userId")`),
-  // 2. Customers and their copies, in the lock order: customer -> sale -> claim -> expenses -> batch -> items -> units.
+  // 2. Customers and their copies, in the lock order: customer -> sale -> claim -> service order -> expenses -> batch -> items -> units.
   { name: "customers", sql: `UPDATE customers SET "fullName" = privacy_name(), phone = privacy_text(id), email = NULL, address = NULL, notes = NULL,
       "archivedAt" = COALESCE("archivedAt", CURRENT_TIMESTAMP), "anonymizedAt" = CURRENT_TIMESTAMP
     WHERE id IN (SELECT id FROM customers WHERE "ownerId" = $1 AND "anonymizedAt" IS NULL ORDER BY id LIMIT $2 FOR UPDATE)` },
@@ -64,6 +68,18 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
   update("receivable_due_date_changes", `"ownerId" = $1`, ["reason"]),
   update("warranty_claims", `"ownerId" = $1`, ["customerReason", "outOfWarrantyReason", "resolutionReason"]),
   update("warranty_claim_events", `"ownerId" = $1`, ["reason"]),
+  // Servicio técnico (F4-1). The IMEI and serial of a customer's device take the same anonymous codes as a unit's; they are not unique, so there
+  // is no code to skip. The photos' files are already gone (folder `<account>/service`, closureFolders).
+  { name: "service_orders", sql: `UPDATE service_orders SET ${anon("customerNameSnapshot", "privacy_name()")}, "customerPhoneSnapshot" = NULL, "unlockSecret" = NULL,
+      ${anon("deviceImei", "privacy_imei(id, 1)")}, ${anon("deviceSerial", "privacy_serial(id)")}, ${sets(SERVICE_ORDER_TEXTS)}, ${SERVICE_ORDER_SELLER.map(c => `${q(c)} = NULL`).join(", ")}
+    WHERE id IN (SELECT id FROM service_orders WHERE "ownerId" = $1 AND (${dirty("customerNameSnapshot", "privacy_name()")} OR "customerPhoneSnapshot" IS NOT NULL OR "unlockSecret" IS NOT NULL
+      OR ${dirty("deviceImei", "privacy_imei(id, 1)")} OR ${dirty("deviceSerial", "privacy_serial(id)")} OR ${any(SERVICE_ORDER_TEXTS)}
+      OR ${SERVICE_ORDER_SELLER.map(c => `${q(c)} IS NOT NULL`).join(" OR ")}) ORDER BY id LIMIT $2 FOR UPDATE)` },
+  update("service_order_events", `"ownerId" = $1`, ["reason"]),
+  update("service_order_notes", `"ownerId" = $1`, ["body"]),
+  update("service_order_costs", `"ownerId" = $1`, ["restockReason", "colleagueName"]),
+  remove("service_order_photos", "id", `"ownerId" = $1`),
+  remove("service_settings", `"ownerId"`, `"ownerId" = $1`),
   // The owner's own text goes too (decision of 10/12/2026): descriptions of expenses, reasons to skip, void or cancel them.
   update("expenses", `"ownerId" = $1`, ["supplierName", "paymentReference", "paymentMethodNote", "description", "skipReason", "voidReason"]),
   update("scheduled_expense_payments", `"ownerId" = $1`, ["supplierName", "paymentMethodNote", "description", "cancelReason"]),

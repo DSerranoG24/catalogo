@@ -373,3 +373,31 @@ El dueño aceptó además (10/12/2026) el bloqueo por documentos abiertos y que 
 ### 11.5 Regla para tablas nuevas
 
 Toda tabla nueva con datos personales (por ejemplo, las de F4) debe entrar en la fase de privacidad del cierre (`ACCOUNT_PRIVACY_STEPS`), en «Anonimizar cliente» y en las listas de `privacy_update_ok` / `privacy_delete_ok` de una migración nueva. La regla está en `Agents.md`. `test:s-3-migration-postgres` busca los datos marcados en **todas** las tablas después de la limpieza; para que cubra una tabla nueva, hay que sembrarla en `src/scripts/privacy-fixture.ts`.
+
+### 11.6 Servicio técnico (F4-1)
+
+Migración `20261215100000_service_orders`, rama `f4-1`, sin aplicar. Amplía `privacy_update_ok` con las tablas inmutables nuevas; el resto del mecanismo no cambia.
+
+| Tabla | Columnas | Al cerrar la cuenta | «Anonimizar cliente» |
+| --- | --- | --- | --- |
+| `service_orders` | `customerNameSnapshot` | `Cliente anónimo` | Igual |
+| | `customerPhoneSnapshot`, `unlockSecret` | NULL | NULL |
+| | `deviceImei`, `deviceSerial` | Código anónimo, como en las unidades | **NULL** |
+| | `reportedFault`, `intakeNotes`, `accessoriesNote`, `workDescription`, `approvalNote`, `cancelReason`, `warrantyNote`, `outOfWarrantyReason` | `ANON-<id corto>` | Igual |
+| | `sellerNameSnapshot`, `sellerPhoneSnapshot`, `sellerAddressSnapshot`, `sellerNitSnapshot`, `termsSnapshot` | NULL | Se conservan: son del negocio |
+| `service_order_events` | `reason` | `ANON-<id corto>` | Igual |
+| `service_order_notes` | `body` | `ANON-<id corto>` | Igual |
+| `service_order_costs` | `restockReason` | `ANON-<id corto>` | Igual |
+| | `colleagueName` | `ANON-<id corto>` | Se conserva: es de un tercero |
+| `service_order_photos` | Fila y archivo | Se borran | Se borran (el archivo, por la cola de limpieza) |
+| `service_settings` | Toda la fila | Se borra | No aplica |
+| `inventory_movements` (origen `SERVICE_ORDER`) | `reason` | Ya cubierto | `ANON-<id corto>` |
+
+Marca, modelo, color, estado físico, lista de revisión, importes, fechas y estados se conservan.
+
+**Decisión del dueño (15/12/2026): «Anonimizar cliente» borra el IMEI y el serial de los equipos que el cliente trajo a reparar.** Es lo contrario de 11.4, que sigue vigente para los equipos **vendidos**: un equipo reparado nunca fue de la tienda. La base solo admite el cambio en `service_orders`, no en `inventory_units` ni en `sale_line_units`.
+
+- **Bloqueo:** con órdenes sin terminar responde `CUSTOMER_HAS_OPEN_DOCUMENTS` (`openServiceOrders` en la vista previa).
+- **Aviso, no bloqueo:** `activeServiceWarranties` lista las reparaciones entregadas que siguen en garantía, con su número y último día. La ficha dice que después no se podrá comprobar por IMEI.
+- **Alcance:** las órdenes del cliente y las de un reclamo de garantía sobre sus ventas.
+- **Pendiente (F4-4):** la explicación general de «Anonimizar cliente» y la pantalla de cierre todavía no mencionan las órdenes de servicio. Nadie puede crearlas aún.

@@ -22,6 +22,7 @@ export async function isStoredFileInUse(tx: Prisma.TransactionClient, file: stri
   return Boolean(await tx.inventoryItemImage.findFirst({ where: { storagePath: path }, select: { id: true } })
     // I-8a: a general photo of a reference (it may share its file with a variant photo).
     ?? await tx.inventoryProductImage.findFirst({ where: { storagePath: path }, select: { id: true } })
+    ?? await tx.serviceOrderPhoto.findFirst({ where: { storagePath: path }, select: { id: true } })
     ?? await tx.catalogBanner.findFirst({ where: { imagePath: path }, select: { id: true } })
     ?? await tx.catalog.findFirst({ where: { logoUrl: path }, select: { id: true } })
     ?? await tx.businessProfile.findFirst({ where: { logoUrl: path }, select: { ownerId: true } }));

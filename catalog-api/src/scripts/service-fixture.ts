@@ -1,0 +1,110 @@
+import { randomUUID } from "node:crypto";
+import type { Prisma, PrismaClient, ServiceOrderStatus } from "@prisma/client";
+import { makeServiceSecret } from "../services/service-secret";
+import type { Marked } from "./privacy-fixture";
+
+/**
+ * Servicio técnico (F4-1): órdenes escritas directamente en la base, como las escribirá la API de F4-2 (número del contador, un evento por
+ * cambio de estado, un movimiento por repuesto). Solo para ensayos locales.
+ */
+type Tx = Prisma.TransactionClient;
+export const testSecretKeys = `k1:${Buffer.alloc(32, 7).toString("base64")}`;
+export const testSecret = makeServiceSecret(() => testSecretKeys);
+
+export function serviceWriter(db: PrismaClient, ownerId: string) {
+  /** Contador y alta en la misma transacción: si el alta falla, el número también vuelve atrás. */
+  const create = async (data: Record<string, unknown>, tx?: Tx): Promise<string> => {
+    const run = async (t: Tx) => {
+      const [counter] = await t.$queryRaw<{ number: number }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, now())
+        ON CONFLICT ("ownerId") DO UPDATE SET "lastOrderNumber" = service_settings."lastOrderNumber" + 1 RETURNING "lastOrderNumber" AS number`;
+      const order = await t.serviceOrder.create({ data: { ownerId, createdById: ownerId, number: counter!.number, ...data } as never });
+      await t.serviceOrderEvent.create({ data: { ownerId, orderId: order.id, action: "STATUS", statusVersion: 1, toStatus: "RECEIVED", operationId: randomUUID(), actorId: ownerId } });
+      return order.id;
+    };
+    return tx ? run(tx) : db.$transaction(run);
+  };
+  const move = async (orderId: string, status: ServiceOrderStatus, data: Record<string, unknown> = {}, reason?: string, tx?: Tx) => {
+    const run = async (t: Tx) => {
+      const before = await t.serviceOrder.findUniqueOrThrow({ where: { id: orderId } });
+      const after = await t.serviceOrder.update({ where: { id: orderId }, data: { status, ...data } as never });
+      await t.serviceOrderEvent.create({ data: { ownerId, orderId, action: "STATUS", statusVersion: after.statusVersion, fromStatus: before.status, toStatus: status, reason: reason ?? null,
+        operationId: randomUUID(), actorId: ownerId } });
+      return after;
+    };
+    return tx ? run(tx) : db.$transaction(run);
+  };
+  const stock = async (t: Tx, itemId: string, type: "IN" | "OUT", quantity: number, reason: string, links: Record<string, unknown>) => {
+    const item = await t.inventoryItem.findUniqueOrThrow({ where: { id: itemId } }), delta = type === "IN" ? quantity : -quantity;
+    await t.inventoryMovement.create({ data: { itemId, key: randomUUID(), type, quantity, previousStock: item.stock, resultingStock: item.stock + delta, delta, reason, actorUserId: ownerId, origin: "SERVICE_ORDER", ...links } as never });
+    await t.inventoryItem.update({ where: { id: itemId }, data: { stock: item.stock + delta } });
+  };
+  const usePart = (orderId: string, itemId: string, quantity: number, unitCost: bigint | null, reason = "Repuesto usado") => db.$transaction(async t => {
+    const cost = await t.serviceOrderCost.create({ data: { ownerId, orderId, kind: "PART", itemId, quantity, unitCost, amount: unitCost === null ? null : unitCost * BigInt(quantity), createdById: ownerId } });
+    await stock(t, itemId, "OUT", quantity, reason, { serviceOrderId: orderId, serviceOrderCostId: cost.id });
+    return cost.id;
+  });
+  const restock = (costId: string, reason: string) => db.$transaction(async t => {
+    const cost = await t.serviceOrderCost.update({ where: { id: costId }, data: { restockedAt: new Date(), restockReason: reason } });
+    await stock(t, cost.itemId!, "IN", cost.quantity!, reason, { serviceOrderId: cost.orderId, serviceOrderCostId: costId });
+  });
+  const colleague = (orderId: string, colleagueName: string, amount: bigint | null) =>
+    db.serviceOrderCost.create({ data: { ownerId, orderId, kind: "COLLEAGUE", colleagueName, sentAt: new Date(), amount, createdById: ownerId } });
+  const note = (orderId: string, visibility: "INTERNAL" | "CUSTOMER", body: string) => db.serviceOrderNote.create({ data: { ownerId, orderId, visibility, body, authorId: ownerId } });
+  const photo = (orderId: string, position: number) =>
+    db.serviceOrderPhoto.create({ data: { ownerId, orderId, position, storagePath: `${ownerId}/service/${orderId}/${randomUUID()}.webp`, createdById: ownerId } });
+  return { create, move, stock, usePart, restock, colleague, note, photo };
+}
+
+/** A claim of I-6 in the workshop: OPEN → IN_SERVICE together with its warranty order. */
+export async function claimToService(db: PrismaClient, ownerId: string, claimId: string, data: Record<string, unknown>) {
+  const w = serviceWriter(db, ownerId);
+  return db.$transaction(async tx => {
+    await moveClaim(tx, ownerId, claimId, "IN_SERVICE", "SENT_TO_SERVICE", "Enviado al taller");
+    return w.create({ type: "WARRANTY", warrantyClaimId: claimId, ...data }, tx);
+  });
+}
+export async function moveClaim(tx: Tx, ownerId: string, claimId: string, toStatus: "IN_SERVICE" | "CLOSED" | "OPEN", action: string, reason: string) {
+  const before = await tx.warrantyClaim.findUniqueOrThrow({ where: { id: claimId } });
+  const now = new Date();
+  const after = await tx.warrantyClaim.update({ where: { id: claimId }, data: { status: toStatus, ...(toStatus === "CLOSED" ? { resolvedAt: now, closedAt: now, resolvedById: ownerId, resolutionReason: reason } : {}) } });
+  await tx.warrantyClaimEvent.create({ data: { ownerId, claimId, claimVersion: after.version, action, fromStatus: before.status, toStatus, reason, operationId: randomUUID(), actorId: ownerId } });
+}
+
+/**
+ * The service orders of seedPrivacyAccount, with marked values in every personal column. All end in a final status:
+ *   repair (delivered with 30 days of warranty; parts used and put back, colleague, notes, photos), rejected follow-up in warranty (cancelled),
+ *   quick service without customer, and a warranty order of a claim on the sold phone, without a customer of its own.
+ */
+export async function seedServiceOrders(db: PrismaClient, owner: string, customer: string, item: string, device: { brand: string; model: string }, claimId: string, marked: Marked) {
+  const w = serviceWriter(db, owner);
+  const seller = { sellerNameSnapshot: `Negocio ${marked.ownerText}`, sellerPhoneSnapshot: marked.sellerPhone, sellerAddressSnapshot: `Local ${marked.ownerText}`, sellerNitSnapshot: marked.ownerText.slice(0, 30), termsSnapshot: `Condiciones ${marked.ownerText}` };
+  const about = { customerId: customer, customerNameSnapshot: marked.name, customerPhoneSnapshot: marked.phone, deviceBrandId: device.brand, deviceModelId: device.model, deviceBrandLabel: "Marca",
+    deviceModelLabel: "Modelo", deviceColor: "Negro", deviceImei: marked.serviceImei, deviceSerial: marked.serviceSerial, reportedFault: marked.fault, intakeNotes: marked.fault, accessories: ["CHARGER", "OTHER"],
+    accessoriesNote: marked.fault, intakeChecklist: { powersOn: "FAIL", screen: "OK", moisture: "NOT_TESTED" }, ...seller };
+  const id = randomUUID();
+  const repair = await w.create({ id, type: "REPAIR", ...about, diagnosticPrice: 20000n, warrantyDays: 30, warrantyNote: marked.fault, unlockSecret: testSecret.encrypt(owner, id, marked.unlock) });
+  await db.serviceOrderEvent.create({ data: { ownerId: owner, orderId: repair, action: "UNLOCK_VIEWED", operationId: randomUUID(), actorId: owner } });
+  await w.note(repair, "INTERNAL", `Interna ${marked.fault}`); await w.note(repair, "CUSTOMER", `Para el cliente ${marked.fault}`);
+  await w.photo(repair, 0); await w.photo(repair, 1);
+  await w.move(repair, "DIAGNOSING");
+  await w.move(repair, "QUOTED", { repairPrice: 150000n, workDescription: marked.fault });
+  await w.move(repair, "APPROVED", { approvalMethod: "WHATSAPP", approvedAt: new Date(), approvalNote: marked.fault }, `Aprobó ${marked.fault}`);
+  await w.move(repair, "IN_REPAIR");
+  await w.usePart(repair, item, 1, 1000n, `Uso ${marked.fault}`);
+  await w.restock(await w.usePart(repair, item, 2, 1000n), `No hizo falta ${marked.fault}`);
+  await w.colleague(repair, marked.colleague, 40000n);
+  await w.move(repair, "AT_COLLEAGUE"); await w.move(repair, "READY", { total: 150000n }); await w.move(repair, "DELIVERED");
+
+  const followUp = await w.create({ type: "WARRANTY", ...about, originOrderId: repair, outOfWarranty: true, outOfWarrantyReason: marked.fault });
+  await w.move(followUp, "CANCELLED", { cancelReason: marked.fault }, marked.fault);
+
+  const quick = await w.create({ type: "QUICK", workDescription: `Pasar música ${marked.ownerText}`, repairPrice: 10000n, ...seller });
+  await w.move(quick, "DELIVERED", { total: 10000n });
+
+  const claimOrder = await claimToService(db, owner, claimId, { deviceImei: marked.serviceImei, deviceSerial: marked.serviceSerial, reportedFault: marked.fault });
+  await w.note(claimOrder, "INTERNAL", marked.fault); await w.photo(claimOrder, 0);
+  await w.move(claimOrder, "DIAGNOSING"); await w.move(claimOrder, "IN_REPAIR"); await w.move(claimOrder, "READY", { total: 0n });
+  await db.$transaction(async tx => { await w.move(claimOrder, "DELIVERED", {}, undefined, tx); await moveClaim(tx, owner, claimId, "CLOSED", "CLOSED", marked.fault); });
+  await db.serviceSettings.update({ where: { ownerId: owner }, data: { printedTerms: `Condiciones ${marked.ownerText}` } });
+  return { repair, followUp, quick, claimOrder };
+}

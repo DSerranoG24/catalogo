@@ -112,6 +112,13 @@ model User {
   warrantyClaimActions WarrantyClaimEvent[]
   customerPrivacyEvents CustomerPrivacyEvent[] @relation("CustomerPrivacyEventOwner")
   customerPrivacyActions CustomerPrivacyEvent[] @relation("CustomerPrivacyEventActor")
+  serviceSettings ServiceSettings?
+  serviceOrders ServiceOrder[] @relation("ServiceOrderOwner")
+  serviceOrdersCreated ServiceOrder[] @relation("ServiceOrderCreatedBy")
+  serviceOrderActions ServiceOrderEvent[]
+  serviceOrderNotes ServiceOrderNote[]
+  serviceOrderPhotos ServiceOrderPhoto[]
+  serviceOrderCosts ServiceOrderCost[]
 
   @@index([createdAt])
 
@@ -143,6 +150,7 @@ model Customer {
   openingDebts CustomerOpeningDebt[]
   receipts CustomerReceipt[]
   privacyEvents CustomerPrivacyEvent[]
+  serviceOrders ServiceOrder[]
 
   @@unique([id, ownerId])
   @@index([ownerId, phone])
@@ -228,6 +236,8 @@ model InventoryItem {
   compatibilitySet CompatibilitySet?
   units InventoryUnit[]
 
+  serviceOrderCosts ServiceOrderCost[]
+  serviceOrders ServiceOrder[]
   @@unique([id, userId])
   @@unique([userId, sku])
   @@unique([userId, barcode])
@@ -276,6 +286,9 @@ model InventoryProduct {
   /// C-2 (contract 4.4 and 4.6): hidden in the store, and since when it is highlighted. References created before C-2 are hidden.
   storeHidden    Boolean                @default(false)
   featuredAt     DateTime?              @db.Timestamptz(3)
+  /// F4-1 (docs/service-contract.md 3.2): a spare part, for internal use of the workshop. Only QUANTITY references (CHECK
+  /// inventory_products_internal_use_check). No screen nor API reads or writes it until F4-3.
+  internalUse    Boolean                @default(false)
   status         InventoryProductStatus @default(ACTIVE)
   archivedAt     DateTime?
   version        Int                    @default(1)
@@ -447,10 +460,16 @@ model InventoryMovement {
   /// I-6 (migration 20261204100000_warranties): the warranty claim of an exchange (origin WARRANTY): the returned item IN to DAMAGED and
   /// the one given OUT of AVAILABLE. Never a sale nor money.
   warrantyClaimId String?
+  /// F4-1 (migration 20261215100000_service_orders): origin SERVICE_ORDER. With a cost row: a spare part used (OUT) or put back (IN). Without
+  /// it: an abandoned device that enters the stock (IN).
+  serviceOrderId String?
+  serviceOrderCostId String?
   createdAt DateTime @default(now())
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   unit InventoryUnit? @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
   warrantyClaim WarrantyClaim? @relation(fields: [warrantyClaimId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  serviceOrder ServiceOrder? @relation(fields: [serviceOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  serviceOrderCost ServiceOrderCost? @relation(fields: [serviceOrderCostId, serviceOrderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict)
   actor User? @relation("InventoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
   batchRow InventoryBatchRow? @relation(fields: [batchId, batchRowId], references: [batchId, rowId], onDelete: Restrict)
   sale Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
@@ -464,6 +483,7 @@ model InventoryMovement {
   @@index([transferId])
   @@index([unitId])
   @@index([warrantyClaimId])
+  @@index([serviceOrderId])
   @@map("inventory_movements")
 }
 
@@ -506,6 +526,7 @@ model InventoryUnit {
   warranties SaleLineWarranty[]
   claims WarrantyClaim[] @relation("WarrantyClaimUnit")
   claimReplacements WarrantyClaim[] @relation("WarrantyClaimReplacement")
+  serviceOrders ServiceOrder[]
 
   @@unique([id, ownerId])
   @@unique([id, itemId])
@@ -1014,6 +1035,7 @@ model DeviceBrand {
   owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   names DeviceBrandName[]
   models DeviceModel[]
+  serviceOrders ServiceOrder[]
   @@unique([id, ownerId])
   @@index([ownerId, id])
   @@map("device_brands")
@@ -1052,6 +1074,7 @@ model DeviceModel {
   brand DeviceBrand @relation(fields: [brandId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   names DeviceModelName[]
   compatibilities ItemCompatibility[]
+  serviceOrders ServiceOrder[]
   @@unique([id, ownerId])
   @@unique([id, ownerId, brandId])
   @@unique([ownerId, brandId, manufacturerCodeKey])
@@ -1689,6 +1712,7 @@ model WarrantyClaim {
   events WarrantyClaimEvent[]
   movements InventoryMovement[]
   warrantiesCreated SaleLineWarranty[] @relation("WarrantyCreatedByClaim")
+  serviceOrders ServiceOrder[]
 
   @@unique([id, ownerId])
   @@index([saleId])
@@ -1714,4 +1738,262 @@ model WarrantyClaimEvent {
 
   @@unique([claimId, claimVersion])
   @@map("warranty_claim_events")
+}
+
+// ---- Servicio técnico, F4-1 (docs/service-contract.md and docs/f4-diagnostico.md). Migration 20261215100000_service_orders. ----
+// Only the schema and its privacy: no route, service nor screen reads or writes these tables until F4-2.
+
+/// REPAIR: reception, diagnosis and quote. QUICK: description and price. WARRANTY: never charged; of an earlier order or of a claim of I-6.
+enum ServiceOrderType {
+  REPAIR
+  QUICK
+  WARRANTY
+}
+
+/// Transitions by type in the trigger service_order_guard. DELIVERED, ABANDONED and CANCELLED are final.
+enum ServiceOrderStatus {
+  RECEIVED
+  DIAGNOSING
+  QUOTED
+  APPROVED
+  REJECTED
+  IN_REPAIR
+  AT_COLLEAGUE
+  NOT_REPAIRABLE
+  READY
+  DELIVERED
+  ABANDONED
+  CANCELLED
+}
+
+enum ServiceOrderOutcome {
+  REPAIRED
+  NOT_REPAIRED
+}
+
+enum ServiceNoteVisibility {
+  INTERNAL
+  CUSTOMER
+}
+
+enum ServiceCostKind {
+  PART
+  COLLEAGUE
+}
+
+/// One per owner: the counter of order numbers (taken with UPDATE … RETURNING in the transaction that creates the order) and the settings.
+/// Deleted by the closure of the account (trigger service_settings_guard).
+model ServiceSettings {
+  ownerId String @id
+  lastOrderNumber Int @default(0)
+  allowCredit Boolean @default(false)
+  reminderDays Int @default(15)
+  abandonDays Int @default(90)
+  printedTerms String? @db.VarChar(4000)
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@map("service_settings")
+}
+
+/// A device (or a quick service) of the workshop. Amounts in COP. `version` counts every write (optimistic lock) and `statusVersion` every
+/// status change, matched by one event; both are set by the trigger service_order_guard, like readyAt, deliveredAt, abandonedAt, cancelledAt,
+/// outcome and warrantyEndsOn. A final order never changes, except its link to the stock and the privacy operations.
+model ServiceOrder {
+  id String @id @default(uuid())
+  ownerId String
+  /// OS-0001: the next one of service_settings.lastOrderNumber.
+  number Int
+  type ServiceOrderType
+  status ServiceOrderStatus @default(RECEIVED)
+  version Int @default(1)
+  statusVersion Int @default(1)
+
+  /// Required in REPAIR. Its copies exist only with a customer.
+  customerId String?
+  customerNameSnapshot String? @db.VarChar(160)
+  customerPhoneSnapshot String? @db.VarChar(24)
+
+  /// From the dictionary of models (I-10), with a copy of their names. IMEI and serial are of the customer's device: never unique, and
+  /// unrelated to inventory_units.
+  deviceBrandId String?
+  deviceModelId String?
+  deviceBrandLabel String? @db.VarChar(100)
+  deviceModelLabel String? @db.VarChar(160)
+  deviceColor String? @db.VarChar(40)
+  deviceImei String? @db.VarChar(16)
+  deviceSerial String? @db.VarChar(64)
+
+  reportedFault String? @db.VarChar(1000)
+  intakeNotes String? @db.VarChar(2000)
+  /// CHARGER, CASE, SIM, MEMORY_CARD, OTHER.
+  accessories String[] @default([])
+  accessoriesNote String? @db.VarChar(300)
+  /// Review list: each key of service_checklist_ok is OK, FAIL or NOT_TESTED.
+  intakeChecklist Json @default("{}")
+  workDescription String? @db.VarChar(1000)
+  /// PIN, password or pattern of the device, encrypted (src/services/service-secret.ts). The CHECK refuses anything that is not a ciphertext;
+  /// the trigger clears it on a final status. Never in lists, receipts, hashes nor logs.
+  unlockSecret String? @db.VarChar(1000)
+
+  diagnosticPrice BigInt?
+  /// The price quoted and, once approved, the approved one (it only changes going back to QUOTED). In QUICK, the price written.
+  repairPrice BigInt?
+  /// IN_PERSON, WHATSAPP or CALL.
+  approvalMethod String? @db.VarChar(20)
+  approvedAt DateTime?
+  approvalNote String? @db.VarChar(300)
+  outcome ServiceOrderOutcome?
+  /// What the customer pays (contract 5), from READY on. CHECK service_orders_total_check.
+  total BigInt?
+
+  warrantyDays Int @default(0)
+  warrantyNote String? @db.VarChar(300)
+  /// Bogotá day of the delivery + warrantyDays.
+  warrantyEndsOn DateTime? @db.Date
+
+  /// WARRANTY: exactly one of these two. REPAIR: originOrderId is optional (another fault found under warranty).
+  originOrderId String?
+  warrantyClaimId String?
+  outOfWarranty Boolean @default(false)
+  outOfWarrantyReason String? @db.VarChar(300)
+
+  cancelReason String? @db.VarChar(300)
+  /// Days in READY before ABANDONED, copied from the settings when the order is created (they are printed for the customer).
+  abandonDays Int @default(90)
+  lastReminderAt DateTime?
+  /// «Pasar a inventario» of an ABANDONED order (F4-6): set once.
+  stockItemId String?
+  stockUnitId String?
+
+  /// Copy of «Mi negocio» and the printed terms when the device was received.
+  sellerNameSnapshot String? @db.VarChar(100)
+  sellerPhoneSnapshot String? @db.VarChar(30)
+  sellerAddressSnapshot String? @db.VarChar(250)
+  sellerNitSnapshot String? @db.VarChar(30)
+  termsSnapshot String? @db.VarChar(4000)
+
+  createdById String
+  readyAt DateTime?
+  deliveredAt DateTime?
+  abandonedAt DateTime?
+  cancelledAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner User @relation("ServiceOrderOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy User @relation("ServiceOrderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  deviceBrand DeviceBrand? @relation(fields: [deviceBrandId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  deviceModel DeviceModel? @relation(fields: [deviceModelId, ownerId, deviceBrandId], references: [id, ownerId, brandId], onDelete: Restrict, onUpdate: Restrict)
+  originOrder ServiceOrder? @relation("ServiceOrderOrigin", fields: [originOrderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  followUps ServiceOrder[] @relation("ServiceOrderOrigin")
+  warrantyClaim WarrantyClaim? @relation(fields: [warrantyClaimId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  stockItem InventoryItem? @relation(fields: [stockItemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  stockUnit InventoryUnit? @relation(fields: [stockUnitId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  events ServiceOrderEvent[]
+  notes ServiceOrderNote[]
+  photos ServiceOrderPhoto[]
+  costs ServiceOrderCost[]
+  movements InventoryMovement[]
+
+  @@unique([id, ownerId])
+  @@unique([ownerId, number])
+  @@index([ownerId, status, createdAt])
+  @@index([ownerId, customerId])
+  @@index([ownerId, deviceImei])
+  @@index([ownerId, deviceSerial])
+  @@index([originOrderId])
+  @@index([warrantyClaimId])
+  @@map("service_orders")
+}
+
+/// Immutable history: one STATUS event per statusVersion, gapless, with the price of that moment; UNLOCK_SAVED and UNLOCK_VIEWED record that
+/// the device's password was saved or read, never its value.
+model ServiceOrderEvent {
+  id String @id @default(uuid())
+  ownerId String
+  orderId String
+  action String @db.VarChar(30)
+  statusVersion Int?
+  fromStatus ServiceOrderStatus?
+  toStatus ServiceOrderStatus?
+  diagnosticPrice BigInt?
+  repairPrice BigInt?
+  reason String? @db.VarChar(300)
+  operationId String
+  actorId String
+  createdAt DateTime @default(now())
+  order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, statusVersion])
+  @@index([orderId, createdAt])
+  @@map("service_order_events")
+}
+
+/// Logbook. Immutable; CUSTOMER notes go in the delivery receipt. None is added to a final order.
+model ServiceOrderNote {
+  id String @id @default(uuid())
+  ownerId String
+  orderId String
+  visibility ServiceNoteVisibility @default(INTERNAL)
+  body String @db.VarChar(1000)
+  authorId String
+  createdAt DateTime @default(now())
+  order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@map("service_order_notes")
+}
+
+/// Private photos, up to 8 per order (one per position 0 to 7), in `<owner>/service/<order>/`.
+model ServiceOrderPhoto {
+  id String @id @default(uuid())
+  ownerId String
+  orderId String
+  storagePath String @unique
+  position Int
+  createdById String
+  createdAt DateTime @default(now())
+  order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, position])
+  @@index([ownerId])
+  @@map("service_order_photos")
+}
+
+/// Internal costs, never shown to the customer. PART: a QUANTITY item used, with its unit cost copied, matched by its movements (OUT when used,
+/// IN when put back: restockedAt). COLLEAGUE: who repaired it and what they charged. Frozen once the order is final.
+model ServiceOrderCost {
+  id String @id @default(uuid())
+  ownerId String
+  orderId String
+  kind ServiceCostKind
+  itemId String?
+  quantity Int?
+  unitCost BigInt?
+  restockedAt DateTime?
+  restockReason String? @db.VarChar(300)
+  colleagueName String? @db.VarChar(120)
+  sentAt DateTime?
+  returnedAt DateTime?
+  /// PART: quantity × unitCost. COLLEAGUE: what they charged. NULL = unknown yet.
+  amount BigInt?
+  createdById String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  item InventoryItem? @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  movements InventoryMovement[]
+
+  @@unique([id, orderId])
+  @@index([orderId])
+  @@index([itemId])
+  @@map("service_order_costs")
 }

@@ -89,7 +89,10 @@ iniciales y garantías; conserva importes, fechas, cantidades y estados; deja un
 registro sin datos personales (`customer_privacy_events`). Es idempotente,
 irreversible y la base impide editar o reactivar la ficha. Los IMEI de los
 equipos vendidos se conservan (decisión del dueño del
-10/12/2026). Detalle:
+10/12/2026). Desde F4-1 también limpia sus órdenes de servicio, borra el IMEI y el
+serial de los equipos que trajo a reparar (decisión del 15/12/2026) y sus fotos, se
+bloquea con órdenes sin terminar y avisa si una reparación sigue en garantía
+([11.6](s-1-diagnostico.md#116-servicio-técnico-f4-1)). Detalle:
 [diagnóstico S-1, 11.3](s-1-diagnostico.md#113-anonimizar-cliente).
 
 ## Cerrar una cuenta
@@ -154,7 +157,8 @@ procesamiento, no una política de retención. Cada lote:
    `product-images`, ordenadas por nombre, y persiste progreso y rutas ANTES de
    borrarlas. Recorre recursivamente solo los prefijos exactos de sus catálogos
    (logos, productos, categorías, banners y objetos sin referencias) y, desde
-   C-1, `<userId>/inventory`, donde están las fotos del inventario.
+   C-1, `<userId>/inventory`, donde están las fotos del inventario, y desde F4-1
+   `<userId>/service`, donde irán las de las órdenes de servicio.
 2. CLEANING: elimina hasta 100 rutas persistidas y confirma su retirada del
    manifiesto después del éxito. Si falla Storage, siguen pendientes. Si falla
    el commit después de eliminar, repetir la eliminación es seguro.
@@ -163,7 +167,7 @@ procesamiento, no una política de retención. Cada lote:
    anonimiza los datos de clientes y terceros (nombres, teléfonos, correos,
    direcciones, notas, motivos del cliente, proveedores, referencias de pago, IMEI y
    seriales) y el texto libre del propio vendedor (descripciones de gastos, motivos y
-   notas). Conserva importes, fechas, cantidades y estados. Cada lote confirma y
+   notas). Desde F4-1 incluye las órdenes de servicio. Conserva importes, fechas, cantidades y estados. Cada lote confirma y
    el siguiente sigue; cuando no queda nada, pasa al paso 4. Corre también en las
    cuentas cerradas antes de S-3, por la reconciliación de COMPLETE. Detalle y
    listas: [diagnóstico S-1, 11](s-1-diagnostico.md#11-s-3-limpieza-de-privacidad-al-cerrar-y-anonimizar-cliente-implementada-rama-s-3).

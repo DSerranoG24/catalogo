@@ -1,7 +1,7 @@
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /**
  * Every file the API writes: `<catalog>/<product>/`, `<catalog>/branding/`, `<catalog>/banners/`, `<catalog>/categories/<category>/`,
- * `<user>/inventory/<item>/`, `<user>/inventory/products/<reference>/` (I-8a), `<user>/service/<order>/` (F4) and `<user>/business/` (the logo of «Mi negocio», C-7). Nothing else is ever deleted from Storage by the cleanup queue.
+ * `<user>/inventory/<item>/`, `<user>/inventory/products/<reference>/` (I-8a), `<user>/service/<order>/` (F4-1) and `<user>/business/` (the logo of «Mi negocio», C-7). Nothing else is ever deleted from Storage by the cleanup queue.
  */
 const filePath = `${uuid}/(?:${uuid}|branding|business|banners|categories/${uuid}|inventory/${uuid}|inventory/products/${uuid}|service/${uuid})/${uuid}\\.(?:jpeg|jpg|png|webp)`;
 const exactPath = new RegExp(`^${filePath}$`, "i");

@@ -1,7 +1,7 @@
 import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { findValues, json, markedValues, op, privacyServices, seedPrivacyAccount, type Marked } from "./privacy-fixture";
@@ -26,7 +26,10 @@ const codeOf = (error: unknown) => {
 
 async function main() {
   const MIGRATION = "20261211100000_privacy_cleanup";
-  const { db, close, release } = await createMigratedSchema("s_three", { holdBack: [MIGRATION] });
+  // Later migrations build on S-3 (F4-1 replaces privacy_update_ok): held back too, and applied right after its preflight. The accounts
+  // carry service orders, so the closure and «Anonimizar cliente» are also checked with them (its own rules: test:f4-1-migration-postgres).
+  const LATER = (await readdir(path.resolve("prisma/migrations"))).filter(name => /^\d/.test(name) && name > MIGRATION).sort();
+  const { db, close, release } = await createMigratedSchema("s_three", { holdBack: [MIGRATION, ...LATER] });
   let disconnect = async () => {};
   const passed: string[] = [], failures: string[] = [];
   const check = async (name: string, run: () => Promise<void>) => {
@@ -50,7 +53,7 @@ async function main() {
       assert.deepEqual(before[1], []); assert.deepEqual(before[2], [{ imei_como_anonimo: "0", serial_como_anonimo: "0" }]);
       assert.deepEqual(before[5]!.map(row => [row.migracion, row.aplicada, row.revertida]), [["20261210200000_drop_legacy_catalog", true, false]]);
     });
-    assert.equal((await release()).status, 0, "the S-3 migration applies");
+    assert.equal((await release([MIGRATION])).status, 0, "the S-3 migration applies");
     await check("Preflight after: every trigger only for UPDATE (13 with the exception, the 5 of receipts in their _delete), 24 new objects, S-3 applied", async () => {
       const after = await preflight();
       assert.equal(after[0]!.length, 18); assert.ok(after[0]!.every(row => row.operaciones === "UPDATE"));
@@ -59,6 +62,7 @@ async function main() {
       assert.deepEqual(after[5]!.map(row => [row.migracion, row.aplicada, row.revertida]), [["20261210200000_drop_legacy_catalog", true, false], [MIGRATION, true, false]]);
       assert.equal((await release([])).status, 0, "a second deploy does nothing");
     });
+    assert.equal((await release(LATER)).status, 0, "the later migrations apply");
 
     const { prisma } = await import("../config/prisma.js");
     disconnect = () => prisma.$disconnect();
@@ -171,6 +175,9 @@ async function main() {
       inventory_units: ["imei1", "imei2", "serial", "note"], sale_line_units: ["imei1", "imei2", "serial"], expenses: ["supplierName", "paymentReference", "paymentMethodNote", "description", "skipReason", "voidReason"],
       scheduled_expense_payments: ["supplierName", "paymentMethodNote", "description", "cancelReason"], recurring_expense_templates: ["supplierName", "paymentMethodNote", "description"],
       item_compatibilities: ["note", "reviewReason", "evidenceReference"],
+      service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription",
+        "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
+      service_order_events: ["reason"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName"],
       SaleReturnLine: [], sale_line_warranties: [], inventory_items: [], item_commercial_terms: [], customer_privacy_events: [],
     };
     /** Every other column of these tables, for every account: amounts, dates, quantities, states, versions and ids. */
@@ -215,7 +222,8 @@ async function main() {
       for (const table of ["customers", "Sale", "SaleLine", "SaleReturn", "sale_payment_entries", "customer_credit_entries", "customer_receipts", "customer_opening_debts",
         "receivable_due_date_changes", "warranty_claims", "warranty_claim_events", "inventory_units", "sale_line_units", "inventory_movements", "expenses",
         "scheduled_expense_payments", "recurring_expense_templates", "SaleOperation", "sale_money_operations", "compatibility_operations", "expense_operations",
-        "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks", "item_compatibilities"])
+        "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks", "item_compatibilities", "service_settings", "service_orders", "service_order_events",
+        "service_order_notes", "service_order_costs"])
         assert.ok(found.some(f => f.startsWith(`${table}:`)), `A has personal data in ${table}`);
     });
 
@@ -318,7 +326,7 @@ async function main() {
     const s2Receipts = async () => (await db.saleMoneyOperation.findMany({ where: { ownerId: B.owner } })).filter(r => (r.responseSnapshot as { receiptFormat?: number }).receiptFormat === 2).length;
     const newFormatBefore = await s2Receipts();
     // Values of the customer (not of the business: suppliers, sheets, the owner's own text, nor IMEI and serials, kept by the owner's decision).
-    const customerKeys: (keyof Marked)[] = ["name", "phone", "email", "address", "notes", "manualName", "manualPhone", "methodNote", "reference", "reason", "claimReason", "debtNote", "discount"];
+    const customerKeys: (keyof Marked)[] = ["name", "phone", "email", "address", "notes", "manualName", "manualPhone", "methodNote", "reference", "reason", "claimReason", "debtNote", "discount", "fault", "serviceImei", "serviceSerial"];
 
     await check("Anonimizar: blocked while the customer has open documents (a draft sale)", async () => {
       const preview = await privacy.preview(B.owner, other);

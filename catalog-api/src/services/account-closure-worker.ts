@@ -9,7 +9,7 @@ export type ClosureStorage = {
 };
 
 /**
- * Storage folders of an account: its catalogs (listed before they are deleted) its inventory photos, the photos of its service orders (F4) and the logo of «Mi negocio». Derived on every batch, so
+ * Storage folders of an account: its catalogs (listed before they are deleted) its inventory photos, the photos of its service orders (F4-1) and the logo of «Mi negocio». Derived on every batch, so
  * the periodic reconciliation also cleans the accounts closed before C-1, whose jobs only list catalogs.
  */
 export const closureFolders = (job: { userId: string; catalogIds: string[] }) => [...job.catalogIds, `${job.userId}/inventory`, `${job.userId}/service`, `${job.userId}/business`];

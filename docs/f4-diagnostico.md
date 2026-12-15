@@ -290,6 +290,12 @@ Marca, modelo, color, estado físico, importes, fechas y estados se conservan.
 
 F4-7 debe ir después de F4-5: sin el cobro no hay con qué reemplazar los servicios.
 
+**F4-1 implementada** en la rama `f4-1` (sin publicar). Diferencias con esta propuesta:
+
+- `service_order_parts` se llama `service_order_costs` y guarda repuestos y colegas (`PART`, `COLLEAGUE`). `colleagueName` está ahí, no en la orden.
+- Al cerrar la cuenta, IMEI y serial pasan al código anónimo de S-3, no a nulo. Al anonimizar un cliente sí quedan nulos.
+- Las columnas de la venta (`"SaleLine"`) quedan para F4-5.
+
 ## 12. Hallazgos que cambian el contrato
 
 1. **F4-8 pasa a F4-1** (regla de `Agents.md`).
@@ -308,4 +314,4 @@ F4-7 debe ir después de F4-5: sin el cobro no hay con qué reemplazar los servi
 
 1. **¿Apruebas el cobro propuesto?** La entrega crea una venta con una línea de la orden, y el anticipo queda como saldo a favor reservado para esa orden, así que pide registrar al cliente. *Recomendado: sí.*
 2. **¿Los costos de órdenes que no se cobran deben bajar la utilidad de Inicio?** Por ejemplo, el repuesto de una garantía. *Recomendado: sí; si no, la ganancia del mes se ve más alta de lo que fue.*
-3. **Al «Anonimizar cliente», ¿se borra el IMEI de los equipos que trajo a reparar?** En los equipos vendidos decidiste conservarlo. *Recomendado: borrarlo, porque el equipo nunca fue de la tienda. La contra es que ya no se podría comprobar por IMEI una garantía vigente de esa reparación.*
+3. **Al «Anonimizar cliente», ¿se borra el IMEI de los equipos que trajo a reparar?** En los equipos vendidos decidiste conservarlo. *Recomendado: borrarlo, porque el equipo nunca fue de la tienda. La contra es que ya no se podría comprobar por IMEI una garantía vigente de esa reparación.* **Respuesta (15/12/2026): se borra, con aviso si hay una garantía vigente.**

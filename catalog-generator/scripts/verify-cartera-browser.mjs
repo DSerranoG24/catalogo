@@ -179,7 +179,8 @@ function mutate(method, url, body) {
 }
 const anonymizationOf = c => { const debt = debtOf(c), credit = empty ? 0n : c.credit, blocked = !c.anonymizedAt && (debt !== 0n || credit !== 0n);
   return { customerId: c.id, anonymizedAt: c.anonymizedAt, debt: debt.toString(), credit: credit.toString(), pendingOrderBalance: "0", openOrders: 0, openSales: 0,
-    blockers: blocked ? ["CUSTOMER_HAS_BALANCE"] : [], canAnonymize: !c.anonymizedAt && !blocked }; };
+    blockers: blocked ? ["CUSTOMER_HAS_BALANCE"] : [], canAnonymize: !c.anonymizedAt && !blocked, ...serviceOverride }; };
+let serviceOverride = {}; // F4-1: {} = an API before F4-1 (no service fields)
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } };
@@ -634,6 +635,20 @@ try {
     await waitFor(`${panelRoot}?.dataset.carteraCustomer===${JSON.stringify(pedro.id)}&&${inPanel('[data-customer-anonymize="ready"]')}`, "anonimizar disponible");
     const warning = await evaluate(`${inPanel("[data-customer-anonymize]")}.innerText.replace(/\\s+/g," ")`);
     assert.ok(warning.includes("No se puede deshacer") && warning.includes("Se conservan importes, fechas, cantidades y estados"), warning);
+    assert.ok(!(await evaluate(`Boolean(${inPanel("[data-anonymize-warranties]")})`)), "no warranty notice without the F4-1 fields");
+    // F4-1: open service orders block with their reason; a repair under warranty warns and does not block.
+    const openPedro = async (state, service) => { serviceOverride = service; await go("/dashboard/cartera"); await waitFor(`document.querySelector('[data-cartera-row]')`, "lista"); await setValue("#cartera-search", "pedro");
+      await waitFor(`document.querySelector('[data-other-customer="${pedro.id}"]')`, "Pedro en «Otros clientes»");
+      await click(`document.querySelector('[data-other-customer="${pedro.id}"] button')`, "Pedro");
+      await waitFor(inPanel(`[data-customer-anonymize="${state}"]`), `anonimizar ${state}`);
+      return evaluate(`${inPanel("[data-customer-anonymize]")}.innerText.replace(/\\s+/g," ")`); };
+    const withOrders = await openPedro("blocked", { openServiceOrders: 2, activeServiceWarranties: [], blockers: ["CUSTOMER_HAS_OPEN_DOCUMENTS"], canAnonymize: false });
+    assert.ok(withOrders.includes("tiene 2 órdenes de servicio sin terminar."), withOrders);
+    assert.equal(await evaluate(`${inPanel("[data-open-anonymize]")}.disabled`), true, "button disabled with open service orders");
+    const withWarranty = await openPedro("ready", { openServiceOrders: 0, activeServiceWarranties: [{ orderId: "00000000-0000-4000-8000-0000000000f4", number: 12, endsOn: "2027-03-01" }] });
+    assert.ok(withWarranty.includes("Tiene 1 reparación en garantía") && withWarranty.includes("OS-0012, hasta el 01/03/2027"), withWarranty);
+    await shot("1440-anonimizar-garantia-servicio");
+    checks.push("F4-1 «Anonimizar cliente»: open service orders disable the button with their number; a repair under warranty warns with OS-0012 and its last day and does not block; without the new fields (previous API) nothing changes");
     await click(inPanel("[data-open-anonymize]"), "Anonimizar cliente");
     await waitFor(inPanel("#anonymize-confirmation"), "confirmación");
     await fill("#anonymize-confirmation", "anonimizar");
