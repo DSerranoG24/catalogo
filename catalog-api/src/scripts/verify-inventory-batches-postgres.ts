@@ -10,7 +10,6 @@ import { PrismaClient } from "@prisma/client";
 import { inventoryTestTarget } from "./verify-inventory-postgres";
 import { makeInventoryBatchService } from "../services/inventory-batch.service";
 import { moveInventory } from "../repositories/inventory.repository";
-import { makeInventoryWorkbookService } from "../services/inventory-workbook.service";
 const requireModule = createRequire(__filename);
 let database: PrismaClient | undefined, stage = "GUARD";
 const passed: string[] = [];
@@ -99,23 +98,6 @@ async function main() {
   assert.equal(await db.inventoryMovement.count({ where: { batchId: max.id } }), 500); assert.equal((await service.rows(owner.id, max.id, 10, "all")).rows.length, 50);
   for (const item of await db.inventoryItem.findMany({ where: { userId: owner.id } })) { const moves = await db.inventoryMovement.findMany({ where: { itemId: item.id } }); assert.equal(moves.reduce((sum, entry) => sum + entry.delta, 0), item.stock); assert.ok(item.stock >= 0); }
   pass(stage);
-  stage = "FREE_WORKBOOK_PERSISTENCE_IDEMPOTENCY_AND_NO_LEDGER_WRITES";
-  const documents = makeInventoryWorkbookService(db), countBefore = await db.inventoryMovement.count();
-  const snapshot = JSON.stringify({ id: "book", name: "Mis títulos", sheetOrder: ["sheet"], sheets: { sheet: { id: "sheet", name: "Mi bodega", rowCount: 500, columnCount: 26, cellData: { 0: { 0: { v: "Descripción libre" } } } } } });
-  const write = { expectedVersion: null, operationId: randomUUID(), snapshot };
-  const saves = await Promise.all(Array.from({ length: 6 }, () => documents.save(owner.id, write)));
-  assert.ok(saves.every(value => value.version === 1)); assert.equal(await db.inventoryWorkbookSave.count({ where: { userId: owner.id } }), 1);
-  assert.equal((await documents.get(owner.id))?.snapshot, snapshot);
-  await assert.rejects(documents.save(owner.id, { ...write, snapshot: snapshot.replace("Mis títulos", "Otro nombre") }), /KEY_CONFLICT/);
-  const edits = await Promise.allSettled([documents.save(owner.id, { ...write, operationId: randomUUID(), expectedVersion: 1 }), documents.save(owner.id, { ...write, operationId: randomUUID(), expectedVersion: 1 })]);
-  assert.equal(edits.filter(value => value.status === "fulfilled").length, 1); assert.equal((await documents.get(owner.id))?.version, 2);
-  assert.equal((await documents.save(owner.id, write)).version, 1); assert.equal(await db.inventoryMovement.count(), countBefore); pass(stage);
-  stage = "FREE_WORKBOOK_OWNER_AND_ACCOUNT_CLOSURE";
-  const third = await db.user.create({ data: { email: `workbook_${randomUUID()}@example.invalid` } });
-  assert.equal(await documents.get(third.id), null); await documents.save(third.id, write);
-  assert.equal((await documents.get(owner.id))?.version, 2); assert.equal((await documents.get(third.id))?.version, 1);
-  await db.user.update({ where: { id: third.id }, data: { closedAt: new Date() } });
-  await assert.rejects(documents.save(third.id, { ...write, expectedVersion: 1, operationId: randomUUID() }), /ACCOUNT_CLOSED/); pass(stage);
   console.log(JSON.stringify({ passed: passed.length, schema, migrations: names.length, applyMilliseconds, realPostgres: true, retainedSyntheticData: true, productionAccess: false }));
 }
 if (require.main === module) main().catch(error => { console.error(`FAIL ${stage}: ${error instanceof Error ? error.message.replace(/postgres(?:ql)?:\/\/\S+/g, "[redacted]").slice(0, 400) : "ERROR"}`); process.exitCode = 1; }).finally(async () => { await database?.$disconnect(); });

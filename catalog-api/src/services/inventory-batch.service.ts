@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { applyInventoryBatchMovements, inventoryItemView, pricedInventoryItemView, lockInventoryIdentity, lockInventoryOwner } from "../repositories/inventory.repository";
 import { lockAccountForMoney } from "../repositories/account-lock";
+import { notAnImport } from "../repositories/inventory-import.repository";
 import { batchApplySchema, batchChunkSchema, batchCreateSchema, inventoryEditSchema, inventoryPlanSchema, inventoryTermsSchema, inventoryValuesSchema } from "../schemas/inventory-batch.schema";
 import { buildInventoryPlan, canonical, inventoryHash, inventoryJson } from "./inventory-batch-plan";
 
@@ -12,7 +13,7 @@ const batchReceipt = z.object({ batchId: z.uuid(), operationId: z.uuid(), revisi
 const chunkResult = z.object({ revision: z.number().int(), rows: z.array(z.object({ rowId: z.uuid(), revision: z.number().int() })) });
 export function makeInventoryBatchService(database = prisma) {
   async function owned(tx: Tx, userId: string, id: string) {
-    const result = await tx.inventoryBatch.findFirst({ where: { id, userId } });
+    const result = await tx.inventoryBatch.findFirst({ where: { id, userId, ...notAnImport } });
     if (!result) throw new Error("NOT_FOUND"); return result;
   }
   async function batchLock(tx: Tx, userId: string, id: string) {
@@ -34,7 +35,7 @@ export function makeInventoryBatchService(database = prisma) {
         if (existing.source !== input.source || existing.totalRows !== input.totalRows || existing.reason !== (input.reason ?? null)) throw new Error("KEY_CONFLICT");
         return summary(existing);
       }
-      if (await tx.inventoryBatch.count({ where: { userId, status: { notIn: ["APPLIED", "CANCELLED"] } } }) >= 5) throw new Error("BATCH_QUOTA");
+      if (await tx.inventoryBatch.count({ where: { userId, ...notAnImport, status: { notIn: ["APPLIED", "CANCELLED"] } } }) >= 5) throw new Error("BATCH_QUOTA");
       return summary(await tx.inventoryBatch.create({ data: { ...input, userId } }));
     });
   }
@@ -134,7 +135,7 @@ export function makeInventoryBatchService(database = prisma) {
   async function list(userId: string, page: number) {
     return database.$transaction(async tx => {
       await lockInventoryOwner(tx, userId);
-      const where = { userId };
+      const where = { userId, ...notAnImport };
       return { batches: (await tx.inventoryBatch.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 20, take: 20 })).map(summary), total: await tx.inventoryBatch.count({ where }), page };
     }, { isolationLevel: "RepeatableRead" });
   }

@@ -68,6 +68,14 @@ async function brandNamesOf(tx: Tx, ownerId: string) {
     select: { brandId: true, label: true, normalizedKey: true, isCanonical: true, retiredAt: true, brand: { select: { retiredAt: true } } } });
   return rows.map(row => ({ brandId: row.brandId, label: row.label, normalizedKey: row.normalizedKey, isCanonical: row.isCanonical, retired: Boolean(row.retiredAt || row.brand.retiredAt) }));
 }
+/** The models in use of the account with all their names, and the names of their brands (the canonical first). */
+export async function modelsInUse(tx: Tx, ownerId: string) {
+  const brands = await tx.deviceBrand.findMany({ where: { ownerId, retiredAt: null }, select: { id: true, names: namesInUse(ownerId) } });
+  const models = await tx.deviceModel.findMany({ where: { ownerId, retiredAt: null, brand: { retiredAt: null } }, select: { id: true, brandId: true, names: namesInUse(ownerId) } });
+  const labels = new Map(brands.map(brand => [brand.id, brand.names.map(name => name.label)]));
+  return { brands: [...labels.values()].map(names => ({ names })),
+    models: models.filter(model => model.names.length).map(model => ({ modelId: model.id, brandId: model.brandId, names: model.names.map(name => name.label), brandNames: labels.get(model.brandId) ?? [] })) };
+}
 type ModelView = { modelId: string; name: string; brand: string };
 /**
  * The models of a request, by id or by brand and name: an existing name (canonical or alias, without capitals nor accents) is reused; a
@@ -169,18 +177,48 @@ export async function addModelsToNewVariants(tx: Tx, ownerId: string, variantIds
   return { events, compatibilities: { added: rows.length, models: new Set(rows.map(row => row.data.modelId)).size, createdModels, createdBrands } };
 }
 
+/**
+ * I-11 (contract 9.19): the models of the variants of an imported file, old and new, in one set of queries whatever their number. As
+ * `addCompatibility`: one that the variant already has VERIFIED stays as it was; PENDING, WITHDRAWN or REJECTED becomes VERIFIED.
+ */
+export async function addModelsToVariants(tx: Tx, ownerId: string, variants: { itemId: string; models: CompatibleModelInput[] }[], fail: Fail) {
+  const events: EventDraft[] = [], inputs = variants.flatMap(variant => variant.models);
+  const { models, createdBrands, createdModels } = await resolveModels(tx, ownerId, inputs, events, fail);
+  let at = 0;
+  const wanted = new Map(variants.map(variant => [variant.itemId, [...new Map(models.slice(at, at += variant.models.length).map(model => [model.modelId, model])).values()]]));
+  const itemIds = [...wanted.keys()], now = new Date(), verified = verifiedBy(ownerId, now);
+  const sets = new Map((await tx.compatibilitySet.findMany({ where: { ownerId, inventoryItemId: { in: itemIds } } })).map(set => [set.inventoryItemId, set]));
+  if ([...sets.values()].some(set => set.retiredAt)) fail("DEVICE_RETIRED");
+  const rows = new Map((await tx.itemCompatibility.findMany({ where: { ownerId, setId: { in: [...sets.values()].map(set => set.id) } } })).map(row => [`${row.setId}|${row.modelId}`, row]));
+  const inUse = await compatibleModelsFor(tx, ownerId, itemIds);
+  const freshSets: { id: string; itemId: string }[] = [], touched: string[] = [], changed: string[] = [], created: Prisma.ItemCompatibilityCreateManyInput[] = [];
+  let added = 0;
+  for (const [itemId, list] of wanted) {
+    const known = sets.get(itemId), setId = known?.id ?? randomUUID(), missing = list.filter(model => rows.get(`${setId}|${model.modelId}`)?.status !== "VERIFIED");
+    if (!missing.length) continue;
+    if (new Set([...(inUse.get(itemId) ?? []).map(model => model.modelId), ...list.map(model => model.modelId)]).size > VARIANT_MODELS_MAX) fail("MODEL_LIMIT", { max: VARIANT_MODELS_MAX });
+    if (known) { touched.push(setId); events.push({ setId, entityKind: "SET", entityId: setId, eventType: "UPDATED", before: { id: setId, version: known.version }, after: { id: setId, version: known.version + 1, inventoryItemId: itemId } }); }
+    else { freshSets.push({ id: setId, itemId }); events.push({ setId, entityKind: "SET", entityId: setId, eventType: "CREATED", after: { id: setId, version: 1, inventoryItemId: itemId } }); }
+    for (const [index, model] of missing.entries()) {
+      const row = rows.get(`${setId}|${model.modelId}`); added++;
+      if (row) { changed.push(row.id); events.push({ setId, entityKind: "COMPATIBILITY", entityId: row.id, eventType: "STATUS_CHANGED", before: rowView(row, model), after: rowView({ ...row, ...verified, version: row.version + 1 }, model) }); continue; }
+      const data = { id: randomUUID(), ownerId, setId, modelId: model.modelId, createdById: ownerId, createdAt: new Date(now.getTime() + index), ...verified };
+      created.push(data); events.push({ setId, entityKind: "COMPATIBILITY", entityId: data.id, eventType: "CREATED", after: rowView({ ...data, version: 1 }, model) });
+    }
+  }
+  // A new set is put in use after its rows, so the search key of its variant is computed once (see addModelsToNewVariants).
+  if (freshSets.length) await tx.compatibilitySet.createMany({ data: freshSets.map(set => ({ id: set.id, ownerId, inventoryItemId: set.itemId, createdById: ownerId, updatedById: ownerId, retiredAt: now })) });
+  if (touched.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: touched } }, data: { version: { increment: 1 }, updatedById: ownerId } });
+  if (changed.length) await tx.itemCompatibility.updateMany({ where: { ownerId, id: { in: changed } }, data: { ...verified, version: { increment: 1 } } });
+  for (let start = 0; start < created.length; start += 500) await tx.itemCompatibility.createMany({ data: created.slice(start, start + 500) });
+  if (freshSets.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: freshSets.map(set => set.id) } }, data: { retiredAt: null } });
+  return { events, added, createdModels, createdBrands };
+}
+
 export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fail) {
   async function variantsOf(tx: Tx, ownerId: string, itemIds: string[]) {
     const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: itemIds } }, select: { id: true } });
     if (items.length !== itemIds.length) fail("VARIANT_NOT_FOUND");
-  }
-  /** The models in use of the account with all their names, and the names of their brands (the canonical first). */
-  async function modelsInUse(tx: Tx, ownerId: string) {
-    const brands = await tx.deviceBrand.findMany({ where: { ownerId, retiredAt: null }, select: { id: true, names: namesInUse(ownerId) } });
-    const models = await tx.deviceModel.findMany({ where: { ownerId, retiredAt: null, brand: { retiredAt: null } }, select: { id: true, brandId: true, names: namesInUse(ownerId) } });
-    const labels = new Map(brands.map(brand => [brand.id, brand.names.map(name => name.label)]));
-    return { brands: [...labels.values()].map(names => ({ names })),
-      models: models.filter(model => model.names.length).map(model => ({ modelId: model.id, brandId: model.brandId, names: model.names.map(name => name.label), brandNames: labels.get(model.brandId) ?? [] })) };
   }
   async function variantResult(tx: Tx, ownerId: string, itemIds: string[]) {
     const models = await compatibleModelsFor(tx, ownerId, itemIds);

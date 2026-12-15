@@ -36,6 +36,10 @@ test("unknown routes return the API 404 contract", async () => {
   assert.deepEqual(await response.json(), { success: false, error: "ROUTE_NOT_FOUND" });
 });
 
+test("the routes of «Importar / Exportar Excel» ask for a session (I-11)", async () => {
+  for (const path of ["", "/template", "/export", "/previous-sheet"]) assert.equal((await fetch(`${baseUrl}/api/inventory/imports${path}`)).status, 401);
+});
+
 test("administrative routes reject missing and invalid JWTs", async () => {
   for (const action of ["customer-preview", "customer-confirm"]) for (const authorization of [undefined, "Bearer invalid-token"]) {
     const response = await fetch(`${baseUrl}/api/orders/00000000-0000-4000-8000-000000000001/${action}`, {
