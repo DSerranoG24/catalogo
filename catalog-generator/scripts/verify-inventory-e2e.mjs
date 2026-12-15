@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
-import { verifyInventorySheet } from "./inventory-sheet-e2e.mjs";
+import { verifyInventoryImport } from "./inventory-import-e2e.mjs";
 import { devToolsPort } from "./browser-port.mjs";
 
 // The real case of the path: from «c:\\…» webpack loads Next twice («invariant expected layout router to be mounted»).
@@ -282,22 +282,22 @@ try {
   await click("Siguientes"); await poll(() => historyHas("Entrada inicial E2E"));
   await click("Anteriores"); await poll(() => historyHas("Historial E2E 24")); pass();
 
-  // The free spreadsheet was retired in I-3; its API is covered by test:inventory-workbook-http-postgres.
+  // I-11: «Importar / Exportar Excel» with real files; the sheet of before and its API are gone.
   await freshBudget();
-  const sheetBatch = await verifyInventorySheet({ freshBudget, openProduct, press, command, evaluate, click, fillSelector, poll, request, text, db, folder, base, inventoryWrites, pass, setStage: (name, lose = false) => { stage = name; if (lose) { droppedRequest = undefined; dropResponse = true; } } });
+  const imported = await verifyInventoryImport({ freshBudget, press, command, evaluate, poll, text, db, folder, base, requireApi, ownerId: ownerA.id, pass, setStage: (name, lose = false) => { stage = name; if (lose) { droppedRequest = undefined; dropResponse = true; } } });
   stage = "API_RESTART_PRESERVES_SESSION_AND_BATCH_RECEIPT";
   // Separate the long suite into request budgets without weakening the real limiter.
   // A fresh process must recover the same database receipt with the existing cookie.
   await freshBudget();
-  const afterRestart = await request(`/inventory/batches/${sheetBatch}`);
-  assert.equal(afterRestart.status, 200); assert.equal(afterRestart.body.result.status, "APPLIED"); assert.equal(afterRestart.body.result.receipt.movementCount, 1); pass();
+  const afterRestart = await request(`/inventory/imports/${imported.importId}/parts/1/apply`, "POST", { planHash: imported.planHash });
+  assert.equal(afterRestart.status, 200); assert.equal(afterRestart.body.result.idempotent, true); assert.equal(afterRestart.body.result.counts.entries, 200); pass();
   stage = "LOGOUT_LOGIN_AND_SECOND_USER_ISOLATION";
   await signOut(); await signIn(accountB, true);
   await poll(async () => (await text()).includes("Aún no tienes productos."));
   const ownerB = await db.user.findUniqueOrThrow({ where: { email: accountB.email } });
-  assert.equal((await request("/inventory/workbook")).body.result, null);
-  assert.equal((await request(`/inventory/batches/${sheetBatch}`)).status, 404);
-  assert.equal((await request(`/inventory/batches/${sheetBatch}/rows`)).status, 404);
+  assert.equal((await request("/inventory/workbook")).status, 404);
+  assert.equal((await request("/inventory/imports")).body.result.current, null);
+  assert.equal((await request(`/inventory/imports/${imported.importId}/parts/1/apply`, "POST", { planHash: imported.planHash })).status, 404);
   assert.equal((await request(`/inventory/items/${item.id}/movements`)).status, 404);
   assert.equal((await request(`/inventory/items/${item.id}/movements`, "POST", { key: randomUUID(), type: "IN", quantity: 1, reason: "Other owner attempt" })).status, 404);
   const bInput = { id: randomUUID(), name: "Artículo B E2E", sku: item.sku, minimumStock: 1 };
@@ -314,8 +314,7 @@ try {
   const bBefore = await db.inventoryMovement.count({ where: { itemId: bInput.id } });
   assert.equal((await request("/auth/close", "POST", { confirmation: "CERRAR CUENTA", password: accountB.password })).status, 202);
   assert.equal((await request("/inventory/items", "POST", { id: randomUUID(), name: "After closure", sku: "CLOSED", minimumStock: 0 })).status, 401);
-  assert.equal((await request("/inventory/batches", "POST", { id: randomUUID(), source: "GRID", totalRows: 1 })).status, 401);
-  assert.equal((await request("/inventory/workbook", "PUT", {})).status, 401);
+  assert.equal((await request("/inventory/imports/preview", "POST", { importId: randomUUID(), rows: [{ row: 2, values: { product: "After closure" } }] })).status, 401);
   assert.equal((await request(`/inventory/items/${bInput.id}/movements`, "POST", { key: randomUUID(), type: "IN", quantity: 1, reason: "After closure" })).status, 401);
   await newProduct("Tras cierre E2E", "CLOSED-UI");
   await poll(() => evaluate("document.querySelector('[data-new-product] [role=alert]')?.textContent.includes('Tu sesión expiró')"));
@@ -339,7 +338,7 @@ try {
   const summary = { passed: passed.length, scenarios: passed, schema, migrationCount: names.length, realPostgres: true, realBackend: true, realFrontend: true, realAuthentication: true, realBrowser: true, simulatedApi: false, productionAccess: false, retainedSyntheticData: true, artifacts: folder };
   await fs.writeFile(path.join(folder, "inventory-e2e-results.json"), JSON.stringify(summary, null, 2)); console.log(JSON.stringify(summary));
 } catch (error) {
-  const line = error instanceof Error ? [...(error.stack ?? "").matchAll(/(?:verify-inventory|inventory-sheet)-e2e\.mjs:(\d+):\d+/g)].map(match => match[1]).join(" < ") : undefined;
+  const line = error instanceof Error ? [...(error.stack ?? "").matchAll(/(?:verify-inventory|inventory-import)-e2e\.mjs:(\d+):\d+/g)].map(match => match[1]).join(" < ") : undefined;
   if (socket?.readyState === WebSocket.OPEN) console.error((await text().catch(() => "")).slice(0, 1500));
   console.error(`FAIL ${stage}: ${error instanceof Error ? error.name : "ERROR"}${line ? ` at script line ${line}` : ""}`); process.exitCode = 1;
 } finally {

@@ -23,13 +23,18 @@ try {
     "/dashboard/catalogos/11111111-1111-4111-8111-111111111111/productos"]) assert.equal(destination(old), "/dashboard/catalogo", old);
   for (const current of ["/dashboard/catalogo", "/dashboard/inventario", "/dashboard/catalogos-extra"]) assert.equal(destination(current), undefined, current);
   assert.equal(fs.existsSync(path.join(root, "app/dashboard/catalogos")), false, "the old screens of the catalogs are gone");
+  // I-11: the sheet of inventory is gone and the address of its batches goes to «Importar / Exportar».
+  assert.equal(destination("/dashboard/inventario/lotes"), "/dashboard/inventario/importar");
+  for (const gone of ["app/dashboard/inventario/hoja", "app/dashboard/inventario/lotes", "components/inventory/InventorySheet.tsx", "lib/inventory-sheet"]) assert.equal(fs.existsSync(path.join(root, gone)), false, gone);
   console.log("PASS the old panel routes of the catalogs go to Catálogo; the current ones are not touched");
 
   const files = [];
   const walk = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) walk(full); else if (/\.(ts|tsx|mjs)$/.test(entry.name)) files.push(full); } };
   for (const dir of ["app", "components", "lib"]) walk(path.join(root, dir));
   const retired = [/["'`]\/products(?:[/"'`?]|$)/, /["'`]\/categories(?:[/"'`?]|$)/, /["'`]\/reviews(?:[/"'`?]|$)/, /["'`]\/product-images(?:[/"'`?]|$)/,
-    /\/inventory\/publications/, /\/catalogs\/[^"'`]*\/featured/, /\/products\/[^"'`]*\/reviews/];
+    /\/inventory\/publications/, /\/catalogs\/[^"'`]*\/featured/, /\/products\/[^"'`]*\/reviews/,
+    // I-11: the «Hoja de inventario» and what only it called.
+    /\/inventory\/(?:workbook|batches|export)(?:[/"'`?]|$)/, /\/dashboard\/inventario\/(?:hoja|lotes)/];
   // The public detail of the store (/public/catalogs/:id/products/:id, lib/public-catalog.server.ts) is current: its reads are skipped.
   const offenders = files.flatMap(file => { const text = fs.readFileSync(file, "utf8").split("\n").filter(line => !line.includes("readPublic<")).join("\n"); return retired.filter(pattern => pattern.test(text)).map(pattern => `${path.relative(root, file)} ${pattern}`); });
   assert.deepEqual(offenders, [], "a live file calls a retired route of the API");

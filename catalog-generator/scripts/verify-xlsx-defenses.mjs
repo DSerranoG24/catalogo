@@ -4,8 +4,8 @@ import Module, { createRequire } from "node:module";
 import ts from "typescript";
 import { zipSync, strToU8, strFromU8, Zip, ZipDeflate } from "fflate";
 
-// C-8: the import of catalog products was retired; its ZIP and XML defenses stay, because the Inventario sheet reads with them
-// (lib/inventory-sheet/formats.ts). Before C-8 this was verify-product-import.mjs.
+// C-8: the import of catalog products was retired; its ZIP and XML defenses stay, because «Importar / Exportar Excel» reads with them
+// (lib/inventory-import/reader.ts, I-11). Before C-8 this was verify-product-import.mjs.
 const require = createRequire(import.meta.url);
 // Test-only transpilation: use the already installed TypeScript compiler, not a new runner.
 const previous = Module._extensions[".ts"];

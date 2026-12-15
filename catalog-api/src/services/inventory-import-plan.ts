@@ -66,7 +66,7 @@ const KIND_WORDS: [RegExp, InventoryKind][] = [[/^(por )?cantidad$|^accesorio$|^
 export const kindOf = (value: string) => KIND_WORDS.find(([words]) => words.test(fold(value)))?.[1] ?? null;
 const CONDITION_WORDS: [RegExp, InventoryCondition][] = [[/^nuev[oa]$/, "NEW"], [/^usad[oa]$|^de segunda( mano)?$/, "USED"], [/^reacondicionad[oa]$|^refurbished$/, "REFURBISHED"]];
 export const conditionOf = (value: string) => CONDITION_WORDS.find(([words]) => words.test(fold(value)))?.[1] ?? null;
-const pesos = (value: string) => `$${value.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+const pesos = (value: string) => `$ ${value.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 const options = (labels: Record<string, string>) => Object.values(labels).map(label => `«${label}»`).join(", ");
 
 const CELL_MESSAGES: Record<string, string> = {

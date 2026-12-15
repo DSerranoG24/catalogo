@@ -484,10 +484,10 @@ try {
     for (const absent of ["Editar en hoja de cálculo", "Escanear IMEI"]) assert.ok(!header.includes(absent), `${absent} hidden`);
     // I-5b: «Celulares» (UNIT) and «Accesorios» (QUANTITY); I-7: «Servicios» (SERVICE).
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-chip]')].map(c=>c.textContent.trim())`), ["Todos", "Celulares", "Accesorios", "Servicios", "Stock bajo", "Agotados", "Averiados", "Sin precio", "Usados"]);
-    assert.equal(await evaluate(`document.querySelector('[data-import-export]').getAttribute('href')`), "/dashboard/inventario/lotes");
+    assert.equal(await evaluate(`document.querySelector('[data-import-export]').getAttribute('href')`), "/dashboard/inventario/importar");
     assert.equal(await evaluate(`document.querySelector('#inventory-search').placeholder`), "Busca por modelo («13 pro»), nombre, diseño, código o IMEI");
     assert.equal(await evaluate(`document.querySelector('aside nav[aria-label="Principal"] a[href="/dashboard/inventario"]')?.getAttribute('aria-current')`), "page");
-    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ lotes) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Celulares, Accesorios (I-5b), Servicios (I-7), Stock bajo, Agotados, Averiados, Sin precio, Usados; the spreadsheet link hidden");
+    checks.push("Empty inventory: header «Inventario · Tus productos, precios y existencias» with «Importar / Exportar» (→ importar) and «Agregar producto»; four figures (Averiados since I-4); chips Todos, Celulares, Accesorios (I-5b), Servicios (I-7), Stock bajo, Agotados, Averiados, Sin precio, Usados; the spreadsheet link hidden");
 
     // 2. Loaded list, grouped by reference, paginated.
     empty = false;
@@ -1315,11 +1315,10 @@ try {
     const screen = await text();
     for (const word of ["Pendiente", "Verificada", "Retirada", "Rechazada", "evidencia", "COMPATIBILITY_"]) assert.ok(!screen.includes(word), `no ${word} on screen`);
 
-    // 13. The spreadsheet route shows a notice with a link to Importar / Exportar.
-    await go("/dashboard/inventario/hoja");
-    await waitFor(`document.querySelector('[data-sheet-retired]')`, "aviso de la hoja");
-    assert.equal(await evaluate(`[...document.querySelectorAll('[data-sheet-retired] a')].map(a=>a.getAttribute('href'))[0]`), "/dashboard/inventario/lotes");
-    checks.push("/dashboard/inventario/hoja shows «La hoja de cálculo ya no se edita aquí» with a link to Importar / Exportar");
+    // 13. I-11: the sheet of before is gone; its address is not found and the one of the batches goes to «Importar / Exportar».
+    assert.equal(await evaluate("fetch('/dashboard/inventario/hoja').then(r=>r.status)"), 404);
+    assert.equal(await evaluate("fetch('/dashboard/inventario/lotes').then(r=>new URL(r.url).pathname)"), "/dashboard/inventario/importar");
+    checks.push("/dashboard/inventario/hoja is a 404 and /dashboard/inventario/lotes goes to «Importar / Exportar»");
 
     // 14. An API without GET /inventory/summary: the figures hide; the rest works.
     summaryDown = true;

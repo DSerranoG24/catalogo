@@ -6,7 +6,8 @@ const nextConfig: NextConfig = {
   // C-6: one store per account, in /dashboard/catalogo. C-8 retired the old screens per catalog: their links (bookmarks, history) land there.
   // Not permanent, so that a browser does not keep it if the path is ever used again (scripts/verify-retired-routes.mjs).
   async redirects() {
-    return [{ source: "/dashboard/catalogos/:path*", destination: "/dashboard/catalogo", permanent: false }];
+    // I-11: the sheet of batches was replaced by «Importar / Exportar Excel».
+    return [{ source: "/dashboard/catalogos/:path*", destination: "/dashboard/catalogo", permanent: false }, { source: "/dashboard/inventario/lotes", destination: "/dashboard/inventario/importar", permanent: false }];
   },
   async headers() {
     const headers = [

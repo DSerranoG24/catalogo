@@ -108,7 +108,7 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
   });
-  for (const name of ["content-disposition", "x-inventory-next-cursor", "x-inventory-captured-at", "x-inventory-row-count"]) {
+  for (const name of ["content-disposition"]) {
     const value = upstream.headers.get(name);
     if (value) responseHeaders.set(name, value);
   }

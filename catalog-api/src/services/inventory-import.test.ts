@@ -89,7 +89,7 @@ test("what is repeated inside the file names the other row", () => {
 
 test("warnings do not stop the row", () => {
   const offer = state({ items: [item({ id: "i1", offerPrice: "20000" })] }), paused = one({ product: "Forro", sku: "FOR-A36", price: "20000" }, offer);
-  assert.deepEqual(notes(paused), ["price:OFFER_PAUSED"]); assert.equal(paused.warnings[0]!.message, "el precio baja a $20.000 y pausa la oferta de $20.000"); assert.deepEqual(paused.actions, ["UPDATE"]);
+  assert.deepEqual(notes(paused), ["price:OFFER_PAUSED"]); assert.equal(paused.warnings[0]!.message, "el precio baja a $ 20.000 y pausa la oferta de $ 20.000"); assert.deepEqual(paused.actions, ["UPDATE"]);
   assert.deepEqual(notes(one({ product: "Forro", sku: "FOR-A36", price: "21000" }, offer)), []);
   assert.deepEqual(notes(one({ product: "Forro", sku: "FOR-A36", cost: "26000" })), ["cost:COST_ABOVE_PRICE"]);
   const phone = one({ product: "Samsung Galaxy A36", variant: "Negro / 128 GB", entry: "3" }); assert.deepEqual([notes(phone), phone.entry, phone.actions, phone.errors], [["entry:UNITS_BY_IMEI"], null, [], []]);

@@ -154,7 +154,7 @@ export default function InventoryPage() {
         <div className="min-w-0"><h1 className="text-3xl font-bold tracking-tight text-[var(--vy-text)] sm:text-4xl">Inventario</h1><p className="text-base text-[var(--vy-text-muted)]">Tus productos, precios y existencias</p></div>
       </div>
       <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
-        <Link href="/dashboard/inventario/lotes" data-import-export className={`${secondary} min-h-12 flex-1 rounded-2xl sm:flex-none`}><Download aria-hidden="true" className="size-5" />Importar / Exportar</Link>
+        <Link href="/dashboard/inventario/importar" data-import-export className={`${secondary} min-h-12 flex-1 rounded-2xl sm:flex-none`}><Download aria-hidden="true" className="size-5" />Importar / Exportar</Link>
         <button type="button" data-new-product-open onClick={() => setDialog("new")} className={`${primary} flex-1 sm:flex-none`}><Plus aria-hidden="true" className="size-5" />Agregar producto</button>
       </div>
     </div>

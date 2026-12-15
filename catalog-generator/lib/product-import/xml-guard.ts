@@ -15,9 +15,10 @@ function entities(value: string) {
   });
 }
 
+const MAX_TAGS = 100_000;
 // A bounded structural scanner, not an XML-to-object/matrix parser. No DTD/entities/CDATA.
 // Quoted delimiters, matching tags, unique attributes and depth are checked before the reader runs.
-export function inspectXml(data: Uint8Array, visitor: Visitor = {}) {
+export function inspectXml(data: Uint8Array, visitor: Visitor = {}, maxTags = MAX_TAGS) {
   const text = utf8.decode(data);
   const stack: string[] = [];
   let at = 0, tags = 0, roots = 0;
@@ -45,7 +46,7 @@ export function inspectXml(data: Uint8Array, visitor: Visitor = {}) {
       else if (character === '"' || character === "'") quote = character;
       else if (character === ">") break;
     }
-    if (end === text.length || end - start > 4096 || quote || ++tags > 100_000) invalid();
+    if (end === text.length || end - start > 4096 || quote || ++tags > maxTags) invalid();
     const tag = text.slice(start + 1, end);
     const closing = tag.startsWith("/"), empty = tag.endsWith("/");
     const match = /^(\/?)([A-Za-z_][\w.:-]*)/.exec(tag);
@@ -84,14 +85,15 @@ function coordinate(value: string, columns: number, rows: number) {
   return { column: match[1].charCodeAt(0) - 65, row: Number(match[2]) };
 }
 
-export function inspectWorkbook(files: Record<string, Uint8Array>, profile = { sheet: "Productos", columns: 12, rows: XLSX_LIMITS.rows }) {
+/** `tags`: a sheet of 2,000 rows by 17 columns (I-11) has more than the 100,000 of the other files. */
+export function inspectWorkbook(files: Record<string, Uint8Array>, profile: { sheet: string; columns: number; rows: number; tags?: number } = { sheet: "Productos", columns: 12, rows: XLSX_LIMITS.rows }) {
   if (!files["[Content_Types].xml"] || !files["xl/workbook.xml"] || !files["xl/_rels/workbook.xml.rels"]) throw new ImportReadError("SHEET_INVALID");
   // All XML is checked before read-excel-file sees even shared strings or styles.
   for (const [name, bytes] of Object.entries(files)) {
     if (/\.(xml|rels)$/.test(name)) inspectXml(bytes, { open: (tag, attributes) => {
       if (attributes.TargetMode === "External" || Object.values(attributes).some(v => /macroEnabled|vbaProject/i.test(v))) throw new ImportReadError("XLSX_REQUIRED");
       if (tag === "Relationship" && attributes.Target && /^[a-z]+:/i.test(attributes.Target)) throw new ImportReadError("XLSX_REQUIRED");
-    } });
+    } }, profile.tags);
   }
   let relationId: string | undefined;
   inspectXml(files["xl/workbook.xml"], { open: (name, attributes) => {
@@ -115,7 +117,7 @@ export function inspectWorkbook(files: Record<string, Uint8Array>, profile = { s
   } });
   if (!relationId || !productPath || !files[productPath]) throw new ImportReadError("SHEET_INVALID");
   let row = 0, cell: { row: number; column: number } | undefined;
-  const rows = new Set<number>(), cells = new Set<string>(), formulas = new Set<string>();
+  const rows = new Set<number>(), cells = new Set<string>(), formulas = new Set<string>(), errors = new Set<string>();
   let hidden = false;
   inspectXml(files[productPath], { open: (name, attributes, parent) => {
     if (name === "dimension") {
@@ -134,9 +136,10 @@ export function inspectWorkbook(files: Record<string, Uint8Array>, profile = { s
       cell = coordinate(attributes.r, profile.columns, profile.rows);
       if (cell.row !== row || cells.has(attributes.r) || cells.size >= (profile.rows + 1) * profile.columns) throw new ImportReadError("SHEET_INVALID");
       cells.add(attributes.r);
+      if (attributes.t === "e") errors.add(`${cell.row}:${cell.column}`);
     }
     if (name === "f" && cell) formulas.add(`${cell.row}:${cell.column}`);
     if (name === "autoFilter") hidden = true;
-  }, close: name => { if (name === "c") cell = undefined; if (name === "row") row = 0; } });
-  return { formulas, hidden };
+  }, close: name => { if (name === "c") cell = undefined; if (name === "row") row = 0; } }, profile.tags);
+  return { formulas, errors, hidden };
 }
