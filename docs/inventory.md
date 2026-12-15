@@ -1,6 +1,8 @@
 # Inventario independiente
 
-## Prioridad actual: hoja de cálculo libre
+## Hoja de cálculo libre y edición en cuadrícula (retiradas)
+
+> **Retirada en I-11 (15/12/2026).** La cuadrícula, la hoja y `/inventory/workbook` ya no existen: ver [Importar / Exportar Excel](inventory-v2-contract.md#919-i-11-implementada-importar--exportar-excel-se-retira-la-hoja). Lo que sigue es historial.
 
 **Retirada en I-3** (la ruta muestra un aviso; dependencias quitadas en T-2). `/dashboard/inventario/hoja` usaba Univer: celdas, títulos y organización libres, fórmulas, formato, arrastre, pestañas, filtros, ordenación y búsqueda. `Guardar hoja` conserva el documento completo en la cuenta, sin guardado por cada tecla. Esta hoja todavía no interpreta columnas ni crea productos o movimientos. El reconocimiento de los datos del vendedor será una fase posterior. Ver [implementación y verificación de la hoja libre](inventory-workbook.md).
 

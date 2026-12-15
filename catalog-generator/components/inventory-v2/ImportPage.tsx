@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNod
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import type { ReadFile } from "@/lib/inventory-import/reader";
-import { FILTERS, importFailure, issueText, namesText, parseApplied, parseOverview, parsePreview, progress, resultLines, rowActions, rowChanges, rowsText, summaryCards, totals, withApplied, type Filter, type Overview, type Row, type View } from "@/lib/inventory-import/ui";
+import { FILTERS, importFailure, issueText, namesText, parseApplied, parseOverview, parsePreview, plural, progress, resultLines, rowActions, rowChanges, rowsText, summaryCards, totals, withApplied, type Filter, type Overview, type Row, type View } from "@/lib/inventory-import/ui";
 import { focus, ghost, Notice, Pill, primary, secondary } from "./shared";
 
 const PAGE = 50;
@@ -147,7 +147,7 @@ export function ImportPage() {
         <h2 id="download-title" className="text-xl font-bold">1. Descarga un archivo</h2>
         <div className="grid gap-3 md:grid-cols-2">
           <Choice title="Plantilla vacía" detail="Para productos nuevos. Trae instrucciones y un ejemplo en la segunda hoja."><button type="button" data-download-template disabled={busy !== null} onClick={() => download("/inventory/imports/template", "plantilla-inventario.xlsx")} className={secondary}><Download aria-hidden="true" className="size-5" />Descargar plantilla vacía</button></Choice>
-          <Choice title="Mi inventario" detail={overview.export.variants ? `Para cambiar precios o agregar existencias: ${overview.export.variants.toLocaleString("es-CO")} variantes de ${overview.export.products.toLocaleString("es-CO")} productos.${overview.export.files > 1 ? ` Son ${overview.export.files} archivos, para que puedas volver a subirlos.` : ""}` : "Aún no tienes productos. Empieza con la plantilla vacía."}>
+          <Choice title="Mi inventario" detail={overview.export.variants ? `Para cambiar precios o agregar existencias: ${plural(overview.export.variants, "variante", "variantes")} de ${plural(overview.export.products, "producto", "productos")}.${overview.export.files > 1 ? ` Son ${overview.export.files} archivos, para que puedas volver a subirlos.` : ""}` : "Aún no tienes productos. Empieza con la plantilla vacía."}>
             {overview.export.files > 1 ? Array.from({ length: overview.export.files }, (_, index) => <button key={index} type="button" data-export={index + 1} disabled={busy !== null} onClick={() => download(`/inventory/imports/export?file=${index + 1}`, `mi-inventario-${index + 1}.xlsx`)} className={secondary}><Download aria-hidden="true" className="size-5" />Archivo {index + 1}</button>)
               : <button type="button" data-export="1" disabled={busy !== null || !overview.export.variants} onClick={() => download("/inventory/imports/export", "mi-inventario.xlsx")} className={secondary}><Download aria-hidden="true" className="size-5" />Exportar mi inventario</button>}</Choice>
         </div>
@@ -186,13 +186,6 @@ export function ImportPage() {
       </section>
       {failed}
 
-      {!finished && <section aria-label="Filas del archivo" className={`${card} !px-0 !pb-0 sm:!px-0`}>
-        <div role="group" aria-label="Mostrar" className="flex gap-2 overflow-x-auto px-4 pb-3 sm:flex-wrap sm:px-6">{FILTERS.map(([key, name, matches]) => { const count = view.rows.filter(matches).length; return count || key === "all" ? <button key={key} type="button" data-filter={key} aria-pressed={filter === key} onClick={() => { setFilter(key); setPage(1); }}
-          className={`min-h-11 shrink-0 rounded-xl border px-3 text-sm font-semibold ${filter === key ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] text-[var(--vy-text-muted)]"} ${focus}`}>{name} ({count.toLocaleString("es-CO")})</button> : null; })}</div>
-        <ul aria-label="Filas" className="border-t border-[var(--vy-border)]">{shown.slice((page - 1) * PAGE, page * PAGE).map(row => <ReviewRow key={row.row} row={row} />)}</ul>
-        {pages > 1 && <div className="flex items-center justify-between gap-3 border-t border-[var(--vy-border)] px-4 py-3"><button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className={secondary}>Anteriores</button><p className="text-sm">Página {page} de {pages}</p><button type="button" disabled={page === pages} onClick={() => setPage(page + 1)} className={secondary}>Siguientes</button></div>}
-      </section>}
-
       {!finished && <section aria-label="Confirmar" className={`${card} space-y-4`}>
         {view.needsRepeatConfirmation && !errors && <div data-import-repeat className="space-y-2 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-4 text-[#7A2E0E]"><p className="font-semibold">{view.repeatedFile ? `Ya importaste este mismo archivo el ${new Date(view.repeatedFile.appliedAt).toLocaleDateString("es-CO", { day: "numeric", month: "long", timeZone: "America/Bogota" })}.` : `${rowsText(view.summary.repeatedEntries)} con unidades que ya entraron por Excel en las últimas 24 horas.`}</p>
           <label className="flex min-h-11 cursor-pointer items-center gap-3"><input type="checkbox" data-accept-repeat checked={accept} disabled={busy !== null} onChange={event => setAccept(event.target.checked)} className="size-5 shrink-0" />Sí, es mercancía nueva: suma las unidades otra vez</label></div>}
@@ -204,6 +197,13 @@ export function ImportPage() {
             {!errors && view.status !== "NOTHING" && <button type="button" data-discard disabled={busy !== null} onClick={() => setDiscarding(true)} className={`${secondary} min-h-12`}>Descartar</button>}
             {errors > 0 && partial && <p className="w-full text-sm">Tu inventario cambió y estas filas ya no se pueden aplicar así. Descárgalas, corrígelas y súbelas de nuevo.</p>}
           </div>}
+      </section>}
+
+      {!finished && <section aria-label="Filas del archivo" className={`${card} !px-0 !pb-0 sm:!px-0`}>
+        <div role="group" aria-label="Mostrar" className="flex gap-2 overflow-x-auto px-4 pb-3 sm:flex-wrap sm:px-6">{FILTERS.map(([key, name, matches]) => { const count = view.rows.filter(matches).length; return count || key === "all" ? <button key={key} type="button" data-filter={key} aria-pressed={filter === key} onClick={() => { setFilter(key); setPage(1); }}
+          className={`min-h-11 shrink-0 rounded-xl border px-3 text-sm font-semibold ${filter === key ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] text-[var(--vy-text-muted)]"} ${focus}`}>{name} ({count.toLocaleString("es-CO")})</button> : null; })}</div>
+        <ul aria-label="Filas" className="border-t border-[var(--vy-border)]">{shown.slice((page - 1) * PAGE, page * PAGE).map(row => <ReviewRow key={row.row} row={row} />)}</ul>
+        {pages > 1 && <div className="flex items-center justify-between gap-3 border-t border-[var(--vy-border)] px-4 py-3"><button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className={secondary}>Anteriores</button><p className="text-sm">Página {page} de {pages}</p><button type="button" disabled={page === pages} onClick={() => setPage(page + 1)} className={secondary}>Siguientes</button></div>}
       </section>}
     </>}
   </main>;

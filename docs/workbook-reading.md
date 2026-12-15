@@ -1,5 +1,7 @@
 # Escritura y primera lectura de la hoja
 
+> **Retirada en I-11 (15/12/2026).** La cuadrícula, la hoja y `/inventory/workbook` ya no existen: ver [Importar / Exportar Excel](inventory-v2-contract.md#919-i-11-implementada-importar--exportar-excel-se-retira-la-hoja). Lo que sigue es historial.
+
 18 de noviembre de 2026. Esta fase corrige la escritura normal e incorpora una lectura local revisable. No implementa creación de productos ni movimientos a partir de la hoja libre.
 
 ## Problema reproducido y corrección

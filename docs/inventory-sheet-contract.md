@@ -1,5 +1,7 @@
 # Inventario: contrato de edición masiva e intercambio de archivos
 
+> **Retirada en I-11 (15/12/2026).** La cuadrícula, la hoja y `/inventory/workbook` ya no existen: ver [Importar / Exportar Excel](inventory-v2-contract.md#919-i-11-implementada-importar--exportar-excel-se-retira-la-hoja). Lo que sigue es historial.
+
 Versión 1.0 aprobada — 17 de noviembre de 2026. Amplía el [contrato de Inventario](inventory.md) y establece dependencias del [contrato de Ventas](sales-contract.md). La ampliación fue autorizada expresamente e implementada localmente; ver [implementación y verificación](inventory-sheet-verification.md). No autoriza producción, despliegues, commit ni push.
 
 ## 1. Alcance del MVP y compatibilidad

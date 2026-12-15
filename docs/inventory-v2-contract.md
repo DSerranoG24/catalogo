@@ -160,6 +160,8 @@ Reglas:
 - Hasta esa fase (incluida I-2), la tienda sigue como hoy: publicación por variante, sobrescrituras intactas y su propia oferta. Las ofertas del inventario se crean y se activan en esta fase, al mismo tiempo en Vender y en la tienda; I-2 no aplica ofertas.
 
 ### 5.4 Importar y exportar (antes «la hoja»)
+
+> Implementado en I-11 con el formato y las reglas de [9.19](#919-i-11-implementada-importar--exportar-excel-se-retira-la-hoja), que prevalecen sobre lo que sigue.
 - La edición en cuadrícula se retira de la interfaz en I-3.
 - Exportar descarga el inventario en Excel (referencias, variantes, precios, ofertas desde la fase de Catálogo, stock por cubo, categorías). Importar usa el flujo de vista previa y confirmación que ya existe para lotes (INV1), ampliado con las columnas nuevas en una versión nueva del perfil.
 - La tabla `InventoryWorkbook` no se borra: se conserva como historial. No se ofrece descargar la instantánea antigua (es JSON del editor, no Excel); exportar descarga el inventario actual.
@@ -1122,6 +1124,73 @@ Los lotes, las claves, «Continuar» y la reanudación al recargar son los de I-
 Sin migración, en cualquier orden. La API nueva no cambia nada para el panel anterior. El panel nuevo con la API anterior recibe 400 al pedir `having` y lo dice; no llega a escribir.
 
 Pruebas: `src/routes/inventory-v2.routes.test.ts`, `test:simple-compatibilities-postgres` (2 etapas nuevas), `scripts/verify-model-compatibility-ui.mjs` y `test:model-compatibility-browser` a 1440 y 375 px.
+
+### 9.19 I-11 implementada (Importar / Exportar Excel; se retira la hoja)
+
+Implementada el 15/12/2026 en la rama `i-11`, sobre `main` (`01024c7`). **Sin migración:** usa las tablas de los lotes (`inventory_batches`, `inventory_batch_rows`).
+
+Pantalla `/dashboard/inventario/importar`, desde «Importar / Exportar» en Inventario, en cuatro pasos: **Descargar, Subir, Revisar y Confirmar**.
+
+#### El archivo
+
+Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ejemplo (un forro para 5 modelos y un celular). Las filas con el mismo «Producto» son un solo producto. Columnas:
+
+| Columna | Al crear | En una variante que ya existe |
+| --- | --- | --- |
+| Producto | Obligatoria | La identifica, con Variante o SKU |
+| Tipo | Por cantidad (si está vacía), Por unidad (IMEI) o Servicio | No se cambia: si es distinto, es un error |
+| Categoría, Marca, Descripción | Se guardan; la categoría que no existe se crea | No se cambian: avisa |
+| Atributo, Variante | «Modelo» si está vacío; con dos, «Color / Capacidad» y «Negro / 128 GB» | La identifican |
+| Código (SKU) | Se crea solo si está vacío | La identifica |
+| Código de barras, Garantía (días), Condición | Se guardan | No se cambian: avisa |
+| Precio, Costo | Versión 1 de los términos | Versión nueva de los términos |
+| Stock mínimo | Se guarda | Se actualiza |
+| Stock inicial / Entrada | Entrada con su movimiento | Entrada: se suma, nunca reemplaza |
+| También sirve para | Hasta 10 modelos, verificados | Se agregan; no se quita ninguno |
+
+«Exportar mi inventario» usa el mismo formato y añade «Stock actual», solo informativa: al subir el archivo no se lee. Exporta los productos activos de la cuenta; si pasan de 2.000 variantes son varios archivos. Nunca lleva datos de clientes ni de otra cuenta.
+
+#### Reglas
+
+- **Una celda vacía no cambia nada** en lo que ya existe. Una fila igual a lo que hay no hace nada («Sin cambios»).
+- Con existencias, el costo es obligatorio (el de la fila o el que ya tiene la variante). Los movimientos llevan el motivo «Importación del dd/mm».
+- Un celular («Por unidad») no recibe existencias por Excel: la fila queda marcada y sus equipos se registran con IMEI.
+- **Errores** con fila y columna («Fila 14, columna Costo: falta el costo porque hay stock»). Con un solo error no se puede confirmar nada del archivo. Los **avisos** no bloquean («el precio baja a $ 20.000 y pausa la oferta de $ 22.000»).
+- **Mercancía repetida:** si el mismo archivo ya se importó, o una fila repite una entrada hecha por Excel en las últimas 24 horas, hay que marcar «Sí, es mercancía nueva».
+- Topes: 2.000 filas con datos, 5 MB de archivo y 4 MB de petición. El archivo se lee en el navegador, con las defensas ZIP y XML de `lib/product-import`; la API vuelve a validar cada celda.
+
+#### API
+
+| Ruta | Para qué | Errores |
+| --- | --- | --- |
+| `GET /inventory/imports` | Importación sin terminar, si hay hoja anterior y cuántos archivos tiene la exportación | — |
+| `GET /inventory/imports/template`, `/export?file=n`, `/previous-sheet`, `/:id/pending` | Archivos .xlsx: plantilla, inventario, hoja anterior y filas que faltan | 404 `IMPORT_FILE_NOT_FOUND`, `PREVIOUS_SHEET_NOT_FOUND`, `IMPORT_NOT_FOUND` |
+| `POST /inventory/imports/preview` | Vista previa de `importId` y `rows`. No cambia el inventario | 400 `INVALID_IMPORT`; 413 `IMPORT_TOO_LARGE`; 409 `IMPORT_IN_PROGRESS`, `IMPORT_DONE` |
+| `POST /inventory/imports/:id/parts/:part/apply` | Aplica una parte: `planHash` y `acceptRepeat` | 404 `IMPORT_NOT_FOUND`; 409 `IMPORT_STALE`, `IMPORT_PART_ORDER`, `IMPORT_REPEATED`, `IMPORT_DISCARDED` |
+| `POST /inventory/imports/:id/review` | Vuelve a calcular lo que falta cuando el inventario cambió | 404 `IMPORT_NOT_FOUND` |
+| `POST /inventory/imports/:id/discard` | Olvida lo que falta; lo aplicado queda | — |
+
+- **Partes de 200 filas**, en orden. Cada una es una transacción: cuenta (dinero) → recibo del lote → productos → artículos, según el orden de bloqueo del proyecto. Una parte ya aplicada devuelve su recibo y no repite nada, así que si se corta o se recarga la página se continúa desde ahí.
+- Si un dato que la parte usa cambió después de la vista previa, la parte entera se rechaza (`IMPORT_STALE`) y se revisa otra vez. Las existencias no cuentan como cambio, porque la entrada se suma.
+- El recibo guarda solo cantidades. Las partes se distinguen de los lotes anteriores (INV1) por `inputHash = "IMP2:<importación>:<archivo>"`; las rutas de lotes no las ven.
+
+#### Qué se retiró
+
+- Pantallas `/dashboard/inventario/hoja` (404) y `/dashboard/inventario/lotes` (redirige a `/importar`), con su cuadrícula y su lector.
+- API `/inventory/workbook`: con sesión responde 404.
+- Restos de la hoja libre: `free-workbook-restore.mjs` y `workbook-reading.ts`.
+
+**Se conserva:** las tablas `inventory_workbooks` e `inventory_workbook_saves`, sin borrar nada. Si la cuenta tiene una hoja guardada, un enlace discreto la descarga como Excel (solo los valores; cambia lo dicho en 5.4). Las rutas `/inventory/batches` y `/inventory/export` siguen sin pantalla para que el panel anterior funcione durante el despliegue.
+
+**Lo que la cuadrícula hacía y Excel no hace:** bajar o fijar existencias, pegar una tabla, CSV, borrar un costo y cambiar en masa el nombre o el SKU. Se hace en la ficha del producto.
+
+**Tiempos medidos con 2.000 filas** (PostgreSQL 17 local, HTTP incluido): vista previa de filas nuevas, 1,9 s; confirmarlas (10 partes, 4.000 compatibilidades), 22,7 s, la parte más lenta 2,4 s; exportar, 0,7 s; vista previa de una actualización, 2,8 s; confirmarla, 2,3 s. Leer el archivo en el lector, 0,7 s.
+
+#### Despliegue simultáneo
+
+Sin migración, en cualquier orden. API nueva con el panel anterior: los lotes y la exportación anteriores siguen. Panel nuevo con la API anterior: la pantalla dice «Esta función se está actualizando» y no escribe. Un lote anterior sin aplicar queda guardado, pero ya no tiene pantalla.
+
+Pruebas: `src/services/inventory-import.test.ts`, `src/routes/inventory-import.routes.test.ts`, `test:inventory-import-postgres` (11 etapas), `scripts/verify-inventory-import.mjs`, `test:inventory-import-browser` a 1440 y 375 px y `test:inventory-e2e`.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

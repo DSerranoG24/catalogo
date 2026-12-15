@@ -1,5 +1,7 @@
 # Inventario ampliado: implementación y verificación local
 
+> **Retirada en I-11 (15/12/2026).** La cuadrícula, la hoja y `/inventory/workbook` ya no existen: ver [Importar / Exportar Excel](inventory-v2-contract.md#919-i-11-implementada-importar--exportar-excel-se-retira-la-hoja). Lo que sigue es historial.
+
 **Actualización de alcance:** la nueva [hoja de cálculo libre con Univer](inventory-workbook.md) ocupa `/dashboard/inventario/hoja`. Este informe conserva la trazabilidad de la herramienta estructurada, trasladada a `/dashboard/inventario/lotes`. La última verificación general tiene 27 etapas E2E y 27 migraciones; sus detalles están en el informe de la hoja libre.
 
 Fecha de cierre: 18 de noviembre de 2026. Alcance: Inventario tradicional, ficha comercial, hoja editable y lotes XLSX/CSV. Ventas permanece sin implementar. Sin despliegues ni acceso a producción.

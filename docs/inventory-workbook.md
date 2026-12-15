@@ -1,5 +1,7 @@
 # Hoja de cálculo libre — implementación y verificación
 
+> **Retirada en I-11 (15/12/2026).** La cuadrícula, la hoja y `/inventory/workbook` ya no existen: ver [Importar / Exportar Excel](inventory-v2-contract.md#919-i-11-implementada-importar--exportar-excel-se-retira-la-hoja). Lo que sigue es historial.
+
 **Retirada:** la pantalla se retiró en I-3 (02/12/2026) y sus dependencias (Univer y RxJS, con sus copias de licencia) en T-2 (07/12/2026). Las hojas guardadas (`inventory_workbooks`) y la API `/inventory/workbook` siguen. Lo que sigue es historial.
 
 **Actualización:** la corrección de escritura tras un clic y la primera vista de lectura/asignación se documentan en [Escritura y lectura de datos](workbook-reading.md). La aplicación al inventario continúa pendiente; la lectura actual es local y revisable.

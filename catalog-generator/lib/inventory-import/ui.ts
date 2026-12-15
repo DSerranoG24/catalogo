@@ -43,7 +43,7 @@ export function totals(view: View): Counts { const sum = { products: 0, variants
 export const progress = (view: View) => { const done = view.parts.filter(part => part.status === "APPLIED"); return { done: done.reduce((sum, part) => sum + part.rows, 0), total: view.parts.reduce((sum, part) => sum + part.rows, 0), part: Math.min(done.length + 1, view.parts.length), parts: view.parts.length }; };
 
 const number = (value: number) => value.toLocaleString("es-CO");
-const plural = (count: number, one: string, many: string) => `${number(count)} ${count === 1 ? one : many}`;
+export const plural = (count: number, one: string, many: string) => `${number(count)} ${count === 1 ? one : many}`;
 const price = (value: string | null) => value === null ? "sin dato" : formatPesos(value);
 
 export type Filter = "all" | "errors" | "warnings" | "new" | "updates" | "stock" | "unchanged";
