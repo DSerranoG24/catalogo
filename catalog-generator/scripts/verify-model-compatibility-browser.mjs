@@ -174,13 +174,19 @@ try {
       checks.push(`${tag} px: 250 variants in 3 batches; the answer of the second lost, reloaded and resumed with the same key: one compatibility per variant`);
     }
 
-    // I-10d: «Quitar un modelo»: the variants that have it, one unticked, in 3 batches with the answer of the second lost and a reload.
+    // I-10d: «Quitar un modelo»: the variants that have it, unticked at first, a product ticked, then all but one, in 3 batches with the answer of the second lost and a reload.
     for (const width of [1440, 375]) {
       const tag = String(width), { a36, a56 } = seed(true), a37 = addModel("Samsung", "A37"); variants.forEach((v, n) => { v.fits = n < 221 ? [a56, a37] : [a56]; }); variants[0].product.archived = true;
       await viewport(width); await go("/dashboard/inventario/compatibilidades"); await waitFor(one("#origin-model"), "paso 1"); await click(one('[data-mode="remove"]'), "Quitar un modelo"); await waitText("¿Qué modelo quieres quitar?");
       await fill("#origin-model", "samsung a36"); await pick(`[data-model-option="${a36.modelId}"]`, "Samsung A36"); await waitText("Ninguna variante tiene Samsung A36 en «También sirve para».");
-      await click("[...document.querySelectorAll('[data-step=\"1\"] button')].find(b=>b.textContent==='Cambiar')", "Cambiar"); await fill("#origin-model", "a37"); await pick(`[data-model-option="${a37.modelId}"]`, "Samsung A37"); await waitFor(`${one("[data-chosen]")}?.textContent==='221 de 221 marcadas'`, "solo las que lo tienen");
-      await waitText("Desmarca las que deben conservarlo."); assert.equal(await evaluate("Boolean(document.querySelector('#target-models'))"), false, "no model to add"); await waitText("Archivado");
+      await click("[...document.querySelectorAll('[data-step=\"1\"] button')].find(b=>b.textContent==='Cambiar')", "Cambiar"); await fill("#origin-model", "a37"); await pick(`[data-model-option="${a37.modelId}"]`, "Samsung A37"); await waitFor(`${one("[data-chosen]")}?.textContent==='0 de 221 marcadas'`, "solo las que lo tienen, desmarcadas");
+      await waitText("Vienen desmarcadas: marca las que ya no deben tenerlo."); assert.equal(await evaluate("Boolean(document.querySelector('#target-models'))"), false, "no model to add"); await waitText("Archivado");
+      assert.equal(await evaluate(`${one("[data-apply]")}.disabled`), true, "nothing to take out yet"); await waitText("Nada por quitar"); await shot(`${tag}-7a-quitar-desmarcadas`);
+      // «Marcar producto»: only that product; then «Marcar todo» and one left out by hand.
+      const firstProduct = await evaluate(`[...document.querySelectorAll('[data-candidate-product]')][0].querySelectorAll('[data-candidate]').length`);
+      await click(one("[data-tick-product]"), "Marcar producto"); await waitFor(`${one("[data-chosen]")}?.textContent==='${firstProduct} de 221 marcadas'`, "un producto marcado");
+      assert.equal(await evaluate(`${one("[data-tick-product]")}.textContent`), "Desmarcar producto"); await waitText(`Quitar de ${firstProduct} variantes`);
+      await click(one("[data-tick-all]"), "Marcar todo"); await waitFor(`${one("[data-chosen]")}?.textContent==='221 de 221 marcadas'`, "todas marcadas");
       await click(row("A36 Color 1"), "conservar una"); await waitText("Se quitará Samsung A37 de 220 variantes de 5 productos."); await noOverflow(`${tag} removal`); await targets(`${tag} removal`); await shot(`${tag}-7-quitar`);
       await evaluate(`${one("[data-apply]")}.scrollIntoView({block:'center'})`); assert.equal(writes.length, 0, "nothing is written before confirming");
       dropNext = 2; await click(one("[data-apply]"), "Quitar de 220"); await waitFor(one('[data-plan="stopped"][data-action="remove"]'), "cortado"); await waitText("100 de 220 listas · lote 2 de 3"); await shot(`${tag}-8-quitar-a-medias`);
@@ -191,7 +197,7 @@ try {
       assert.equal(await evaluate("sessionStorage.length"), 0);
       // Back to adding, the screen starts over.
       await click(one("[data-again]"), "Elegir otro modelo"); await click(one('[data-mode="add"]'), "Agregar un modelo"); await waitText("¿Qué modelo tienes?");
-      checks.push(`${tag} px: «Quitar un modelo»: 221 variants that have it, one unticked, 3 batches, the answer of the second lost, reloaded and resumed; the other models and the unticked one stay`);
+      checks.push(`${tag} px: «Quitar un modelo»: 221 variants that have it start unticked, «Marcar producto», «Marcar todo» and one left out, 3 batches, the answer of the second lost, reloaded and resumed; the other models and the unticked one stay`);
     }
 
     // A variant deleted meanwhile: that batch is refused whole and the list is reviewed again.

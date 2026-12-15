@@ -36,11 +36,12 @@ function Group({ group, off, models, taking = null, onToggle }: { group: Product
   const [open, setOpen] = useState(true);
   const on = group.rows.filter(row => !off.has(row.id)).length;
   return <li data-candidate-product={group.name} className="rounded-2xl border border-[var(--vy-border)]">
-    <div className="flex items-center gap-3 rounded-t-2xl bg-[var(--vy-surface-soft)] px-3 py-2">
+    <div className="flex flex-wrap items-center gap-x-3 rounded-t-2xl bg-[var(--vy-surface-soft)] px-3 py-2">
       <label className="grid min-h-11 place-items-center px-1"><GroupCheckbox name={group.name} checked={on === group.rows.length} some={on > 0} onChange={value => onToggle(group.rows.map(row => row.id), value)} /></label>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={`flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl text-left ${focus}`}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={`flex min-h-11 min-w-48 flex-1 items-center justify-between gap-2 rounded-xl text-left ${focus}`}>
         <span className="min-w-0"><span className="block font-bold wrap-anywhere">{group.name}{group.archived && <> <Pill tone="muted">Archivado</Pill></>}</span><span className="block text-xs text-[var(--vy-text-muted)]">{group.category?.name ?? "Sin categoría"} · {on} de {group.rows.length} marcadas</span></span>
         <ChevronDown aria-hidden="true" className={`size-5 shrink-0 text-[var(--vy-text-muted)] ${open ? "rotate-180" : ""}`} /></button>
+      {taking && <button type="button" data-tick-product={group.name} onClick={() => onToggle(group.rows.map(row => row.id), on < group.rows.length)} className={`${ghost} ml-12 shrink-0 text-sm sm:ml-0`}>{on < group.rows.length ? "Marcar producto" : "Desmarcar producto"}</button>}
     </div>
     {open && <ul className="divide-y divide-[var(--vy-border)]">{group.rows.map(row => {
       const state = models.length ? rowState(row, models) : null, checked = !off.has(row.id);
@@ -88,8 +89,8 @@ export default function ModelCompatibilityPage() {
           const answer = parseCandidates(await apiRequest<unknown>(candidatesPath(origin.model, page, taking)));
           if (!active) return;
           rows = mergeCandidates(rows, answer.variants);
-          // «5G» starts unticked, once: reviewing the list again keeps what the owner ticked.
-          const fresh = rows.filter(row => doubtful(row) && !asked.current.has(row.id)).map(row => row.id);
+          // «5G» starts unticked, once, and so does every variant when taking a model out (I-10d): reviewing the list again keeps what the owner ticked.
+          const fresh = rows.filter(row => (taking || doubtful(row)) && !asked.current.has(row.id)).map(row => row.id);
           if (fresh.length) { for (const id of fresh) asked.current.add(id); setOff(value => new Set([...value, ...fresh])); }
           setList({ nonce, rows, total: answer.total, ready: !answer.hasMore, label: modelLabel(answer.model), modelId: answer.model.modelId, error: null });
           if (!answer.hasMore) return;
@@ -200,8 +201,8 @@ export default function ModelCompatibilityPage() {
       </Step>
 
       {current && rows.length > 0 && <Step number={2} title="Revisa las variantes">
-        <p className="text-sm text-[var(--vy-text-muted)]">Son {variantsText(current.total)} de {productsText(products.length)}. {taking ? "Desmarca las que deben conservarlo." : "Desmarca las que no sirvan: según el diseño o el material, puede que un forro no le quede al otro modelo."}</p>
-        {rows.some(doubtful) && <p data-doubtful className="text-sm font-semibold text-[var(--vy-text)]">Las que dicen «{REASONS.NAME_5G}» vienen desmarcadas: márcalas si son del mismo teléfono.</p>}
+        <p className="text-sm text-[var(--vy-text-muted)]">Son {variantsText(current.total)} de {productsText(products.length)}. {taking ? "Vienen desmarcadas: marca las que ya no deben tenerlo." : "Desmarca las que no sirvan: según el diseño o el material, puede que un forro no le quede al otro modelo."}</p>
+        {!taking && rows.some(doubtful) && <p data-doubtful className="text-sm font-semibold text-[var(--vy-text)]">Las que dicen «{REASONS.NAME_5G}» vienen desmarcadas: márcalas si son del mismo teléfono.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={label}>Producto<select data-filter-product value={productId} onChange={event => setProductId(event.target.value)} className={select}><option value="">Todos</option>{products.map(group => <option key={group.id} value={group.id}>{group.name} ({group.rows.length})</option>)}</select></label>
           <label className={label}>Categoría<select data-filter-category value={categoryId} onChange={event => setCategoryId(event.target.value)} className={select}><option value="">Todas</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>

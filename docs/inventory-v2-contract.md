@@ -1109,7 +1109,7 @@ Implementada el 14/12/2026 en la rama `i-10d`, sobre `main` (`c2ad86a`). **Sin m
 
 #### Pantalla
 
-«Compatibilidades por modelo» empieza con «Agregar un modelo» o «Quitar un modelo». Para quitar: elegir el modelo, revisar las variantes que lo tienen (todas marcadas; se desmarcan las que deben conservarlo) y confirmar: «Se quitará Samsung A37 de 34 variantes de 6 productos.».
+«Compatibilidades por modelo» empieza con «Agregar un modelo» o «Quitar un modelo». Para quitar: elegir el modelo, revisar las variantes que lo tienen (empiezan **desmarcadas**, para que nada se quite sin elegirlo: se marca una, «Marcar producto» o «Marcar todo»; el botón rojo dice de cuántas se quita) y confirmar: «Se quitará Samsung A37 de 34 variantes de 6 productos.».
 
 Los lotes, las claves, «Continuar» y la reanudación al recargar son los de I-10c. El plan guardado lleva `version: 2`: el panel de I-10c, que solo sabe agregar, no lo toma por suyo.
 
