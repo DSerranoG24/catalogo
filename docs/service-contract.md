@@ -1,0 +1,157 @@
+# Contrato de Servicio técnico (F4) — v1
+
+Estado: **aprobado por el dueño** (2026-12-15).
+Depende de `docs/inventory-v2-contract.md`, `docs/sales-contract.md`, `docs/sales-payments-cartera-contract.md`, `docs/catalog-contract.md` y `docs/s-1-diagnostico.md` (privacidad).
+
+## 1. Propósito
+
+Registrar cada equipo que entra al taller, desde que se recibe hasta que se entrega (o se abandona), con su diagnóstico, presupuesto, aprobación, notas, repuestos usados, costo interno y cobro. También cubre los **servicios rápidos** que hoy se registran como productos «servicio» en Inventario: pasar música, quitar un virus, quitar una cuenta FRP. El diseño debe servir a cualquier negocio de reparación, no solo al dueño.
+
+## 2. Decisiones del dueño
+
+| # | Decisión |
+|---|---|
+| D1 | Casi siempre se da precio antes de reparar. Si hace falta abrir el equipo, se cobra un **diagnóstico**. |
+| D2 | El diagnóstico **se descuenta** de la reparación: si se repara, el cliente paga **el mayor** entre diagnóstico y reparación. Si no se repara, paga solo el diagnóstico. Se cobra **al final**. |
+| D3 | El cliente ve **un solo precio**. Por dentro se guardan el costo de los repuestos y lo que cobra un colega, para conocer la ganancia. |
+| D4 | Casi siempre repara el dueño. Las reparaciones difíciles van **donde un colega**, que le cobra; el dueño cobra al cliente con un margen. |
+| D5 | **Repuestos** en una sección propia. Usan el mismo motor del inventario, nunca salen en la tienda ni en Vender y **no se venden sueltos**. Al usarlos en una orden se descuentan solos. |
+| D6 | Las reparaciones **pueden quedar fiadas** (pasan a Cartera), pero la opción viene desactivada por defecto. |
+| D7 | Garantía **opcional por orden**: 0, 10, 30 días u otro valor. Si el repuesto es genérico, normalmente sin garantía. |
+| D8 | Comprobante al recibir y al entregar, en **PDF y texto para WhatsApp**. |
+| D9 | Se anotan todos los detalles con que llega el equipo y las novedades durante la reparación. Se pueden tomar **fotos** (opcional). |
+| D10 | Equipos no recogidos: se le recuerda al cliente con regularidad. A los **3 meses** el equipo queda para el local («Abandonado») y se puede **pasar al inventario o a Repuestos** con un botón (por ejemplo, para formatearlo y venderlo). |
+| D11 | Contraseña o patrón del equipo: opcional, oculto y **borrado al entregar**. Abono al recibir: opcional. |
+| D12 | **Se retira el tipo «Servicio» del inventario.** Los servicios se cobran según el equipo y el trabajo, no con precio fijo, así que pasan a Servicio técnico como **servicio rápido**. |
+
+## 3. Entidades
+
+### 3.1 Orden de servicio
+- **Número** consecutivo por cuenta (p. ej. `OS-0001`) y fechas de cada estado.
+- **Tipo:** `REPAIR` (reparación, con recepción y diagnóstico) o `QUICK` (servicio rápido: descripción y precio; puede o no dejar el equipo).
+- **Cliente:** enlazado a `customers` y con copia de nombre y teléfono al momento de crear la orden (principio de copia).
+- **Equipo:** marca y modelo (del diccionario de modelos de I-10), color, IMEI o serial opcional, accesorios recibidos (cargador, forro, SIM, memoria, otro).
+- **Recepción:** falla reportada por el cliente, estado físico (lista de revisión: enciende, pantalla, táctil, cámaras, botones, carga, audio, señal, rayones o golpes, humedad) y notas.
+- **Contraseña o patrón:** opcional, cifrado en reposo, visible solo al abrir la orden; se borra al entregar o al abandonar.
+- **Fotos:** hasta 8 por orden, privadas (nunca públicas).
+- **Bitácora:** notas con fecha, marcadas como *interna* o *para el cliente*. Las notas para el cliente salen en el comprobante de entrega.
+- **Precio:** diagnóstico (opcional), precio de reparación aprobado y total calculado (ver 5).
+- **Costos internos:** repuestos usados (costo al momento de usarlos) y costo del colega. La ganancia es total menos costos y no se muestra al cliente.
+- **Garantía:** días (0 por defecto) y nota.
+- **Colega:** nombre (texto libre hasta F2c), costo, fechas de envío y de regreso.
+
+### 3.2 Repuesto
+- Es una referencia del inventario marcada para **uso interno de repuestos**: no sale en la tienda, ni en Vender, ni en la lista principal de Inventario.
+- Tiene su propia pantalla, **«Repuestos»**, con el mismo motor: variantes, stock, costo, entradas, Excel (I-11) y compatibilidades («Pantalla A36» sirve para A37).
+- Al usarlo en una orden, sale con un movimiento enlazado a esa orden. Si la orden se cancela antes de entregarse, vuelve con un movimiento contrario.
+
+## 4. Estados y transiciones
+
+```
+RECEIVED → DIAGNOSING → QUOTED → APPROVED → IN_REPAIR ⇄ AT_COLLEAGUE → READY → DELIVERED
+                          └──→ REJECTED ──→ READY (devolver sin reparar)
+            (cualquiera antes de READY) → NOT_REPAIRABLE → READY
+READY ──(3 meses sin recoger)──→ ABANDONED
+(cualquiera antes de DELIVERED) → CANCELLED (con motivo)
+QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al momento)
+```
+
+- Pasar a `APPROVED` exige registrar cómo aprobó el cliente (en persona, WhatsApp o llamada) y la fecha.
+- Si el precio cambia después de aprobado, se vuelve a `QUOTED` y hay que aprobar otra vez.
+- Cada cambio de estado deja un evento inmutable: de, a, actor y fecha.
+- `DELIVERED`, `ABANDONED` y `CANCELLED` son finales. Para corregir, se usan los mismos mecanismos compensatorios que en Ventas.
+
+## 5. Precio y cobro
+
+- **Total a cobrar:**
+  - Reparada: `max(diagnóstico, reparación aprobada)`.
+  - No reparada (rechazada o sin arreglo): el diagnóstico (0 si no hubo).
+  - Servicio rápido: el precio escrito.
+- **Abonos:** opcionales en cualquier momento, como anticipos. El cobro final se hace al entregar, con pagos mixtos.
+- **Fiado:** solo si la cuenta lo tiene activado (por defecto no). La deuda nace al entregar y pasa a Cartera con el número de la orden.
+- **Registro del cobro:** al entregar se genera el documento de cobro que usan los módulos existentes (Ventas, Cartera, Reportes). Así cuenta en la caja, en la utilidad y en Cartera sin duplicar lógica. Cómo se representa una línea de servicio sin producto lo resuelve el diagnóstico F4-0.
+- El servidor calcula todos los importes: `BigInt` COP e idempotencia como en Ventas.
+
+## 6. Garantía de la reparación
+
+- Si la orden tiene días de garantía, al entregarla queda registrado el fin de la garantía.
+- Un reclamo dentro del plazo abre una **orden nueva de tipo garantía**, enlazada a la original, sin cobro de mano de obra. Los repuestos se registran como costo.
+- Un reclamo fuera de plazo pide confirmación con motivo, como en I-6.
+- El reclamo de garantía de un **producto vendido** (I-6, «Enviar a servicio técnico») también abre una orden de tipo garantía.
+
+## 7. Equipos no recogidos
+
+- **Recordatorios por WhatsApp** (wa.me, igual que en Cartera) cuando la orden está en `READY`: cada 15 días por defecto, configurable en Mi negocio. La app los sugiere y el dueño los envía.
+- **A los 90 días en `READY`**, la orden aparece como «Para abandono». El dueño confirma y pasa a `ABANDONED`.
+- **«Pasar a inventario»** (opcional): crea el equipo como unidad usada (con IMEI si lo tiene) en Inventario o como repuesto «para piezas», con costo 0. Queda enlazado a la orden.
+- El plazo y la condición de abandono salen impresos en el comprobante de recibido. Las condiciones son editables en Mi negocio. La app no da asesoría legal.
+
+## 8. Comprobantes
+
+- **Recibido:** número, fecha, cliente, equipo, accesorios, estado físico, falla, diagnóstico estimado si lo hay, condiciones (incluido el abandono) y enlace o PDF para WhatsApp. Nunca incluye la contraseña.
+- **Entrega:** trabajo realizado, notas para el cliente, total, pagos, saldo y garantía.
+- Los dos se pueden reenviar. Usan los datos de Mi negocio y guardan una copia de los datos del vendedor, como las cotizaciones.
+
+## 9. Retiro del tipo «Servicio» del inventario (D12)
+
+- Ya no se pueden crear referencias `SERVICE`.
+- Las existentes se **archivan**: no se borran y el historial de ventas queda intacto.
+- En Vender, el botón de servicios se reemplaza por **«Servicio rápido»**, que crea y cobra una orden `QUICK` en el mismo flujo.
+- El diagnóstico F4-0 cuenta cuántos servicios hay y si alguno tiene ventas, para planear el cambio sin romper reportes.
+
+## 10. Integración
+
+- **Clientes:** la misma tabla; búsqueda por nombre o teléfono; crear cliente desde la orden.
+- **Inventario:** Repuestos (3.2); equipos abandonados que pasan a inventario; las unidades propias con IMEI en garantía usan el estado `IN_SERVICE` ya previsto.
+- **Ventas, Cartera y Reportes:** cobro al entregar (5); utilidad del taller = total menos costos internos.
+- **Campana (F7):** órdenes listas sin recoger, presupuestos sin respuesta y abandono próximo.
+- **Privacidad (S-3):** la orden, su bitácora, sus fotos y sus copias del cliente entran en la limpieza del cierre de cuenta y en «Anonimizar cliente». La contraseña nunca entra en recibos ni en logs.
+
+## 11. Privacidad y seguridad
+
+- Todo limitado por `ownerId`, con FK compuestas.
+- La contraseña va cifrada, nunca se registra en logs, recibos ni respuestas de listas, y se borra al cerrar la orden.
+- Las fotos van en un bucket privado con enlaces firmados de corta duración.
+- Los recibos de idempotencia guardan solo ids y cantidades (regla S-2).
+
+## 12. Casos límite
+
+- El cliente rechaza el presupuesto después de que se usó un repuesto: el repuesto vuelve con un movimiento contrario solo si no se instaló; si se instaló, es costo de la orden.
+- El colega no puede repararlo: la orden vuelve a `IN_REPAIR` o pasa a `NOT_REPAIRABLE`, y su costo se registra igual si lo cobró.
+- Hay abono y no se repara: el abono cubre el diagnóstico y el resto se devuelve o queda como saldo a favor (Cartera).
+- El total sube por un hallazgo en la reparación: vuelve a `QUOTED` y se aprueba de nuevo.
+- Equipo sin IMEI legible: se registra el serial o «sin IMEI» con nota.
+- Orden de un cliente anonimizado: se conserva la orden, sin los datos personales.
+
+## 13. Fases
+
+| Fase | Contenido | Migración |
+|---|---|---|
+| F4-0 | Diagnóstico sin código: cómo encaja el cobro en Ventas (línea sin producto), servicios existentes y sus ventas, IMEI de equipos de clientes frente a unidades propias, numeración, cifrado de la contraseña | No |
+| R4 | Maqueta de Servicio técnico (planificador) | No |
+| F4-1 | Esquema: órdenes, eventos, bitácora, fotos, repuestos (marca de uso interno), costos internos, numeración | Sí |
+| F4-2 | API: crear y recibir, estados, presupuesto y aprobación, bitácora, fotos | No |
+| F4-3 | Repuestos: pantalla, uso en órdenes con movimientos | No |
+| F4-4 | Interfaz R4 y comprobantes (PDF y WhatsApp) | No |
+| F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller | Posible |
+| F4-6 | Colega, garantía, recordatorios, abandono y «Pasar a inventario» | No |
+| F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender | No |
+| F4-8 | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3) | Posible |
+
+## 14. Criterios de salida
+
+- Recibir un equipo, diagnosticar, presupuestar, aprobar, reparar con repuestos, entregar y cobrar, con comprobantes en PDF y WhatsApp.
+- El total respeta la regla del diagnóstico (D2).
+- Los repuestos se descuentan y su costo aparece en la ganancia de la orden.
+- Un servicio rápido se cobra en un paso desde Servicio técnico o desde Vender.
+- Los equipos sin recoger generan recordatorios y, a los 90 días, se pueden pasar a inventario.
+- No queda ningún producto de tipo servicio activo en Inventario y el historial sigue intacto.
+- El cierre de cuenta y «Anonimizar cliente» limpian los datos de las órdenes.
+
+## 15. Fuera de este bloque
+
+- Varios técnicos con permisos (F6, roles).
+- Agenda o citas.
+- Proveedores formales y compras (F2c).
+- Firma digital del cliente.
+- Portal para que el cliente consulte su orden (posible fase futura).
