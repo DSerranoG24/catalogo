@@ -25,26 +25,25 @@ type Fail = (code: string, details?: Record<string, unknown>) => never;
 export async function compatibleModelsFor(db: Pick<Tx, "$queryRaw">, ownerId: string, itemIds: string[] | null) {
   const byItem = new Map<string, CompatibleModel[]>();
   if (itemIds && !itemIds.length) return byItem;
-  const rows = await db.$queryRaw<{ itemId: string; modelId: string; label: string; brand: string | null; pending: boolean }[]>`
-    SELECT s."inventoryItemId" AS "itemId", c."modelId", n.label, (c.status::text = 'PENDING') AS pending,
-           (SELECT b.label FROM device_brand_names b WHERE b."brandId" = m."brandId" AND b."ownerId" = m."ownerId" AND b."isCanonical" AND b."retiredAt" IS NULL LIMIT 1) AS brand
-      FROM item_compatibilities c
-      JOIN compatibility_sets s ON s.id = c."setId" AND s."ownerId" = c."ownerId" AND s."retiredAt" IS NULL
-      JOIN device_models m ON m.id = c."modelId" AND m."ownerId" = c."ownerId" AND m."retiredAt" IS NULL
-      JOIN device_model_names n ON n."modelId" = m.id AND n."ownerId" = m."ownerId" AND n."retiredAt" IS NULL
-     WHERE c."ownerId" = ${ownerId} AND c.status::text IN ('PENDING', 'VERIFIED')
-       ${itemIds ? Prisma.sql`AND s."inventoryItemId" = ANY(${itemIds})` : Prisma.empty}
-     ORDER BY c."createdAt", c.id, n."isCanonical" DESC, n."createdAt", n.id`;
-  const byKey = new Map<string, CompatibleModel>();
+  // I-11: one table at a time and joined here. Right after a large import PostgreSQL still believes that these tables are almost empty, and
+  // one query with all of them compared every row with every other one (26 s with 4,000 compatibilities instead of 0.1 s).
+  const sets = await db.$queryRaw<{ id: string; itemId: string }[]>`SELECT id, "inventoryItemId" AS "itemId" FROM compatibility_sets WHERE "ownerId" = ${ownerId} AND "retiredAt" IS NULL
+    ${itemIds ? Prisma.sql`AND "inventoryItemId" = ANY(${itemIds})` : Prisma.empty}`;
+  if (!sets.length) return byItem;
+  const rows = await db.$queryRaw<{ setId: string; modelId: string; pending: boolean }[]>`SELECT "setId", "modelId", (status::text = 'PENDING') AS pending FROM item_compatibilities
+     WHERE "ownerId" = ${ownerId} AND status::text IN ('PENDING', 'VERIFIED') ${itemIds ? Prisma.sql`AND "setId" = ANY(${sets.map(set => set.id)})` : Prisma.empty} ORDER BY "createdAt", id`;
+  if (!rows.length) return byItem;
+  const modelIds = [...new Set(rows.map(row => row.modelId))], itemOf = new Map(sets.map(set => [set.id, set.itemId]));
+  const names = await db.$queryRaw<{ modelId: string; label: string }[]>`SELECT "modelId", label FROM device_model_names WHERE "ownerId" = ${ownerId} AND "modelId" = ANY(${modelIds}) AND "retiredAt" IS NULL ORDER BY "isCanonical" DESC, "createdAt", id`;
+  const models = await db.$queryRaw<{ id: string; brandId: string }[]>`SELECT id, "brandId" FROM device_models WHERE "ownerId" = ${ownerId} AND id = ANY(${modelIds}) AND "retiredAt" IS NULL`;
+  const brands = await db.$queryRaw<{ brandId: string; label: string }[]>`SELECT "brandId", label FROM device_brand_names WHERE "ownerId" = ${ownerId} AND "brandId" = ANY(${[...new Set(models.map(model => model.brandId))]}) AND "isCanonical" AND "retiredAt" IS NULL`;
+  const labels = new Map<string, string[]>(), brandOf = new Map(brands.map(brand => [brand.brandId, brand.label])), modelBrand = new Map(models.map(model => [model.id, brandOf.get(model.brandId) ?? ""]));
+  for (const name of names) { const list = labels.get(name.modelId); if (list) list.push(name.label); else labels.set(name.modelId, [name.label]); }
   for (const row of rows) {
-    const key = `${row.itemId}|${row.modelId}`;
-    const known = byKey.get(key);
-    if (known) { known.labels.push(row.label); continue; }
-    const model = { modelId: row.modelId, name: row.label, brand: row.brand ?? "", labels: [row.label], pending: row.pending };
-    byKey.set(key, model);
-    const list = byItem.get(row.itemId) ?? [];
-    list.push(model);
-    byItem.set(row.itemId, list);
+    const itemId = itemOf.get(row.setId), known = labels.get(row.modelId), brand = modelBrand.get(row.modelId);
+    if (!itemId || !known || brand === undefined) continue;
+    const model = { modelId: row.modelId, name: known[0]!, brand, labels: [...known], pending: row.pending }, list = byItem.get(itemId);
+    if (list) list.push(model); else byItem.set(itemId, [model]);
   }
   return byItem;
 }

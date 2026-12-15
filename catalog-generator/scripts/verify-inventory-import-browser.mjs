@@ -27,7 +27,7 @@ function view() {
   if (!current) return null;
   const { importId, plan, summary } = current, work = plan.filter(row => row.actions.length), partOf = new Map(work.map((row, index) => [row.row, Math.floor(index / PART) + 1]));
   const parts = summary.withErrors ? [] : Array.from({ length: Math.ceil(work.length / PART) }, (_, n) => ({ part: n + 1, rows: work.slice(n * PART, (n + 1) * PART).length, planHash: hash([importId, n, current.revision]), status: applied.has(n + 1) ? "APPLIED" : "PENDING", counts: applied.get(n + 1) ?? null }));
-  return { importId: parts.length ? importId : null, status: summary.withErrors ? "ERRORS" : !work.length ? "NOTHING" : applied.size === parts.length ? "APPLIED" : applied.size ? "PARTIAL" : "READY", parts, summary, repeatedFile: null, needsRepeatConfirmation: needs(),
+  return { importId: parts.length ? importId : null, status: summary.withErrors ? "ERRORS" : !work.length ? "NOTHING" : applied.size === parts.length ? "APPLIED" : applied.size ? "PARTIAL" : "READY", parts, summary, updateDetails: current.updateDetails, repeatedFile: null, needsRepeatConfirmation: needs(),
     rows: plan.map(({ write, models, ...row }) => ({ ...row, part: partOf.get(row.row) ?? null, done: applied.has(partOf.get(row.row)), isNew: Boolean(write?.variant), models: models.map(model => ({ label: model.label, isNew: "brandName" in model.input })) })) };
 }
 async function api(req, res) {
@@ -49,7 +49,7 @@ async function api(req, res) {
     unknown.push(p); return reply({}, 404);
   }
   const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-  if (p === "/inventory/imports/preview") { const plan = planImport(body.rows, state, randomUUID); applied = new Map(); current = { importId: body.importId, plan, revision: 0, summary: importSummary(plan, state.categories.map(row => row.name)) }; const result = view(); if (!result.importId) current = null; return reply({ result }); }
+  if (p === "/inventory/imports/preview") { const plan = planImport(body.rows, state, randomUUID, body.updateDetails); applied = new Map(); current = { updateDetails: body.updateDetails, importId: body.importId, plan, revision: 0, summary: importSummary(plan, state.categories.map(row => row.name)) }; const result = view(); if (!result.importId) current = null; return reply({ result }); }
   if (p.endsWith("/review")) { current.revision++; return reply({ result: view() }); }
   if (p.endsWith("/discard")) { current = null; return reply({ result: { discarded: 1 } }); }
   const part = Number(p.match(/\/parts\/(\d+)\/apply$/)?.[1]);
@@ -59,7 +59,7 @@ async function api(req, res) {
     if (target.planHash !== body.planHash) return fail(409, "IMPORT_STALE");
     if (needs() && !body.acceptRepeat) return fail(409, "IMPORT_REPEATED");
     const idempotent = applied.has(part);
-    if (!idempotent) { const rows = current.plan.filter(row => row.actions.length).slice((part - 1) * PART, part * PART), sum = importSummary(rows, []); applied.set(part, { products: sum.newProducts, variants: sum.newVariants, updates: sum.updates, entries: sum.entries, units: sum.units, compatibilities: sum.compatibilities }); }
+    if (!idempotent) { const rows = current.plan.filter(row => row.actions.length).slice((part - 1) * PART, part * PART), sum = importSummary(rows, []); applied.set(part, { products: sum.newProducts, variants: sum.newVariants, updates: sum.updates, details: sum.details, entries: sum.entries, units: sum.units, compatibilities: sum.compatibilities }); }
     if (dropNext === part) { dropNext = 0; req.socket.destroy(); return; } // applied, the answer lost
     await new Promise(resolve => setTimeout(resolve, 150)); return reply({ result: { importId: current.importId, part, parts: now.parts.length, counts: applied.get(part), idempotent, finished: applied.size === now.parts.length } });
   }
@@ -110,6 +110,14 @@ try {
       await click("[data-filter=updates]"); await waitFor("document.querySelectorAll('[data-import-row]').length===1", "una actualización"); assert.equal(calls.length, 0, "nothing before confirming");
       await click("[data-confirm]"); await waitFor(one("[data-import-view=APPLIED]"), "listo"); await waitText("Listo, tu inventario está al día"); await waitText("su IMEI"); await waitFor("document.activeElement.id==='review-title'", "foco en el resultado"); assert.equal(calls.length, 1); await fits(`${tag} resultado`); await shot(`${tag}-4-resultado`);
 
+      // The data of the ficha: off it only notes; ticked in «Revisar», the same file again with before → after; the next file starts with it off.
+      await click("[data-again]"); await waitFor(`${one("[data-update-details]")}&&!${one("[data-update-details]")}.checked`, "casilla desmarcada"); const last = calls.length;
+      await upload(book("ficha", [{ product: "Forro silicona", sku: "FOR-A36", category: "Fundas", brand: "Marca Nueva", description: "Silicona suave.\nInterior de microfibra.", barcode: "7701234567890", warrantyDays: 15, condition: "Usado" }])); await waitFor(one("[data-import-view=NOTHING]"), "sin marcar no cambia nada"); await waitText("marca «Actualizar también los datos de la ficha»");
+      assert.equal(await evaluate("document.querySelectorAll('[data-import-details]').length"), 0); await click("[data-update-details]"); await waitFor(one("[data-import-view=READY] [data-update-details]"), "con la ficha"); await waitFor(`${one("[data-update-details]")}.checked`, "marcada");
+      for (const change of ["Categoría (todo el producto): Forros → Fundas", "Marca (todo el producto): sin dato → Marca Nueva", "Código de barras: sin dato → 7701234567890", "Garantía: 0 días → 15 días", "Condición: Nuevo → Usado"]) await waitText(change);
+      assert.equal(calls.length, last, "nothing before confirming"); await fits(`${tag} ficha`); await shot(`${tag}-7-ficha`); await click("[data-confirm]"); await waitFor(one("[data-import-view=APPLIED]"), "ficha guardada"); await waitText("1 ficha actualizada");
+      await click("[data-again]"); await waitFor(`${one("[data-update-details]")}&&!${one("[data-update-details]")}.checked`, "desmarcada otra vez"); await click("[data-update-details]"); await upload(book("ficha-2", [{ product: "Forro silicona", sku: "FOR-A36", brand: "Otra" }])); await waitText("Marca (todo el producto): sin dato → Otra"); await click("[data-confirm]"); await waitFor(one("[data-import-view=APPLIED]"), "marcada al subir");
+
       // The same entry again: the box first.
       await click("[data-again]"); state.recentEntries = new Set(["i1|4"]); await upload(book("repetida", [{ product: "Forro silicona", variant: "Samsung A36", sku: "FOR-A36", entry: 4 }]));
       await waitFor(one("[data-import-repeat]"), "aviso de repetida"); assert.equal(await evaluate(`${one("[data-confirm]")}.disabled`), true); await fits(`${tag} repetida`); await shot(`${tag}-5-repetida`);
@@ -128,7 +136,7 @@ try {
 
       // The export uploaded again changes nothing.
       const same = path.join(folder, "igual.xlsx"); fs.writeFileSync(same, exportXlsx([{ ...product, items: [{ ...item, models: [] }] }])); await upload(same); await waitFor(one("[data-import-view=NOTHING]"), "sin cambios"); await fits(`${tag} sin cambios`);
-      checks.push(`${tag} px: downloads, a false .xlsx, errors by row and column, preview, confirm, repeated entry, 450 rows cut and continued, inventory changed, discard and the export uploaded again`);
+      checks.push(`${tag} px: downloads, a false .xlsx, errors by row and column, preview, confirm, the ficha before → after, repeated entry, 450 rows cut and continued, inventory changed, discard and the export uploaded again`);
     }
     assert.deepEqual(unknown, [], "every request was expected");
   });

@@ -50,6 +50,7 @@ function instructions(): Sheet {
     line("2. Guarda el archivo como .xlsx y súbelo en Inventario › Importar / Exportar."),
     line("3. Antes de guardar verás qué hará cada fila y qué falta. Nada cambia hasta que confirmes."),
     line("En lo que ya tienes, una celda vacía no cambia nada. De una variante que ya existe se actualizan el precio, el costo y el stock mínimo, entran unidades y se agregan modelos."),
+    line("La categoría, la marca, la descripción, el código de barras, la garantía y la condición de lo que ya tienes solo cambian si al subir el archivo marcas «Actualizar también los datos de la ficha»."),
     line(`Hasta ${IMPORT_ROWS_MAX.toLocaleString("es-CO").replace(",", ".")} filas por archivo.`),
     [null],
     [{ value: "Qué va en cada columna", style: "title" }],

@@ -6,7 +6,7 @@ import { IMPORT_PART_SIZE, importRowSchema, type ImportRow } from "../schemas/in
 import { precioVigente } from "../services/current-price";
 import { bogotaToday } from "../services/expense-dates";
 import { inventoryHash } from "../services/inventory-batch-plan";
-import { importSummary, planImport, type ImportState, type ImportSummary, type PlanRow } from "../services/inventory-import-plan";
+import { categoryOf, importSummary, planImport, type ImportState, type ImportSummary, type PlanRow } from "../services/inventory-import-plan";
 import { exportFiles, exportXlsx, pendingXlsx, previousSheetXlsx, type ExportProduct } from "../services/inventory-import-sheet";
 import { attributeColumns, attributesOf } from "../services/inventory-v2";
 import { deviceNameFold } from "../services/item-compatibilities";
@@ -26,8 +26,8 @@ export const notAnImport = { OR: [{ inputHash: null }, { NOT: { inputHash: { sta
 
 type Tx = Prisma.TransactionClient;
 const fail = (code: string, details?: Record<string, unknown>): never => { throw new InventoryV2Error(code, details); };
-type Plan = { format: "IMP2"; importId: string; part: number; parts: number; file: { rows: number; unchanged: number }; repeated: { appliedAt: string } | null; newCategories: string[]; rows: (PlanRow & { rowId: string })[] };
-const receiptSchema = z.object({ appliedAt: z.string(), counts: z.object({ products: z.number(), variants: z.number(), updates: z.number(), entries: z.number(), units: z.number(), compatibilities: z.number() }) });
+type Plan = { format: "IMP2"; importId: string; part: number; parts: number; file: { rows: number; unchanged: number }; repeated: { appliedAt: string } | null; updateDetails: boolean; newCategories: string[]; rows: (PlanRow & { rowId: string })[] };
+const receiptSchema = z.object({ appliedAt: z.string(), counts: z.object({ products: z.number(), variants: z.number(), updates: z.number(), details: z.number(), entries: z.number(), units: z.number(), compatibilities: z.number() }) });
 export type ImportCounts = z.infer<typeof receiptSchema>["counts"];
 type Batch = Prisma.InventoryBatchGetPayload<object>;
 const planOf = (batch: Batch) => batch.plan as unknown as Plan;
@@ -79,7 +79,7 @@ export function makeInventoryImportRepository(database = prisma) {
     const { write, models, ...rest } = row;
     return { ...rest, part, done, isNew: Boolean(write?.variant), models: models.map(model => ({ label: model.label, isNew: "brandName" in model.input })) };
   };
-  type View = { importId: string | null; status: "ERRORS" | "NOTHING" | "READY" | "PARTIAL" | "APPLIED"; rows: ReturnType<typeof rowView>[]; summary: ImportSummary; repeatedFile: { appliedAt: string } | null; needsRepeatConfirmation: boolean;
+  type View = { importId: string | null; status: "ERRORS" | "NOTHING" | "READY" | "PARTIAL" | "APPLIED"; rows: ReturnType<typeof rowView>[]; summary: ImportSummary; updateDetails: boolean; repeatedFile: { appliedAt: string } | null; needsRepeatConfirmation: boolean;
     parts: { part: number; rows: number; planHash: string; status: "PENDING" | "APPLIED"; counts: ImportCounts | null }[] };
   /** A stored import as the panel shows it: the applied parts with their receipt and the ones still to do. */
   function viewOf(batches: Batch[]): View {
@@ -87,7 +87,7 @@ export function makeInventoryImportRepository(database = prisma) {
     const summary = importSummary(rows, []);
     return { importId: first.importId, status: applied === batches.length ? "APPLIED" : rows.some(row => row.errors.length) ? "ERRORS" : applied ? "PARTIAL" : "READY",
       rows: batches.flatMap(batch => planOf(batch).rows.map(({ rowId: _rowId, ...row }) => rowView(row, planOf(batch).part, batch.status === "APPLIED"))),
-      summary: { ...summary, rows: first.file.rows, unchanged: first.file.unchanged + summary.unchanged, newCategories: [...new Set(plans.flatMap(plan => plan.newCategories))] }, repeatedFile: first.repeated,
+      summary: { ...summary, rows: first.file.rows, unchanged: first.file.unchanged + summary.unchanged, newCategories: [...new Set(plans.flatMap(plan => plan.newCategories))] }, updateDetails: first.updateDetails, repeatedFile: first.repeated,
       needsRepeatConfirmation: batches.some(batch => batch.status !== "APPLIED" && needsAccept(planOf(batch))),
       parts: batches.map(batch => ({ part: planOf(batch).part, rows: planOf(batch).rows.length, planHash: batch.planHash ?? "", status: batch.status === "APPLIED" ? "APPLIED" : "PENDING", counts: batch.status === "APPLIED" ? receiptSchema.parse(batch.receipt).counts : null })) };
   }
@@ -95,25 +95,25 @@ export function makeInventoryImportRepository(database = prisma) {
 
   return {
     /** «Revisar»: what the file will do. With errors, or with nothing to do, nothing is kept. */
-    preview(userId: string, importId: string, rows: ImportRow[]) {
+    preview(userId: string, importId: string, rows: ImportRow[], updateDetails = false) {
       return transaction(async tx => {
         await lockInventoryWrite(tx, userId, "standard");
         const pending = await pendingImport(tx, userId);
         if (pending?.started) fail("IMPORT_IN_PROGRESS", { importId: pending.importId });
         if (pending) await dropUnstarted(tx, userId, pending.importId);
         if (await tx.inventoryBatch.count({ where: importsOf(userId, importId) })) fail("IMPORT_DONE");
-        const ordered = [...rows].sort((a, b) => a.row - b.row), state = await loadState(tx, userId, importId), plan = planImport(ordered, state), summary = importSummary(plan, state.categories.map(category => category.name));
+        const ordered = [...rows].sort((a, b) => a.row - b.row), state = await loadState(tx, userId, importId), plan = planImport(ordered, state, randomUUID, updateDetails), summary = importSummary(plan, state.categories.map(category => category.name));
         // The same content, whatever its row numbers: an empty cell and one left out are the same.
         const fileHash = inventoryHash(ordered.map(row => Object.fromEntries(Object.entries(row.values).filter(([, value]) => value?.trim()))));
         const prior = summary.entries ? await tx.inventoryBatch.findFirst({ where: { ...importsOf(userId), status: "APPLIED", inputHash: { startsWith: IMPORT_PREFIX, endsWith: `:${fileHash}` } }, orderBy: { updatedAt: "desc" }, select: { updatedAt: true } }) : null;
         const repeated = prior ? { appliedAt: prior.updatedAt.toISOString() } : null, work = plan.flatMap((row, index) => row.actions.length ? [{ row, source: ordered[index]! }] : []);
-        if (summary.withErrors || !work.length) return { importId: null, status: summary.withErrors ? "ERRORS" as const : "NOTHING" as const, rows: plan.map(row => rowView(row, null, false)), summary, repeatedFile: repeated, needsRepeatConfirmation: false, parts: [] } satisfies View;
+        if (summary.withErrors || !work.length) return { importId: null, status: summary.withErrors ? "ERRORS" as const : "NOTHING" as const, rows: plan.map(row => rowView(row, null, false)), summary, updateDetails, repeatedFile: repeated, needsRepeatConfirmation: false, parts: [] } satisfies View;
         const parts = Math.ceil(work.length / IMPORT_PART_SIZE), created = Date.now(), newCategories = new Set(summary.newCategories);
         const batches: Prisma.InventoryBatchCreateManyInput[] = [], batchRows: Prisma.InventoryBatchRowCreateManyInput[] = [];
         for (let part = 1; part <= parts; part++) {
           const id = randomUUID(), slice = work.slice((part - 1) * IMPORT_PART_SIZE, part * IMPORT_PART_SIZE).map(entry => ({ ...entry, rowId: randomUUID() }));
-          const own = slice.flatMap(({ row }) => row.write?.product?.category && newCategories.delete(row.write.product.category) ? [row.write.product.category] : []);
-          const stored: Plan = { format: "IMP2", importId, part, parts, file: { rows: summary.rows, unchanged: summary.unchanged }, repeated, newCategories: own, rows: slice.map(({ row, rowId }) => ({ ...row, rowId })) };
+          const own = slice.flatMap(({ row }) => { const category = categoryOf(row); return category && newCategories.delete(category) ? [category] : []; });
+          const stored: Plan = { format: "IMP2", importId, part, parts, file: { rows: summary.rows, unchanged: summary.unchanged }, repeated, updateDetails, newCategories: own, rows: slice.map(({ row, rowId }) => ({ ...row, rowId })) };
           batches.push({ id, userId, source: "XLSX", status: "READY", previewRevision: 1, totalRows: slice.length, reason: null, inputHash: `${IMPORT_PREFIX}${importId}:${fileHash}`, planHash: inventoryHash(stored), applyOperationId: randomUUID(), plan: asJson(stored), createdAt: new Date(created + part) });
           batchRows.push(...slice.map(({ row, source, rowId }) => ({ batchId: id, rowId, rowNumber: row.row, reservedItemId: row.write!.itemId, values: asJson(source) })));
         }
@@ -131,11 +131,11 @@ export function makeInventoryImportRepository(database = prisma) {
         const batches = await batchesOf(tx, userId, importId), open = batches.filter(batch => !["APPLIED", "CANCELLED"].includes(batch.status));
         if (!open.length) fail("IMPORT_NOT_FOUND");
         const stored = await tx.inventoryBatchRow.findMany({ where: { batchId: { in: open.map(batch => batch.id) } }, orderBy: { rowNumber: "asc" } });
-        const state = await loadState(tx, userId, importId), plan = planImport(stored.map(row => importRowSchema.parse(row.values)), state), byRow = new Map(plan.map(row => [row.row, row]));
+        const state = await loadState(tx, userId, importId), plan = planImport(stored.map(row => importRowSchema.parse(row.values)), state, randomUUID, planOf(open[0]!).updateDetails), byRow = new Map(plan.map(row => [row.row, row]));
         const known = new Set(state.categories.map(category => category.name)), summary = importSummary(plan, [...known]), newCategories = new Set(summary.newCategories);
         for (const batch of open) {
           const before = planOf(batch), rows = before.rows.map(row => ({ ...byRow.get(row.row)!, rowId: row.rowId }));
-          const own = rows.flatMap(row => row.write?.product?.category && newCategories.delete(row.write.product.category) ? [row.write.product.category] : []), next: Plan = { ...before, newCategories: own, rows };
+          const own = rows.flatMap(row => { const category = categoryOf(row); return category && newCategories.delete(category) ? [category] : []; }), next: Plan = { ...before, newCategories: own, rows };
           // With an error anywhere nothing else is applied: the parts go in order and the file is confirmed as a whole.
           await tx.inventoryBatch.update({ where: { id: batch.id }, data: { status: summary.withErrors ? "INVALID" : "READY", plan: asJson(next), planHash: inventoryHash(next), previewRevision: { increment: 1 }, applyOperationId: randomUUID() } });
         }
@@ -230,14 +230,20 @@ export function makeInventoryImportRepository(database = prisma) {
     const stale = (): never => fail("IMPORT_STALE"), rows = plan.rows.flatMap(row => row.write ? [{ ...row, write: row.write }] : []);
     const fresh = rows.filter(row => row.write.variant), known = rows.filter(row => !row.write.variant), newProducts = fresh.flatMap(row => row.write.product ? [{ id: row.write.productId, ...row.write.product }] : []);
     const createdHere = new Set(newProducts.map(product => product.id)), productIds = [...new Set(rows.map(row => row.write.productId))].filter(id => !createdHere.has(id)).sort(), itemIds = known.map(row => row.write.itemId).sort();
-    const products = productIds.length ? await tx.$queryRaw<{ id: string; status: string; kind: string }[]>`SELECT id, status::text AS status, kind::text AS kind FROM inventory_products WHERE "ownerId" = ${userId} AND id = ANY(${productIds}) ORDER BY id FOR UPDATE` : [];
+    const products = productIds.length ? await tx.$queryRaw<{ id: string; status: string; kind: string; brand: string | null; description: string | null; category: string | null }[]>`SELECT id, status::text AS status, kind::text AS kind, brand, description, (SELECT c.name FROM inventory_categories c WHERE c.id = "categoryId") AS category FROM inventory_products WHERE "ownerId" = ${userId} AND id = ANY(${productIds}) ORDER BY id FOR UPDATE` : [];
     if (products.length !== productIds.length || products.some(product => product.status !== "ACTIVE")) stale();
     const items = itemIds.length ? await tx.$queryRaw<{ id: string; productId: string; dataVersion: number }[]>`SELECT id, "productId", "dataVersion" FROM inventory_items WHERE "userId" = ${userId} AND id = ANY(${itemIds}) ORDER BY id FOR UPDATE` : [];
     const itemById = new Map(items.map(item => [item.id, item])), versions = new Map((await tx.itemCommercialTerms.findMany({ where: { userId, itemId: { in: itemIds } }, select: { itemId: true, version: true } })).map(row => [row.itemId, row.version]));
     for (const { write } of known) {
       const item = itemById.get(write.itemId);
-      if (!item || item.productId !== write.productId || (write.minimumStock && write.minimumStock.expectedDataVersion !== item.dataVersion) || (write.terms && write.terms.expectedVersion !== (versions.get(item.id) ?? null))) stale();
+      if (!item || item.productId !== write.productId || (write.minimumStock && write.minimumStock.expectedDataVersion !== item.dataVersion) || (write.itemDetails && write.itemDetails.expectedDataVersion !== item.dataVersion) || (write.terms && write.terms.expectedVersion !== (versions.get(item.id) ?? null))) stale();
     }
+    // The ficha of a reference: each value must replace the one of the preview (its version also rises with a variant of an earlier part).
+    const productDetails = rows.flatMap(({ write }) => write.productDetails.map(change => ({ ...change, productId: write.productId }))), productById = new Map(products.map(product => [product.id, product]));
+    if (productDetails.some(change => productById.get(change.productId)?.[change.field] !== change.before)) stale();
+    const itemDetails = known.flatMap(({ write }) => write.itemDetails ? [{ id: write.itemId, ...write.itemDetails }] : []);
+    const newBarcodes = itemDetails.flatMap(change => change.barcode ?? []);
+    if (newBarcodes.length && await tx.inventoryItem.count({ where: { userId, barcode: { in: newBarcodes } } })) stale();
     // The kind of a reference may have changed (to units with IMEI) since the preview.
     const kindById = new Map([...products, ...newProducts].map(product => [product.id, product.kind]));
     if (rows.some(row => row.entry && kindById.get(row.write.productId) !== "QUANTITY")) stale();
@@ -255,7 +261,7 @@ export function makeInventoryImportRepository(database = prisma) {
 
     // Categories and references.
     const categoryIds = new Map((await tx.inventoryCategory.findMany({ where: { ownerId: userId }, orderBy: { position: "desc" } })).map(category => [deviceNameFold(category.name), category.id]));
-    const wanted = [...new Map(newProducts.filter(product => product.category && !categoryIds.has(deviceNameFold(product.category))).map(product => [deviceNameFold(product.category!), product.category!]))];
+    const wanted = [...new Map(rows.flatMap(row => categoryOf(row) ?? []).filter(name => !categoryIds.has(deviceNameFold(name))).map(name => [deviceNameFold(name), name]))];
     if (wanted.length) {
       const last = await tx.inventoryCategory.aggregate({ where: { ownerId: userId }, _max: { position: true } }), data = wanted.map(([key, name], index) => ({ key, row: { id: randomUUID(), ownerId: userId, name, position: (last._max.position ?? -1) + 1 + index } }));
       await tx.inventoryCategory.createMany({ data: data.map(entry => entry.row) });
@@ -270,6 +276,12 @@ export function makeInventoryImportRepository(database = prisma) {
       const grown = [...new Set(fresh.map(row => row.write.productId))].filter(id => !createdHere.has(id));
       if (grown.length) await tx.inventoryProduct.updateMany({ where: { ownerId: userId, id: { in: grown } }, data: { version: { increment: 1 } } });
     }
+    // The ficha, with «Actualizar también los datos de la ficha»: one write per reference. The triggers keep the search and the versions.
+    const changesByProduct = new Map<string, Prisma.InventoryProductUncheckedUpdateManyInput>();
+    for (const change of productDetails) changesByProduct.set(change.productId, { ...changesByProduct.get(change.productId), ...(change.field === "category" ? { categoryId: categoryIds.get(deviceNameFold(change.after))! } : { [change.field]: change.after }) });
+    for (const [id, data] of changesByProduct) await tx.inventoryProduct.updateMany({ where: { ownerId: userId, id }, data: { ...data, version: { increment: 1 } } });
+    if (itemDetails.length) await tx.$executeRaw`UPDATE inventory_items i SET barcode = COALESCE(x.barcode, i.barcode), "warrantyDays" = COALESCE(x."warrantyDays", i."warrantyDays"), condition = COALESCE(x.condition::"InventoryItemCondition", i.condition), "updatedAt" = CURRENT_TIMESTAMP
+      FROM jsonb_to_recordset(${JSON.stringify(itemDetails)}::jsonb) AS x(id text, barcode text, "warrantyDays" integer, condition text) WHERE i.id = x.id AND i."userId" = ${userId}`;
     const minimums = known.flatMap(({ write }) => write.minimumStock ? [{ id: write.itemId, minimum: write.minimumStock.value }] : []);
     if (minimums.length) await tx.$executeRaw`UPDATE inventory_items i SET "minimumStock" = x.minimum, "updatedAt" = CURRENT_TIMESTAMP FROM jsonb_to_recordset(${JSON.stringify(minimums)}::jsonb) AS x(id text, minimum integer) WHERE i.id = x.id AND i."userId" = ${userId}`;
     // Prices and costs: a new version of the terms (trigger inventory_terms_version); an offer stays and the one price function pauses it.
@@ -290,7 +302,7 @@ export function makeInventoryImportRepository(database = prisma) {
         before: event.before === undefined ? Prisma.DbNull : asJson(event.before), after: asJson(event.after) })) });
     }
     // S-2: ids, states and amounts only.
-    const counts: ImportCounts = { products: newProducts.length, variants: fresh.length, updates: rows.filter(row => row.actions.includes("UPDATE")).length, entries: entries.length, units: entries.reduce((total, entry) => total + entry.input.quantity, 0), compatibilities };
+    const counts: ImportCounts = { products: newProducts.length, variants: fresh.length, updates: rows.filter(row => row.actions.includes("UPDATE")).length, details: rows.filter(row => row.actions.includes("DETAILS")).length, entries: entries.length, units: entries.reduce((total, entry) => total + entry.input.quantity, 0), compatibilities };
     return { format: "IMP2", operationId, part: plan.part, appliedAt: new Date().toISOString(), counts, rows: rows.map(row => ({ rowId: row.rowId, itemId: row.write.itemId, actions: row.actions, movementId: movements.get(row.write.itemId) ?? null })) };
   }
 }

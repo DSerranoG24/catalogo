@@ -1139,10 +1139,10 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 | --- | --- | --- |
 | Producto | Obligatoria | La identifica, con Variante o SKU |
 | Tipo | Por cantidad (si está vacía), Por unidad (IMEI) o Servicio | No se cambia: si es distinto, es un error |
-| Categoría, Marca, Descripción | Se guardan; la categoría que no existe se crea | No se cambian: avisa |
+| Categoría, Marca, Descripción | Se guardan; la categoría que no existe se crea | Solo con la casilla; si no, avisa. Valen para todo el producto |
 | Atributo, Variante | «Modelo» si está vacío; con dos, «Color / Capacidad» y «Negro / 128 GB» | La identifican |
 | Código (SKU) | Se crea solo si está vacío | La identifica |
-| Código de barras, Garantía (días), Condición | Se guardan | No se cambian: avisa |
+| Código de barras, Garantía (días), Condición | Se guardan | Solo con la casilla; si no, avisa |
 | Precio, Costo | Versión 1 de los términos | Versión nueva de los términos |
 | Stock mínimo | Se guarda | Se actualiza |
 | Stock inicial / Entrada | Entrada con su movimiento | Entrada: se suma, nunca reemplaza |
@@ -1153,6 +1153,7 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 #### Reglas
 
 - **Una celda vacía no cambia nada** en lo que ya existe. Una fila igual a lo que hay no hace nada («Sin cambios»).
+- **«Actualizar también los datos de la ficha»** (decisión del dueño del 15/12/2026): desmarcada en cada archivo. Marcada, cambia categoría, marca, descripción, código de barras, garantía y condición de lo que ya existe, y la vista previa muestra cada «antes → después». Está al subir y también en Revisar, donde vuelve a calcular el mismo archivo. Una celda vacía no borra el dato. Los del producto valen para todas sus variantes: basta una fila, y dos valores nuevos distintos son un error (`DETAIL_CONFLICT`). El tipo, el nombre y el SKU no se cambian. Si la ficha cambió después de la vista previa, la parte se rechaza (`IMPORT_STALE`).
 - Con existencias, el costo es obligatorio (el de la fila o el que ya tiene la variante). Los movimientos llevan el motivo «Importación del dd/mm».
 - Un celular («Por unidad») no recibe existencias por Excel: la fila queda marcada y sus equipos se registran con IMEI.
 - **Errores** con fila y columna («Fila 14, columna Costo: falta el costo porque hay stock»). Con un solo error no se puede confirmar nada del archivo. Los **avisos** no bloquean («el precio baja a $ 20.000 y pausa la oferta de $ 22.000»).
@@ -1165,7 +1166,7 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 | --- | --- | --- |
 | `GET /inventory/imports` | Importación sin terminar, si hay hoja anterior y cuántos archivos tiene la exportación | — |
 | `GET /inventory/imports/template`, `/export?file=n`, `/previous-sheet`, `/:id/pending` | Archivos .xlsx: plantilla, inventario, hoja anterior y filas que faltan | 404 `IMPORT_FILE_NOT_FOUND`, `PREVIOUS_SHEET_NOT_FOUND`, `IMPORT_NOT_FOUND` |
-| `POST /inventory/imports/preview` | Vista previa de `importId` y `rows`. No cambia el inventario | 400 `INVALID_IMPORT`; 413 `IMPORT_TOO_LARGE`; 409 `IMPORT_IN_PROGRESS`, `IMPORT_DONE` |
+| `POST /inventory/imports/preview` | Vista previa de `importId`, `rows` y `updateDetails` (por defecto `false`). No cambia el inventario | 400 `INVALID_IMPORT`; 413 `IMPORT_TOO_LARGE`; 409 `IMPORT_IN_PROGRESS`, `IMPORT_DONE` |
 | `POST /inventory/imports/:id/parts/:part/apply` | Aplica una parte: `planHash` y `acceptRepeat` | 404 `IMPORT_NOT_FOUND`; 409 `IMPORT_STALE`, `IMPORT_PART_ORDER`, `IMPORT_REPEATED`, `IMPORT_DISCARDED` |
 | `POST /inventory/imports/:id/review` | Vuelve a calcular lo que falta cuando el inventario cambió | 404 `IMPORT_NOT_FOUND` |
 | `POST /inventory/imports/:id/discard` | Olvida lo que falta; lo aplicado queda | — |
@@ -1180,17 +1181,17 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 - API `/inventory/workbook`: con sesión responde 404.
 - Restos de la hoja libre: `free-workbook-restore.mjs` y `workbook-reading.ts`.
 
-**Se conserva:** las tablas `inventory_workbooks` e `inventory_workbook_saves`, sin borrar nada. Si la cuenta tiene una hoja guardada, un enlace discreto la descarga como Excel (solo los valores; cambia lo dicho en 5.4). Las rutas `/inventory/batches` y `/inventory/export` siguen sin pantalla para que el panel anterior funcione durante el despliegue.
+**Se conserva:** las tablas `inventory_workbooks` e `inventory_workbook_saves`, sin borrar nada. Si la cuenta tiene una hoja guardada, un enlace discreto la descarga como Excel (solo los valores; cambia lo dicho en 5.4). Las rutas `/inventory/batches` y `/inventory/export` siguen sin pantalla para que el panel anterior funcione durante el despliegue; se retiran en T-3 (decisión del dueño del 15/12/2026).
 
 **Lo que la cuadrícula hacía y Excel no hace:** bajar o fijar existencias, pegar una tabla, CSV, borrar un costo y cambiar en masa el nombre o el SKU. Se hace en la ficha del producto.
 
-**Tiempos medidos con 2.000 filas** (PostgreSQL 17 local, HTTP incluido): vista previa de filas nuevas, 1,9 s; confirmarlas (10 partes, 4.000 compatibilidades), 22,7 s, la parte más lenta 2,4 s; exportar, 0,7 s; vista previa de una actualización, 2,8 s; confirmarla, 2,3 s. Leer el archivo en el lector, 0,7 s.
+**Tiempos medidos con 2.000 filas** (PostgreSQL 17 local, HTTP incluido): vista previa de filas nuevas, 1,8 s; confirmarlas (10 partes, 4.000 compatibilidades), 21 s, la parte más lenta 2,3 s; exportar, 0,4 s; vista previa de una actualización, 1,2 s; confirmarla, 2,1 s; vista previa con 2.000 cambios de ficha, 1,2 s; confirmarlos, 3,6 s. La lectura de «También sirve para» (`compatibleModelsFor`, compartida con Inventario y la tienda) va tabla por tabla: en una sola consulta, exportar justo después de importar tardaba 26 s porque PostgreSQL aún no tenía estadísticas. Leer el archivo en el lector, 0,7 s.
 
 #### Despliegue simultáneo
 
 Sin migración, en cualquier orden. API nueva con el panel anterior: los lotes y la exportación anteriores siguen. Panel nuevo con la API anterior: la pantalla dice «Esta función se está actualizando» y no escribe. Un lote anterior sin aplicar queda guardado, pero ya no tiene pantalla.
 
-Pruebas: `src/services/inventory-import.test.ts`, `src/routes/inventory-import.routes.test.ts`, `test:inventory-import-postgres` (11 etapas), `scripts/verify-inventory-import.mjs`, `test:inventory-import-browser` a 1440 y 375 px y `test:inventory-e2e`.
+Pruebas: `src/services/inventory-import.test.ts`, `src/routes/inventory-import.routes.test.ts`, `test:inventory-import-postgres` (12 etapas), `scripts/verify-inventory-import.mjs`, `test:inventory-import-browser` a 1440 y 375 px y `test:inventory-e2e`.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

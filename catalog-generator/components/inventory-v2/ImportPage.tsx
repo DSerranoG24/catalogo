@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNod
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import type { ReadFile } from "@/lib/inventory-import/reader";
-import { FILTERS, importFailure, issueText, namesText, parseApplied, parseOverview, parsePreview, plural, progress, resultLines, rowActions, rowChanges, rowsText, summaryCards, totals, withApplied, type Filter, type Overview, type Row, type View } from "@/lib/inventory-import/ui";
+import { FILTERS, importFailure, issueText, namesText, parseApplied, parseOverview, parsePreview, plural, progress, resultLines, rowActions, rowChanges, rowDetails, rowsText, summaryCards, totals, withApplied, type Filter, type Overview, type Row, type View } from "@/lib/inventory-import/ui";
 import { focus, ghost, Notice, Pill, primary, secondary } from "./shared";
 
 const PAGE = 50;
@@ -46,14 +46,19 @@ function Choice({ title, detail, children }: { title: string; detail: string; ch
   return <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--vy-border)] p-4"><div className="flex items-start gap-3"><span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#ECFDF3] text-[#067647]"><FileSpreadsheet className="size-6" /></span>
     <div className="min-w-0"><h3 className="font-bold">{title}</h3><p className="text-sm text-[var(--vy-text-muted)]">{detail}</p></div></div><div className="mt-auto flex flex-wrap gap-2">{children}</div></div>;
 }
+function DetailsBox({ checked, disabled, onChange }: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+  return <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-[var(--vy-border)] p-3 text-left"><input type="checkbox" data-update-details checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} className="mt-0.5 size-5 shrink-0" />
+    <span className="min-w-0"><span className="block font-semibold">Actualizar también los datos de la ficha</span><span className="block text-sm text-[var(--vy-text-muted)]">Cambia la categoría, marca, descripción, código de barras, garantía y condición de lo que ya tienes. Verás cada cambio antes de confirmar; una celda vacía no borra nada.</span></span></label>;
+}
 function ReviewRow({ row }: { row: Row }) {
-  const changes = rowChanges(row);
+  const changes = rowChanges(row), details = rowDetails(row);
   return <li data-import-row={row.row} data-state={row.errors.length ? "error" : row.done ? "done" : "ok"} className={`grid gap-x-4 gap-y-2 border-b border-[var(--vy-border)] px-3 py-3 last:border-0 sm:px-4 lg:grid-cols-[4rem_minmax(0,1fr)_minmax(0,1.6fr)] ${row.errors.length ? "bg-[#FFFBFA]" : ""}`}>
     <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Fila {row.row}</span>
     <div className="min-w-0"><p className="font-semibold break-words">{row.product || "Sin producto"}{row.variant && <span className="font-normal text-[var(--vy-text-muted)]"> · {row.variant}</span>}</p>{row.sku && <p className="text-sm break-all text-[var(--vy-text-muted)]">SKU {row.sku}</p>}</div>
     <div className="min-w-0 space-y-1.5">
       <p className="flex flex-wrap gap-1.5">{row.done && <Pill tone="muted">Ya aplicada</Pill>}{rowActions(row).map(action => <Pill key={action.text} tone={action.tone}>{action.text}</Pill>)}</p>
       {changes.length > 0 && <p className="text-sm break-words">{changes.join(" · ")}</p>}
+      {details.length > 0 && <ul data-import-details className="space-y-1 text-sm">{details.map(change => <li key={change.name} className="break-words whitespace-pre-line"><strong>{change.name}:</strong> <span className="text-[var(--vy-text-muted)]">{change.before}</span> → {change.after}</li>)}</ul>}
       {row.errors.map((issue, index) => <p key={`e${index}`} data-import-error className="text-sm font-semibold break-words text-[#B42318]">{issueText(row.row, issue)}</p>)}
       {row.warnings.map((issue, index) => <p key={`w${index}`} data-import-warning className="flex gap-1.5 text-sm break-words text-[#93370D]"><AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span className="min-w-0">{issueText(row.row, issue)}</span></p>)}
     </div>
@@ -64,7 +69,7 @@ export function ImportPage() {
   const [overview, setOverview] = useState<Overview | null>(null), [loadError, setLoadError] = useState<Failure | null>(null), [nonce, setNonce] = useState(0);
   const [view, setView] = useState<View | null>(null), [read, setRead] = useState<{ name: string; ignored: string[]; hidden: boolean } | null>(null);
   const [busy, setBusy] = useState<"reading" | "checking" | "applying" | "file" | null>(null), [failure, setFailure] = useState<Failure | null>(null);
-  const [filter, setFilter] = useState<Filter>("all"), [page, setPage] = useState(1), [accept, setAccept] = useState(false), [discarding, setDiscarding] = useState(false), [over, setOver] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all"), [page, setPage] = useState(1), [accept, setAccept] = useState(false), [content, setContent] = useState<{ name: string; file: ReadFile } | null>(null), [updateDetails, setUpdateDetails] = useState(false), [discarding, setDiscarding] = useState(false), [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null), title = useRef<HTMLHeadingElement>(null), inFlight = useRef(false), focusTitle = useRef(false);
 
   const show = useCallback((next: View | null) => { setView(next); setFilter(next?.summary.withErrors ? "errors" : "all"); setPage(1); setAccept(false); setDiscarding(false); focusTitle.current = Boolean(next); }, []);
@@ -90,16 +95,18 @@ export function ImportPage() {
     void run("reading", async () => {
       let content: ReadFile;
       try { content = await readFile(file); } catch (error) { setFailure({ title: "No pudimos leer el archivo", detail: error instanceof Error ? error.message : "Vuelve a intentarlo." }); return; }
-      setBusy("checking");
-      try {
-        const next = parsePreview(await apiRequest<unknown>("/inventory/imports/preview", { method: "POST", body: JSON.stringify({ importId: crypto.randomUUID(), rows: content.rows }) }));
-        setRead({ name: file.name, ignored: content.ignored, hidden: content.hidden }); show(next);
-      } catch (error) {
-        // Another tab left an import halfway: it is shown, to go on with it.
-        if (error instanceof ApiError && error.code === "IMPORT_IN_PROGRESS") { const current = parseOverview(await apiRequest<unknown>("/inventory/imports")); setOverview(current); setRead(null); show(current.current); }
-        throw error;
-      }
+      setBusy("checking"); await check({ name: file.name, file: content }, updateDetails);
     });
+  }
+  async function check(next: { name: string; file: ReadFile }, details: boolean) {
+    try {
+      const plan = parsePreview(await apiRequest<unknown>("/inventory/imports/preview", { method: "POST", body: JSON.stringify({ importId: crypto.randomUUID(), rows: next.file.rows, updateDetails: details }) }));
+      setContent(next); setUpdateDetails(details); setRead({ name: next.name, ignored: next.file.ignored, hidden: next.file.hidden }); show(plan);
+    } catch (error) {
+      // Another tab left an import halfway: it is shown, to go on with it.
+      if (error instanceof ApiError && error.code === "IMPORT_IN_PROGRESS") { const current = parseOverview(await apiRequest<unknown>("/inventory/imports")); setOverview(current); setRead(null); setContent(null); show(current.current); }
+      throw error;
+    }
   }
   function confirm() {
     if (!view?.importId) return;
@@ -125,7 +132,7 @@ export function ImportPage() {
     const id = view.importId;
     void run("checking", async () => { await apiRequest<unknown>(`/inventory/imports/${id}/discard`, { method: "POST", body: "{}" }); restart(); });
   }
-  function restart() { show(null); setRead(null); setFailure(null); setNonce(value => value + 1); }
+  function restart() { show(null); setRead(null); setContent(null); setUpdateDetails(false); setFailure(null); setNonce(value => value + 1); }
 
   const finished = view?.status === "APPLIED", partial = view?.status === "PARTIAL", errors = view?.summary.withErrors ?? 0;
   const step = !view ? (overview ? 2 : 1) : finished || busy === "applying" ? 4 : 3, at = view && progress(view);
@@ -162,6 +169,7 @@ export function ImportPage() {
           <input ref={input} id="import-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Archivo de Excel" disabled={busy !== null} onChange={event => upload(event.target.files?.[0])} className="sr-only" />
           <button type="button" data-choose-file disabled={busy !== null} onClick={() => input.current?.click()} className={`${primary} w-full sm:w-auto`}>{busy === "reading" ? "Leyendo el archivo…" : busy === "checking" ? "Revisando las filas…" : "Elegir archivo"}</button>
         </div>
+        {overview.export.variants > 0 && <DetailsBox checked={updateDetails} disabled={busy !== null} onChange={setUpdateDetails} />}
         <p role="status" className="sr-only">{busy === "reading" ? "Leyendo el archivo" : busy === "checking" ? "Revisando las filas" : busy === "file" ? "Preparando el archivo" : ""}</p>
       </section>
       {failed}
@@ -179,9 +187,11 @@ export function ImportPage() {
           <div className="flex flex-wrap gap-3"><Link href="/dashboard/inventario" className={primary}>Ver mi inventario</Link><button type="button" data-again onClick={restart} className={`${secondary} min-h-12`}>Importar otro archivo</button></div></> : <>
           {errors > 0 && <p className="text-sm">No se guardó nada. Corrige en Excel las filas marcadas; las demás ya están bien.</p>}
           {view.status === "NOTHING" && <p className="text-sm">Todas las filas son iguales a lo que ya tienes. Para sumar existencias escribe las unidades en «Stock inicial / Entrada».</p>}
-          <dl data-import-summary className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">{summaryCards(view.summary).map(entry => <div key={entry.name} className="min-w-0 rounded-2xl bg-[var(--vy-surface-soft)] p-3"><dt className="text-sm text-[var(--vy-text-muted)]">{entry.name}</dt><dd className="text-xl font-bold">{entry.value}</dd>{entry.detail && <dd className="text-sm break-words text-[var(--vy-text-muted)]">{entry.detail}</dd>}</div>)}</dl>
+          <dl data-import-summary className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${view.summary.details ? "lg:grid-cols-7" : "lg:grid-cols-6"}`}>{summaryCards(view.summary).map(entry => <div key={entry.name} className="min-w-0 rounded-2xl bg-[var(--vy-surface-soft)] p-3"><dt className="text-sm text-[var(--vy-text-muted)]">{entry.name}</dt><dd className="text-xl font-bold">{entry.value}</dd>{entry.detail && <dd className="text-sm break-words text-[var(--vy-text-muted)]">{entry.detail}</dd>}</div>)}</dl>
           {(view.summary.newModels.length > 0 || view.summary.newCategories.length > 0) && <div className="space-y-1 text-sm break-words">{view.summary.newCategories.length > 0 && <p><strong>Categorías que se crean:</strong> {namesText(view.summary.newCategories)}.</p>}{view.summary.newModels.length > 0 && <p><strong>Modelos que se crean:</strong> {namesText(view.summary.newModels)}.</p>}</div>}
           {read && (read.ignored.length > 0 || read.hidden) && <div data-import-notes className="space-y-1 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm break-words text-[#7A2E0E]">{read.ignored.length > 0 && <p>No usamos estas columnas porque no son de la plantilla: {namesText(read.ignored)}.</p>}{read.hidden && <p>El archivo tiene filas ocultas o un filtro. También se leyeron.</p>}</div>}
+          {content && overview !== null && overview.export.variants > 0 && !partial && busy !== "applying" ? <DetailsBox checked={view.updateDetails} disabled={busy !== null} onChange={checked => void run("checking", () => check(content, checked))} />
+            : view.updateDetails && <p className="text-sm">También se actualizan los datos de la ficha.</p>}
         </>}
       </section>
       {failed}

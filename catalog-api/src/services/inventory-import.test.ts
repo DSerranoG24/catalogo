@@ -36,7 +36,7 @@ test("rows that share «Producto» are one new reference with its variants, its 
   assert.equal(result[0]!.write!.productId, result[2]!.write!.productId); assert.notEqual(result[0]!.write!.productId, result[1]!.write!.productId);
   assert.deepEqual(result[2]!.write!.variant, { name: "Vidrio 9H · iPhone 13", sku: "VID9H-IPH13", barcode: null, attributes: [{ name: "Modelo", value: "iPhone 13" }], condition: "NEW", warrantyDays: 0, minimumStock: 0 });
   assert.deepEqual(result[0]!.entry, { quantity: 10, unitCost: "4000", stockBefore: 0 }); assert.deepEqual(result[1]!.write!.variant!.attributes, []); assert.deepEqual(notes(result[1]!), ["price:WITHOUT_PRICE"]);
-  assert.deepEqual(importSummary(result, ["Forros"]), { rows: 3, withErrors: 0, withWarnings: 1, unchanged: 0, newProducts: 2, newVariants: 3, updates: 0, entries: 1, units: 10, valueAtCost: "40000", compatibilities: 0, newModels: [], newCategories: ["Vidrios"], repeatedEntries: 0 });
+  assert.deepEqual(importSummary(result, ["Forros"]), { rows: 3, withErrors: 0, withWarnings: 1, unchanged: 0, newProducts: 2, newVariants: 3, updates: 0, details: 0, entries: 1, units: 10, valueAtCost: "40000", compatibilities: 0, newModels: [], newCategories: ["Vidrios"], repeatedEntries: 0 });
 });
 
 test("an existing variant: prices, cost, minimum, an entry that adds up, and nothing when nothing changes", () => {
@@ -138,4 +138,21 @@ test("the rows still to import and the document of the old sheet", () => {
   assert.match(old.get("xl/workbook.xml")!, /name="Mi bodega 1".*name="mi bodega 1 2"/); assert.ok(old.get("xl/worksheets/sheet1.xml")!.includes('r="AB1" s="0"><v>12.5') && old.get("xl/worksheets/sheet1.xml")!.includes("Rico"));
   assert.equal(previousSheetXlsx("no es json"), null); assert.equal(previousSheetXlsx("{}"), null);
   assert.ok(unzip(writeXlsx([{ name: "X", rows: [["a\u0000b\ud800"]] }])).get("xl/worksheets/sheet1.xml")!.includes(">ab<"));
+});
+
+test("«Actualizar también los datos de la ficha»: off only notes; on, each change with its before and after", () => {
+  const go = (list: Values[], on = true, at = state()) => planImport(rows(...list), at, () => "new", on);
+  const all = { product: "Forro", category: "Fundas", brand: "ACME", description: "Suave", sku: "FOR-A36", variant: "Samsung A36", barcode: "999", warrantyDays: "15", condition: "Usado" };
+  const [off] = go([all], false); assert.deepEqual([off!.details, off!.actions, off!.write], [[], [], null]); assert.equal(off!.warnings.length, 5, "«ACME» for «Acme» is not worth a note"); assert.ok(off!.warnings.every(issue => issue.code === "IGNORED" && issue.message.includes("«Actualizar también los datos de la ficha»")));
+  const [on] = go([all]); assert.deepEqual(on!.errors, []); assert.deepEqual(on!.warnings, []); assert.deepEqual(on!.actions, ["DETAILS"]);
+  assert.deepEqual(on!.details, [{ field: "category", before: "Forros", after: "Fundas" }, { field: "brand", before: "Acme", after: "ACME" }, { field: "description", before: null, after: "Suave" }, { field: "barcode", before: null, after: "999" }, { field: "warrantyDays", before: "0", after: "15" }, { field: "condition", before: "Nuevo", after: "Usado" }]);
+  assert.deepEqual(on!.write!.itemDetails, { barcode: "999", warrantyDays: 15, condition: "USED", expectedDataVersion: 3 }); assert.deepEqual(on!.write!.productDetails.map(change => change.field), ["category", "brand", "description"]);
+  const summary = importSummary([on!], ["Forros"]); assert.deepEqual([summary.details, summary.updates, summary.newCategories], [1, 0, ["Fundas"]]);
+  // The same data, another way of writing the category and empty cells are not changes.
+  const [same, empty] = go([{ product: "Forro", sku: "FOR-A36", category: "FORROS", brand: "Acme", warrantyDays: "0", condition: "Nuevo" }, { product: "Forro", sku: "FOR-13", barcode: "770001" }]); assert.deepEqual([same!.actions, empty!.actions], [[], []]);
+  // Of the whole reference: one row is enough; two new values are an error.
+  const [old, changed] = go([{ product: "Forro", sku: "FOR-A36", brand: "Acme" }, { product: "Forro", sku: "FOR-13", brand: "Otra" }]); assert.deepEqual([old!.details, changed!.details], [[], [{ field: "brand", before: "Acme", after: "Otra" }]]);
+  const clash = go([{ product: "Forro", sku: "FOR-A36", brand: "Una" }, { product: "Forro", sku: "FOR-13", brand: "Otra" }]); assert.deepEqual(clash[1]!.errors.map(issue => issue.code), ["DETAIL_CONFLICT"]); assert.ok(clash[1]!.errors[0]!.message.includes("fila 2"));
+  assert.deepEqual(go([{ product: "Forro", sku: "FOR-A36", barcode: "770001" }])[0]!.errors.map(issue => issue.code), ["BARCODE_TAKEN"]);
+  assert.deepEqual(go([{ product: "Forro", sku: "FOR-A36", kind: "Servicio" }])[0]!.errors.map(issue => issue.code), ["KIND_MISMATCH"], "the kind never changes");
 });
