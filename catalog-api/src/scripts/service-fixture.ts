@@ -33,6 +33,12 @@ export function serviceWriter(db: PrismaClient, ownerId: string) {
     };
     return tx ? run(tx) : db.$transaction(run);
   };
+  /** Bajar un precio ya aprobado: sin otra aprobación y con su evento, en la misma transacción. */
+  const lowerPrice = (orderId: string, data: Record<string, unknown>, reason?: string) => db.$transaction(async t => {
+    const after = await t.serviceOrder.update({ where: { id: orderId }, data: data as never });
+    await t.serviceOrderEvent.create({ data: { ownerId, orderId, action: "PRICE_LOWERED", reason: reason ?? null, operationId: randomUUID(), actorId: ownerId } });
+    return after;
+  });
   const stock = async (t: Tx, itemId: string, type: "IN" | "OUT", quantity: number, reason: string, links: Record<string, unknown>) => {
     const item = await t.inventoryItem.findUniqueOrThrow({ where: { id: itemId } }), delta = type === "IN" ? quantity : -quantity;
     await t.inventoryMovement.create({ data: { itemId, key: randomUUID(), type, quantity, previousStock: item.stock, resultingStock: item.stock + delta, delta, reason, actorUserId: ownerId, origin: "SERVICE_ORDER", ...links } as never });
@@ -52,7 +58,7 @@ export function serviceWriter(db: PrismaClient, ownerId: string) {
   const note = (orderId: string, visibility: "INTERNAL" | "CUSTOMER", body: string) => db.serviceOrderNote.create({ data: { ownerId, orderId, visibility, body, authorId: ownerId } });
   const photo = (orderId: string, position: number) =>
     db.serviceOrderPhoto.create({ data: { ownerId, orderId, position, storagePath: `${ownerId}/service/${orderId}/${randomUUID()}.webp`, createdById: ownerId } });
-  return { create, move, stock, usePart, restock, colleague, note, photo };
+  return { create, move, lowerPrice, stock, usePart, restock, colleague, note, photo };
 }
 
 /** A claim of I-6 in the workshop: OPEN → IN_SERVICE together with its warranty order. */
@@ -90,10 +96,11 @@ export async function seedServiceOrders(db: PrismaClient, owner: string, custome
   await w.move(repair, "QUOTED", { repairPrice: 150000n, workDescription: marked.fault });
   await w.move(repair, "APPROVED", { approvalMethod: "WHATSAPP", approvedAt: new Date(), approvalNote: marked.fault }, `Aprobó ${marked.fault}`);
   await w.move(repair, "IN_REPAIR");
+  await w.lowerPrice(repair, { repairPrice: 140000n }, `Rebaja ${marked.fault}`);
   await w.usePart(repair, item, 1, 1000n, `Uso ${marked.fault}`);
   await w.restock(await w.usePart(repair, item, 2, 1000n), `No hizo falta ${marked.fault}`);
   await w.colleague(repair, marked.colleague, 40000n);
-  await w.move(repair, "AT_COLLEAGUE"); await w.move(repair, "READY", { total: 150000n }); await w.move(repair, "DELIVERED");
+  await w.move(repair, "AT_COLLEAGUE"); await w.move(repair, "READY", { total: 140000n }); await w.move(repair, "DELIVERED");
 
   const followUp = await w.create({ type: "WARRANTY", ...about, originOrderId: repair, outOfWarranty: true, outOfWarrantyReason: marked.fault });
   await w.move(followUp, "CANCELLED", { cancelReason: marked.fault }, marked.fault);

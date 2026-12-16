@@ -1910,7 +1910,8 @@ model ServiceOrder {
   @@map("service_orders")
 }
 
-/// Immutable history: one STATUS event per statusVersion, gapless, with the price of that moment; UNLOCK_SAVED and UNLOCK_VIEWED record that
+/// Immutable history: one STATUS event per statusVersion, gapless, and one PRICE_LOWERED per price cut after the approval (it needs no new one),
+/// both with the order's version and the prices of that moment, set by the database; UNLOCK_SAVED and UNLOCK_VIEWED record that
 /// the device's password was saved or read, never its value.
 model ServiceOrderEvent {
   id String @id @default(uuid())
@@ -1918,6 +1919,7 @@ model ServiceOrderEvent {
   orderId String
   action String @db.VarChar(30)
   statusVersion Int?
+  orderVersion Int?
   fromStatus ServiceOrderStatus?
   toStatus ServiceOrderStatus?
   diagnosticPrice BigInt?
@@ -1930,6 +1932,7 @@ model ServiceOrderEvent {
   actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
 
   @@unique([orderId, statusVersion])
+  @@unique([orderId, orderVersion])
   @@index([orderId, createdAt])
   @@map("service_order_events")
 }

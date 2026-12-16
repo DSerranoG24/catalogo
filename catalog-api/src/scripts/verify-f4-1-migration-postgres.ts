@@ -65,7 +65,7 @@ async function main() {
     await check("Preflight after: every object, the 7 rules with F4-1, the same figures; a second deploy does nothing", async () => {
       const after = await preflight();
       const counts = Object.fromEntries(["columna", "enum", "funcion", "tabla", "trigger"].map(kind => [kind, after[0]!.filter(row => row.tipo === kind).length]));
-      assert.deepEqual(counts, { columna: 3, enum: 5, funcion: 14, tabla: 6, trigger: 22 });
+      assert.deepEqual(counts, { columna: 3, enum: 5, funcion: 15, tabla: 6, trigger: 23 });
       assert.ok(after[1]!.every(row => row.con_f4_1 === true), JSON.stringify(after[1]));
       assert.deepEqual(after[2], before[2]); assert.deepEqual(after[3], before[3]);
       assert.deepEqual(after[4]!.map(row => [row.migracion, row.aplicada, row.revertida]), [["20261211100000_privacy_cleanup", true, false], [MIGRATION, true, false]]);
@@ -86,7 +86,7 @@ async function main() {
     const { runAccountClosureBatch } = await import("../services/account-closure-worker.js");
     const { makeCustomerPrivacyService } = await import("../services/customer-privacy.service.js");
     const { readStorageReferences } = await import("../repositories/storage-orphans.repository.js");
-    const { isStoredFilePath } = await import("../services/storage-path.js");
+    const { isPrivateFilePath, isR2FilePath, isStoredFilePath, r2FileId } = await import("../services/storage-path.js");
     const privacy = makeCustomerPrivacyService(db);
     const marks: Record<string, Marked> = {};
     const seed = async (label: string) => { marks[label] = markedValues(label, s.imeiCheckDigitValid); return seedPrivacyAccount(db, s, marks[label]!); };
@@ -148,7 +148,7 @@ async function main() {
       await back(91); const gone = await w.move(ready, "ABANDONED"); assert.ok(gone.abandonedAt); assert.equal(gone.total, 20000n);
       await db.serviceSettings.update({ where: { ownerId: V.owner }, data: { abandonDays: 90 } });
     });
-    await check("Approval: needs how and when, with a quoted price; the price only changes by going back to QUOTED, which clears the approval", async () => {
+    await check("Approval: needs how and when, with a quoted price; the price goes up only by going back to QUOTED, which clears the approval", async () => {
       const id = await orderAt("REPAIR", "QUOTED");
       assert.equal(await failure(w.move(id, "APPROVED")), "service_orders_price_check");
       assert.equal(await failure(w.move(id, "APPROVED", { approvalMethod: "EMAIL", approvedAt: new Date() })), "service_orders_price_check");
@@ -156,7 +156,7 @@ async function main() {
       const edit = (data: Record<string, unknown>) => failure(db.serviceOrder.update({ where: { id }, data: data as never }));
       assert.equal(await edit({ repairPrice: 110000n }), "OK", "a quote not approved yet can be corrected");
       await w.move(id, "APPROVED", approval);
-      for (const data of [{ repairPrice: 90000n }, { repairPrice: 120000n }, { diagnosticPrice: 30000n }]) assert.equal(await edit(data), "SERVICE_ORDER_PRICE_APPROVED");
+      for (const data of [{ repairPrice: 120000n }, { diagnosticPrice: 30000n }, { repairPrice: null }, { repairPrice: 90000n, diagnosticPrice: 30000n }]) assert.equal(await edit(data), "SERVICE_ORDER_PRICE_APPROVED");
       assert.equal(await edit({ approvedAt: new Date(0) }), "SERVICE_ORDER_APPROVAL");
       await w.move(id, "IN_REPAIR");
       const back = await w.move(id, "QUOTED", { repairPrice: 130000n });
@@ -164,6 +164,44 @@ async function main() {
       assert.equal(await failure(w.move(id, "IN_REPAIR")), "SERVICE_ORDER_TRANSITION", "it has to be approved again");
       const events = await db.serviceOrderEvent.findMany({ where: { orderId: id }, orderBy: { statusVersion: "asc" } });
       assert.deepEqual(events.map(e => [e.toStatus, e.repairPrice]), [["RECEIVED", null], ["DIAGNOSING", null], ["QUOTED", 100000n], ["APPROVED", 110000n], ["IN_REPAIR", 110000n], ["QUOTED", 130000n]]);
+    });
+    await check("Price cut after the approval: no new approval, from every approved status, always with its event and only if it is real", async () => {
+      const edit = (id: string, data: Record<string, unknown>) => failure(db.serviceOrder.update({ where: { id }, data: data as never }));
+      const cut = (id: string, data: Record<string, unknown>) => failure(w.lowerPrice(id, data));
+      const id = await orderAt("REPAIR", "APPROVED"), before = await db.serviceOrder.findUniqueOrThrow({ where: { id } });
+      assert.equal(await edit(id, { repairPrice: 90000n }), "SERVICE_ORDER_PRICE_HISTORY_MISSING", "a cut without its event is not saved");
+      const after = await w.lowerPrice(id, { repairPrice: 90000n }, "Descuento");
+      assert.deepEqual([after.status, after.repairPrice, after.approvalMethod, after.approvedAt, after.statusVersion], ["APPROVED", 90000n, before.approvalMethod, before.approvedAt, before.statusVersion], "still approved");
+      assert.equal(await cut(id, { repairPrice: 95000n }), "SERVICE_ORDER_PRICE_APPROVED", "up again, also below the first price: back to QUOTED");
+      assert.equal(await cut(id, { deviceColor: "Azul" }), "SERVICE_ORDER_PRICE_NOT_LOWERED", "no event without a cut");
+      await w.move(id, "IN_REPAIR"); await w.lowerPrice(id, { repairPrice: 85000n });
+      await w.move(id, "AT_COLLEAGUE"); await w.lowerPrice(id, { repairPrice: 80000n, diagnosticPrice: 10000n });
+      assert.equal(await failure(w.move(id, "READY", { repairPrice: 70000n, total: 70000n })), "SERVICE_ORDER_PRICE_APPROVED", "a cut goes in a change of its own");
+      await w.move(id, "READY", { total: 80000n });
+      assert.equal(await cut(id, { repairPrice: 70000n }), "service_orders_total_check", "the total follows the price");
+      await w.lowerPrice(id, { repairPrice: 70000n, total: 70000n });
+      // Two cuts in one transaction need two events: the one of the last version does not cover the first.
+      assert.equal(await failure(db.$transaction(async tx => { for (const price of [60000n, 50000n]) await tx.serviceOrder.update({ where: { id }, data: { repairPrice: price, total: price } });
+        await tx.serviceOrderEvent.create({ data: { ownerId: V.owner, orderId: id, action: "PRICE_LOWERED", operationId: randomUUID(), actorId: V.owner } }); })), "SERVICE_ORDER_PRICE_HISTORY_MISSING");
+      await w.move(id, "DELIVERED");
+      assert.equal(await cut(id, { repairPrice: 1n, total: 1n }), "SERVICE_ORDER_FINAL");
+      const events = await db.serviceOrderEvent.findMany({ where: { orderId: id, orderVersion: { not: null } }, orderBy: { orderVersion: "asc" } });
+      assert.deepEqual(events.filter(e => e.action === "PRICE_LOWERED").map(e => [e.repairPrice, e.diagnosticPrice, e.actorId]), [[90000n, 20000n, V.owner], [85000n, 20000n, V.owner], [80000n, 10000n, V.owner], [70000n, 10000n, V.owner]]);
+      assert.deepEqual(events.map(e => e.toStatus ?? e.action), ["RECEIVED", "DIAGNOSING", "QUOTED", "APPROVED", "PRICE_LOWERED", "IN_REPAIR", "PRICE_LOWERED", "AT_COLLEAGUE", "PRICE_LOWERED", "READY", "PRICE_LOWERED", "DELIVERED"]);
+      assert.equal(await failure(db.$executeRaw`UPDATE service_order_events SET "repairPrice" = 1 WHERE "orderId" = ${id} AND action = 'PRICE_LOWERED'`), "SERVICE_ORDER_HISTORY_IMMUTABLE");
+      // Quoted and approved again, the same lower price needs its event again; a rejected quote keeps its repair price.
+      const again = await orderAt("REPAIR", "APPROVED"); await w.lowerPrice(again, { repairPrice: 90000n });
+      await w.move(again, "QUOTED", { repairPrice: 130000n }); await w.move(again, "APPROVED", approval);
+      assert.equal(await edit(again, { repairPrice: 90000n }), "SERVICE_ORDER_PRICE_HISTORY_MISSING"); assert.equal(await cut(again, { repairPrice: 90000n }), "OK");
+      assert.equal(await cut(await orderAt("REPAIR", "REJECTED"), { repairPrice: 1n }), "SERVICE_ORDER_PRICE_APPROVED");
+    });
+    await check("Warranty: from the diagnosis straight to the repair, never quoted nor approved, with a total of 0", async () => {
+      const id = await orderAt("WARRANTY", "DIAGNOSING");
+      assert.equal(await failure(w.move(id, "QUOTED")), "SERVICE_ORDER_TRANSITION");
+      await w.move(id, "IN_REPAIR");
+      assert.equal(await failure(w.move(id, "READY", { total: 1000n })), "service_orders_total_check");
+      const ready = await w.move(id, "READY", { total: 0n });
+      assert.deepEqual([ready.total, ready.repairPrice, ready.approvedAt, ready.outcome], [0n, null, null, "REPAIRED"]);
     });
     await check("Amounts: never negative nor over 1e12; the total is the larger one, the diagnosis, the written price or 0", async () => {
       for (const data of [{ diagnosticPrice: -1n }, { repairPrice: -1n }, { diagnosticPrice: 1000000000001n }]) assert.equal(await failure(repair(data)), "service_orders_price_check");
@@ -179,7 +217,7 @@ async function main() {
         const id = await walk(await repair({ diagnosticPrice: diagnostic }), [...toApproved(100000n).slice(0, 2), ["REJECTED"]]);
         assert.equal(await failure(w.move(id, "READY", { total: 100000n })), "service_orders_total_check", "a rejected repair is not charged");
         assert.equal((await w.move(id, "READY", { total: diagnostic ?? 0n })).outcome, "NOT_REPAIRED");
-        const courtesy = (value: bigint) => failure(db.serviceOrder.update({ where: { id }, data: { diagnosticPrice: value, total: value } }));
+        const courtesy = (value: bigint) => failure(w.lowerPrice(id, { diagnosticPrice: value, total: value }));
         if (diagnostic) { assert.equal(await courtesy(25000n), "SERVICE_ORDER_PRICE_APPROVED"); assert.equal(await courtesy(0n), "OK", "the diagnosis may go down, never up"); }
         const cancelled = await w.move(id, "CANCELLED", { cancelReason: "Se fue" }, "Se fue"); assert.deepEqual([cancelled.total, cancelled.outcome], [null, null]);
       }
@@ -297,6 +335,9 @@ async function main() {
       const inFolder = (storagePath: string) => failure(db.$transaction(async tx => { await tx.serviceOrderPhoto.deleteMany({ where: { orderId: id, position: 0 } });
         await tx.serviceOrderPhoto.create({ data: { ownerId: V.owner, orderId: id, position: 0, storagePath, createdById: V.owner } }); throw new Rollback(); }));
       assert.equal(await inFolder(`${V.owner}/service/${id}/${randomUUID()}.jpg`), "OK");
+      // P-2: the name of a file in R2 (UUID of version 8) fits too, and it belongs to the private bucket.
+      const inR2 = `${V.owner}/service/${id}/${r2FileId(randomUUID())}.webp`;
+      assert.equal(await inFolder(inR2), "OK"); assert.ok(isR2FilePath(inR2) && isPrivateFilePath(inR2));
       for (const name of [`${V.owner}/inventory/${id}/${randomUUID()}.jpg`, `${C.owner}/service/${id}/${randomUUID()}.jpg`, `${V.owner}/service/${C.service.repair}/${randomUUID()}.jpg`, "https://publica.example/foto.jpg"])
         assert.equal(await inFolder(name), "service_order_photos_valid_check", name);
       const photos = await db.serviceOrderPhoto.findMany(), references = await readStorageReferences(db);
@@ -436,7 +477,7 @@ async function main() {
         assert.equal(order.unlockSecret, null); if (order.deviceImei) assert.match(order.deviceImei, /^00[0-9]{14}$/); if (order.deviceSerial) assert.match(order.deviceSerial, /^ANON-/);
         if (order.customerId) assert.equal(order.customerNameSnapshot, "Cliente anónimo");
       }
-      assert.ok(orders.some(order => order.total === 150000n && order.status === "DELIVERED"), "the amounts stay"); assert.equal(orders.find(order => order.id === openId)!.status, "RECEIVED");
+      assert.ok(orders.some(order => order.total === 140000n && order.status === "DELIVERED"), "the amounts stay"); assert.equal(orders.find(order => order.id === openId)!.status, "RECEIVED");
     });
     await check("Closure: the runbook's query 7 shows nothing left in the closed account; another account is untouched", async () => {
       const [row] = (await preflight())[6]!;

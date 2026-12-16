@@ -114,6 +114,7 @@ CREATE TABLE "service_order_events" (
     "orderId" TEXT NOT NULL,
     "action" VARCHAR(30) NOT NULL,
     "statusVersion" INTEGER,
+    "orderVersion" INTEGER,
     "fromStatus" "ServiceOrderStatus",
     "toStatus" "ServiceOrderStatus",
     "diagnosticPrice" BIGINT,
@@ -203,6 +204,9 @@ CREATE INDEX "service_order_events_orderId_createdAt_idx" ON "service_order_even
 
 -- CreateIndex
 CREATE UNIQUE INDEX "service_order_events_orderId_statusVersion_key" ON "service_order_events"("orderId", "statusVersion");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "service_order_events_orderId_orderVersion_key" ON "service_order_events"("orderId", "orderVersion");
 
 -- CreateIndex
 CREATE INDEX "service_order_notes_orderId_createdAt_idx" ON "service_order_notes"("orderId", "createdAt");
@@ -365,7 +369,8 @@ CREATE UNIQUE INDEX "service_orders_open_claim_key" ON "service_orders"("warrant
   WHERE "warrantyClaimId" IS NOT NULL AND "status" NOT IN ('DELIVERED', 'ABANDONED', 'CANCELLED');
 
 ALTER TABLE "service_order_events" ADD CONSTRAINT "service_order_events_valid_check" CHECK (
-  "action" IN ('STATUS', 'UNLOCK_SAVED', 'UNLOCK_VIEWED') AND length(btrim("operationId")) >= 1
+  "action" IN ('STATUS', 'PRICE_LOWERED', 'UNLOCK_SAVED', 'UNLOCK_VIEWED') AND length(btrim("operationId")) >= 1
+  AND (("action" IN ('STATUS', 'PRICE_LOWERED')) = ("orderVersion" IS NOT NULL))
   AND (("action" = 'STATUS') = ("statusVersion" IS NOT NULL)) AND (("action" = 'STATUS') = ("toStatus" IS NOT NULL))
   AND ("statusVersion" IS NULL OR "statusVersion" > 0) AND (("fromStatus" IS NULL) = (coalesce("statusVersion", 1) = 1))
   AND ("reason" IS NULL OR length(btrim("reason")) >= 1) AND ("toStatus" IS DISTINCT FROM 'CANCELLED' OR "reason" IS NOT NULL));
@@ -557,8 +562,8 @@ CREATE FUNCTION service_transition_ok(t "ServiceOrderType", f "ServiceOrderStatu
     OR (t::text = 'WARRANTY' AND f::text = 'DIAGNOSING' AND n::text = 'IN_REPAIR')) $$;
 
 -- La orden. Alta: RECEIVED, con el número que acaba de dar el contador. Cambios: identidad, origen y copia del vendedor fijos; transiciones
--- del contrato; el precio aprobado solo cambia volviendo a QUOTED (que borra la aprobación); un estado final ya no cambia, salvo el enlace de
--- «Pasar a inventario». El trigger pone versiones, fechas de estado, resultado y fin de garantía, y borra la contraseña en un estado final.
+-- del contrato; el precio aprobado se puede bajar sin otra aprobación (con su evento PRICE_LOWERED) y solo sube volviendo a QUOTED, que borra
+-- la aprobación (decisión del dueño, 16/12/2026); un estado final ya no cambia, salvo el enlace de «Pasar a inventario». El trigger pone versiones, fechas de estado, resultado y fin de garantía, y borra la contraseña en un estado final.
 CREATE FUNCTION service_order_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE now_utc timestamp(3) := CURRENT_TIMESTAMP AT TIME ZONE 'UTC'; today date := (CURRENT_TIMESTAMP AT TIME ZONE 'America/Bogota')::date; origin RECORD;
 BEGIN
@@ -612,10 +617,12 @@ BEGIN
        AND (NEW."approvalMethod", NEW."approvedAt", NEW."approvalNote") IS DISTINCT FROM (OLD."approvalMethod", OLD."approvedAt", OLD."approvalNote") THEN
       RAISE EXCEPTION 'SERVICE_ORDER_APPROVAL' USING ERRCODE = '23514';
     END IF;
-    -- Prices move freely until the approval (or the rejection). Afterwards the repair price only by going back to QUOTED, and the diagnosis only
-    -- down (a courtesy). What is approved is what was quoted: the price does not change in the approval itself.
+    -- Prices move freely until the customer answers the quote. Afterwards they only go down, without a new approval and in a change of their own
+    -- (never together with a status, so each one has its event); the repair price, only once approved. To go up, back to QUOTED.
     IF OLD."type" = 'REPAIR' AND NEW."status" <> 'QUOTED' AND OLD."status" NOT IN ('RECEIVED', 'DIAGNOSING')
-       AND (NEW."repairPrice" IS DISTINCT FROM OLD."repairPrice" OR coalesce(NEW."diagnosticPrice", 0) > coalesce(OLD."diagnosticPrice", 0)) THEN
+       AND (NEW."repairPrice", coalesce(NEW."diagnosticPrice", 0)) IS DISTINCT FROM (OLD."repairPrice", coalesce(OLD."diagnosticPrice", 0))
+       AND (NEW."status" <> OLD."status" OR coalesce(NEW."diagnosticPrice", 0) > coalesce(OLD."diagnosticPrice", 0)
+         OR (NEW."repairPrice" IS DISTINCT FROM OLD."repairPrice" AND NOT coalesce(OLD."approvedAt" IS NOT NULL AND NEW."repairPrice" < OLD."repairPrice", false))) THEN
       RAISE EXCEPTION 'SERVICE_ORDER_PRICE_APPROVED' USING ERRCODE = '23514';
     END IF;
   END IF;
@@ -634,12 +641,13 @@ CREATE TRIGGER service_order_guard BEFORE UPDATE ON "service_orders" FOR EACH RO
   WHEN (NOT privacy_update_ok('service_orders', to_jsonb(OLD), to_jsonb(NEW))) EXECUTE FUNCTION service_order_guard();
 CREATE TRIGGER service_order_guard_delete BEFORE DELETE ON "service_orders" FOR EACH ROW EXECUTE FUNCTION service_order_guard();
 
--- Eventos: solo inserción, en cadena, con los precios de la orden en ese momento. Ninguno guarda el valor de la contraseña.
+-- Eventos: solo inserción, en cadena, con los precios y la versión de la orden en ese momento. PRICE_LOWERED exige una bajada real frente al
+-- evento con precio anterior. Ninguno guarda el valor de la contraseña.
 CREATE FUNCTION service_order_event_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE previous "ServiceOrderStatus"; current_order RECORD;
+DECLARE previous "ServiceOrderStatus"; current_order RECORD; priced RECORD;
 BEGIN
   IF TG_OP <> 'INSERT' THEN RAISE EXCEPTION 'SERVICE_ORDER_HISTORY_IMMUTABLE' USING ERRCODE = '23514'; END IF;
-  SELECT "status", "diagnosticPrice", "repairPrice" INTO current_order FROM service_orders WHERE "id" = NEW."orderId";
+  SELECT "status", "version", "diagnosticPrice", "repairPrice" INTO current_order FROM service_orders WHERE "id" = NEW."orderId";
   IF NEW."action" = 'STATUS' THEN
     IF NEW."statusVersion" > 1 THEN
       SELECT "toStatus" INTO previous FROM service_order_events WHERE "orderId" = NEW."orderId" AND "statusVersion" = NEW."statusVersion" - 1;
@@ -647,10 +655,20 @@ BEGIN
     ELSIF NEW."toStatus" <> 'RECEIVED' THEN
       RAISE EXCEPTION 'SERVICE_ORDER_TRANSITION' USING ERRCODE = '23514';
     END IF;
-    NEW."diagnosticPrice" := current_order."diagnosticPrice"; NEW."repairPrice" := current_order."repairPrice";
+  ELSIF service_status_final(current_order."status") THEN
+    RAISE EXCEPTION 'SERVICE_ORDER_FINAL' USING ERRCODE = '23514';
+  ELSIF NEW."action" = 'PRICE_LOWERED' THEN
+    SELECT "diagnosticPrice", "repairPrice" INTO priced FROM service_order_events
+      WHERE "orderId" = NEW."orderId" AND "orderVersion" < current_order."version" ORDER BY "orderVersion" DESC LIMIT 1;
+    IF current_order."status" IN ('RECEIVED', 'DIAGNOSING', 'QUOTED')
+       OR NOT (coalesce(current_order."repairPrice" < priced."repairPrice", false) OR coalesce(current_order."diagnosticPrice", 0) < coalesce(priced."diagnosticPrice", 0)) THEN
+      RAISE EXCEPTION 'SERVICE_ORDER_PRICE_NOT_LOWERED' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  IF NEW."action" IN ('STATUS', 'PRICE_LOWERED') THEN
+    NEW."orderVersion" := current_order."version"; NEW."diagnosticPrice" := current_order."diagnosticPrice"; NEW."repairPrice" := current_order."repairPrice";
   ELSE
-    IF service_status_final(current_order."status") THEN RAISE EXCEPTION 'SERVICE_ORDER_FINAL' USING ERRCODE = '23514'; END IF;
-    NEW."diagnosticPrice" := NULL; NEW."repairPrice" := NULL;
+    NEW."orderVersion" := NULL; NEW."diagnosticPrice" := NULL; NEW."repairPrice" := NULL;
   END IF;
   RETURN NEW;
 END $$;
@@ -673,6 +691,19 @@ BEGIN
 END $$;
 CREATE CONSTRAINT TRIGGER service_order_history AFTER INSERT OR UPDATE OF "status" ON "service_orders" DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION service_order_history();
+
+-- Al confirmar la transacción: cada bajada de precio posterior a la respuesta del cliente tiene su evento, con la versión que dejó.
+CREATE FUNCTION service_order_price_history() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM service_order_events WHERE "orderId" = NEW."id" AND "orderVersion" = NEW."version" AND "action" = 'PRICE_LOWERED') THEN
+    RAISE EXCEPTION 'SERVICE_ORDER_PRICE_HISTORY_MISSING' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER service_order_price_history AFTER UPDATE ON "service_orders" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW."type" = 'REPAIR' AND NEW."status" <> 'QUOTED' AND OLD."status" NOT IN ('RECEIVED', 'DIAGNOSING')
+    AND (NEW."repairPrice", coalesce(NEW."diagnosticPrice", 0)) IS DISTINCT FROM (OLD."repairPrice", coalesce(OLD."diagnosticPrice", 0)))
+  EXECUTE FUNCTION service_order_price_history();
 
 -- Bitácora: solo inserción, y no sobre una orden final (así no entran datos nuevos de un cliente ya anonimizado).
 CREATE FUNCTION service_order_note_guard() RETURNS trigger LANGUAGE plpgsql AS $$

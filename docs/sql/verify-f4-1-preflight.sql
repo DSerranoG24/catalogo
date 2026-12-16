@@ -15,7 +15,7 @@
 --   7. No la ejecutes antes de migrar: sus tablas todavía no existen y falla.
 --
 -- Esperado DESPUÉS de aplicar:
---   1 → 50 filas: 3 columnas, 5 enums, 14 funciones, 6 tablas y 22 triggers.  2 → 7 filas, todas con con_f4_1 = true.  3 y 4 → lo mismo que antes.
+--   1 → 52 filas: 3 columnas, 5 enums, 15 funciones, 6 tablas y 23 triggers.  2 → 7 filas, todas con con_f4_1 = true.  3 y 4 → lo mismo que antes.
 --   5 → S-3 y F4-1 con aplicada = true y revertida = false.  7 → todo en 0, salvo cuentas_cerradas.
 
 BEGIN TRANSACTION READ ONLY;

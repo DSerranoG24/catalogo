@@ -4,7 +4,7 @@ F4-1 crea en la base lo que necesita Servicio técnico y lo incluye desde el pri
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-1` sobre `f4-0` (`main` en `bc999bd`) | `20261215100000_service_orders` | **Sin aplicar y sin publicar** |
+| `f4-1` sobre `main` (`375b136`, con C-10); incluye F4-0 | `20261215100000_service_orders` | **Sin aplicar y sin publicar** |
 
 ## Runbook
 
@@ -16,25 +16,33 @@ Reutiliza los procedimientos del [runbook de Ventas](despliegue-2026-11-ventas.m
 
 | Parte | Cambio |
 | --- | --- |
-| Migración `20261215100000_service_orders` | Una transacción con `lock_timeout` de 5 s. Añade 6 tablas vacías (`service_settings`, `service_orders`, `service_order_events`, `service_order_notes`, `service_order_photos`, `service_order_costs`), 5 enums, 14 funciones, 22 triggers y 3 columnas: `inventory_products."internalUse"` (`false` en todas las referencias) y `inventory_movements."serviceOrderId"` y `"serviceOrderCostId"` (nulas). Recrea 5 CHECK y 2 funciones: aceptan valores nuevos y conservan lo que ya aceptaban. No cambia ni borra ninguna fila. |
+| Migración `20261215100000_service_orders` | Una transacción con `lock_timeout` de 5 s. Añade 6 tablas vacías (`service_settings`, `service_orders`, `service_order_events`, `service_order_notes`, `service_order_photos`, `service_order_costs`), 5 enums, 15 funciones, 23 triggers y 3 columnas: `inventory_products."internalUse"` (`false` en todas las referencias) y `inventory_movements."serviceOrderId"` y `"serviceOrderCostId"` (nulas). Recrea 5 CHECK y 2 funciones: aceptan valores nuevos y conservan lo que ya aceptaban. No cambia ni borra ninguna fila. |
 | API (`f4-1`) | El cierre de cuenta limpia también las tablas nuevas y la carpeta de fotos `<cuenta>/service`. «Anonimizar cliente» limpia sus órdenes, incluidos IMEI y serial de los equipos que trajo a reparar; se bloquea con órdenes sin terminar y avisa si una reparación sigue en garantía. El cifrado de la contraseña del equipo queda listo, sin que nada lo use todavía. |
 | Panel (`f4-1`) | En la ficha del cliente, dos textos que solo aparecen si el cliente tiene órdenes de servicio. Hoy nadie las tiene: no se ve ningún cambio. |
 
-**Requisito:** S-3 (`20261211100000_privacy_cleanup`) aplicada (consulta 5) y `main` en `bc999bd`.
+**Decisiones del dueño que aplica la base** (16/12/2026):
+
+| Decisión | Cómo queda |
+| --- | --- |
+| Bajar el precio aprobado no pide otra aprobación y queda en la bitácora | Se permite en `APPROVED`, `IN_REPAIR`, `AT_COLLEAGUE`, `NOT_REPAIRABLE` y `READY`, sin cambiar el estado ni la aprobación. Sin su evento `PRICE_LOWERED` (inmutable: precio, quién y cuándo), la base rechaza la bajada. |
+| Subirlo vuelve a presupuesto | Solo con `APPROVED`, `IN_REPAIR` o `AT_COLLEAGUE` → `QUOTED`, que borra la aprobación. En `READY` ya no se puede subir. |
+| La garantía salta el presupuesto, con total $0 | `WARRANTY` pasa de `DIAGNOSING` a `IN_REPAIR`, no admite `QUOTED` ni precios, y su total solo puede ser 0. |
+
+**Requisito:** S-3 (`20261211100000_privacy_cleanup`) aplicada (consulta 5) y `main` en `375b136` o posterior.
 
 **Variables de Render:** ninguna para F4-1. `SERVICE_SECRET_KEYS` hace falta desde F4-2 (sección 8).
 
-**Ensayos locales (15/12/2026, PostgreSQL 17 desechable):**
+**Ensayos locales (16/12/2026, con la versión final de la migración, PostgreSQL 17 desechable):**
 
-- `test:f4-1-migration-postgres`, 33 comprobaciones. Ejecuta la consulta previa de este runbook antes y después de migrar, y comprueba estados, montos, historial, numeración, propiedad, garantías, fotos, repuestos, contraseña y privacidad.
+- `test:f4-1-migration-postgres`, 35 comprobaciones. Ejecuta la consulta previa de este runbook antes y después de migrar, y comprueba estados, montos, historial, numeración, propiedad, garantías, fotos, repuestos, contraseña y privacidad.
 - `test:s-3-migration-postgres`, 49 comprobaciones, ahora también con órdenes de servicio sembradas.
-- **La API publicada con la migración aplicada** (`npm.cmd run rehearse:previous-api -- bc999bd <carpeta nueva>`): ejecuta las 41 suites de `bc999bd`, con su código y su cliente de Prisma, sobre la base ya migrada. Pasan 37. Las otras 4:
-  - `test:scheduled-postgres`: el fallo ya conocido de `main` (T-3).
+- **La API publicada con la migración aplicada** (16/12/2026, `npm.cmd run rehearse:previous-api -- <sha> <carpeta nueva>`): las 42 suites de cada commit, con su código y su cliente de Prisma, sobre la base ya migrada. Con `0619083` (P-2) y con `375b136` (C-10) el resultado es el mismo: pasan 39 y fallan 3, ninguna por un fallo de la API con la migración:
+  - `test:scheduled-postgres`: el fallo ya conocido de `main` (T-3); da el mismo error en `f4-1`.
   - `test:c-2-migration-postgres`: compara la huella de filas enteras y ve la columna nueva `internalUse`. En `f4-1` está corregida y pasa.
-  - `test:s-3-migration-postgres`: la versión de `bc999bd` aparta solo S-3 y aplica F4-1 antes que su requisito, un orden que no se da en producción. En `f4-1` está corregida y pasa.
-  - `test:platform-metrics-postgres`: falló una vez, sin que el ensayo guardara el motivo. Había pasado en la vuelta anterior y después pasó 4 veces seguidas con la API publicada y 4 con la de `f4-1`. Parece un fallo aislado; la causa no se conoce.
-- Todas las suites de `f4-1`: pasan 41 de 42; falla `test:scheduled-postgres` (T-3). Detalle en [testing](testing.md).
-- Panel: `lint`, `test`, `build` y `test:cartera-browser`.
+  - `test:s-3-migration-postgres`: la versión publicada aparta solo S-3 y aplica F4-1 antes que su requisito, un orden que no se da en producción. En `f4-1` está corregida y pasa.
+  - `test:migrate-photos-postgres` cuenta entre las 39: falló en la primera vuelta porque la carpeta del ensayo no incluye `sharp`, que está en `catalog-generator`. Con esa carpeta enlazada pasa.
+- Todas las suites de `f4-1`: pasan 42 de 43; falla `test:scheduled-postgres` (T-3). `test:receivables-schema-postgres` terminó con error en la primera vuelta, con todas sus comprobaciones bien, porque Windows tenía bloqueada su carpeta temporal (`EBUSY`); después pasó 3 veces seguidas. Detalle en [testing](testing.md).
+- Panel: `lint`, `test` y `build` (16/12/2026); `test:cartera-browser` pasó el 15/12/2026 y no se repitió, porque el panel no cambió.
 
 ### 1. Consulta previa de solo lectura
 
@@ -80,7 +88,7 @@ Repite en el SQL Editor:
 
 | Consulta | Esperado después de migrar |
 | --- | --- |
-| 1 | 50 filas: 3 columnas, 5 enums, 14 funciones, 6 tablas y 22 triggers. |
+| 1 | 52 filas: 3 columnas, 5 enums, 15 funciones, 6 tablas y 23 triggers. |
 | 2 | 7 filas, todas con `con_f4_1 = true`. |
 | 3 y 4 | Lo mismo que antes, si nadie vendió, cobró ni movió inventario entre medias. |
 | 5 | S-3 y F4-1 con `aplicada = true` y `revertida = false`. |
@@ -107,7 +115,7 @@ La migración es una sola transacción: si falla, **no deja cambios parciales**.
 
 Solo después de que el paso 3 termine bien y con autorización del dueño, publica la rama `f4-1` en `main` (avance rápido; lleva también los documentos de F4-0) y empuja. Render y Vercel despliegan a la vez.
 
-**La migración va primero.** Sin ella, la API de `f4-1` falla al leer las referencias y los movimientos del inventario (columnas nuevas), al abrir «Anonimizar cliente» y en el trabajo de cierre. La API publicada (`bc999bd`) sí funciona con la migración aplicada (Ensayos locales).
+**La migración va primero.** Sin ella, la API de `f4-1` falla al leer las referencias y los movimientos del inventario (columnas nuevas), al abrir «Anonimizar cliente» y en el trabajo de cierre. La API publicada (`375b136`) sí funciona con la migración aplicada (Ensayos locales).
 
 ### 6. Comprobar el despliegue
 
@@ -121,7 +129,7 @@ Solo después de que el paso 3 termine bien y con autorización del dueño, publ
 
 ### 7. Volver atrás
 
-- **Solo el código:** publica en `main` el SHA anterior (`bc999bd`). Funciona con la migración aplicada. Es válido mientras no existan órdenes de servicio: la limpieza de privacidad de `bc999bd` no las conoce. Desde F4-2 ya no se podrá volver a `bc999bd` sin revisar esto.
+- **Solo el código:** publica en `main` el SHA anterior (`375b136`, o el que estuviera publicado). Funciona con la migración aplicada. Es válido mientras no existan órdenes de servicio: la limpieza de privacidad de esa versión no las conoce. Desde F4-2 ya no se podrá volver a ella sin revisar esto. No vuelvas a una versión anterior a P-2: no encuentra las fotos que ya están en R2.
 - **La migración:** no hace falta revertirla; las tablas quedan vacías y sin uso. Si hubiera que quitarla, se necesita una migración nueva. No se borra a mano.
 
 ### 8. `SERVICE_SECRET_KEYS` (solo desde F4-2)

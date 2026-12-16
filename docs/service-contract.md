@@ -57,7 +57,10 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 ```
 
 - Pasar a `APPROVED` exige registrar cómo aprobó el cliente (en persona, WhatsApp o llamada) y la fecha.
-- Si el precio cambia después de aprobado, se vuelve a `QUOTED` y hay que aprobar otra vez.
+- **Precio después de aprobado** (decisión del dueño, 16/12/2026):
+  - **Bajarlo** no pide otra aprobación ni cambia el estado. Queda en el historial de la orden con el precio nuevo, quién lo hizo y cuándo (evento `PRICE_LOWERED`).
+  - **Subirlo** vuelve a `QUOTED` y hay que aprobar otra vez.
+- **Garantía** (decisión del dueño, 16/12/2026): se salta el presupuesto y la aprobación. Pasa de `DIAGNOSING` a `IN_REPAIR`, y su total es $0.
 - Cada cambio de estado deja un evento inmutable: de, a, actor y fecha.
 - `DELIVERED`, `ABANDONED` y `CANCELLED` son finales. Para corregir, se usan los mismos mecanismos compensatorios que en Ventas.
 
