@@ -1,0 +1,335 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Prisma, type ServiceOrder, type ServiceOrderStatus } from "@prisma/client";
+import type { z } from "zod";
+import { prisma } from "../config/prisma";
+import { lockAccountForMoney } from "../repositories/account-lock";
+import { datosDelNegocio } from "../repositories/business-profile.repository";
+import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
+import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+  type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
+import { imeiCheckDigitValid } from "./inventory-units";
+import { canonicalRequest } from "./inventory-v2";
+import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
+import { bogotaToday } from "./receivables";
+import { annullingNoteId, assertOpen, assertTransition, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS } from "./service-orders";
+import { serviceSecret, type makeServiceSecret } from "./service-secret";
+
+/**
+ * Servicio técnico, F4-2 (docs/service-contract.md): the owner's orders. Receive, statuses up to READY, price, logbook, private photos, password
+ * of the device and settings of the workshop. Delivering and charging is F4-5.
+ *
+ * - Every write: account money lock → receipt (compatibility_operations, resourceKind SERVICE_*) → customer → order FOR UPDATE, in one
+ *   transaction and idempotent by operationId. Receipts keep ids, status and version only (S-2); a repetition reads the order again.
+ * - The database sets versions, dates and outcome, and refuses what service-orders.ts already refused with a clear answer.
+ * - The password of a device is never in an answer, receipt, hash or log, except in the answer of viewUnlock.
+ */
+type Tx = Prisma.TransactionClient;
+const fail = (code: string, details?: Record<string, unknown>, text?: string): never => { throw new ServiceOrderError(code, details, text); };
+const amount = (value: bigint | null) => value === null ? null : value.toString();
+const iso = (value: Date | null) => value?.toISOString() ?? null;
+const PHOTO_LIMIT = 8;
+/** Version 1 is an account that never saved its settings (it may have no row, or the one its first order created for the numbers). */
+const SETTINGS_DEFAULTS = { printedTerms: null as string | null, reminderDays: 15, abandonDays: 90, version: 1 };
+
+type Step = z.infer<typeof stepServiceOrderSchema>;
+type Operation = { operationId: string; requestId?: string };
+
+export function makeServiceOrderService(database = prisma, secret: ReturnType<typeof makeServiceSecret> = serviceSecret) {
+  /** One idempotent write. `input` is what the hash covers: never the password of a device (a PIN is guessed from its hash). */
+  async function write(ownerId: string, resourceKind: string, resourceId: string, input: Operation, work: (tx: Tx) => Promise<Record<string, unknown>>) {
+    const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind, resourceId, input: jsonSafe(input) })).digest("hex");
+    return database.$transaction(async tx => {
+      await lockAccountForMoney(tx, ownerId);
+      const prior = await tx.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
+      if (prior) {
+        if (prior.requestHash !== requestHash || prior.resourceKind !== resourceKind || prior.resourceId !== resourceId || !isReceiptRef(prior.responseSnapshot)) return fail("IDEMPOTENCY_CONFLICT");
+        return { ref: prior.responseSnapshot, idempotent: true };
+      }
+      const ref = receiptRef(await work(tx));
+      await tx.compatibilityOperation.create({ data: { ownerId, operationId: input.operationId, resourceKind, resourceId, requestHash, responseSnapshot: ref as Prisma.InputJsonObject } });
+      return { ref, idempotent: false };
+    }, { timeout: 30000 });
+  }
+  async function lockOrder(tx: Tx, ownerId: string, id: string, expectedVersion?: number) {
+    const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM service_orders WHERE id = ${id} AND "ownerId" = ${ownerId} FOR UPDATE`;
+    if (!row) return fail("SERVICE_ORDER_NOT_FOUND");
+    const order = await tx.serviceOrder.findUniqueOrThrow({ where: { id } });
+    if (expectedVersion !== undefined && order.version !== expectedVersion) fail("SERVICE_VERSION_CONFLICT", { version: order.version, status: order.status });
+    return order;
+  }
+  const event = (tx: Tx, ownerId: string, orderId: string, operationId: string, data: Pick<Prisma.ServiceOrderEventUncheckedCreateInput, "action" | "statusVersion" | "fromStatus" | "toStatus" | "reason">) =>
+    tx.serviceOrderEvent.create({ data: { ...data, ownerId, orderId, operationId, actorId: ownerId } });
+  const receipt = (order: Pick<ServiceOrder, "id" | "status" | "version">) => ({ orderId: order.id, status: order.status, version: order.version });
+
+  /** A change of status with its event. The total of READY is calculated here, never received. */
+  async function move(tx: Tx, order: ServiceOrder, to: ServiceOrderStatus, operationId: string, data: Prisma.ServiceOrderUncheckedUpdateInput = {}, reason: string | null = null) {
+    const total = to === "READY" ? { total: serviceTotal({ ...order, outcome: outcomeFrom(order.status) }) } : {};
+    const after = await tx.serviceOrder.update({ where: { id: order.id }, data: { ...data, ...total, status: to } });
+    await event(tx, order.ownerId, order.id, operationId, { action: "STATUS", statusVersion: after.statusVersion, fromStatus: order.status, toStatus: to, reason });
+    return after;
+  }
+  async function step(ownerId: string, id: string, kind: string, to: ServiceOrderStatus, input: Step, data: (order: ServiceOrder) => Prisma.ServiceOrderUncheckedUpdateInput = () => ({})) {
+    const { idempotent } = await write(ownerId, `SERVICE_ORDER_${kind}`, id, input, async tx => {
+      const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+      assertTransition(order, to);
+      return receipt(await move(tx, order, to, input.operationId, data(order), input.reason ?? null));
+    });
+    return { order: await detail(ownerId, id), idempotent };
+  }
+
+  async function detail(ownerId: string, id: string) {
+    const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, include: {
+      events: { orderBy: [{ createdAt: "asc" }, { orderVersion: "asc" }, { id: "asc" }], include: { actor: { select: { name: true } } } },
+      notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { name: true } } } },
+      photos: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+    } });
+    if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
+    return {
+      id: order.id, number: order.number, code: orderCode(order.number), type: order.type, status: order.status, version: order.version, nextStatuses: nextStatuses(order.type, order.status),
+      customer: order.customerId ? { id: order.customerId, name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
+      device: { brandId: order.deviceBrandId, brand: order.deviceBrandLabel, modelId: order.deviceModelId, model: order.deviceModelLabel, color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
+      reportedFault: order.reportedFault, intakeNotes: order.intakeNotes, accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: order.intakeChecklist, workDescription: order.workDescription,
+      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), outcome: order.outcome,
+      approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
+      cancelReason: order.cancelReason, abandonDays: order.abandonDays, hasUnlockCode: order.unlockSecret !== null,
+      createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
+      history: order.events.map(row => ({ id: row.id, action: row.action, fromStatus: row.fromStatus, toStatus: row.toStatus, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice),
+        reason: row.reason, actorId: row.actorId, actorName: row.actor.name, createdAt: iso(row.createdAt) })),
+      notes: linkNotes(order.notes).map(row => ({ id: row.id, visibility: row.visibility, body: row.body, annulsId: row.annulsId, annulledById: row.annulledById, authorId: row.authorId, authorName: row.author.name, createdAt: iso(row.createdAt) })),
+      // `storagePath` stays in the API: the route changes it for two URLs of ten minutes.
+      photos: order.photos.map(row => ({ id: row.id, storagePath: row.storagePath, createdAt: iso(row.createdAt) })),
+    };
+  }
+
+  /** An existing customer of the account, or a new one in this same transaction. */
+  async function customerFor(tx: Tx, ownerId: string, input: CreateServiceOrder) {
+    if (input.customer) {
+      const { fullName, phone, email, address, notes } = input.customer;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"customer-phone-v1:" + ownerId}), hashtext(${phone}))`;
+      const repeated = await tx.customer.findFirst({ where: { ownerId, phone }, select: { id: true } });
+      return { customer: await tx.customer.create({ data: { ownerId, fullName, phone, email, address, notes } }), repeated: repeated !== null };
+    }
+    if (!input.customerId) return { customer: null, repeated: false };
+    await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} AND "ownerId" = ${ownerId} FOR UPDATE`;
+    const customer = await tx.customer.findFirst({ where: { id: input.customerId, ownerId } });
+    if (!customer) return fail("CUSTOMER_NOT_FOUND");
+    if (customer.anonymizedAt) fail("CUSTOMER_ANONYMIZED");
+    if (customer.archivedAt) fail("CUSTOMER_ARCHIVED");
+    return { customer, repeated: false };
+  }
+  /** The model of the dictionary, with a copy of its names: renaming it later does not change the order. */
+  async function deviceFor(tx: Tx, ownerId: string, device: CreateServiceOrder["device"]) {
+    if (!device) return {};
+    const names = { where: { isCanonical: true, retiredAt: null }, take: 1, select: { label: true } };
+    const model = await tx.deviceModel.findFirst({ where: { id: device.modelId, ownerId }, include: { names, brand: { include: { names } } } });
+    if (!model) return fail("MODEL_NOT_FOUND");
+    const label = model.names[0]?.label, brand = model.brand.names[0]?.label;
+    if (model.retiredAt || model.brand.retiredAt || !label || !brand) return fail("DEVICE_RETIRED");
+    return { deviceBrandId: model.brandId, deviceBrandLabel: brand, deviceModelId: model.id, deviceModelLabel: label, deviceColor: device.color ?? null, deviceImei: device.imei ?? null, deviceSerial: device.serial ?? null };
+  }
+  const sealed = (ownerId: string, id: string, unlock: { kind: string; value: string }) => secret.encrypt(ownerId, id, JSON.stringify({ k: unlock.kind, v: unlock.value }));
+
+  const settingsRow = (reader: Pick<Tx, "serviceSettings">, ownerId: string) => reader.serviceSettings.findUnique({ where: { ownerId }, select: { printedTerms: true, reminderDays: true, abandonDays: true, version: true } });
+  /** `unlockAvailable` false: SERVICE_SECRET_KEYS is missing or wrong in the server, and the panel disables the field. */
+  const getSettings = async (ownerId: string) => ({ ...(await settingsRow(database, ownerId) ?? SETTINGS_DEFAULTS), unlockAvailable: secret.available() });
+
+  return {
+    detail,
+    async list(ownerId: string, query: ServiceOrderListQuery) {
+      const rows = await database.serviceOrder.findMany({
+        where: serviceOrderWhere(ownerId, query), orderBy: { number: "desc" }, skip: (query.page - 1) * SERVICE_PAGE_SIZE, take: SERVICE_PAGE_SIZE + 1,
+        // Named one by one: the password is not even read for a list.
+        select: { id: true, number: true, type: true, status: true, version: true, customerId: true, customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true,
+          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true },
+      });
+      return {
+        orders: rows.slice(0, SERVICE_PAGE_SIZE).map(row => ({ id: row.id, number: row.number, code: orderCode(row.number), type: row.type, status: row.status, version: row.version,
+          customer: row.customerId ? { id: row.customerId, name: row.customerNameSnapshot, phone: row.customerPhoneSnapshot } : null, device: { brand: row.deviceBrandLabel, model: row.deviceModelLabel, color: row.deviceColor },
+          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt) })),
+        page: query.page, pageSize: SERVICE_PAGE_SIZE, hasMore: rows.length > SERVICE_PAGE_SIZE,
+      };
+    },
+    /** The cards: the open orders by what they are waiting for, and the finished ones. */
+    async summary(ownerId: string) {
+      const rows = await database.serviceOrder.groupBy({ by: ["status"], where: { ownerId }, _count: { _all: true } });
+      const of = (list: readonly ServiceOrderStatus[]) => rows.filter(row => list.includes(row.status)).reduce((total, row) => total + row._count._all, 0);
+      const { toDiagnose, waitingApproval, inRepair, toReturn, ready } = STATUS_GROUPS;
+      return { open: of(OPEN_STATUSES), toDiagnose: of(toDiagnose as ServiceOrderStatus[]), waitingApproval: of(waitingApproval as ServiceOrderStatus[]), inRepair: of(inRepair as ServiceOrderStatus[]), toReturn: of(toReturn as ServiceOrderStatus[]),
+        ready: of(ready as ServiceOrderStatus[]), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]) };
+    },
+
+    async create(ownerId: string, input: CreateServiceOrder) {
+      const unlock = input.type === "REPAIR" ? input.unlock ?? null : null, warnings: { code: string; message: string }[] = [];
+      const hashed: Operation = input.type === "REPAIR" ? { ...input, unlock: unlock !== null } as Operation : input;
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_CREATE", ownerId, hashed, async tx => {
+        const { customer, repeated } = await customerFor(tx, ownerId, input), device = await deviceFor(tx, ownerId, input.device);
+        const business = await datosDelNegocio(ownerId, tx), id = randomUUID();
+        // In the same transaction: if the order fails, its number goes back.
+        const [counter] = await tx.$queryRaw<{ number: number; abandonDays: number; printedTerms: string | null }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, CURRENT_TIMESTAMP)
+          ON CONFLICT ("ownerId") DO UPDATE SET "lastOrderNumber" = service_settings."lastOrderNumber" + 1 RETURNING "lastOrderNumber" AS number, "abandonDays", "printedTerms"`;
+        const order = await tx.serviceOrder.create({ data: {
+          id, ownerId, createdById: ownerId, number: counter!.number, type: input.type, ...device,
+          ...(customer ? { customerId: customer.id, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone } : {}),
+          ...(input.type === "REPAIR"
+            ? { reportedFault: input.reportedFault, intakeNotes: input.intakeNotes ?? null, accessories: input.accessories, accessoriesNote: input.accessoriesNote ?? null, intakeChecklist: input.checklist,
+              diagnosticPrice: input.diagnosticPrice ?? null, unlockSecret: unlock ? sealed(ownerId, id, unlock) : null }
+            : { workDescription: input.workDescription, repairPrice: input.price }),
+          abandonDays: counter!.abandonDays, termsSnapshot: counter!.printedTerms,
+          sellerNameSnapshot: business.name.slice(0, 100) || null, sellerPhoneSnapshot: (business.phone ?? business.whatsappPhone)?.slice(0, 30) ?? null, sellerAddressSnapshot: business.address?.slice(0, 250) ?? null, sellerNitSnapshot: business.nit?.slice(0, 30) ?? null,
+        } });
+        await event(tx, ownerId, id, input.operationId, { action: "STATUS", statusVersion: 1, toStatus: "RECEIVED" });
+        if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
+        if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
+        if (input.device?.imei && imeiCheckDigitValid(input.device.imei) === false) warnings.push({ code: "IMEI_CHECK_DIGIT", message: "El último dígito del IMEI no coincide. Revísalo en el equipo; la orden se creó." });
+        return receipt(order);
+      });
+      return { order: await detail(ownerId, refText(ref, "orderId")), warnings, idempotent };
+    },
+
+    diagnose: (ownerId: string, id: string, input: Step) => step(ownerId, id, "DIAGNOSE", "DIAGNOSING", input),
+    /** The single price the customer sees, and the diagnosis. Afterwards the price changes with changePrice. */
+    quote: (ownerId: string, id: string, input: z.infer<typeof quoteServiceOrderSchema>) => step(ownerId, id, "QUOTE", "QUOTED", input, () => ({
+      repairPrice: input.repairPrice, ...(input.diagnosticPrice !== undefined ? { diagnosticPrice: input.diagnosticPrice } : {}), ...(input.workDescription ? { workDescription: input.workDescription } : {}) })),
+    approve: (ownerId: string, id: string, input: z.infer<typeof approveServiceOrderSchema>) => step(ownerId, id, "APPROVE", "APPROVED", input, order => {
+      const now = new Date(), approvedAt = input.approvedAt ? new Date(input.approvedAt) : now;
+      // Five minutes for a clock that is not exact.
+      if (approvedAt.getTime() > now.getTime() + 300_000 || bogotaToday(approvedAt) < bogotaToday(order.createdAt)) fail("SERVICE_APPROVAL_DATE_INVALID");
+      return { approvalMethod: input.method, approvedAt, approvalNote: input.note ?? null };
+    }),
+    reject: (ownerId: string, id: string, input: Step) => step(ownerId, id, "REJECT", "REJECTED", input),
+    start: (ownerId: string, id: string, input: Step) => step(ownerId, id, "START", "IN_REPAIR", input),
+    notRepairable: (ownerId: string, id: string, input: Step) => step(ownerId, id, "NOT_REPAIRABLE", "NOT_REPAIRABLE", input),
+    ready: (ownerId: string, id: string, input: Step) => step(ownerId, id, "READY", "READY", input),
+    /** The database also clears the password of the device. */
+    cancel: (ownerId: string, id: string, input: z.infer<typeof cancelServiceOrderSchema>) => step(ownerId, id, "CANCEL", "CANCELLED", input, () => ({ cancelReason: input.reason })),
+
+    /** One route for every change of price: planPriceChange says if it just changes, goes down with its event or has to be approved again. */
+    async changePrice(ownerId: string, id: string, input: z.infer<typeof priceServiceOrderSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_PRICE", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        const { kind, ...prices } = planPriceChange(order, input);
+        if (kind === "REQUOTE") return receipt(await move(tx, order, "QUOTED", input.operationId, prices, input.reason ?? null));
+        const after = await tx.serviceOrder.update({ where: { id }, data: { ...prices, ...(order.status === "READY" ? { total: serviceTotal({ ...order, ...prices, outcome: order.outcome! }) } : {}) } });
+        if (kind === "LOWER") await event(tx, ownerId, id, input.operationId, { action: "PRICE_LOWERED", reason: input.reason ?? null });
+        return receipt(after);
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+
+    async addNote(ownerId: string, id: string, input: z.infer<typeof serviceNoteSchema>) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_NOTE", id, input, async tx => {
+        assertOpen(await lockOrder(tx, ownerId, id));
+        if (input.annulsId) {
+          if (!await tx.serviceOrderNote.findFirst({ where: { id: input.annulsId, orderId: id, ownerId }, select: { id: true } })) fail("SERVICE_NOTE_NOT_FOUND");
+          if (await tx.serviceOrderNote.findUnique({ where: { id: annullingNoteId(input.annulsId) }, select: { id: true } })) fail("SERVICE_NOTE_ANNULLED");
+        }
+        const note = await tx.serviceOrderNote.create({ data: { id: input.annulsId ? annullingNoteId(input.annulsId) : randomUUID(), ownerId, orderId: id, visibility: input.visibility, body: input.body, authorId: ownerId } });
+        return { orderId: id, noteId: note.id };
+      });
+      return { order: await detail(ownerId, id), noteId: refText(ref, "noteId"), idempotent };
+    },
+
+    /** The hash leaves the password out, so a repetition with another one answers the first: the panel uses a new operationId for each value. */
+    async saveUnlock(ownerId: string, id: string, { unlock, ...hashed }: z.infer<typeof unlockServiceOrderSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_UNLOCK", id, hashed, async tx => {
+        assertOpen(await lockOrder(tx, ownerId, id, hashed.expectedVersion));
+        const after = await tx.serviceOrder.update({ where: { id }, data: { unlockSecret: sealed(ownerId, id, unlock) } });
+        await event(tx, ownerId, id, hashed.operationId, { action: "UNLOCK_SAVED" });
+        return receipt(after);
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+    /** «Ver contraseña»: the only answer with the value. Its event and the reading are one transaction: without the event there is no value. */
+    async viewUnlock(ownerId: string, id: string) {
+      return database.$transaction(async tx => {
+        await lockAccountForMoney(tx, ownerId);
+        const order = await lockOrder(tx, ownerId, id);
+        if (!order.unlockSecret) return fail("SERVICE_SECRET_NOT_SAVED");
+        const { k: kind, v: value } = JSON.parse(secret.decrypt(ownerId, id, order.unlockSecret)) as { k: string; v: string };
+        await event(tx, ownerId, id, randomUUID(), { action: "UNLOCK_VIEWED" });
+        return { kind, value };
+      });
+    },
+
+    /** Before uploading a file: the order is of this account, it is open and it has room. addPhoto asks again with the order locked. */
+    async photoAllowed(ownerId: string, id: string, operationId: string) {
+      const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { status: true, _count: { select: { photos: true } } } });
+      if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
+      // A repetition of one already saved gets its answer.
+      if (await database.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId } }, select: { operationId: true } })) return;
+      assertOpen(order);
+      if (order._count.photos >= PHOTO_LIMIT) fail("SERVICE_PHOTO_LIMIT");
+    },
+    async addPhoto(ownerId: string, id: string, input: Operation & { fileHash: string }, storagePath: string) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_PHOTO", id, input, async tx => {
+        assertOpen(await lockOrder(tx, ownerId, id));
+        const used = new Set((await tx.serviceOrderPhoto.findMany({ where: { orderId: id }, select: { position: true } })).map(photo => photo.position));
+        const position = Array.from({ length: PHOTO_LIMIT }, (_, index) => index).find(index => !used.has(index));
+        if (position === undefined) return fail("SERVICE_PHOTO_LIMIT");
+        const photo = await tx.serviceOrderPhoto.create({ data: { ownerId, orderId: id, storagePath, position, createdById: ownerId } });
+        return { orderId: id, photoId: photo.id };
+      });
+      return { order: await detail(ownerId, id), photoId: refText(ref, "photoId"), idempotent };
+    },
+    /** The row goes now; its file and its thumbnail, through the cleanup queue. */
+    async deletePhoto(ownerId: string, id: string, photoId: string, input: Operation) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_PHOTO_DELETE", photoId, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id);
+        const photo = await tx.serviceOrderPhoto.findFirst({ where: { id: photoId, orderId: id, ownerId } });
+        if (!photo) return fail("SERVICE_PHOTO_NOT_FOUND");
+        assertOpen(order);
+        await tx.serviceOrderPhoto.delete({ where: { id: photoId } });
+        await enqueueStoredFiles(tx, [photo.storagePath]);
+        return { orderId: id, photoId };
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+
+    /** Delivering charges the order: F4-5. Until then a clear answer, and 404 for the order of another account. */
+    async deliver(ownerId: string, id: string): Promise<never> {
+      const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { status: true } });
+      if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
+      assertOpen(order);
+      return fail("SERVICE_DELIVERY_NOT_AVAILABLE", { status: order.status });
+    },
+
+    getSettings,
+    /** New terms and days are for the orders received from now on: each order keeps the ones of its day. */
+    async saveSettings(ownerId: string, input: z.infer<typeof serviceSettingsSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_SETTINGS", ownerId, input, async tx => {
+        const version = (await settingsRow(tx, ownerId))?.version ?? SETTINGS_DEFAULTS.version;
+        if (version !== input.expectedVersion) fail("SERVICE_SETTINGS_CHANGED", { version });
+        const data = { printedTerms: input.printedTerms ?? null, reminderDays: input.reminderDays, abandonDays: input.abandonDays, version: version + 1 };
+        await tx.serviceSettings.upsert({ where: { ownerId }, create: { ownerId, ...data }, update: data });
+        return { version: version + 1 };
+      });
+      return { settings: await getSettings(ownerId), idempotent };
+    },
+  };
+}
+export type ServiceOrderService = ReturnType<typeof makeServiceOrderService>;
+
+/**
+ * Every word must be in the order: «samsung a36 ana». A whole number (12, OS-0012) is the number of an order; from 4 digits, also a part of the
+ * phone, the IMEI or the serial. The current name and phone of the customer count too, not only the copy of the day of the reception.
+ */
+export function serviceOrderWhere(ownerId: string, query: Pick<ServiceOrderListQuery, "q" | "status" | "group" | "type">): Prisma.ServiceOrderWhereInput {
+  const contains = (value: string) => ({ contains: value.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const });
+  const matches = (word: string): Prisma.ServiceOrderWhereInput => {
+    const number = word.match(/^(?:os-?)?0*([1-9]\d{0,8})$/i)?.[1], digits = /^\+?[\d().-]+$/.test(word) ? word.replace(/\D/g, "") : "", text = contains(word);
+    return { OR: [
+      ...(number ? [{ number: Number(number) }] : []),
+      ...(digits.length >= 4 ? [{ customerPhoneSnapshot: { contains: digits } }, { customer: { phone: { contains: digits } } }, { deviceImei: { contains: digits } }] : []),
+      ...(digits && digits.length < 4 ? [] : [{ deviceSerial: text }]),
+      { customerNameSnapshot: text }, { customer: { fullName: text } }, { deviceModelLabel: text }, { deviceBrandLabel: text },
+    ] };
+  };
+  // A phone or an IMEI written with spaces («300 123 4567») is one word.
+  const numeric = /^\+?[\d\s().-]+$/.test(query.q) && query.q.replace(/\D/g, "").length >= 7;
+  const words = !query.q ? [] : numeric ? [query.q.replace(/\s/g, "")] : query.q.split(" ");
+  return {
+    ownerId, ...(query.type ? { type: query.type } : {}),
+    ...(query.status ? { status: query.status } : query.group ? { status: { in: query.group === "open" ? OPEN_STATUSES : STATUS_GROUPS[query.group] as ServiceOrderStatus[] } } : {}),
+    ...(words.length ? { AND: words.map(matches) } : {}),
+  };
+}

@@ -19,6 +19,8 @@ import { cancelScheduledSchema, createRecurringSchema, createScheduledSchema, pa
   updateRecurringSchema, updateScheduledSchema } from "../schemas/scheduled-expense.schema";
 import { createDeviceBrandSchema, createDeviceModelSchema, addBrandAliasSchema, addDeviceAliasSchema,
   addCompatibilitySchema, updateCompatibilitySchema, deviceListSchema, modelListSchema, compatibilityPageSchema } from "../schemas/compatibility.schema";
+import { approveServiceOrderSchema, cancelServiceOrderSchema, createQuickOrderSchema, createRepairOrderSchema, priceServiceOrderSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema,
+  servicePhotoSchema, serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 
 const schemas = {
   Register: registerSchema,
@@ -76,6 +78,18 @@ const schemas = {
   CreateRecurringExpense: createRecurringSchema,
   UpdateRecurringExpense: updateRecurringSchema,
   RecurringExpenseState: recurringStateSchema,
+  CreateRepairOrder: createRepairOrderSchema,
+  CreateQuickOrder: createQuickOrderSchema,
+  ServiceOrderListQuery: serviceOrderListSchema,
+  ServiceOrderStep: stepServiceOrderSchema,
+  QuoteServiceOrder: quoteServiceOrderSchema,
+  ApproveServiceOrder: approveServiceOrderSchema,
+  CancelServiceOrder: cancelServiceOrderSchema,
+  PriceServiceOrder: priceServiceOrderSchema,
+  UnlockServiceOrder: unlockServiceOrderSchema,
+  ServiceNote: serviceNoteSchema,
+  ServicePhotoOperation: servicePhotoSchema,
+  ServiceSettings: serviceSettingsSchema,
 } satisfies Record<string, z.ZodType>;
 
 const ref = (name: keyof typeof schemas) => ({ $ref: `#/components/schemas/${name}` });
@@ -96,7 +110,40 @@ const operation = (summary: string, options: Record<string, unknown> = {}) => ({
   ...options,
 });
 
+const serviceResponses = { "200": { description: "{result:{order,idempotent}}; order es la orden completa" }, "400": { description: "INVALID_SERVICE_INPUT, con fields" }, "401": { description: "Sesión requerida" },
+  "404": { description: "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND" },
+  "409": { description: "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT" },
+  "503": { description: "SERVICE_SECRET_UNAVAILABLE" } };
+
 const paths = {
+  "/api/service-settings": {
+    get: operation("Leer los ajustes del taller", { security: secured, description: "{result:{printedTerms,reminderDays,abandonDays,version,unlockAvailable}}. Sin guardar nunca: 15 y 90 días, versión 1. unlockAvailable dice si el servidor puede cifrar contraseñas.", responses: { "200": response, "401": { description: "Sesión requerida" } } }),
+    put: operation("Guardar los ajustes del taller", { security: secured, requestBody: jsonBody("ServiceSettings"), description: "Valen para las órdenes que se reciban desde entonces.", responses: { "200": response, "400": { description: "INVALID_SERVICE_INPUT, con fields" }, "409": { description: "SERVICE_SETTINGS_CHANGED o IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/service-orders": {
+    get: operation("Listar y buscar órdenes de servicio", { security: secured, parameters: ["q", "status", "group", "type", "page"].map(name => ({ name, in: "query", required: false, schema: { type: "string" } })),
+      description: "Páginas de 25 (ServiceOrderListQuery). q busca por número, cliente, teléfono, marca, modelo, IMEI o serial; status y group no van juntos. {result:{orders,page,hasMore}}. Nunca incluye la contraseña.", responses: { "200": response, "400": { description: "INVALID_SERVICE_QUERY" } } }),
+    post: operation("Recibir un equipo o anotar un servicio rápido", { security: secured, requestBody: { required: true, content: { "application/json": { schema: { oneOf: [ref("CreateRepairOrder"), ref("CreateQuickOrder")] } } } },
+      description: "REPAIR exige un cliente (customerId o customer, no los dos), un modelo del diccionario y la falla. QUICK, la descripción y el precio. El número (OS-0001) lo pone el servidor. {result:{order,idempotent,warnings}}; warnings: CUSTOMER_PHONE_MATCH, IMEI_CHECK_DIGIT.", responses: serviceResponses }),
+  },
+  "/api/service-orders/summary": { get: operation("Contadores de órdenes por grupo de estados", { security: secured, description: "{result:{open,toDiagnose,waitingApproval,inRepair,toReturn,ready,delivered,abandoned,cancelled}}.", responses: { "200": response, "401": { description: "Sesión requerida" } } }) },
+  "/api/service-orders/{id}": { get: operation("Leer una orden con su historial, bitácora y fotos", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "Las fotos llevan URL firmadas de 10 minutos. hasUnlockCode dice si hay contraseña, nunca cuál.", responses: { "200": response, "404": { description: "SERVICE_ORDER_NOT_FOUND" } } }) },
+  "/api/service-orders/{id}/diagnose": { post: operation("Empezar el diagnóstico", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceOrderStep"), description: "RECEIVED -> DIAGNOSING.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/quote": { post: operation("Presupuestar", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("QuoteServiceOrder"), description: "DIAGNOSING -> QUOTED, con el precio único de la reparación y, si cambia, el diagnóstico.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/approve": { post: operation("Registrar la aprobación del cliente", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ApproveServiceOrder"), description: "QUOTED -> APPROVED. approvedAt es opcional (ahora), no puede ser futura ni anterior al día en que se recibió.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/reject": { post: operation("Registrar el rechazo del cliente", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceOrderStep"), description: "QUOTED -> REJECTED. Solo se cobrará el diagnóstico.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/start": { post: operation("Empezar la reparación", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceOrderStep"), description: "APPROVED -> IN_REPAIR.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/not-repairable": { post: operation("Marcar como no reparable", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceOrderStep"), description: "Cualquier estado antes de READY -> NOT_REPAIRABLE. Solo se cobrará el diagnóstico.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/ready": { post: operation("Marcar como lista para entregar", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceOrderStep"), description: "-> READY. El servidor calcula y guarda el total.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/cancel": { post: operation("Cancelar con motivo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("CancelServiceOrder"), description: "Cualquier estado abierto -> CANCELLED. Borra la contraseña guardada.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/price": { post: operation("Cambiar el precio", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("PriceServiceOrder"), description: "Después de aprobado: bajar no pide aprobación y queda en el historial; subir vuelve a QUOTED. En READY solo baja (SERVICE_PRICE_READY).", responses: serviceResponses }) },
+  "/api/service-orders/{id}/deliver": { post: operation("Entregar (todavía no disponible)", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "Hasta F4-5 responde siempre 409 y no cambia nada.", responses: { "404": { description: "SERVICE_ORDER_NOT_FOUND" }, "409": { description: "SERVICE_DELIVERY_NOT_AVAILABLE o SERVICE_ORDER_FINAL" } } }) },
+  "/api/service-orders/{id}/notes": { post: operation("Agregar una nota a la bitácora", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceNote"), description: "INTERNAL o CUSTOMER. No se editan: annulsId dice qué nota anterior anula, una sola vez.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/unlock": { put: operation("Guardar o reemplazar la contraseña, el PIN o el patrón del equipo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UnlockServiceOrder"), description: "Se guarda cifrada. Sin la clave del servidor responde 503 y no guarda nada.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/unlock/view": { post: operation("Ver la contraseña del equipo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "{result:{unlock:{kind,value}}}. Única respuesta que la incluye; deja el evento UNLOCK_VIEWED con quién y cuándo.", responses: { "200": response, "404": { description: "SERVICE_ORDER_NOT_FOUND o SERVICE_SECRET_NOT_SAVED" }, "503": { description: "SERVICE_SECRET_UNAVAILABLE" } } }) },
+  "/api/service-orders/{id}/photos": { post: operation("Agregar una foto privada", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "multipart/form-data con image (JPG, PNG o WebP de hasta 1,5 MB), thumbnail opcional y operationId. Máximo 8 por orden.",
+    responses: { ...serviceResponses, "413": { description: "IMAGE_TOO_LARGE" }, "503": { description: "IMAGE_UPLOAD_FAILED" } } }) },
+  "/api/service-orders/{id}/photos/{photoId}/delete": { post: operation("Borrar una foto mientras la orden esté abierta", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }, { name: "photoId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody("ServicePhotoOperation"), responses: serviceResponses }) },
   "/api/device-brands": {
     get: operation("Buscar marcas propias por nombre canónico o alias", { security: secured, description: "q literal (160), page 1..100000, status active/retired/all. {success,items,page,pageSize:25,hasMore}; solo lectura, private/no-store." }),
     post: operation("Crear marca propia y canónico atómicamente", { security: secured, requestBody: jsonBody("CreateDeviceBrand"), responses: { "201": response, "200": { description: "Replay idempotente" }, "400": response, "401": response, "409": { description: "NAME_CONFLICT o IDEMPOTENCY_CONFLICT" }, "503": { description: "COMPATIBILITY_RETRY_SAME_OPERATION" } } }),

@@ -158,3 +158,54 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 - Proveedores formales y compras (F2c).
 - Firma digital del cliente.
 - Portal para que el cliente consulte su orden (posible fase futura).
+
+## 16. Pendiente de incorporar
+
+El archivo del contrato que está en el repositorio no trae la sección 16 que cita el encargo de F4-2. De ella se aplicó solo lo que el encargo repite (16.2: en un servicio rápido el cliente es opcional). El dueño debe entregarla para comprobar el resto.
+
+## 17. API de F4-2 (rama `f4-2`, sin publicar, sin migración)
+
+Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 404. Detalle de campos y errores: `catalog-api/openapi.json`.
+
+### 17.1 Rutas
+
+| Ruta | Qué hace |
+|---|---|
+| `GET` y `PUT /api/service-settings` | Condiciones del comprobante y días de recordatorio (15) y abandono (90) |
+| `GET /api/service-orders` | Lista de 25 en 25, con `q`, `status` o `group`, `type` y `page` |
+| `GET /api/service-orders/summary` | Contadores por grupo de estados |
+| `POST /api/service-orders` | Recibir una reparación o anotar un servicio rápido |
+| `GET /api/service-orders/:id` | Detalle con historial, bitácora y fotos |
+| `POST /api/service-orders/:id/diagnose`, `quote`, `approve`, `reject`, `start`, `not-repairable`, `ready`, `cancel` | Un paso de la orden |
+| `POST /api/service-orders/:id/price` | Cambiar el precio |
+| `POST /api/service-orders/:id/notes` | Nota interna o para el cliente |
+| `PUT /api/service-orders/:id/unlock` | Guardar o reemplazar la contraseña |
+| `POST /api/service-orders/:id/unlock/view` | «Ver contraseña» |
+| `POST /api/service-orders/:id/photos` y `.../photos/:photoId/delete` | Agregar y borrar una foto |
+| `POST /api/service-orders/:id/deliver` | 409 hasta F4-5: «Entregar y cobrar todavía no está disponible» |
+
+### 17.2 Reglas
+
+- **Versión.** Cada paso, cambio de precio y contraseña envía `expectedVersion`. Si la orden cambió, responde 409 con la versión actual y no hace nada. Las notas y las fotos no la piden, porque no pisan el trabajo de nadie.
+- **Repeticiones.** Cada escritura lleva `operationId`. Repetirla devuelve la orden sin escribir otra vez; con otros datos, 409. El recibo guarda ids y una huella, nunca lo escrito.
+- **Número.** Sale en la misma transacción que la orden. Si la orden falla, el número no se gasta.
+- **Total.** Lo calcula el servidor al pasar a «Listo» y cada vez que baja el precio en «Listo»:
+
+| Caso | Diagnóstico | Reparación | Total |
+|---|---|---|---|
+| Reparada | 20.000 | 100.000 | 100.000 |
+| Reparada, diagnóstico mayor | 50.000 | 30.000 | 50.000 |
+| Rechazada | 20.000 | 100.000 | 20.000 |
+| No reparable, sin diagnóstico | — | — | 0 |
+| Servicio rápido | — | 10.000 | 10.000 |
+
+- **Precio después de aprobado.** Bajar deja el evento y no cambia el estado. Subir cualquiera de los dos importes vuelve a presupuesto. En «Listo» solo puede bajar. En una orden rechazada o no reparable solo se puede bajar el diagnóstico.
+- **Bitácora.** Las notas no se editan. Una nota nueva puede anular otra, una sola vez; las dos se siguen viendo.
+- **Fotos.** Siempre en el bucket privado de R2, aunque las de productos sigan en Supabase. La ruta solo lleva ids. Las URL duran 10 minutos. Al borrar una foto, la cola de limpieza retira el archivo y su miniatura.
+- **Contraseña.** PIN, patrón (puntos del 1 al 9) o texto. Se guarda con AES-256-GCM, ligada a su cuenta y a su orden. Las listas y el detalle solo dicen si hay una. «Ver contraseña» deja el evento `UNLOCK_VIEWED`. Se borra al cancelar; al entregar, en F4-5.
+- **Búsqueda.** Todas las palabras deben coincidir. El número se puede escribir `12` u `OS-0012`. El teléfono, el IMEI y el serial se buscan desde 4 dígitos.
+
+### 17.3 Límites de esta fase
+
+- No hay ruta para corregir los datos de la recepción (color, IMEI, falla, accesorios) ni para borrar la contraseña sin cancelar la orden.
+- Los contadores salen de los estados del contrato: la maqueta R4 no está en el repositorio y no se pudo comparar.

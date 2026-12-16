@@ -21,6 +21,7 @@ import { makeOwnerStoreRouter } from "./routes/owner-store.routes";
 import { makeBusinessProfileRouter } from "./routes/business-profile.routes";
 import { makeSalesRouter } from "./routes/sales.routes";
 import { makeReceivablesRouter } from "./routes/receivables.routes";
+import { makeServiceOrderRouter } from "./routes/service-order.routes";
 import { apiErrorHandler, routeNotFound } from "./middlewares/error.middleware";
 import { rateLimit } from "express-rate-limit";
 
@@ -86,6 +87,8 @@ app.use("/api/store", makeOwnerStoreRouter());
 app.use("/api/business-profile", makeBusinessProfileRouter());
 app.use("/api/public/catalogs", publicCatalogRoutes);
 app.use("/api/orders", orderRoutes);
+// Servicio técnico (F4-2): /service-orders and /service-settings.
+app.use("/api", makeServiceOrderRouter());
 
 // C-8: /categories, /products, /product-images and /reviews (the catalog of before) answer 404 here.
 app.use(routeNotFound);

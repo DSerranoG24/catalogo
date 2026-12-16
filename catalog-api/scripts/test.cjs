@@ -33,6 +33,7 @@ const testFiles = [
   "src/services/inventory-units.test.ts",
   "src/services/warranties.test.ts",
   "src/services/service-secret.test.ts",
+  "src/services/service-orders.test.ts",
   "src/routes/inventory-v2.routes.test.ts",
   "src/scripts/report-product-image-orphans.test.ts",
   "src/services/product-image-cleanup.test.ts",
