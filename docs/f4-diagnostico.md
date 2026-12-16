@@ -291,7 +291,7 @@ Marca, modelo, color, estado físico, importes, fechas y estados se conservan.
 
 F4-7 debe ir después de F4-5: sin el cobro no hay con qué reemplazar los servicios.
 
-**F4-1 implementada** en la rama `f4-1` (sin publicar). Diferencias con esta propuesta:
+**F4-1 implementada y publicada** (`9a7f69c`, 16/12/2026). Diferencias con esta propuesta:
 
 - `service_order_parts` se llama `service_order_costs` y guarda repuestos y colegas (`PART`, `COLLEAGUE`). `colleagueName` está ahí, no en la orden.
 - Al cerrar la cuenta, IMEI y serial pasan al código anónimo de S-3, no a nulo. Al anonimizar un cliente sí quedan nulos.

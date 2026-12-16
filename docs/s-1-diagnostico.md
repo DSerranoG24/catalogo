@@ -376,7 +376,7 @@ Toda tabla nueva con datos personales (por ejemplo, las de F4) debe entrar en la
 
 ### 11.6 Servicio técnico (F4-1)
 
-Migración `20261215100000_service_orders`, rama `f4-1`, sin aplicar. Amplía `privacy_update_ok` con las tablas inmutables nuevas; el resto del mecanismo no cambia.
+Migración `20261215100000_service_orders`, aplicada en producción por el dueño y publicada (`9a7f69c`, 16/12/2026). Amplía `privacy_update_ok` con las tablas inmutables nuevas; el resto del mecanismo no cambia.
 
 | Tabla | Columnas | Al cerrar la cuenta | «Anonimizar cliente» |
 | --- | --- | --- | --- |

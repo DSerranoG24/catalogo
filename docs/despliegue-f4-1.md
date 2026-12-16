@@ -4,7 +4,9 @@ F4-1 crea en la base lo que necesita Servicio técnico y lo incluye desde el pri
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-1` sobre `main` (`375b136`, con C-10); incluye F4-0 | `20261215100000_service_orders` | **Sin aplicar y sin publicar** |
+| En `main` (`9a7f69c`); incluye F4-0 | `20261215100000_service_orders` | **Aplicada por el dueño y publicada** (16/12/2026) |
+
+**Verificación del dueño (16/12/2026):** la huella de cifras no cambió (61 ventas, 2.857.000 en total, 705 variantes, 1.971 unidades de stock y 6 clientes), las 6 tablas nuevas están vacías, hay 0 cuentas cerradas y la app funciona.
 
 ## Runbook
 
