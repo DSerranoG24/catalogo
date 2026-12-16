@@ -7,6 +7,7 @@ import express, { type NextFunction, type Response } from "express";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { r2Double } from "./local-r2-double";
+import { extractPdfText } from "./pdf-text";
 
 /**
  * Servicio técnico F4-2 (docs/service-contract.md): the API of the orders through HTTP, on real PostgreSQL with every migration and with a
@@ -256,6 +257,24 @@ async function main() {
       const { id, abandonDays } = await newOrder(); assert.deepEqual([abandonDays, (await db.serviceOrder.findUniqueOrThrow({ where: { id } })).termsSnapshot], [60, body.printedTerms]); assert.equal((await ok("GET", `/service-orders/${first}`)).order.abandonDays, 90);
       assert.equal((await call("GET", "/service-settings", undefined, other)).body.result.abandonDays, 90);
       const saved = await call("PUT", "/service-settings", { ...op(), ...body, expectedVersion: 1 }, other); assert.equal(saved.body.result.settings.version, 2, "an account without orders can save them too");
+    });
+    await check("«Comprobante de recibido»: a PDF with the copies of that day and its terms, without the password, the notes or the costs; not for a quick service nor another account", async () => {
+      const pdf = async (id: string, user = owner) => { const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/service-orders/${id}/receipt`, { headers: { "x-test-user": user } }); return { status: response.status, headers: response.headers, bytes: Buffer.from(await response.arrayBuffer()) }; };
+      const { id, number } = await newOrder({ diagnosticPrice: "20000", unlock: { kind: "PASSWORD", value: PASSWORD } }), before = await db.serviceOrder.findUniqueOrThrow({ where: { id } });
+      // What changes later in Mi negocio or in the settings is not in an order that was already received.
+      await db.businessProfile.update({ where: { ownerId: owner }, data: { businessName: "Otro nombre", nit: "111" } }); const { version } = await ok("GET", "/service-settings");
+      await ok("PUT", "/service-settings", { ...op(), printedTerms: "Condiciones nuevas", reminderDays: 5, abandonDays: 45, expectedVersion: version });
+      const { receipt, abandonDays } = (await ok("GET", `/service-orders/${id}`)).order; assert.deepEqual([receipt, abandonDays], [{ businessName: "Celulares Prueba", businessAddress: null, terms: "A los 60 días\nel equipo queda para el local." }, 60]);
+      const { status, headers, bytes } = await pdf(id), code = `OS-${String(number).padStart(4, "0")}`, text = extractPdfText(bytes);
+      assert.deepEqual([status, headers.get("content-type"), headers.get("cache-control"), headers.get("content-disposition"), headers.get("x-content-type-options")], [200, "application/pdf", "private, no-store", `attachment; filename="recibido-${code}.pdf"`, "nosniff"]);
+      for (const value of [code, "Celulares Prueba", "900123456-1", "Ana Ruiz", "Samsung Galaxy A36", "356938035643809", "R58X-77", "Cargador, SIM (Cable blanco)", "No enciende", "20.000", "el equipo queda para el local.", "60 días para"]) assert.ok(text.includes(value), `${value}\n${text}`);
+      // The password in any way that a PDF could carry it, and what is only for the workshop.
+      for (const value of [PASSWORD, "Clave-", "Rayón en la esquina", "Otro nombre", "Condiciones nuevas"]) assert.ok(!text.includes(value) && !bytes.includes(value), value);
+      assert.doesNotMatch(text, /contrase|patrón|v1\.k1/i);
+      assert.deepEqual(await db.serviceOrder.findUniqueOrThrow({ where: { id } }), before, "reading it writes nothing");
+      const json = async (id: string, user = owner) => { const { status, bytes } = await pdf(id, user); return [status, JSON.parse(bytes.toString()).error]; };
+      const quick = await db.serviceOrder.findFirstOrThrow({ where: { ownerId: owner, type: "QUICK" } });
+      assert.deepEqual([await json(id, other), await json(randomUUID()), await json("no-es-id"), await json(quick.id)], [[404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [409, "SERVICE_RECEIPT_UNAVAILABLE"]]);
     });
     await check("Another account: 404 in every route of the order, an empty list, and nothing changes", async () => {
       const before = await db.serviceOrder.findUniqueOrThrow({ where: { id: first } }), counts = () => Promise.all([db.serviceOrderEvent.count(), db.serviceOrderNote.count(), db.serviceOrderPhoto.count()]), was = await counts();

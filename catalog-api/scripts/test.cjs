@@ -66,6 +66,7 @@ const testFiles = [
   "src/middlewares/upload.middleware.test.ts",
   "src/utils/safe-log.test.ts",
   "src/services/quotation-pdf.test.ts",
+  "src/services/service-receipt-pdf.test.ts",
   "src/repositories/order-quotation.test.ts",
   "src/controllers/quotation.controller.test.ts",
   "src/schemas/quotation-fields.test.ts",

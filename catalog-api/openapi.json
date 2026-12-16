@@ -5819,7 +5819,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "F4-3: parts ({id,itemId,name,sku,quantity,unitCost,amount,status USED o RETURNED,usedAt,returnedAt,returnReason}), costs {parts,total,withoutCost} y provisionalProfit (customerPays menos costs.total; null mientras customerPays lo sea). Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
+        "description": "F4-4: receipt {businessName,businessAddress,terms}, la copia del día en que se recibió. F4-3: parts ({id,itemId,name,sku,quantity,unitCost,amount,status USED o RETURNED,usedAt,returnedAt,returnReason}), costs {parts,total,withoutCost} y provisionalProfit (customerPays menos costs.total; null mientras customerPays lo sea). Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
       }
     },
     "/api/service-orders/{id}/diagnose": {
@@ -6258,6 +6258,47 @@
           }
         ],
         "description": "Hasta F4-5 responde siempre 409 y no cambia nada."
+      }
+    },
+    "/api/service-orders/{id}/receipt": {
+      "get": {
+        "summary": "Descargar el comprobante de recibido (PDF)",
+        "responses": {
+          "200": {
+            "description": "El PDF, como adjunto recibido-OS-0001.pdf",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_RECEIPT_UNAVAILABLE (servicio rápido)"
+          },
+          "503": {
+            "description": "SERVICE_RECEIPT_BUSY"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "description": "F4-4. Solo con la sesión del dueño: no hay enlace público. Usa la copia de los datos del negocio y de las condiciones que guardó la orden, y el logo actual de Mi negocio. Nunca incluye la contraseña, las notas internas ni los costos."
       }
     },
     "/api/service-orders/{id}/notes": {

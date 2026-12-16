@@ -6,7 +6,9 @@ import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../midd
 import { approveServiceOrderSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
   serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { makeServiceOrderService, type ServiceOrderService } from "../services/service-order.service";
-import { ServiceOrderError } from "../services/service-orders";
+import { orderCode, ServiceOrderError } from "../services/service-orders";
+import { generateServiceReceiptPdf } from "../services/service-receipt-pdf";
+import { loadCurrentQuotationLogo } from "../services/quotation-logo";
 import { ServiceSecretError } from "../services/service-secret";
 import { r2FileId } from "../services/storage-path";
 import { createPrivatePhotoUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
@@ -35,6 +37,8 @@ export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
   SERVICE_INTAKE_UNCHANGED: [409, "No hay nada que corregir: los datos son los que ya tiene la orden."],
   SERVICE_INTAKE_FIELD: [409, "Ese dato no se puede corregir en esta orden."],
   SERVICE_DELIVERY_NOT_AVAILABLE: [409, "Entregar y cobrar todavía no está disponible. La orden sigue como está."],
+  SERVICE_RECEIPT_UNAVAILABLE: [409, "Un servicio rápido no deja comprobante de recibido: el equipo no se queda en el taller."],
+  SERVICE_RECEIPT_BUSY: [503, "Se están preparando otros comprobantes. Intenta de nuevo en unos segundos."],
   SERVICE_PART_NOT_FOUND: [404, "No encontramos ese repuesto."],
   SERVICE_PART_REQUIRED: [409, "Ese producto no es un repuesto. Pásalo a Repuestos para usarlo en una orden."],
   SERVICE_PART_ARCHIVED: [409, "Ese repuesto está archivado."],
@@ -70,8 +74,9 @@ const privateFiles: ServicePhotoFiles = { upload: uploadInventoryImage, remove: 
 type Detail = Awaited<ReturnType<ServiceOrderService["detail"]>>;
 
 /** /api/service-orders and /api/service-settings (docs/service-contract.md, 17): always the orders of the session's account. */
-export function makeServiceOrderRouter(service: ServiceOrderService = makeServiceOrderService(), authentication = authenticate, files: ServicePhotoFiles = privateFiles) {
+export function makeServiceOrderRouter(service: ServiceOrderService = makeServiceOrderService(), authentication = authenticate, files: ServicePhotoFiles = privateFiles, loadLogo = loadCurrentQuotationLogo) {
   const router = Router();
+  let receipts = 0;
   /** The detail for the panel: each photo with two URLs of ten minutes instead of its path. If they cannot be signed, the rest of the order is still there. */
   async function view({ photos, ...order }: Detail) {
     let large = new Map<string, string>(), small = large;
@@ -82,7 +87,7 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   const answer = async <T extends { order: Detail }>({ order, ...rest }: T) => ({ ...rest, order: await view(order) });
   const send = (res: Response, code: string, details: Record<string, unknown> = {}, text?: string) => res.status(SERVICE_ORDER_ERRORS[code]![0]).json({ error: code, message: text ?? SERVICE_ORDER_ERRORS[code]![1], ...details });
 
-  const route = (work: (owner: string, req: AuthenticatedRequest) => Promise<unknown>, query = false) => async (req: AuthenticatedRequest, res: Response) => {
+  const route = (work: (owner: string, req: AuthenticatedRequest, res: Response) => Promise<unknown>, query = false) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.sendStatus(401);
     try {
@@ -90,7 +95,9 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
       if (req.params.id !== undefined && !z.uuid().safeParse(req.params.id).success) return send(res, "SERVICE_ORDER_NOT_FOUND");
       if (req.params.photoId !== undefined && !z.uuid().safeParse(req.params.photoId).success) return send(res, "SERVICE_PHOTO_NOT_FOUND");
       if (req.params.costId !== undefined && !z.uuid().safeParse(req.params.costId).success) return send(res, "SERVICE_PART_NOT_FOUND");
-      return res.json({ result: await work(req.user.id, req) });
+      const result = await work(req.user.id, req, res);
+      // A file (the receipt) has its own answer.
+      return res.headersSent ? undefined : res.json({ result });
     } catch (error) {
       // Only the names of the fields, never what was written in them.
       if (error instanceof z.ZodError) return query ? send(res, "INVALID_SERVICE_QUERY") : send(res, "INVALID_SERVICE_INPUT", { fields: [...new Set(error.issues.map(issue => issue.path.filter(key => typeof key === "string").join(".")).filter(Boolean))] });
@@ -112,6 +119,16 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.get("/service-orders/summary", authentication, route(owner => service.summary(owner)));
   router.post("/service-orders", authentication, route(async (owner, req) => answer(await service.create(owner, parseCreateServiceOrder(req.body)))));
   router.get("/service-orders/:id", authentication, route(async (owner, req) => ({ order: await view(await service.detail(owner, id(req))) })));
+
+  /** F4-4: «Comprobante de recibido». Only with the session of the account: there is no public link, it has data of the customer. */
+  router.get("/service-orders/:id/receipt", authentication, route(async (owner, req, res) => {
+    if (receipts >= 2) { res.set("Retry-After", "5"); throw new ServiceOrderError("SERVICE_RECEIPT_BUSY"); }
+    receipts++;
+    try {
+      const { receipt, logo } = await service.receiptData(owner, id(req)), bytes = await generateServiceReceiptPdf(receipt, await loadLogo(logo));
+      res.set({ "X-Content-Type-Options": "nosniff", "Content-Disposition": `attachment; filename="recibido-${orderCode(receipt.number)}.pdf"` }).type("application/pdf").send(bytes);
+    } finally { receipts--; }
+  }));
 
   const steps = { diagnose: service.diagnose, start: service.start, "not-repairable": service.notRepairable, ready: service.ready };
   for (const [path, work] of Object.entries(steps)) router.post(`/service-orders/:id/${path}`, authentication, route(async (owner, req) => answer(await work(owner, id(req), stepServiceOrderSchema.parse(req.body)))));

@@ -104,6 +104,13 @@ async function main() {
       await quick("Cable", [{ price: "15000" }]); assert.equal(await outOf(), 1, "a product");
       const old = await quick("Cable viejo", [{ price: "9000" }]); assert.equal(await outOf(), 2, "another product");
       await ok("POST", `/inventory/products/${old.id}/archive`, { ...op(), expectedVersion: old.version }); assert.equal(await outOf(), 1, "archived");
+      // F4-4: the same with «Stock bajo».
+      const low = async () => (await ok("GET", "/dashboard/summary?days=7")).attention.lowStockCount as number, before = await low();
+      const scarce = await quick("Vidrio templado", [{ price: "9000" }]), { id } = scarce.variants[0]; const left = (stock: number) => db.inventoryItem.update({ where: { id }, data: { stock, minimumStock: 3 } });
+      await left(1); assert.equal(await low(), before + 1, "one left of three"); await left(0);
+      await ok("POST", `/inventory/products/${scarce.id}/archive`, { ...op(), expectedVersion: (await db.inventoryProduct.findUniqueOrThrow({ where: { id: scarce.id } })).version }); 
+      // Archiving needs no stock; a cancelled sale can put a unit back later.
+      await left(1); assert.deepEqual([await low(), await outOf()], [before, 1], "archived"); await left(0);
     });
 
     await check("Entry with its cost: adds stock, its cost becomes the reference; only for parts", async () => {

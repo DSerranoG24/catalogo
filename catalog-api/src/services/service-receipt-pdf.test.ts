@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { extractPdfText } from "../scripts/pdf-text";
+import { generateServiceReceiptPdf, pickupText, ServiceReceipt } from "./service-receipt-pdf";
+
+const fixture: ServiceReceipt = {
+  number: 142, receivedAt: new Date("2026-12-16T15:12:00Z"),
+  seller: { name: "Celulares Prueba", phone: "6011234567", address: "Calle 1 # 2-3", nit: "900123456-1" },
+  terms: "Revisa tu equipo al recibirlo.", abandonDays: 60, customer: { name: "Ana Ruiz", phone: "3001234567" },
+  device: { name: "Samsung Galaxy A54", color: "Negro", imei: "356938035643809", serial: null },
+  accessories: ["CASE", "SIM"], accessoriesNote: "Forro azul", checklist: { powersOn: "FAIL", screen: "OK", scratches: "FAIL", moisture: "OK" },
+  reportedFault: "No enciende desde ayer", diagnosticPrice: 20000n,
+};
+
+test("the receipt has the order, the business, the customer, the device, its condition and the terms", async () => {
+  const pdf = await generateServiceReceiptPdf(fixture), text = extractPdfText(pdf);
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  for (const value of ["OS-0142", "16 de diciembre de 2026", "10:12", "Celulares Prueba", "900123456-1", "6011234567", "Calle 1 # 2-3", "Ana Ruiz", "3001234567", "Samsung Galaxy A54", "Negro", "356938035643809", "Forro, SIM (Forro azul)", "Con da\u00f1o", "S\u00ed tiene", "No tiene", "No se prob\u00f3", "No enciende desde ayer", "20.000", "Revisa tu equipo", "60 d\u00edas para"]) assert.ok(text.includes(value), `${value}\n${text}`);
+  assert.equal((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length, 1, "a normal one fits in a page");
+});
+
+test("nothing that is only for the workshop is printed, even if somebody passes the whole order", async () => {
+  const order = { ...fixture, unlock: { kind: "PASSWORD", value: "Clave-77" }, unlockSecret: "v1.k1.secreto", hasUnlockCode: true, intakeNotes: "Nota-interna", costs: { total: "90000" }, provisionalProfit: "70000" };
+  const text = extractPdfText(await generateServiceReceiptPdf(order));
+  assert.doesNotMatch(text, /Clave|v1\.k1|secreto|contrase|patr[o\u00f3]n|Nota-interna|90\.?000|70\.?000|costo|ganancia/i);
+});
+
+test("without business data, terms, accessories or diagnosis it is still complete; the limit is always said", async () => {
+  const text = extractPdfText(await generateServiceReceiptPdf({ ...fixture, seller: { name: null, phone: null, address: null, nit: null }, terms: null, accessories: [], accessoriesNote: null, checklist: {}, diagnosticPrice: null, abandonDays: 1 }));
+  for (const value of ["Servicio t\u00e9cnico", "deja: ninguno", "1 d\u00eda para"]) assert.ok(text.includes(value), value);
+  assert.doesNotMatch(text, /null|undefined|NIT|estimado|ESTIMADO/); assert.match(pickupText(90), /90 días/);
+});
+
+test("the longest fault and terms go on in other pages, with nothing lost", async () => {
+  const pdf = await generateServiceReceiptPdf({ ...fixture, reportedFault: "Falla larga. ".repeat(76) + "FIN-FALLA", terms: Array.from({ length: 180 }, (_, index) => `Condición ${index}.`).join("\n") + "\nFIN-CONDICIONES" });
+  const text = extractPdfText(pdf), pages = (pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length;
+  for (const value of ["FIN-FALLA", "Condici\u00f3n 90.", "FIN-CONDICIONES", "60 d\u00edas para", "Firma del cliente", `${pages}/${pages}`]) assert.ok(text.includes(value), value);
+  assert.ok(pages >= 3 && pages <= 7, String(pages));
+});

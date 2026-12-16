@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
+import { extractPdfText } from "../scripts/pdf-text";
 import { generateQuotationPdf, QuotationDocument } from "./quotation-pdf";
 import { quotationBaseUrl, quotationLabel, quotationUrl } from "./quotation-data";
 import { loadCurrentQuotationLogo } from "./quotation-logo";
@@ -14,16 +14,6 @@ export const quotationFixture: QuotationDocument = {
   customerName: "Cliente de prueba", customerPhone: "3000000001", customerAddress: "Dirección de prueba",
   total: 5000n, items: [{ productName: "Producto original", quantity: 2, unitPrice: 2500n, subtotal: 5000n }],
 };
-
-function extractPdfText(pdf: Buffer): string {
-  const raw = pdf.toString("latin1");
-  return [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map(match => {
-    try {
-      const content = inflateSync(Buffer.from(match[1] ?? "", "latin1")).toString("latin1");
-      return [...content.matchAll(/<([0-9a-f]+)>/gi)].map(m => Buffer.from(m[1] ?? "", "hex").toString("latin1")).join("");
-    } catch { return ""; }
-  }).join("\n");
-}
 
 test("quotation PDF contains persisted seller, customer, line prices, total and fixed validity", async () => {
   const pdf = await generateQuotationPdf(quotationFixture);

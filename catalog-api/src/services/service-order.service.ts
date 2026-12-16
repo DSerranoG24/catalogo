@@ -15,6 +15,7 @@ import { findOrCreateModel, type EventDraft } from "../repositories/item-compati
 import { bogotaToday } from "./receivables";
 import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { costsView, partOptions, returnPart, settleParts, usePart, type PartDecision } from "./service-order-parts";
+import type { ServiceReceipt } from "./service-receipt-pdf";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 
 /**
@@ -104,6 +105,8 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       ...costsView(order, order.costs),
       approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
       cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
+      // F4-4: what the receipt and the messages say of the business: the copy of the day of the reception.
+      receipt: { businessName: order.sellerNameSnapshot, businessAddress: order.sellerAddressSnapshot, terms: order.termsSnapshot },
       createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
       history: order.events.map(row => ({ id: row.id, action: row.action, fromStatus: row.fromStatus, toStatus: row.toStatus, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice),
         reason: row.reason, changes: intakeChangesView(row.changes), actorId: row.actorId, actorName: row.actor.name, createdAt: iso(row.createdAt) })),
@@ -152,6 +155,18 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
 
   return {
     detail,
+    /** F4-4: the data of «Comprobante de recibido», one by one: the password, the notes and the costs are not even read. `logo`: the current one, as in the quotations. */
+    async receiptData(ownerId: string, id: string): Promise<{ receipt: ServiceReceipt; logo: string | null }> {
+      const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { type: true, number: true, createdAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true, termsSnapshot: true, abandonDays: true,
+        customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true } });
+      if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
+      if (order.type === "QUICK") fail("SERVICE_RECEIPT_UNAVAILABLE");
+      return { logo: (await datosDelNegocio(ownerId, database)).logoUrl, receipt: {
+        number: order.number, receivedAt: order.createdAt, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
+        terms: order.termsSnapshot, abandonDays: order.abandonDays, customer: { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot },
+        device: { name: [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" "), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
+        accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: (order.intakeChecklist ?? {}) as Record<string, string>, reportedFault: order.reportedFault, diagnosticPrice: order.diagnosticPrice } };
+    },
     async list(ownerId: string, query: ServiceOrderListQuery) {
       // Each order has its own days, so the ones past them are asked first.
       const late = query.group === "toAbandon" ? (await database.$queryRaw<{ id: string }[]>`SELECT id FROM service_orders WHERE "ownerId" = ${ownerId} AND status = 'READY'

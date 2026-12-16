@@ -1,7 +1,7 @@
 // Narrow declaration for the PDFKit APIs used here. No extra @types dependency is installed.
 declare module "pdfkit" {
   import { Readable } from "node:stream";
-  type TextOptions = { width?: number; align?: "left" | "right" | "center"; lineGap?: number };
+  type TextOptions = { width?: number; align?: "left" | "right" | "center"; lineGap?: number; lineBreak?: boolean };
   export class PDFDocument extends Readable {
     constructor(options?: { size?: string; margin?: number; bufferPages?: boolean; compress?: boolean; info?: { Title?: string; Author?: string; CreationDate?: Date } });
     y: number;
@@ -11,10 +11,11 @@ declare module "pdfkit" {
     fillColor(color: string): this;
     text(value: string, x?: number, y?: number, options?: TextOptions): this;
     heightOfString(value: string, options?: TextOptions): number;
-    image(bytes: Buffer, x: number, y: number, options?: { fit?: [number, number] }): this;
+    image(bytes: Buffer, x: number, y: number, options?: { fit?: [number, number]; align?: "left" | "right" | "center" }): this;
     moveTo(x: number, y: number): this;
     lineTo(x: number, y: number): this;
     strokeColor(color: string): this;
+    lineWidth(width: number): this;
     stroke(): this;
     addPage(): this;
     bufferedPageRange(): { start: number; count: number };
