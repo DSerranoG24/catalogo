@@ -766,6 +766,7 @@ Código: `src/services/inventory-photos.ts` (la regla única), `src/services/sto
 
 - `variantPhotos(referencia, variante)`: las fotos propias de la variante; si no tiene, las generales. **Nunca se mezclan.** Devuelve también el origen: `VARIANT`, `GENERAL` o `NONE`.
 - `cardPhoto(referencia, variantes)`: la principal general; si no hay, la principal de la primera variante (de las que están en la tienda) con foto.
+- **C-10:** la página del producto muestra esa misma foto mientras no se elige una variante, también cuando todas tienen foto propia y ninguna usa la general. La lista de Vender lee `cardImage`, como Inventario.
 - La usan la elegibilidad de la tienda (`NO_PHOTO` = origen `NONE`), la API pública (fotos de cada variante y de la tarjeta), la lista y la ficha de Inventario, la búsqueda de Vender y la vista previa de Catálogo.
 - Consecuencia: **una variante sin fotos propias entra en la tienda si la referencia tiene una foto general**, y sale al quitar la última.
 

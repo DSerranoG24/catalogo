@@ -14,7 +14,7 @@ const object = (bytes, type = "image/webp") => ({ bytes, type, cacheControl: "ma
 const both = { extension: "webp", files: () => ({ "": large, ".thumb": little }) };
 
 await lightPhotosStack(async ({ db, owner, storage, folder, evaluate, poll, wait, viewport, go, setFile, command, errors, apiUrl }) => {
-  const { catalog } = await seedPhotos({ db, owner, storage }, { photo: both, logo: both, banner: { extension: "webp", files: () => ({ "": large }) } });
+  const { catalog, big } = await seedPhotos({ db, owner, storage }, { photo: both, logo: both, banner: { extension: "webp", files: () => ({ "": large }) } });
   const settle = async () => { let last = -1, since = Date.now(); while (Date.now() - since < 1500) { if (storage.served.length !== last) { last = storage.served.length; since = Date.now(); } await wait(100); } };
   const taken = () => storage.served.splice(0).map(file => file.path);
   const bottom = () => evaluate(`(async()=>{for(let turn=0;turn<40;turn++){let moved=false;for(const e of [document.scrollingElement,...document.querySelectorAll('*')]){if(e.scrollHeight>e.clientHeight+4&&(e===document.scrollingElement||/auto|scroll/.test(getComputedStyle(e).overflowY))){const before=e.scrollTop;e.scrollTop+=700;moved||=e.scrollTop!==before}}await new Promise(r=>setTimeout(r,120));if(!moved)break}})()`);
@@ -84,6 +84,28 @@ await lightPhotosStack(async ({ db, owner, storage, folder, evaluate, poll, wait
   await go(`/c/${catalog.publicId}/producto/${product.id}`, "document.querySelector('h1')"); await poll(() => evaluate("[...document.images].some(image=>image.complete&&image.naturalWidth>400)"), 30000, "large photo"); await bottom(); await settle(); const page = taken();
   assert.equal(page.filter(file => !isSmall(file) && !without.has(file)).length, 1, page.join("\n")); assert.ok(page.filter(isSmall).length >= 2, page.join("\n"));
   passed.push("el detalle público descarga grande solo la foto que se ve; la tira de fotos y el logo, en miniatura");
+
+  // 7. C-10: a product whose 67 variants all have their own photo, with general photos and without them. The first variant has no price: it is not in
+  // the store, so the photo is the one of the second.
+  const [first, second] = await db.inventoryItem.findMany({ where: { productId: big.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 2, include: { images: true } });
+  await db.itemCommercialTerms.delete({ where: { itemId: first.id } });
+  const cover = (await db.inventoryProductImage.findFirstOrThrow({ where: { productId: big.id, isPrimary: true } })).storagePath;
+  const shows = async (url, scope, file) => {
+    await go(url, scope);
+    await poll(() => evaluate(`(()=>{const root=${scope};root.scrollIntoView();return !root.textContent.includes('Fotografía por añadir')&&[...root.querySelectorAll('img')].some(i=>i.src.includes(${JSON.stringify(file)})&&i.complete&&i.naturalWidth>0)})()`), 30000, `${url}: the photo of the card`);
+  };
+  await viewport(1440);
+  for (const [expected, why] of [[cover, "general"], [second.images[0].storagePath, "without general photos"]]) {
+    if (why !== "general") await db.inventoryProductImage.deleteMany({ where: { productId: big.id } });
+    const card = `[...document.querySelectorAll('[data-product-card]')].find(e=>e.textContent.includes('Aa Funda con 67 modelos'))`;
+    await shows(`/c/${catalog.publicId}`, card, small(expected));
+    // Nothing chosen yet: with more than 12 variants the buyer chooses.
+    await shows(`/c/${catalog.publicId}/producto/${big.id}`, "document.querySelector('main')", expected);
+    await shows("/dashboard/catalogo", `document.querySelector('[data-store-row="${big.id}"]')`, small(expected));
+    await shows("/dashboard/inventario?q=Aa%20Funda", `document.querySelector('[data-product-row="${big.id}"]')`, small(expected));
+    await shows("/dashboard/ventas", `document.querySelector('[data-product-group="${big.id}"]')`, small(expected));
+  }
+  passed.push("un producto con todas las variantes con foto propia muestra la general y, sin ella, la de la primera variante en la tienda: tarjeta, página, Catálogo, Inventario y Vender");
   assert.ok((await fetch(`${apiUrl}/public/catalogs/${catalog.publicId}`)).ok);
   assert.deepEqual(errors, []);
 }).catch(error => { for (const line of passed) console.log(`✓ ${line}`); console.error(error); process.exit(1); });

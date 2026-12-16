@@ -75,3 +75,12 @@ console.log("sell catalog: ok");
   assert.deepEqual(groupServesFor(parseSellProducts({ result: { products: [product("p1", "QUANTITY", [v("a", "1", 1)])] } }).groups[0]), [], "without a search, or an API before I-10");
 }
 console.log("I-10: «sirve para» in Vender: ok");
+// C-10: the list of Vender uses the photo the server chose for the card, not the first variant that has one; a variant keeps its own.
+{
+  const row = change => ({ success: true, result: { hasMore: false, products: [{ id: "p", name: "Funda", kind: "QUANTITY", variants: [{ id: "a", sku: "A", imageUrl: "https://x.invalid/a" }, { id: "b", sku: "B", imageUrl: "https://x.invalid/b" }], ...change }] } });
+  const photo = change => parseSellProducts(row(change)).groups[0].imageUrl;
+  assert.equal(photo({ cardImage: { imageUrl: "https://x.invalid/b", source: "VARIANT" }, primaryImage: null }), "https://x.invalid/b");
+  assert.equal(photo({ primaryImage: { imageUrl: "https://x.invalid/old" } }), "https://x.invalid/old"); assert.equal(photo({ cardImage: null }), null);
+  assert.deepEqual(parseSellProducts(row({ cardImage: { imageUrl: "https://x.invalid/b" } })).groups[0].variants.map(variant => variant.imageUrl), ["https://x.invalid/a", "https://x.invalid/b"]);
+  console.log("SELL_CARD_PHOTO_OK");
+}

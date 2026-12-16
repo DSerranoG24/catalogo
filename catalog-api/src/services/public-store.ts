@@ -153,9 +153,12 @@ export function storePage(catalog: StoreCatalog, references: StoreReferenceWithV
   };
 }
 
+/** The files of the page of a product: its cover (C-10: no variant shows the general photos when all have their own), the ones of each variant and the logo. */
 export function productPaths(catalog: StoreCatalog, reference: StoreReferenceWithVariants) {
+  const variants = eligibleVariants(reference), cover = cardPhoto(reference, variants);
   return [
-    ...eligibleVariants(reference).flatMap(variant => variantPhotos(reference, variant).photos.map(image => image.storagePath)),
+    ...(cover ? [cover.storagePath] : []),
+    ...variants.flatMap(variant => variantPhotos(reference, variant).photos.map(image => image.storagePath)),
     ...(catalog.logoUrl ? [catalog.logoUrl] : []),
   ];
 }

@@ -9,7 +9,8 @@ import { createPublicOrder } from "../repositories/order.repository";
 import { createPublicOrderSchema, storeQuoteSchema } from "../schemas/order.schema";
 import { toDbDate } from "./expense-dates";
 import { bestAvailability, publicAvailability } from "./public-availability";
-import { productPage, resolveVariantCart, StoreCartError, storePage, variantLabel, variantOrder, type CartVariant, type StoreCatalog, type StoreReferenceWithVariants, type StoreVariant } from "./public-store";
+import { ownerStoreRow } from "./owner-store";
+import { productPage, productPaths, resolveVariantCart, StoreCartError, storePage, storePaths, variantLabel, variantOrder, type CartVariant, type StoreCatalog, type StoreReferenceWithVariants, type StoreVariant } from "./public-store";
 import { eligibleVariants, storeState, variantExclusions } from "./store-eligibility";
 
 const DAY = "2026-12-07";
@@ -293,4 +294,18 @@ test("createPublicOrder reads only variants of the owner, saves the copy and ans
   receipt = { id: "before" };
   assert.deepEqual(await createPublicOrder("public", old, database), receipt, "an order created before the deployment is not asked again");
   assert.equal(saved.length, 1);
+});
+
+test("C-10: every photo a page shows is signed, also when every variant has its own", async () => {
+  // The first one has no price: it is not in the store, so the card takes the photo of the next one.
+  const variants = [variant("v1", { commercialTerms: null }), variant("v2", { images: [image("v2-a"), image("v2-b")] }), variant("v3")];
+  for (const [images, expected] of [[[], "v2-a"], [[image("general")], "general"]] as const) {
+    const row = reference("r", { images: [...images], variants }), signer = (paths: string[]) => { const known = new Set(paths); return (path: string) => known.has(path) ? `https://example.invalid/${path}` : null; };
+    const url = `https://example.invalid/owner/inventory/${expected}.webp`;
+    assert.deepEqual(storePage(catalog(), [row], DAY, signer(storePaths(catalog(), [row]))).products[0]!.images.map(photo => photo.url), [url], `card: ${expected}`);
+    const page = productPage(row, DAY, signer(productPaths(catalog(), row)))!;
+    assert.deepEqual(page.images.map(photo => photo.url), [url], `page, before choosing: ${expected}`);
+    assert.deepEqual(page.variants.map(item => item.images.length), [2, 1]);
+    assert.equal(ownerStoreRow(row, DAY).imagePath, `owner/inventory/${expected}.webp`, "the panel shows the same photo");
+  }
 });

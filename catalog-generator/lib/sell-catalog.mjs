@@ -22,8 +22,10 @@ function variant(raw, product, stock) {
     // I-10: the models the search found it by («sirve para A37»); [] without a search or before I-10.
     servesFor: Array.isArray(raw.matchedModels) ? raw.matchedModels.filter(text) : [] };
 }
+// C-10: the photo of the card as the server chose it: the search sends `imageUrl`; the list, `cardImage` (`primaryImage` before I-8a).
+const cardUrl = raw => [raw.imageUrl, raw.cardImage?.imageUrl, raw.primaryImage?.imageUrl].find(text) ?? null;
 function group(raw, variants) {
-  const product = { id: raw.id, name: raw.name, kind: KINDS.includes(raw.kind) ? raw.kind : "QUANTITY", imageUrl: text(raw.imageUrl) ? raw.imageUrl : object(raw.primaryImage) && text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null,
+  const product = { id: raw.id, name: raw.name, kind: KINDS.includes(raw.kind) ? raw.kind : "QUANTITY", imageUrl: cardUrl(raw),
     categoryId: object(raw.category) && text(raw.category.id) ? raw.category.id : null };
   return { ...product, variants: variants.map(entry => variant(entry, product, entry.stock ?? entry.available)).filter(Boolean) };
 }
