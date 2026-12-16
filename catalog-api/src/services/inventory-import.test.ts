@@ -11,8 +11,8 @@ const rows = (...values: Values[]): ImportRow[] => values.map((entry, index) => 
 const item = (changes: Partial<StateItem> & { id: string }): StateItem => ({ productId: "p1", name: "Forro · Samsung A36", sku: "FOR-A36", barcode: null, attributes: [{ name: "Modelo", value: "Samsung A36" }], condition: "NEW", warrantyDays: 0, minimumStock: 2, stock: 4, dataVersion: 3,
   price: "25000", cost: "9000", termsVersion: 2, offerPrice: null, models: [], ...changes });
 const state = (changes: Partial<ImportState> = {}): ImportState => ({
-  products: [{ id: "p1", name: "Forro", kind: "QUANTITY", archived: false, category: "Forros", brand: "Acme", description: null }, { id: "p2", name: "Samsung Galaxy A36", kind: "UNIT", archived: false, category: null, brand: null, description: null },
-    { id: "p3", name: "Cambio de pantalla", kind: "SERVICE", archived: false, category: null, brand: null, description: null }, { id: "p4", name: "Viejo", kind: "QUANTITY", archived: true, category: null, brand: null, description: null }],
+  products: [{ id: "p1", name: "Forro", kind: "QUANTITY", archived: false, category: "Forros", brand: "Acme", description: null, internalUse: false }, { id: "p2", name: "Samsung Galaxy A36", kind: "UNIT", archived: false, category: null, brand: null, description: null, internalUse: false },
+    { id: "p3", name: "Cambio de pantalla", kind: "SERVICE", archived: false, category: null, brand: null, description: null, internalUse: false }, { id: "p4", name: "Viejo", kind: "QUANTITY", archived: true, category: null, brand: null, description: null, internalUse: false }],
   items: [item({ id: "i1" }), item({ id: "i2", name: "Forro · iPhone 13", sku: "FOR-13", barcode: "770001", attributes: [{ name: "Modelo", value: "iPhone 13" }], price: null, cost: null, termsVersion: null }),
     item({ id: "i3", productId: "p2", name: "Samsung Galaxy A36 · Negro · 128 GB", sku: "GAL-N128", attributes: [{ name: "Color", value: "Negro" }, { name: "Capacidad", value: "128 GB" }] }),
     item({ id: "i4", productId: "p3", name: "Cambio de pantalla", sku: "SERV", attributes: [], cost: null }), item({ id: "i5", productId: "p4", name: "Viejo", sku: "VIEJO", attributes: [] })],
@@ -32,11 +32,11 @@ test("numbers as they are written in Colombia and by Excel", () => {
 test("rows that share «Producto» are one new reference with its variants, its data taken from the first row that has them", () => {
   const result = plan(rows({ product: "Vidrio 9H", variant: "Samsung A36", price: "15.000", cost: "4000", entry: "10", category: "Vidrios", minimumStock: "3" }, { product: "Otro" }, { product: " vidrio  9h ", variant: "iPhone 13", brand: "Acme", price: "15000" }));
   assert.deepEqual(result.map(row => row.actions), [["CREATE_PRODUCT", "STOCK"], ["CREATE_PRODUCT"], ["ADD_VARIANT"]]);
-  assert.deepEqual(result[0]!.write!.product, { name: "Vidrio 9H", kind: "QUANTITY", category: "Vidrios", brand: "Acme", description: null });
+  assert.deepEqual(result[0]!.write!.product, { name: "Vidrio 9H", kind: "QUANTITY", category: "Vidrios", brand: "Acme", description: null, internalUse: false });
   assert.equal(result[0]!.write!.productId, result[2]!.write!.productId); assert.notEqual(result[0]!.write!.productId, result[1]!.write!.productId);
   assert.deepEqual(result[2]!.write!.variant, { name: "Vidrio 9H · iPhone 13", sku: "VID9H-IPH13", barcode: null, attributes: [{ name: "Modelo", value: "iPhone 13" }], condition: "NEW", warrantyDays: 0, minimumStock: 0 });
   assert.deepEqual(result[0]!.entry, { quantity: 10, unitCost: "4000", stockBefore: 0 }); assert.deepEqual(result[1]!.write!.variant!.attributes, []); assert.deepEqual(notes(result[1]!), ["price:WITHOUT_PRICE"]);
-  assert.deepEqual(importSummary(result, ["Forros"]), { rows: 3, withErrors: 0, withWarnings: 1, unchanged: 0, newProducts: 2, newVariants: 3, updates: 0, details: 0, entries: 1, units: 10, valueAtCost: "40000", compatibilities: 0, newModels: [], newCategories: ["Vidrios"], repeatedEntries: 0 });
+  assert.deepEqual(importSummary(result, ["Forros"]), { rows: 3, withErrors: 0, withWarnings: 1, unchanged: 0, newProducts: 2, newVariants: 3, updates: 0, details: 0, moves: 0, entries: 1, units: 10, valueAtCost: "40000", compatibilities: 0, newModels: [], newCategories: ["Vidrios"], repeatedEntries: 0 });
 });
 
 test("an existing variant: prices, cost, minimum, an entry that adds up, and nothing when nothing changes", () => {
@@ -76,7 +76,7 @@ test("every error names its column and says what is missing", () => {
   for (const [values, code] of cases) { const row = one(values); assert.deepEqual(codes(row), [code], JSON.stringify(values).slice(0, 80)); assert.equal(row.write, null); assert.deepEqual(row.actions, []); for (const issue of row.errors) assert.ok(/^[«a-záéíóú]/.test(issue.message) && !/[A-Z]{2,}_/.test(issue.message), issue.message); }
   assert.equal(one({ product: "Nuevo", entry: "3", price: "5" }).errors[0]!.message, "falta el costo porque hay stock");
   for (const code of ["FORMULA", "DATE", "BOOLEAN", "CELL_ERROR"] as const) assert.deepEqual(codes(planImport([{ row: 2, values: { product: "Nuevo" }, issues: [{ field: "price", code }] }], state())[0]!), [`price:${code}`]);
-  const ambiguous = state({ products: [...state().products, { id: "p9", name: "forro", kind: "QUANTITY", archived: false, category: null, brand: null, description: null }] });
+  const ambiguous = state({ products: [...state().products, { id: "p9", name: "forro", kind: "QUANTITY", archived: false, category: null, brand: null, description: null, internalUse: false }] });
   assert.deepEqual(codes(one({ product: "Forro", variant: "Nuevo" }, ambiguous)), ["product:PRODUCT_AMBIGUOUS"]); assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", price: "1" }, ambiguous)), [], "its SKU says which one");
 });
 
@@ -114,9 +114,9 @@ function unzip(bytes: Buffer) {
   }
   return files;
 }
-test("the template: the 16 columns, the second sheet with the real example, and the example itself imports without errors", () => {
+test("the template: the 17 columns, the second sheet with the real example, and the example itself imports without errors", () => {
   const files = unzip(templateXlsx()), sheet = files.get("xl/worksheets/sheet1.xml")!, help = files.get("xl/worksheets/sheet2.xml")!;
-  assert.deepEqual([...sheet.matchAll(/<t [^>]*>([^<]*)<\/t>/g)].map(match => match[1]), ["Producto", "Tipo", "Categoría", "Marca", "Descripción", "Atributo", "Variante", "Código (SKU)", "Código de barras", "Precio", "Costo", "Stock mínimo", "Garantía (días)", "Condición", "Stock inicial / Entrada", "También sirve para"]);
+  assert.deepEqual([...sheet.matchAll(/<t [^>]*>([^<]*)<\/t>/g)].map(match => match[1]), ["Producto", "Sección", "Tipo", "Categoría", "Marca", "Descripción", "Atributo", "Variante", "Código (SKU)", "Código de barras", "Precio", "Costo", "Stock mínimo", "Garantía (días)", "Condición", "Stock inicial / Entrada", "También sirve para"]);
   assert.match(files.get("xl/workbook.xml")!, /name="Inventario".*name="Instrucciones"/); for (const text of ["Forro silicona mate", "Xiaomi Redmi Note 13", "Samsung Galaxy A36", "Negro / 128 GB"]) assert.ok(help.includes(text), text);
   assert.ok(![...files.values()].some(content => /<f>|TargetMode|<!DOCTYPE/.test(content)));
   const example = plan(EXAMPLE_ROWS.map((row, index) => ({ row: index + 2, values: Object.fromEntries(Object.entries(row).map(([field, value]) => [field, String(value)])) })), state({ products: [], items: [] }));
@@ -126,10 +126,33 @@ test("the export keeps every value as it is, shows the stock apart and cuts file
   const product = { ...state().products[0]!, name: "=1+1 & <b>", items: [{ ...item({ id: "i1", sku: "00123", barcode: "0770" }), models: [{ label: "Samsung A37" }] }] } satisfies ExportProduct;
   const sheet = unzip(exportXlsx([product])).get("xl/worksheets/sheet1.xml")!;
   assert.ok(sheet.includes("=1+1 &amp; &lt;b&gt;") && sheet.includes(">00123<") && sheet.includes(">0770<") && !sheet.includes("<f>"));
-  assert.match(sheet, /Stock actual.*Stock inicial \/ Entrada/); assert.match(sheet, /<c r="O2" s="2"><v>4<\/v>/); assert.ok(!sheet.includes('r="P2"'), "the entry comes empty"); assert.match(sheet, /r="Q2"[^>]*><is><t[^>]*>Samsung A37/);
+  assert.match(sheet, /Stock actual.*Stock inicial \/ Entrada/); assert.match(sheet, /<c r="P2" s="2"><v>4<\/v>/); assert.ok(!sheet.includes('r="Q2"'), "the entry comes empty"); assert.match(sheet, /r="R2"[^>]*><is><t[^>]*>Samsung A37/);
   const sized = (count: number) => ({ ...product, items: Array.from({ length: count }, () => product.items[0]!) });
   assert.deepEqual(exportFiles([sized(1200), sized(700), sized(200), sized(4500)]).map(file => file.map(entry => entry.items.length)), [[1200, 700], [200], [2000], [2000], [500]]); assert.deepEqual(exportFiles([]).length, 1);
-  assert.equal(IMPORT_COLUMNS.length, 16); assert.equal(columnName(25), "Z"); assert.equal(columnName(26), "AA"); assert.equal(columnName(199), "GR");
+  assert.equal(IMPORT_COLUMNS.length, 17); assert.equal(columnName(25), "Z"); assert.equal(columnName(26), "AA"); assert.equal(columnName(199), "GR");
+});
+test("F4-3: the section of a row: the spare parts of the same sheet, and never a move without its box", () => {
+  const products = [...state().products, { ...state().products[0]!, id: "p5", name: "Pantalla", internalUse: true }, { ...state().products[0]!, id: "p6", name: "Pantalla" }];
+  const items = [...state().items, item({ id: "i6", productId: "p5", name: "Pantalla · A36", sku: "PAN-A36", price: "0", cost: "90000" }), item({ id: "i7", productId: "p6", name: "Pantalla · A36", sku: "PAN-V", attributes: [{ name: "Modelo", value: "A37" }] })];
+  const both = state({ products, items }), moving = (values: Values, sold = false) => planImport(rows(values), { ...both, products: products.map(product => ({ ...product, sold })) }, () => "new", false, true)[0]!;
+  // A new one: its section from the column, without price, its cost kept with a price of 0.
+  const fresh = one({ product: "Batería", section: "repuestos", entry: "2", cost: "30000", price: "50000" });
+  assert.deepEqual([fresh.errors, notes(fresh), fresh.write!.product!.internalUse, fresh.write!.terms], [[], ["price:IGNORED"], true, { price: "0", cost: "30000", expectedVersion: null }]);
+  assert.equal(one({ product: "Batería", price: "1" }).write!.product!.internalUse, false, "without the column, Inventario");
+  assert.deepEqual(codes(one({ product: "Equipo", section: "Repuestos", kind: "Por unidad (IMEI)" })), ["section:PART_KIND"]);
+  assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", section: "taller" })), ["section:SECTION_INVALID"]);
+  assert.deepEqual(codes(plan(rows({ product: "Flex", section: "Repuestos" }, { product: "Flex", variant: "A36", section: "Inventario", price: "1" }))[1]!), ["section:SECTION_MISMATCH"]);
+  // The same name in both sections: the one written chooses.
+  assert.deepEqual([one({ product: "Pantalla", variant: "Samsung A36", section: "Repuestos", entry: "1" }, both).sku, one({ product: "Pantalla", variant: "A37", section: "Inventario", entry: "1" }, both).sku], ["PAN-A36", "PAN-V"]);
+  // Another section is an error without the box; with it, a move with its warning, and never of a phone with IMEI or a service.
+  assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", section: "Repuestos" })), ["section:SECTION_MOVE"]);
+  const moved = moving({ product: "Forro", sku: "FOR-A36", section: "Repuestos", cost: "9500" }, true);
+  assert.deepEqual([moved.errors, moved.actions, moved.section, moved.write!.section, moved.write!.terms], [[], ["UPDATE", "MOVE"], { before: "Inventario", after: "Repuestos" }, { before: false, after: true }, { price: "25000", cost: "9500", expectedVersion: 2 }]);
+  assert.match(moved.warnings[0]!.message, /tiene ventas/);
+  assert.deepEqual(codes(moving({ product: "Cambio de pantalla", section: "Repuestos" })), ["section:PART_KIND"]);
+  assert.deepEqual([moving({ product: "Pantalla", sku: "PAN-A36", section: "Inventario" }).section, notes(moving({ product: "Pantalla", sku: "PAN-A36", section: "Inventario" }))], [{ before: "Repuestos", after: "Inventario" }, ["section:SECTION_MOVED"]]);
+  const sheet = unzip(exportXlsx([{ ...products[4]!, items: [{ ...items[5]!, models: [] }] }])).get("xl/worksheets/sheet1.xml")!;
+  assert.match(sheet, /r="B2"[^>]*><is><t[^>]*>Repuestos/); assert.ok(!sheet.includes('r="K2"'), "a spare part is exported without price");
 });
 test("the rows still to import and the document of the old sheet", () => {
   const pending = unzip(pendingXlsx([{ row: 9, values: { product: "Forro", price: "25000", entry: "abc" } }])).get("xl/worksheets/sheet1.xml")!;

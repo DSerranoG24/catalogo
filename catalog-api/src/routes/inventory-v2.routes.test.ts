@@ -116,7 +116,7 @@ test("photos: imagePath becomes a signed imageUrl in one call; a failed signatur
     assert.deepEqual(products[0]!.variants.map(variant => variant.imageUrl), ["https://signed.invalid/o/inventory/a.webp", null]);
     assert.ok(!JSON.stringify(reply.body).includes("imagePath"), "storage paths never leave the API");
     assert.deepEqual(signed, [["o/inventory/p.webp", "o/inventory/a.webp"]], "one signing call per response");
-    assert.deepEqual((calls[0]!.args[1] as Record<string, unknown>), { q: "", lowStock: true, compatibleModelId: productId, status: "active", page: 1 });
+    assert.deepEqual((calls[0]!.args[1] as Record<string, unknown>), { q: "", lowStock: true, compatibleModelId: productId, status: "active", section: "inventory", page: 1 });
   } finally { await api.close(); }
   api = await serve(repository, async () => { throw new Error("storage down"); });
   try {
@@ -161,9 +161,11 @@ test("GET /inventory/summary: read-only figures from the server, no query accept
   try {
     const reply = await api.call("/summary");
     assert.deepEqual([reply.status, reply.cacheControl, reply.body?.result], [200, "private, no-store", figures]);
-    assert.deepEqual(calls, [{ method: "summary", args: [owner] }]);
-    assert.equal((await api.call("/summary?ownerId=x")).status, 400, "no parameters");
+    assert.deepEqual(calls, [{ method: "summary", args: [owner, false] }]);
+    assert.equal((await api.call("/summary?ownerId=x")).status, 400, "only the section");
+    assert.equal((await api.call("/summary?section=all")).status, 400, "never both sections together");
     assert.equal(calls.length, 1);
+    await api.call("/summary?section=parts"); assert.deepEqual(calls[1], { method: "summary", args: [owner, true] });
   } finally { await api.close(); }
 });
 
@@ -171,11 +173,12 @@ test("summary repository: one read-only query scoped to the owner's active refer
   const seen: string[] = [];
   const tx = new Proxy({}, { get(_target, key) {
     if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
-      const text = sql.join("?");
+      // F4-3: the fixed text of the section is joined in, as Prisma does.
+      const text = sql.reduce((all, part, index) => `${all}${part}${index < values.length ? (values[index] as { sql?: string }).sql ?? "?" : ""}`, "");
       seen.push(text);
-      assert.deepEqual(values, [owner]);
+      assert.deepEqual(values.filter(value => typeof value === "string"), [owner]);
       if (/lossTotal/.test(text)) {
-        assert.match(text, /i\."userId" = \? AND m\.type = 'OUT' AND m\.bucket <> 'AVAILABLE'/);
+        assert.match(text, /i\."userId" = \? AND NOT p\."internalUse" AND m\.type = 'OUT' AND m\.bucket <> 'AVAILABLE'/);
         return [{ lossesThisMonth: "96000", writeOffsThisMonth: 3n, writeOffsWithoutCost: 1n }];
       }
       if (/FROM inventory_units/.test(text)) {
@@ -184,7 +187,7 @@ test("summary repository: one read-only query scoped to the owner's active refer
         assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
         return [{ status: "AVAILABLE", count: 3n }, { status: "RESERVED", count: 1n }, { status: "IN_REPAIR", count: 2n }];
       }
-      assert.match(text, /p\."ownerId" = \? AND p\.status = 'ACTIVE'/);
+      assert.match(text, /p\."ownerId" = \? AND p\.status = 'ACTIVE' AND NOT p\."internalUse"/, "without the spare parts");
       assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
       return [{ products: 2n, variants: 5n, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1n, withoutPrice: 0n, lowStock: 1n, outOfStock: 2n,
         damagedUnits: 4n, damagedValueAtCost: "96000", atSupplierUnits: 1n }];

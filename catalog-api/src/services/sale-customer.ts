@@ -1,3 +1,4 @@
+import { assertSellable } from "./spare-parts";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
@@ -94,8 +95,9 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
       customer = { customerName: input.customerName, customerPhone: input.customerPhone };
     }
     // I-7: the reference's kind: a service's price is editable (its list price is copied), a product's is the terms' price.
-    const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: input.lines.map(line => line.inventoryItemId) } }, include: { commercialTerms: true, product: { select: { kind: true } } } });
+    const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: input.lines.map(line => line.inventoryItemId) } }, include: { commercialTerms: true, product: { select: { kind: true, internalUse: true } } } });
     if (items.length !== input.lines.length) throw new Error("ITEM_NOT_FOUND");
+    assertSellable(items); // F4-3: a spare part is not sold on its own
     await tx.saleLine.deleteMany({ where: { saleId } });
     let subtotal = 0n, discountTotal = 0n;
     const day = today();

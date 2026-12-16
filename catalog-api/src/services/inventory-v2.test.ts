@@ -73,7 +73,7 @@ test("schemas: strict bodies, attributes unique, cost needs a price, only QUANTI
   assert.equal(createProductSchema.safeParse({ operationId, name: "x", variant: { ...variant, barcode: "con espacio" } }).success, false);
   assert.equal(updateVariantSchema.safeParse({ operationId, expectedDataVersion: 2, terms: { expectedVersion: null, price: "1", cost: null }, stock: 4 }).success, false, "stock moves only with movements");
   assert.equal(groupVariantsSchema.safeParse({ operationId, expectedVersion: 1, variants: [] }).success, false);
-  assert.deepEqual(productListSchema.parse({ lowStock: "true", status: "all" }), { q: "", lowStock: true, status: "all", page: 1 });
+  assert.deepEqual(productListSchema.parse({ lowStock: "true", status: "all" }), { q: "", lowStock: true, status: "all", section: "inventory", page: 1 });
   assert.equal(productListSchema.safeParse({ unknown: "1" }).success, false);
 });
 

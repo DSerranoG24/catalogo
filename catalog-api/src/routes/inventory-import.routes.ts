@@ -59,7 +59,7 @@ export function makeInventoryImportRouter(repository: InventoryImportRepository 
   router.get("/imports/export", authentication, files, download(req => `mi-inventario-${bogotaToday()}${req.query.file && req.query.file !== "1" ? `-${importExportSchema.parse(req.query).file}` : ""}`, async (user, req) => (await repository.exportFile(user, importExportSchema.parse(req.query).file)).bytes));
   router.get("/imports/previous-sheet", authentication, files, download(() => "hoja-anterior", user => repository.previousSheet(user)));
   router.get("/imports/:id/pending", authentication, files, download(() => "filas-por-importar", (user, req) => repository.pendingFile(user, id(req))));
-  router.post("/imports/preview", authentication, writes, large, handle((user, req) => { const { importId, rows, updateDetails } = importPreviewSchema.parse(req.body); return repository.preview(user, importId, rows, updateDetails); }));
+  router.post("/imports/preview", authentication, writes, large, handle((user, req) => { const { importId, rows, updateDetails, moveSections } = importPreviewSchema.parse(req.body); return repository.preview(user, importId, rows, updateDetails, moveSections); }));
   router.post("/imports/:id/review", authentication, writes, small, handle((user, req) => { emptySchema.parse(req.body); return repository.review(user, id(req)); }));
   router.post("/imports/:id/parts/:part/apply", authentication, writes, small, handle((user, req) => repository.apply(user, id(req), part(req), importApplySchema.parse(req.body))));
   router.post("/imports/:id/discard", authentication, writes, small, handle((user, req) => { emptySchema.parse(req.body); return repository.discard(user, id(req)); }));

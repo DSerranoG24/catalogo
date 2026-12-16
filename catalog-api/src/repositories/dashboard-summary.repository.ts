@@ -4,6 +4,7 @@ import { DASHBOARD_MODULES, presentSummary, RECEIVABLES_MODULE, type DashboardDa
 import { readReceivablesSummary } from "../services/receivables.service";
 import { bogotaToday } from "../services/receivables";
 import { storeFilterWhere } from "../services/store-eligibility";
+import { sectionSql } from "../services/spare-parts";
 
 // Definitions: src/services/dashboard-summary.ts. DateTime columns are timestamp(3) holding UTC wall time, so the
 // Bogotá day of an instant is (column AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date, and day bounds are
@@ -66,8 +67,10 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       FROM bounds b LEFT JOIN daily d ON true
     ), stock AS (
       SELECT count(*) FILTER (WHERE i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock") AS low,
-        count(*) FILTER (WHERE i.stock = 0) AS out, count(*) AS total
-      FROM inventory_items i WHERE i."userId" = ${ownerId}
+        -- F4-3: a service has no stock, so it is never out of it; the spare parts have their own screen (spare-parts.ts).
+        count(*) FILTER (WHERE i.stock = 0 AND p.kind <> 'SERVICE') AS out, count(*) AS total
+      FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+      WHERE i."userId" = ${ownerId} AND ${sectionSql("p")}
     ), recent AS (
       SELECT s.id, s.status::text AS status, s.total::text AS total,
         to_char(s."confirmedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at,

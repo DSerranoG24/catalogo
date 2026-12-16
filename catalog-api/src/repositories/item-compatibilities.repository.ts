@@ -9,6 +9,7 @@ import type { addCompatibilitySchema, candidatesSchema, CompatibleModelInput, re
 import { CANDIDATES_PAGE, compatibleView, deviceNameFold, findKnownName, resolveDeviceNames, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, VARIANT_MODELS_MAX, type CompatibleModel } from "../services/item-compatibilities";
 import { attributesOf, searchNormalize } from "../services/inventory-v2";
 import { modelMatcher } from "../services/model-match";
+import { sectionSql } from "../services/spare-parts";
 
 type Tx = Prisma.TransactionClient;
 export type EventDraft = { setId?: string; entityKind: string; entityId: string; eventType: string; before?: unknown; after: unknown };
@@ -219,6 +220,43 @@ export async function addModelsToVariants(tx: Tx, ownerId: string, variants: { i
   return { events, added, createdModels, createdBrands };
 }
 
+type ModelQuery = ({ modelId: string } | { brandName: string; modelName: string }) & { having?: "true" | undefined };
+/**
+ * I-10c: the variants of a model, by their name or because they have it VERIFIED; with `having`, the ones that have it in «También sirve para».
+ * `parts` (F4-3): only spare parts, the ones that fit the device of a service order.
+ */
+export async function variantsOfModel(tx: Tx, ownerId: string, query: ModelQuery, fail: Fail, parts = false) {
+    const { models, brands } = await modelsInUse(tx, ownerId);
+    let known: (typeof models)[number] | undefined;
+    if ("modelId" in query) { known = models.find(model => model.modelId === query.modelId); if (!known) fail("MODEL_NOT_FOUND"); }
+    else {
+      const found = resolveDeviceNames([`${query.brandName} ${query.modelName}`], models, brands)[0]!.model;
+      known = models.find(model => model.modelId === found?.modelId);
+    }
+    // A model that the account does not have yet is looked for by the name written, with the other names of its brand.
+    const typed = "modelId" in query ? null : query;
+    const brandNames = known?.brandNames ?? brands.find(brand => brand.names.some(name => deviceNameFold(name) === deviceNameFold(typed!.brandName)))?.names ?? [typed!.brandName];
+    const matcher = modelMatcher({ names: known?.names ?? [typed!.modelName], brandNames }, models.filter(model => model !== known));
+    const has = (status: Prisma.Sql) => known ? Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
+      WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL AND c."modelId" = ${known.modelId} AND c.status::text IN (${status}))` : Prisma.sql`false`;
+    const verified = has(Prisma.sql`'VERIFIED'`), having = query.having === "true";
+    const byKey = matcher.keys.map(key => Prisma.sql`i."searchKey" LIKE ${`%${key}%`}`);
+    const rows = await tx.$queryRaw<{ id: string; name: string; sku: string; stock: number; productId: string; archived: boolean; productName: string; productBrand: string | null; categoryId: string | null; categoryName: string | null; compatible: boolean;
+      attribute1Name: string | null; attribute1Value: string | null; attribute2Name: string | null; attribute2Value: string | null; attribute3Name: string | null; attribute3Value: string | null }[]>`
+      SELECT i.id, i.name, i.sku, i.stock, i."attribute1Name", i."attribute1Value", i."attribute2Name", i."attribute2Value", i."attribute3Name", i."attribute3Value",
+             p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", (p.status <> 'ACTIVE') AS archived, g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
+        FROM inventory_items i
+        JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+        LEFT JOIN inventory_categories g ON g.id = p."categoryId" AND g."ownerId" = p."ownerId"
+       WHERE i."userId" = ${ownerId} AND ${having ? has(Prisma.sql`'PENDING', 'VERIFIED'`) : Prisma.sql`p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND ${parts ? sectionSql("p", true) : Prisma.sql`true`} AND (${Prisma.join([...byKey, verified], " OR ")})`}
+       ORDER BY p.name, p.id, i."createdAt", i.id`;
+    const all = rows.flatMap(row => {
+      const attributes = attributesOf(row), named = matcher.reason({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });
+      return having || named || row.compatible ? [{ row, attributes, reasons: [...(named ? [named] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
+    });
+    return { known, typed, brandNames, all };
+}
+
 export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fail) {
   async function variantsOf(tx: Tx, ownerId: string, itemIds: string[]) {
     const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: itemIds } }, select: { id: true } });
@@ -286,34 +324,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
      */
     compatibilityCandidates(ownerId: string, query: z.infer<typeof candidatesSchema>) {
       return read(async tx => {
-        const { models, brands } = await modelsInUse(tx, ownerId);
-        let known: (typeof models)[number] | undefined;
-        if ("modelId" in query) { known = models.find(model => model.modelId === query.modelId); if (!known) fail("MODEL_NOT_FOUND"); }
-        else {
-          const found = resolveDeviceNames([`${query.brandName} ${query.modelName}`], models, brands)[0]!.model;
-          known = models.find(model => model.modelId === found?.modelId);
-        }
-        // A model that the account does not have yet is looked for by the name written, with the other names of its brand.
-        const typed = "modelId" in query ? null : query;
-        const brandNames = known?.brandNames ?? brands.find(brand => brand.names.some(name => deviceNameFold(name) === deviceNameFold(typed!.brandName)))?.names ?? [typed!.brandName];
-        const matcher = modelMatcher({ names: known?.names ?? [typed!.modelName], brandNames }, models.filter(model => model !== known));
-        const has = (status: Prisma.Sql) => known ? Prisma.sql`EXISTS (SELECT 1 FROM compatibility_sets s JOIN item_compatibilities c ON c."setId" = s.id AND c."ownerId" = s."ownerId"
-          WHERE s."inventoryItemId" = i.id AND s."ownerId" = i."userId" AND s."retiredAt" IS NULL AND c."modelId" = ${known.modelId} AND c.status::text IN (${status}))` : Prisma.sql`false`;
-        const verified = has(Prisma.sql`'VERIFIED'`), having = query.having === "true";
-        const byKey = matcher.keys.map(key => Prisma.sql`i."searchKey" LIKE ${`%${key}%`}`);
-        const rows = await tx.$queryRaw<{ id: string; name: string; sku: string; stock: number; productId: string; archived: boolean; productName: string; productBrand: string | null; categoryId: string | null; categoryName: string | null; compatible: boolean;
-          attribute1Name: string | null; attribute1Value: string | null; attribute2Name: string | null; attribute2Value: string | null; attribute3Name: string | null; attribute3Value: string | null }[]>`
-          SELECT i.id, i.name, i.sku, i.stock, i."attribute1Name", i."attribute1Value", i."attribute2Name", i."attribute2Value", i."attribute3Name", i."attribute3Value",
-                 p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", (p.status <> 'ACTIVE') AS archived, g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
-            FROM inventory_items i
-            JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
-            LEFT JOIN inventory_categories g ON g.id = p."categoryId" AND g."ownerId" = p."ownerId"
-           WHERE i."userId" = ${ownerId} AND ${having ? has(Prisma.sql`'PENDING', 'VERIFIED'`) : Prisma.sql`p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND (${Prisma.join([...byKey, verified], " OR ")})`}
-           ORDER BY p.name, p.id, i."createdAt", i.id`;
-        const all = rows.flatMap(row => {
-          const attributes = attributesOf(row), named = matcher.reason({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });
-          return having || named || row.compatible ? [{ row, attributes, reasons: [...(named ? [named] : []), ...(row.compatible ? ["COMPATIBLE" as const] : [])] }] : [];
-        });
+        const { known, typed, brandNames, all } = await variantsOfModel(tx, ownerId, query, fail);
         const page = all.slice((query.page - 1) * CANDIDATES_PAGE, query.page * CANDIDATES_PAGE), fits = await compatibleModelsFor(tx, ownerId, page.map(({ row }) => row.id));
         return {
           model: { modelId: known?.modelId ?? null, name: known?.names[0] ?? typed!.modelName, brand: brandNames[0] ?? "" },

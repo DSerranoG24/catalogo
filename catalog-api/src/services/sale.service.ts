@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { assertSellable } from "./spare-parts";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
@@ -31,7 +32,7 @@ export class OrderPriceDifferenceError extends Error {
 const jsonSafe = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === "bigint" ? v.toString() : v));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 /** The columns of an order line that the conversion reads. Explicit: order_items.productId (the catalog before C-4) leaves the database in C-8b. */
-const orderLineForSale = { productName: true, quantity: true, unitPrice: true, offerApplied: true, inventoryItemId: true, inventoryItem: { include: { commercialTerms: true } } } satisfies Prisma.OrderItemSelect;
+const orderLineForSale = { productName: true, quantity: true, unitPrice: true, offerApplied: true, inventoryItemId: true, inventoryItem: { include: { commercialTerms: true, product: { select: { internalUse: true } } } } } satisfies Prisma.OrderItemSelect;
 const byItem = <T extends { inventoryItemId: string }>(lines: T[]) => [...lines].sort((a, b) => compare(a.inventoryItemId, b.inventoryItemId));
 // Mutation responses (and their stored receipts) carry the lines and every return of the sale.
 // I-5a: each line carries its units (IMEI and serial, never the unit's cost).
@@ -69,7 +70,7 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
     await tx.$queryRaw(Prisma.sql`SELECT id FROM inventory_items WHERE "userId" = ${userId} AND id IN (${Prisma.join(unique)}) ORDER BY id FOR UPDATE`);
     // Read balances only after the rows are locked, so a concurrent sale's committed stock is visible.
     // I-5a: the reference's kind tells the UNIT lines, which move their chosen units.
-    const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: unique } }, include: { commercialTerms: true, product: { select: { kind: true } } } });
+    const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: unique } }, include: { commercialTerms: true, product: { select: { kind: true, internalUse: true } } } });
     return new Map(items.map((item: any) => [item.id, item]));
   }
   // ---- Payments (F2a-2b). A request with payments or customerCreditAmount makes the sale TRACKED; without them
@@ -133,6 +134,7 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       const customer = input.customerId ? await findActiveSaleCustomer(tx, userId, input.customerId) : null;
       // C-4: the variant the buyer chose. Since C-8b a line without one (an order of the catalog before C-4) cannot be converted.
       const bases = order.items.map(line => { const item = line.inventoryItem; if (!item) throw new Error("ORDER_ITEM_NOT_INVENTORY"); return { line, item }; });
+      assertSellable(bases.map(row => row.item));
       // Confirmed/delivered conversions read stock, terms and cost only after locking the items in id order.
       const locked = input.mode === "DRAFT" ? null : await lockItems(tx, userId, bases.map(row => row.item.id));
       // C-3: compared with the price of today (precioVigente). The order keeps its frozen price (sales contract, 9) and whether it was an offer.
@@ -188,6 +190,7 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       if (sale.status !== "DRAFT" || sale.version !== input.expectedVersion) throw new Error("VERSION_CONFLICT");
       const op = await operation(tx, userId, saleId, input, "CONFIRM");
       const lines = byItem(sale.lines); const items = await lockItems(tx, userId, lines.map(line => line.inventoryItemId));
+      assertSellable(items.values()); // F4-3: its product may have become a spare part since the ticket was saved
       // I-7: a service line skips the stock check and its movement (contract 1.2 #4); its terms version is still checked.
       const service = (item: any) => item?.product?.kind === "SERVICE";
       // C-3: the price saved in the ticket must still be the price of today. A draft converted from an order and not edited since

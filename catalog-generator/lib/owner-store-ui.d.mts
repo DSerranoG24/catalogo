@@ -5,7 +5,7 @@ export type StoreFilter = "all" | "visible" | "hidden" | "noPhoto" | "noPrice" |
 export const STORE_FILTERS: StoreFilter[];
 export type StoreMissing = "NAME" | "WHATSAPP";
 export type OwnerStore = Catalog & { published: boolean; missing: StoreMissing[]; /** There is a ficha of «Mi negocio» (C-7). An API before it does not say it. */ businessSaved?: boolean };
-export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
+export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "INTERNAL_USE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
 export type StoreRow = {
   id: string; name: string; category: { id: string; name: string } | null; imageUrl: string | null; featured: boolean; store: { visible: boolean; reasons: StoreReason[] };
   variantCount: number; visibleVariants: number; offerVariants: number; lowVariants: number; outVariants: number; availability: "AVAILABLE" | "LOW" | "OUT";

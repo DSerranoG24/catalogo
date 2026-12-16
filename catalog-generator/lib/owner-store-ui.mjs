@@ -12,7 +12,7 @@ const digits = value => text(value) && /^[0-9]+$/.test(value);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 export const STORE_FILTERS = ["all", "visible", "hidden", "noPhoto", "noPrice", "offer"];
-const REASONS = ["ARCHIVED", "HIDDEN", "SERVICE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"];
+const REASONS = ["ARCHIVED", "HIDDEN", "SERVICE", "INTERNAL_USE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"];
 const PROFILE = ["description", "logoUrl", "nit", "quotationTerms", "whatsappPhone", "whatsappMessage", "phone", "address", "businessHours", "instagramUrl", "facebookUrl", "tiktokUrl", "email", "mapUrl", "themePreset", "layoutPreset", "archivedAt"];
 
 function parseStoreRow(raw) {

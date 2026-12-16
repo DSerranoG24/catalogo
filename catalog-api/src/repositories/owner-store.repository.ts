@@ -1,3 +1,4 @@
+import { NOT_A_PART } from "../services/spare-parts";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "../config/prisma";
@@ -22,8 +23,8 @@ type Tx = Prisma.TransactionClient;
 export const MAX_FEATURED = 5;
 export const MIN_FEATURED = 3;
 const PAGE_SIZE = 24;
-/** Archived references and services never go to the store. */
-const candidates = { status: "ACTIVE", kind: { not: "SERVICE" } } satisfies Prisma.InventoryProductWhereInput;
+/** Archived references, services and spare parts never go to the store. */
+const candidates = { status: "ACTIVE", kind: { not: "SERVICE" }, ...NOT_A_PART } satisfies Prisma.InventoryProductWhereInput;
 
 const storeSelect = {
   id: true, publicId: true, name: true, slug: true, description: true, logoUrl: true, nit: true, quotationTerms: true, whatsappPhone: true, whatsappMessage: true, phone: true, address: true,
@@ -104,14 +105,14 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
 
     /** The last highlighted first, as in the store, also the ones that are not shown now: they take a place until they are removed. */
     featured(ownerId: string) {
-      return read(async tx => ({ products: (await rows(tx, ownerId, { featuredAt: { not: null } })).sort((left, right) => right.reference.featuredAt!.getTime() - left.reference.featuredAt!.getTime()).map(({ row }) => row), limit: MAX_FEATURED, minimum: MIN_FEATURED }));
+      return read(async tx => ({ products: (await rows(tx, ownerId, { featuredAt: { not: null }, ...NOT_A_PART })).sort((left, right) => right.reference.featuredAt!.getTime() - left.reference.featuredAt!.getTime()).map(({ row }) => row), limit: MAX_FEATURED, minimum: MIN_FEATURED }));
     },
     setFeatured(ownerId: string, input: z.infer<typeof storeFeaturedSchema>) {
       return write(ownerId, input.operationId, "STORE_FEATURED", input.productId, input, "standard", async tx => {
-        const [product] = await tx.$queryRaw<{ status: string; kind: string; featuredAt: Date | null }[]>`SELECT status::text AS status, kind::text AS kind, "featuredAt" FROM inventory_products WHERE id = ${input.productId} AND "ownerId" = ${ownerId} FOR UPDATE`;
+        const [product] = await tx.$queryRaw<{ status: string; kind: string; internalUse: boolean; featuredAt: Date | null }[]>`SELECT status::text AS status, kind::text AS kind, "internalUse", "featuredAt" FROM inventory_products WHERE id = ${input.productId} AND "ownerId" = ${ownerId} FOR UPDATE`;
         if (!product) return fail("PRODUCT_NOT_FOUND");
         if (input.featured && !product.featuredAt) {
-          if (product.status === "ARCHIVED" || product.kind === "SERVICE") fail("FEATURED_NOT_ALLOWED");
+          if (product.status === "ARCHIVED" || product.kind === "SERVICE" || product.internalUse) fail("FEATURED_NOT_ALLOWED");
           // The identity lock of the owner keeps this count true until the commit.
           if (await tx.inventoryProduct.count({ where: { ownerId, featuredAt: { not: null } } }) >= MAX_FEATURED) fail("FEATURED_LIMIT", { limit: MAX_FEATURED });
         }

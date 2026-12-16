@@ -1,3 +1,4 @@
+import { NOT_A_PART } from "../services/spare-parts";
 import { prisma } from "../config/prisma";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
@@ -72,9 +73,10 @@ function sameInventoryItem(item: { name: string; sku: string; minimumStock: numb
   return item.name === input.name && item.sku === input.sku && item.minimumStock === input.minimumStock;
 }
 
+/** Also the grid of a Vender before I-7: without the spare parts. */
 export async function listInventory(userId: string, page: number, q: string, database = prisma) {
   const term = q.replace(/[\\%_]/g, "\\$&");
-  const where = { userId, OR: [{ name: { contains: term, mode: "insensitive" as const } }, { sku: { contains: term, mode: "insensitive" as const } }] };
+  const where = { userId, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" as const } }, { sku: { contains: term, mode: "insensitive" as const } }] };
   return database.$transaction(async tx => ({
     // I-2: imagePath (the variant's main photo, or else its reference's) becomes an optional signed imageUrl in the route.
     items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { orderBy: PHOTO_ORDER, take: 1, select: { storagePath: true } },

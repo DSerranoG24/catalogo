@@ -82,6 +82,8 @@ export function commonFromVariant(variant) {
 }
 const amount = text => String(text ?? "").trim() ? parseAmountText(text) : null;
 const whole = text => /^\d{1,9}$/.test(String(text ?? "").trim()) ? Number(String(text).trim()) : null;
+/** F4-3: a spare part has no sale price; the cost is kept with a price of 0, which is never shown. */
+const partPrice = cost => cost === null ? null : 0n;
 /** Before saving: how many variants, the stock that enters and its value at cost (only QUANTITY has stock). */
 export function quickSummary(rows, kind) {
   let stock = 0, value = 0n, withoutCost = 0;
@@ -106,9 +108,9 @@ export function summaryText(summary, kind) {
  * The form → the body of POST /inventory/products/quick (or of /variants/bulk without `product`), or the errors to show: general ones
  * and, per row (by key), the ones of that row.
  */
-export function quickRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributes, common, rows, forAll = [] }) {
+export function quickRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributes, common, rows, forAll = [], part = false }) {
   const errors = [], rowErrors = {};
-  if (mode === "new" && !String(name ?? "").trim()) errors.push("Escribe el nombre del producto.");
+  if (mode === "new" && !String(name ?? "").trim()) errors.push(`Escribe el nombre del ${part ? "repuesto" : "producto"}.`);
   // An attribute with a name and no values is left out (the form starts with «Diseño»); values without a name are an error.
   const named = attributes.filter(attribute => splitValues(attribute.values).length);
   if (named.some(attribute => !String(attribute.name ?? "").trim())) errors.push("Escribe el nombre de cada atributo (por ejemplo, Diseño).");
@@ -124,13 +126,13 @@ export function quickRequest({ mode = "new", kind, name, categoryId = null, bran
   for (const row of rows) { const sku = row.sku.trim().toUpperCase(); if (sku) skus.set(sku, (skus.get(sku) ?? 0) + 1); }
   const variants = rows.map(row => {
     const problems = [];
-    const price = amount(row.price), cost = amount(row.cost), minimum = kind === "SERVICE" ? 0 : whole(row.minimumStock), initial = kind === "QUANTITY" ? whole(row.initialStock) : 0;
+    const cost = amount(row.cost), price = part ? partPrice(cost) : amount(row.price), minimum = kind === "SERVICE" ? 0 : whole(row.minimumStock), initial = kind === "QUANTITY" ? whole(row.initialStock) : 0;
     if (!row.sku.trim()) problems.push("Falta el SKU.");
     else if (row.sku.trim().length > 80) problems.push("El SKU va hasta 80 caracteres.");
     else if ((skus.get(row.sku.trim().toUpperCase()) ?? 0) > 1) problems.push("SKU repetido en la lista.");
     else if (row.skuState?.reason === "TAKEN") problems.push("Ese SKU ya existe en tu inventario.");
     if (row.barcode.trim() && !/^[!-~]{1,64}$/.test(row.barcode.trim())) problems.push("El código de barras va sin espacios, hasta 64 caracteres.");
-    if (String(row.price ?? "").trim() && price === null) problems.push("Precio no válido.");
+    if (!part && String(row.price ?? "").trim() && price === null) problems.push("Precio no válido.");
     if (String(row.cost ?? "").trim() && cost === null) problems.push("Costo no válido.");
     if (cost !== null && price === null) problems.push("El costo necesita un precio.");
     if (minimum === null) problems.push("El mínimo es un número entero, 0 o más.");
@@ -144,7 +146,7 @@ export function quickRequest({ mode = "new", kind, name, categoryId = null, bran
   errors.push(...forAllErrors(forAll));
   if (Object.keys(rowErrors).length) errors.push(Object.keys(rowErrors).length === 1 ? "Revisa la fila marcada." : `Revisa las ${Object.keys(rowErrors).length} filas marcadas.`);
   if (errors.length) return { errors, rowErrors, body: null };
-  const product = { name: String(name).trim(), kind, categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
+  const product = { name: String(name).trim(), kind, ...(part ? { internalUse: true } : {}), categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
   return { errors, rowErrors, body: { ...(mode === "new" ? { product } : {}), variants, ...forAllBody(forAll) } };
 }
 // I-10b: «Todas sirven también para». Sent only when there is something, so a creation without models is the earlier one.
@@ -169,12 +171,12 @@ export function parseQuickResult(value) {
   return { productId: result.product.id, variantIds: result.variantIds, totals: result.totals, compatibilities: Number.isSafeInteger(result.compatibilities?.added) ? { added: result.compatibilities.added } : null };
 }
 /** What the page says after saving. */
-export function createdMessage(kind, totals, mode = "new", compatibilities = null) {
-  const base = createdText(kind, totals, mode);
+export function createdMessage(kind, totals, mode = "new", compatibilities = null, part = false) {
+  const base = createdText(kind, totals, mode, part);
   return compatibilities?.added ? `${base} ${compatibilities.added === 1 ? "Quedó 1 compatibilidad" : `Quedaron ${compatibilities.added} compatibilidades`} en «También sirve para».` : base;
 }
-function createdText(kind, totals, mode) {
-  const what = mode === "new" ? "Producto creado" : totals.variants === 1 ? "Variante agregada" : "Variantes agregadas";
+function createdText(kind, totals, mode, part) {
+  const what = mode === "new" ? (part ? "Repuesto creado" : "Producto creado") : totals.variants === 1 ? "Variante agregada" : "Variantes agregadas";
   const count = `${totals.variants} ${totals.variants === 1 ? "variante" : "variantes"}`;
   if (kind === "UNIT") return `${what} con ${count}. Registra los IMEI de cada equipo en la pestaña Equipos.`;
   if (kind === "SERVICE") return `${what} con ${count}. Ya aparece en Vender con su precio de lista.`;
@@ -185,15 +187,15 @@ function createdText(kind, totals, mode) {
  * «Editar varias»: price (optional), cost and minimum stock of the chosen variants → the body of POST /inventory/prices, or the errors.
  * An empty field does not change. Services have no minimum.
  */
-export function bulkEditRequest(variants, { change = null, cost = "", minimumStock = "" }, kind = "QUANTITY") {
+export function bulkEditRequest(variants, { change = null, cost = "", minimumStock = "" }, kind = "QUANTITY", part = false) {
   const errors = [];
   const costValue = String(cost).trim() ? parseAmountText(cost) : undefined;
   if (String(cost).trim() && costValue === null) errors.push("Escribe el costo en pesos.");
   const minimum = String(minimumStock).trim() ? whole(minimumStock) : undefined;
   if (String(minimumStock).trim() && minimum === null) errors.push("El stock mínimo es un número entero, 0 o más.");
   if (minimum !== undefined && kind === "SERVICE") errors.push("Un servicio no lleva stock mínimo.");
-  if (!change && costValue === undefined && minimum === undefined) errors.push("Escribe al menos un cambio: precio, costo o stock mínimo.");
-  if (!change && typeof costValue === "bigint" && variants.some(variant => variant.price === null)) errors.push("Alguna variante no tiene precio: el costo necesita un precio de venta. Pon también un precio fijo.");
+  if (!change && costValue === undefined && minimum === undefined) errors.push(part ? "Escribe al menos un cambio: costo o stock mínimo." : "Escribe al menos un cambio: precio, costo o stock mínimo.");
+  if (!part && !change && typeof costValue === "bigint" && variants.some(variant => variant.price === null)) errors.push("Alguna variante no tiene precio: el costo necesita un precio de venta. Pon también un precio fijo.");
   if (errors.length) return { errors, body: null };
   return { errors, body: { items: variants.map(variant => ({ itemId: variant.id, expectedTermsVersion: variant.termsVersion, ...(minimum !== undefined ? { expectedDataVersion: variant.dataVersion } : {}) })),
     ...(change ? { change } : {}), ...(typeof costValue === "bigint" ? { cost: costValue.toString() } : {}), ...(minimum !== undefined ? { minimumStock: minimum } : {}) } };
@@ -342,10 +344,10 @@ export const listSku = row => row.sku.trim() || row.suggested || "";
  * typing; `pending` are the ones that only show after trying to save (a row without a name, a code not suggested yet).
  * `existing` are the names of the variants the reference already has (to add to it).
  */
-export function listRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributeName, common, rows, existing = [], referenceName = "", forAll = [] }) {
+export function listRequest({ mode = "new", kind, name, categoryId = null, brand = "", description = "", attributeName, common, rows, existing = [], referenceName = "", forAll = [], part = false }) {
   const errors = [], rowErrors = {}, pending = {};
   const add = (target, key, problem) => { (target[key] ??= []).push(problem); };
-  if (mode === "new" && !String(name ?? "").trim()) errors.push("Escribe el nombre del producto.");
+  if (mode === "new" && !String(name ?? "").trim()) errors.push(`Escribe el nombre del ${part ? "repuesto" : "producto"}.`);
   const variants = listVariants(rows, attributeName, mode);
   const withAttribute = variants.some(row => row.attributes.length);
   const attribute = typedName(attributeName);
@@ -361,7 +363,7 @@ export function listRequest({ mode = "new", kind, name, categoryId = null, brand
   const reference = typedName(mode === "new" ? name : referenceName);
   for (const row of variants) { const key = fold(row.name); if (row.attributes.length) names.set(key, (names.get(key) ?? 0) + 1); const sku = row.sku.trim().toUpperCase(); if (sku) skus.set(sku, (skus.get(sku) ?? 0) + 1); }
   const body = variants.map(row => {
-    const price = amount(row.price), cost = amount(row.cost), minimum = kind === "SERVICE" ? 0 : whole(row.minimumStock);
+    const cost = amount(row.cost), price = part ? partPrice(cost) : amount(row.price), minimum = kind === "SERVICE" ? 0 : whole(row.minimumStock);
     const stockText = String(row.initialStock ?? "").trim(), initial = kind === "QUANTITY" ? (stockText ? whole(stockText) : 0) : 0;
     const say = problem => add(rowErrors, row.key, problem);
     if (row.attributes.length) {
@@ -377,7 +379,7 @@ export function listRequest({ mode = "new", kind, name, categoryId = null, brand
     else if (typed && row.skuState?.reason === "TAKEN") say("Ese código ya existe en tu inventario.");
     else if (!listSku(row)) add(pending, row.key, "Escribe un código o espera el automático.");
     if (row.barcode.trim() && !/^[!-~]{1,64}$/.test(row.barcode.trim())) say("El código de barras va sin espacios, hasta 64 caracteres.");
-    if (String(row.price ?? "").trim() && price === null) say("Precio no válido.");
+    if (!part && String(row.price ?? "").trim() && price === null) say("Precio no válido.");
     if (String(row.cost ?? "").trim() && cost === null) say("Costo no válido.");
     if (cost !== null && price === null) say("El costo necesita un precio.");
     if (minimum === null) say("El mínimo es un número entero, 0 o más.");
@@ -396,7 +398,7 @@ export function listRequest({ mode = "new", kind, name, categoryId = null, brand
   if (marked) errors.push(marked === 1 ? "Revisa la fila marcada." : `Revisa las ${marked} filas marcadas.`);
   const summary = quickSummary(variants.map(row => ({ ...row, initialStock: kind === "QUANTITY" ? (String(row.initialStock ?? "").trim() || "0") : "0" })), kind);
   if (errors.length) return { errors, rowErrors, pending, body: null, variants, summary };
-  const product = { name: String(name).trim(), kind, categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
+  const product = { name: String(name).trim(), kind, ...(part ? { internalUse: true } : {}), categoryId: categoryId || null, brand: String(brand ?? "").trim() || null, description: String(description ?? "").trim() || null };
   return { errors, rowErrors, pending, variants, summary, body: { ...(mode === "new" ? { product } : {}), variants: body, ...forAllBody(forAll) } };
 }
 /** The attribute the list uses to add to a reference: the first one of its variants, else «Modelo». */

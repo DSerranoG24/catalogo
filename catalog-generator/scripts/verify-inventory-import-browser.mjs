@@ -17,7 +17,7 @@ const { templateXlsx, exportXlsx, pendingXlsx, previousSheetXlsx, IMPORT_COLUMNS
 if (previous) Module._extensions[".ts"] = previous; else delete Module._extensions[".ts"];
 
 const checks = [], unknown = [], folder = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-import-files-"));
-const PART = 200, product = { id: "p1", name: "Forro silicona", kind: "QUANTITY", archived: false, category: "Forros", brand: null, description: null };
+const PART = 200, product = { id: "p1", name: "Forro silicona", kind: "QUANTITY", internalUse: false, archived: false, category: "Forros", brand: null, description: null };
 const item = { id: "i1", productId: "p1", name: "Forro silicona · Samsung A36", sku: "FOR-A36", barcode: null, attributes: [{ name: "Modelo", value: "Samsung A36" }], condition: "NEW", warrantyDays: 0, minimumStock: 2, stock: 7, dataVersion: 1, price: "25000", cost: "9000", termsVersion: 1, offerPrice: "22000", models: [] };
 let state, current, applied, calls, dropNext, staleNext, downloads;
 const reset = () => { state = { products: [product], items: [item], categories: [{ id: "c1", name: "Forros" }], models: [], brands: [], retired: new Set(), recentEntries: new Set() }; current = null; applied = new Map(); calls = []; dropNext = 0; staleNext = false; downloads = []; };

@@ -3702,7 +3702,7 @@
           }
         ],
         "summary": "Referencias agrupadas con sus variantes",
-        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits. I-5b: filtro kind (UNIT, QUANTITY, SERVICE). C-3: cada variante añade currentPrice, offerApplied y offer {price, startsOn, endsOn, status}; summary añade minCurrentPrice y maxCurrentPrice.",
+        "description": "Query: q, categoryId (uuid o none), condition, lowStock, outOfStock, noPrice, damaged (true/false), compatibleModelId, status (active|archived|all), page (24 por página). Cada variante: precio, costo, stock, damagedStock, atSupplierStock, condición, atributos, garantía, versiones e imageUrl. I-5a: cada variante trae units (conteo por estado: available, reserved, sold, damaged, inRepair, atSupplier, writtenOff) en las referencias UNIT, null en las demás; summary.reservedUnits. I-5b: filtro kind (UNIT, QUANTITY, SERVICE). C-3: cada variante añade currentPrice, offerApplied y offer {price, startsOn, endsOn, status}; summary añade minCurrentPrice y maxCurrentPrice. F4-3: section (inventory u omitido = sin repuestos; parts = solo repuestos). Cada producto trae internalUse.",
         "responses": {
           "200": {
             "description": "{result:{products:[{id,name,kind,status,version,brand,description,category,primaryImage,summary,variants}], page, pageSize, hasMore}}"
@@ -3962,14 +3962,14 @@
           }
         ],
         "summary": "Alta rápida de un producto con variantes",
-        "description": "I-8b. Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Todo o nada en una transacción (bloqueo de dinero de la cuenta primero). Cada fila trae sus valores ya copiados de los comunes. initialStock solo en QUANTITY: una entrada «Alta inicial» por variante; su costo es el costo de referencia de la variante y el recibo guarda cantidad y costo. UNIT y SERVICE sin stock inicial; SERVICE sin stock mínimo. La oferta no se toca.",
+        "description": "I-8b. Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Todo o nada en una transacción (bloqueo de dinero de la cuenta primero). Cada fila trae sus valores ya copiados de los comunes. initialStock solo en QUANTITY: una entrada «Alta inicial» por variante; su costo es el costo de referencia de la variante y el recibo guarda cantidad y costo. UNIT y SERVICE sin stock inicial; SERVICE sin stock mínimo. La oferta no se toca. F4-3: product.internalUse: true crea un repuesto (solo QUANTITY); su precio se guarda en 0.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "{operationId, requestId?, product:{name, kind?, categoryId?, brand?, description?}, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 100 desde I-9)}"
+                "description": "{operationId, requestId?, product:{name, kind?, internalUse?, categoryId?, brand?, description?}, variants:[{sku, barcode?, attributes ≤ 3, condition, minimumStock, warrantyDays?, price?, cost?, initialStock}] (1 a 100 desde I-9)}"
               }
             }
           }
@@ -4990,7 +4990,7 @@
           }
         ],
         "summary": "Búsqueda rápida",
-        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}. I-7: cada grupo trae kind (QUANTITY, UNIT o SERVICE) y cada variante minimumStock; Vender agrega sin clics la variante exacta (código de barras, SKU o IMEI). C-3: price es el precio de lista; currentPrice, offerApplied y offer, el precio vigente.",
+        "description": "q (1-160) y limit (1-50, 20). Solo lectura. Clave normalizada (sin tildes ni espacios): «13pro» = «iphone 13 pro». exact: SKU o código de barras exacto. Grupos por referencia activa: exactos, relevancia, con stock primero. I-5a: un IMEI o serial exacto de una unidad propia da exact {productId, variantId, matchedBy: IMEI|SERIAL, unitId, unitStatus}. I-7: cada grupo trae kind (QUANTITY, UNIT o SERVICE) y cada variante minimumStock; Vender agrega sin clics la variante exacta (código de barras, SKU o IMEI). C-3: price es el precio de lista; currentPrice, offerApplied y offer, el precio vigente. F4-3: section (inventory u omitido = sin repuestos; parts = solo repuestos).",
         "responses": {
           "200": {
             "description": "{result:{exact:{productId,variantId,matchedBy}|null, products:[{id,name,category,brand,imageUrl,exact,relevance,available,variantCount,variants:[{id,name,sku,attributes,condition,price,available,imageUrl,exact}]}]}}"
@@ -5079,7 +5079,7 @@
           }
         ],
         "summary": "Cifras de la página de Inventario (I-3)",
-        "description": "Solo lectura, sin parámetros. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0). Desde I-4: damagedUnits y damagedValueAtCost (averiados y su valor a costo), atSupplierUnits, lossesThisMonth (pérdidas copiadas en las bajas del mes de Bogotá), writeOffsThisMonth y writeOffsWithoutCostThisMonth. I-5a: + units (unidades de las referencias UNIT activas por estado).",
+        "description": "Solo lectura. Sobre las referencias activas: products, variants; valueAtCost y valueAtPrice (pesos como cadena: existencias × costo o precio); withoutCost y withoutPrice (variantes con existencias sin costo o sin precio); lowStock (mínimo > 0 y 0 < stock ≤ mínimo) y outOfStock (stock = 0). Desde I-4: damagedUnits y damagedValueAtCost (averiados y su valor a costo), atSupplierUnits, lossesThisMonth (pérdidas copiadas en las bajas del mes de Bogotá), writeOffsThisMonth y writeOffsWithoutCostThisMonth. I-5a: + units (unidades de las referencias UNIT activas por estado). F4-3: section (inventory u omitido = sin repuestos; parts = solo repuestos).",
         "responses": {
           "200": {
             "description": "{result:{products, variants, valueAtCost, valueAtPrice, withoutCost, withoutPrice, lowStock, outOfStock, damagedUnits, damagedValueAtCost, atSupplierUnits, lossesThisMonth, writeOffsThisMonth, writeOffsWithoutCostThisMonth}}"
@@ -5819,7 +5819,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
+        "description": "F4-3: parts ({id,itemId,name,sku,quantity,unitCost,amount,status USED o RETURNED,usedAt,returnedAt,returnReason}), costs {parts,total,withoutCost} y provisionalProfit (customerPays menos costs.total; null mientras customerPays lo sea). Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
       }
     },
     "/api/service-orders/{id}/diagnose": {
@@ -5998,12 +5998,12 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ServiceOrderStep"
+                "$ref": "#/components/schemas/RejectServiceOrder"
               }
             }
           }
         },
-        "description": "QUOTED -> REJECTED. Solo se cobrará el diagnóstico."
+        "description": "QUOTED -> REJECTED. Solo se cobrará el diagnóstico. F4-3: con repuestos usados exige parts, uno por uno: RETURN (vuelve a las existencias) o INSTALLED (queda como costo). Sin todas las respuestas, 409 SERVICE_PARTS_PENDING con la lista en parts y sin cambiar nada."
       }
     },
     "/api/service-orders/{id}/start": {
@@ -6187,7 +6187,7 @@
             }
           }
         },
-        "description": "Cualquier estado abierto -> CANCELLED. Borra la contraseña guardada."
+        "description": "Cualquier estado abierto -> CANCELLED. Borra la contraseña guardada. F4-3: con repuestos usados exige parts, como al rechazar."
       }
     },
     "/api/service-orders/{id}/price": {
@@ -6562,6 +6562,248 @@
           }
         },
         "description": "Deja el evento UNLOCK_DELETED: solo quién y cuándo. Funciona también sin la clave del servidor."
+      }
+    },
+    "/api/service-orders/{id}/part-options": {
+      "get": {
+        "summary": "Repuestos para elegir en una orden",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          }
+        ],
+        "description": "Sin q, los que sirven para el equipo de la orden (por nombre o por «También sirve para»); con q, todos los que coinciden. Primero los que sirven y los que tienen existencias. Máximo 30. {result:{parts:[{itemId,productId,name,sku,stock,unitCost,fitsDevice: COMPATIBLE, NAME o null,compatibleModels}],hasMore}}."
+      }
+    },
+    "/api/service-orders/{id}/parts": {
+      "post": {
+        "summary": "Usar un repuesto en la orden",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND o SERVICE_PART_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_PART_STOCK (con available), SERVICE_PART_REQUIRED, SERVICE_PART_ARCHIVED, SERVICE_PART_READY, SERVICE_PART_LIMIT, SERVICE_PART_RETURNED, SERVICE_VERSION_CONFLICT, SERVICE_ORDER_FINAL o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseServicePart"
+              }
+            }
+          }
+        },
+        "description": "Descuenta existencias con un movimiento SERVICE_ORDER enlazado y copia el costo de ese día como costo interno. Orden abierta, menos en READY."
+      }
+    },
+    "/api/service-orders/{id}/parts/{costId}/return": {
+      "post": {
+        "summary": "Devolver un repuesto a las existencias",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND o SERVICE_PART_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_PART_STOCK (con available), SERVICE_PART_REQUIRED, SERVICE_PART_ARCHIVED, SERVICE_PART_READY, SERVICE_PART_LIMIT, SERVICE_PART_RETURNED, SERVICE_VERSION_CONFLICT, SERVICE_ORDER_FINAL o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "costId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnServicePart"
+              }
+            }
+          }
+        },
+        "description": "Movimiento contrario, una sola vez y por la cantidad completa. El costo queda en el historial como devuelto y deja de sumar. Cualquier estado abierto."
+      }
+    },
+    "/api/inventory/products/{id}/internal-use": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Pasar un producto a Repuestos o volverlo a Inventario",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. F4-3. Solo QUANTITY. Conserva existencias, costos, ventas y movimientos; al pasar a Repuestos quita el destacado de la tienda. Si el producto tiene ventas, borradores o pedidos pendientes (o, al volver, órdenes de servicio o variantes sin precio) responde PRODUCT_MOVE_CONFIRM con impact {sales,drafts,pendingOrders,serviceOrders,withoutPrice}; se confirma con accept: true.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, expectedVersion, internalUse, accept?: true}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result:{product, impact}, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PRODUCT_MOVE_CONFIRM (con impact), SECTION_SAME, PART_KIND, PRODUCT_ARCHIVED, VERSION_CONFLICT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/api/inventory/variants/{id}/part-entries": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Entrada de un repuesto con su costo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. F4-3. Suma existencias con su movimiento y deja ese costo como costo de referencia de la variante.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "{operationId, requestId?, quantity, unitCost, reason}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{result:{result, idempotent}}"
+          },
+          "400": {
+            "description": "INVALID_INVENTORY_INPUT"
+          },
+          "401": {
+            "description": "AUTH_REQUIRED"
+          },
+          "404": {
+            "description": "VARIANT_NOT_FOUND"
+          },
+          "409": {
+            "description": "PART_REQUIRED, PRODUCT_ARCHIVED, BUCKET_LIMIT, IDEMPOTENCY_CONFLICT"
+          },
+          "500": {
+            "description": "INVENTORY_UNAVAILABLE"
+          }
+        }
       }
     }
   },
@@ -11415,6 +11657,32 @@
             "minLength": 3,
             "maxLength": 300,
             "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          },
+          "parts": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "costId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "RETURN",
+                    "INSTALLED"
+                  ]
+                }
+              },
+              "required": [
+                "costId",
+                "decision"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -11881,6 +12149,150 @@
           "operationId",
           "expectedVersion"
         ],
+        "additionalProperties": false
+      },
+      "RejectServiceOrder": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "costId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "RETURN",
+                    "INSTALLED"
+                  ]
+                }
+              },
+              "required": [
+                "costId",
+                "decision"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "UseServicePart": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "itemId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "itemId",
+          "quantity"
+        ],
+        "additionalProperties": false
+      },
+      "ReturnServicePart": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300,
+            "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ServicePartOptionsQuery": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "default": "",
+            "type": "string",
+            "maxLength": 160
+          }
+        },
         "additionalProperties": false
       }
     }

@@ -22,7 +22,7 @@ const variant = (id: string, change: Partial<StoreVariant> = {}): StoreVariant =
   commercialTerms: terms(50_000n), images: [image(`photo-${id}`)], ...change,
 });
 const reference = (id: string, change: Partial<StoreReferenceWithVariants> = {}): StoreReferenceWithVariants => ({
-  id, name: `Referencia ${id}`, brand: null, description: null, kind: "QUANTITY", status: "ACTIVE", storeHidden: false, featuredAt: null, category: null, images: [],
+  id, name: `Referencia ${id}`, brand: null, description: null, kind: "QUANTITY", status: "ACTIVE", storeHidden: false, internalUse: false, featuredAt: null, category: null, images: [],
   variants: [variant(`${id}-v`)], ...change,
 });
 const category = (id: string, position: number, setting?: { hidden: boolean; position: number }) => ({ id, name: `Categoría ${id}`, position, storeSettings: setting ? [setting] : [] });
@@ -60,6 +60,7 @@ test("C-5, what the owner reads: one eligible variant is enough; without any, ev
   assert.deepEqual(mixed.store, { visible: true, reasons: [] });
   assert.deepEqual([mixed.variants.get("good"), mixed.variants.get("no-price")], [{ eligible: true, reasons: [] }, { eligible: false, reasons: ["NO_PRICE"] }]);
   assert.deepEqual(storeState(reference("r", { variants: [noPrice, noPhoto] })).store, { visible: false, reasons: ["NO_PRICE", "NO_PHOTO"] });
+  assert.deepEqual(storeState({ ...reference("r", { variants: [good] }), internalUse: true }).store, { visible: false, reasons: ["INTERNAL_USE"] }); // F4-3: a spare part with price and photo
   assert.deepEqual(storeState(reference("r", { storeHidden: true, variants: [good, noPhoto] })).store, { visible: false, reasons: ["HIDDEN", "NO_PHOTO"] });
   assert.deepEqual(storeState(reference("r", { storeHidden: true, variants: [] })).store, { visible: false, reasons: ["HIDDEN"] });
 });

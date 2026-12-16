@@ -19,7 +19,7 @@ export const storeVariantSelect = {
   images: { select: imageSelect, orderBy: PHOTO_ORDER },
 } satisfies Prisma.InventoryItemSelect;
 export const storeReferenceSelect = {
-  id: true, name: true, brand: true, description: true, kind: true, status: true, storeHidden: true, featuredAt: true,
+  id: true, name: true, brand: true, description: true, kind: true, internalUse: true, status: true, storeHidden: true, featuredAt: true,
   category: { select: { id: true, name: true, position: true, storeSettings: { select: { hidden: true, position: true } } } },
   // I-8a: the general photos (inventory-photos.ts chooses).
   images: { select: imageSelect, orderBy: PHOTO_ORDER },

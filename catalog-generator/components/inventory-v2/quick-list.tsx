@@ -19,7 +19,8 @@ const small = `min-h-11 w-full min-w-0 rounded-xl border border-[var(--vy-field-
  * I-10b (9.16): and «También sirve para», with the chips and «Agregar modelo» of the ficha; a pasted column can be the models.
  * Enter goes to the same cell of the next row (and adds one at the end); «Más» opens price, cost, minimum and barcode of that row.
  */
-export function VariantList({ rows, onRowsChange, kind, attributeName, onAttributeNameChange, common, errors, failedSkus, forAll, failedModels, onReplaceModel }: {
+export function VariantList({ rows, onRowsChange, kind, attributeName, onAttributeNameChange, common, errors, failedSkus, forAll, failedModels, onReplaceModel, part = false }: {
+  /** F4-3: without sale price. */ part?: boolean;
   rows: ListRow[]; onRowsChange: (update: (rows: ListRow[]) => ListRow[]) => void; kind: Kind; attributeName: string; onAttributeNameChange: (name: string) => void;
   common: Common; errors: Record<string, string[]>; failedSkus: { skus: Set<string>; reason: string };
   forAll: FormModel[]; failedModels: Set<string>; onReplaceModel: (key: string, model: FormModel) => void;
@@ -105,10 +106,10 @@ export function VariantList({ rows, onRowsChange, kind, attributeName, onAttribu
             onClick={() => { onRowsChange(current => current.filter(other => other.key !== row.key)); setOpen(current => current.filter(key => key !== row.key)); }}
             className={`grid size-11 place-items-center justify-self-end rounded-xl text-[#B42318] hover:bg-[#FEF3F2] disabled:text-[var(--vy-text-subtle)] ${focus}`}><Trash2 aria-hidden="true" className="size-5" /></button>
         </div>
-        {expanded && <div id={`list-${index}-more`} data-list-own={index} className={`mt-2 grid gap-2 border-t border-[var(--vy-border)] pt-2 ${showMinimum ? "grid-cols-2 lg:grid-cols-4" : "grid-cols-2 lg:grid-cols-3"}`}>
-          <label htmlFor={`list-${index}-price`} className="grid min-w-0 gap-1 text-xs font-medium">Precio propio
+        {expanded && <div id={`list-${index}-more`} data-list-own={index} className={`mt-2 grid gap-2 border-t border-[var(--vy-border)] pt-2 ${showMinimum && !part ? "grid-cols-2 lg:grid-cols-4" : "grid-cols-2 lg:grid-cols-3"}`}>
+          {!part && <label htmlFor={`list-${index}-price`} className="grid min-w-0 gap-1 text-xs font-medium">Precio propio
             <input {...input("price", "Precio")} inputMode="numeric" maxLength={17} value={row.price} onChange={e => edit(row.key, "price", money(row, "price", e.target.value, (e.nativeEvent as InputEvent).inputType))}
-              className={`${small} ${row.touched.includes("price") ? "border-[var(--vy-blue-600)] bg-[#F5F8FF]" : ""}`} /></label>
+              className={`${small} ${row.touched.includes("price") ? "border-[var(--vy-blue-600)] bg-[#F5F8FF]" : ""}`} /></label>}
           <label htmlFor={`list-${index}-cost`} className="grid min-w-0 gap-1 text-xs font-medium">Costo propio
             <input {...input("cost", "Costo")} inputMode="numeric" maxLength={17} value={row.cost} onChange={e => edit(row.key, "cost", money(row, "cost", e.target.value, (e.nativeEvent as InputEvent).inputType))}
               className={`${small} ${row.touched.includes("cost") ? "border-[var(--vy-blue-600)] bg-[#F5F8FF]" : ""}`} /></label>

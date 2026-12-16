@@ -1139,6 +1139,7 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 | Columna | Al crear | En una variante que ya existe |
 | --- | --- | --- |
 | Producto | Obligatoria | La identifica, con Variante o SKU |
+| Sección (F4-3) | Inventario (si está vacía) o Repuestos | Solo con su casilla; si es distinta, es un error ([9.20](#920-f4-3-sección-inventario-o-repuestos)) |
 | Tipo | Por cantidad (si está vacía), Por unidad (IMEI) o Servicio | No se cambia: si es distinto, es un error |
 | Categoría, Marca, Descripción | Se guardan; la categoría que no existe se crea | Solo con la casilla; si no, avisa. Valen para todo el producto |
 | Atributo, Variante | «Modelo» si está vacío; con dos, «Color / Capacidad» y «Negro / 128 GB» | La identifican |
@@ -1193,6 +1194,20 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 Sin migración, en cualquier orden. API nueva con el panel anterior: los lotes y la exportación anteriores siguen. Panel nuevo con la API anterior: la pantalla dice «Esta función se está actualizando» y no escribe. Un lote anterior sin aplicar queda guardado, pero ya no tiene pantalla.
 
 Pruebas: `src/services/inventory-import.test.ts`, `src/routes/inventory-import.routes.test.ts`, `test:inventory-import-postgres` (12 etapas), `scripts/verify-inventory-import.mjs`, `test:inventory-import-browser` a 1440 y 375 px y `test:inventory-e2e`.
+
+### 9.20 F4-3: sección Inventario o Repuestos
+
+Sin migración. Un repuesto es una referencia `QUANTITY` con `internalUse` y tiene su propia pantalla. Qué es, dónde no aparece y cómo se usa en una orden: [contrato de Servicio técnico, 19](service-contract.md#19-f4-3-repuestos-y-su-uso-en-las-órdenes).
+
+En el Excel (9.19), los repuestos van en la misma hoja y los distingue la columna **«Sección»**. Se eligió una columna y no otra hoja para que el archivo exportado, la plantilla y la subida sigan teniendo un solo formato.
+
+- **Vacía:** lo nuevo entra en Inventario y lo que existe se queda donde está. Por eso los archivos anteriores, sin la columna, funcionan igual.
+- **Distinta a la actual:** es un error (`SECTION_MOVE`). Con la casilla «Permitir pasar productos entre Inventario y Repuestos» (`moveSections`, desmarcada en cada archivo), el producto completo cambia de sección y la vista previa lo avisa y lo cuenta aparte.
+- **Filas del mismo producto con secciones distintas:** error `SECTION_MISMATCH`. Un valor que no sea una de las dos, `SECTION_INVALID`. Un producto por unidad (IMEI) o un servicio en Repuestos, `PART_KIND`.
+- **El mismo nombre en las dos secciones:** la sección escrita dice cuál es.
+- **Precio de un repuesto:** se ignora con un aviso, y se exporta vacío.
+
+**Despliegue simultáneo.** Panel anterior con la API nueva: no lee la columna (avisa «no usamos estas columnas») y un repuesto nuevo entraría en Inventario. Panel nuevo con la API anterior: un archivo con «Sección» se rechaza sin escribir nada.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

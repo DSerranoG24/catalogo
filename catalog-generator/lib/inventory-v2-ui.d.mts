@@ -9,10 +9,11 @@ export type Variant = { id: string; productId: string; name: string; sku: string
   /** C-3: the price of today (`price` is the list price) and the offer, whatever its state. */ currentPrice: string | null; offerApplied: boolean; offer: Offer | null;
   /** C-5: null with an API before it. */ store: { eligible: boolean; reasons: StoreReason[] } | null;
   /** I-10: «También sirve para»; and the models a search found it by. [] before I-10. */ compatibleModels: import("./item-compatibilities-ui.mjs").CompatibleModel[]; matchedModels: string[] };
-export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
+export type StoreReason = "ARCHIVED" | "HIDDEN" | "SERVICE" | "INTERNAL_USE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
 export type Store = { visible: boolean; reasons: StoreReason[] };
 export type Offer = { price: string; startsOn: string; endsOn: string; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" | "PAUSED" };
 export type Product = { id: string; name: string; kind: Kind; status: "ACTIVE" | "ARCHIVED"; archivedAt: string | null; version: number; brand: string | null; description: string | null;
+  /** F4-3: a spare part; null with an API before it. */ internalUse: boolean | null;
   category: { id: string; name: string } | null; primaryImage: { id: string; imageUrl: string | null } | null;
   /** I-8a: the general photos, the main first; and the photo of the store's card. */ images: ProductPhoto[]; cardImage: { id: string; imageUrl: string | null; source: "GENERAL" | "VARIANT" } | null;
   summary: { variantCount: number; stock: number; minPrice: string | null; maxPrice: string | null; withoutPrice: number; damagedStock: number; atSupplierStock: number; reservedUnits: number };

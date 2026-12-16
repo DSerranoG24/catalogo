@@ -25,14 +25,14 @@ export function commonFromVariant(variant: Variant): Common;
 export type QuickSummary = { variants: number; stock: number; valueAtCost: string; withoutCost: number };
 export function quickSummary(rows: QuickRow[], kind: Kind): QuickSummary;
 export function summaryText(summary: QuickSummary, kind: Kind): string;
-export function quickRequest(input: { mode?: "new" | "add"; kind: Kind; name?: string; categoryId?: string | null; brand?: string; description?: string; attributes: AttributeDraft[]; common: Common; rows: QuickRow[]; forAll?: FormModel[] }):
+export function quickRequest(input: { mode?: "new" | "add"; kind: Kind; name?: string; categoryId?: string | null; brand?: string; description?: string; attributes: AttributeDraft[]; common: Common; rows: QuickRow[]; forAll?: FormModel[]; /** F4-3: a spare part, without price. */ part?: boolean }):
   { errors: string[]; rowErrors: Record<string, string[]>; body: Record<string, unknown> | null };
 export function skuRows(rows: QuickRow[]): { attributes: Attribute[]; sku: string | null }[];
 export function applySkuSuggestions(rows: QuickRow[], value: unknown): QuickRow[];
 export type QuickTotals = { variants: number; stock: number; valueAtCost: string; entriesWithoutCost: number };
 export function parseQuickResult(value: unknown): { productId: string; variantIds: string[]; totals: QuickTotals; compatibilities: { added: number } | null };
-export function createdMessage(kind: Kind, totals: QuickTotals, mode?: "new" | "add", compatibilities?: { added: number } | null): string;
-export function bulkEditRequest(variants: Variant[], input: { change?: PriceChange | null; cost?: string; minimumStock?: string }, kind?: Kind): { errors: string[]; body: Record<string, unknown> | null };
+export function createdMessage(kind: Kind, totals: QuickTotals, mode?: "new" | "add", compatibilities?: { added: number } | null, part?: boolean): string;
+export function bulkEditRequest(variants: Variant[], input: { change?: PriceChange | null; cost?: string; minimumStock?: string }, kind?: Kind, part?: boolean): { errors: string[]; body: Record<string, unknown> | null };
 
 // ---- I-9: «Lista de variantes» ----
 export const LIST_ATTRIBUTE: string;
@@ -63,6 +63,6 @@ export function listSkuRows(variants: ListRow[]): { attributes: Attribute[]; sku
 export function applyListSuggestions(rows: ListRow[], variants: ListRow[], value: unknown): ListRow[];
 export function listSku(row: ListRow): string;
 export function listRequest(input: { mode?: "new" | "add"; kind: Kind; name?: string; categoryId?: string | null; brand?: string; description?: string; attributeName: string; common: Common; rows: ListRow[];
-  existing?: string[]; referenceName?: string; forAll?: FormModel[] }): { errors: string[]; rowErrors: Record<string, string[]>; pending: Record<string, string[]>; body: Record<string, unknown> | null; variants: ListRow[]; summary: QuickSummary };
+  existing?: string[]; referenceName?: string; forAll?: FormModel[]; part?: boolean }): { errors: string[]; rowErrors: Record<string, string[]>; pending: Record<string, string[]>; body: Record<string, unknown> | null; variants: ListRow[]; summary: QuickSummary };
 export function listAttributeOf(product: { variants: { attributes: Attribute[] }[] } | null | undefined): string;
 export function existingNames(product: { variants: { name: string }[] } | null | undefined): string[];

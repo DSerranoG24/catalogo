@@ -56,6 +56,7 @@
     "test:f4-1-migration-postgres": "node dist/scripts/verify-f4-1-migration-postgres.js",
     "test:f4-2b-migration-postgres": "node dist/scripts/verify-f4-2b-migration-postgres.js",
     "test:service-orders-postgres": "node dist/scripts/verify-service-orders-postgres.js",
+    "test:spare-parts-postgres": "node dist/scripts/verify-spare-parts-postgres.js",
     "rehearse:previous-api": "node scripts/rehearse-previous-api.mjs",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",

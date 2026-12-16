@@ -43,7 +43,8 @@ Registrar cada equipo que entra al taller, desde que se recibe hasta que se entr
 ### 3.2 Repuesto
 - Es una referencia del inventario marcada para **uso interno de repuestos**: no sale en la tienda, ni en Vender, ni en la lista principal de Inventario.
 - Tiene su propia pantalla, **«Repuestos»**, con el mismo motor: variantes, stock, costo, entradas, Excel (I-11) y compatibilidades («Pantalla A36» sirve para A37).
-- Al usarlo en una orden, sale con un movimiento enlazado a esa orden. Si la orden se cancela antes de entregarse, vuelve con un movimiento contrario.
+- Al usarlo en una orden, sale con un movimiento enlazado a esa orden. Si la orden se cancela antes de entregarse, el dueño dice de cada uno si vuelve con un movimiento contrario o si quedó instalado.
+- Cómo quedó hecho: [sección 19](#19-f4-3-repuestos-y-su-uso-en-las-órdenes).
 
 ## 4. Estados y transiciones
 
@@ -260,3 +261,61 @@ Migración `20261216200000_service_intake_changes` ([despliegue](despliegue-f4-2
   - La base rechaza el cambio si su evento falta o no coincide con los valores reales.
 - **Privacidad.** `changes` puede llevar IMEI y textos del cliente. El cierre de cuenta y «Anonimizar cliente» dejan los nombres de los campos, sin valores.
 - **Fuera:** el cliente, la marca y el modelo no se pueden corregir. La marca y el modelo llegan con la migración de F4-5 (decisión del dueño).
+
+## 19. F4-3: Repuestos y su uso en las órdenes
+
+Sin migración: la marca `internalUse`, los costos internos y el enlace del movimiento con la orden ya venían de F4-1. La pantalla de la orden llega en F4-4; aquí está su API.
+
+### 19.1 Qué es un repuesto y dónde no aparece
+
+- Un repuesto es una referencia por cantidad (`QUANTITY`) con `internalUse`. Un celular con IMEI o un servicio no pueden serlo.
+- **La regla vive en un solo lugar:** `catalog-api/src/services/spare-parts.ts`. La usan la tienda (elegibilidad, carrito, pedidos, banners y destacados), la búsqueda y las tarjetas de Vender, la lista y las cifras de Inventario, Inicio, Catálogo y las métricas de plataforma.
+- Una venta nueva, una en curso o un pedido con un repuesto responden 409 `PART_NOT_SELLABLE`. Las ventas confirmadas antes siguen igual, con sus entregas y devoluciones.
+- `GET /api/inventory/products`, `/summary` y `/search` aceptan `section`: sin ella, o con `inventory`, no hay repuestos; con `parts`, solo repuestos.
+- **Inicio** no cuenta como agotados los servicios ni los repuestos. Los repuestos bajos o agotados se ven en su pantalla.
+
+### 19.2 Pantalla Repuestos
+
+`/dashboard/inventario/repuestos`, desde «Repuestos» en Inventario. Es el mismo motor de Inventario:
+
+- Lista con existencias, costo, mínimo y bajo o agotado; filtros, y búsqueda que encuentra por compatibilidad.
+- Alta con el formulario de lista de I-9. El costo es obligatorio si hay stock inicial.
+- Ficha con variantes, existencias, movimientos, ajustes, bajas y «También sirve para».
+- **Entrada con costo** (`POST /api/inventory/variants/:id/part-entries`): suma existencias y deja el costo de esa compra como costo de la variante. Las órdenes conservan el que copiaron.
+- **Sin precio de venta.** La tabla guarda el costo junto a un precio obligatorio, así que un repuesto creado aquí guarda precio 0 y la pantalla no lo muestra. Un producto que viene de Inventario conserva su precio, también sin mostrarlo.
+
+### 19.3 Pasar de una sección a la otra
+
+`POST /api/inventory/products/:id/internal-use`, desde la ficha. Se conservan existencias, costos, ventas, movimientos y compatibilidades. Al pasar a Repuestos, el producto deja de ser destacado.
+
+- Si el producto tiene ventas, ventas en curso o pedidos pendientes, responde 409 `PRODUCT_MOVE_CONFIRM` con las cantidades. La pantalla dice qué cambia y el dueño confirma.
+- Al volver a Inventario, avisa también si se usó en órdenes o si tiene variantes sin precio.
+
+### 19.4 Uso en una orden
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/service-orders/:id/part-options` | Repuestos para elegir. Sin `q`, los que sirven para el equipo, por nombre o por compatibilidad |
+| `POST /api/service-orders/:id/parts` | Usa un repuesto |
+| `POST /api/service-orders/:id/parts/:costId/return` | Lo devuelve a las existencias, con motivo |
+| `POST /api/service-orders/:id/reject` y `/cancel` | Con repuestos usados, piden `parts` |
+
+- **Usar.** En una sola transacción descuenta las existencias con un movimiento enlazado a la orden y copia el costo de ese día. Sin existencias suficientes responde 409 y dice cuántas hay. Se puede con la orden abierta, menos en «Listo».
+- **Devolver.** Un movimiento contrario, una sola vez y por la cantidad completa. El uso queda en el historial como devuelto y su costo deja de sumar. Se puede en cualquier orden abierta.
+- **Cancelar o rechazar.** Cada repuesto usado necesita una respuesta: `RETURN` (vuelve) o `INSTALLED` (queda como costo). Si falta alguna, 409 `SERVICE_PARTS_PENDING` con la lista y no cambia nada.
+  - «Instalado» no se guarda aparte: si una orden rechazada se cancela después, se vuelve a preguntar.
+  - «No reparable» no pregunta: lo que sobre se devuelve a mano.
+- **Detalle.** `parts` trae cada uso; `costs`, los totales; `provisionalProfit`, lo que paga el cliente menos los costos. `costs.withoutCost` cuenta los usos sin costo conocido, que la ganancia no descuenta. La ganancia definitiva llega con el cobro (F4-5).
+- Todas son idempotentes y siguen el orden de bloqueo: cuenta → recibo → orden → artículos. El recibo guarda ids y cantidades.
+
+### 19.5 Excel
+
+Una columna **«Sección»** («Inventario» o «Repuestos») en la misma hoja. Detalle: [contrato de Inventario, 9.20](inventory-v2-contract.md#920-f4-3-sección-inventario-o-repuestos).
+
+### 19.6 Límites
+
+- «Compatibilidades por modelo» (I-10c) y el contador de productos por categoría incluyen los repuestos.
+- Inicio sigue contando como agotado un producto archivado sin existencias, como antes.
+- **Volver a la versión anterior.** La API anterior a F4-3 (`063ba0c`) no conoce la regla: con repuestos ya creados, los mostraría en Inventario y en Vender con precio 0. En la tienda no saldrían los creados aquí, porque no tienen precio; uno pasado desde Inventario sí volvería a salir.
+- **Durante el despliegue.** El panel nuevo con la API anterior dice «Repuestos estará disponible en unos minutos». El panel anterior con la API nueva sigue igual, sin repuestos a la vista.
+- Compras y proveedores van en F2c; el costo del colega, en F4-6.

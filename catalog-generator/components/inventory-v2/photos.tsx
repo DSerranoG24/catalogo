@@ -90,11 +90,11 @@ export function GeneralPhotos({ product, command, onSaved }: { product: Product;
       <Upload aria-hidden="true" className="size-4" />{busy ? "Subiendo fotos…" : room <= 0 ? "Ya tiene 8 fotos" : "Subir fotos"}
       <input type="file" multiple accept={ACCEPT} data-general-upload disabled={busy || room <= 0} className="sr-only" onChange={event => { void upload(event.target.files); event.currentTarget.value = ""; }} /></label>}
     {(error || removal.error) && <p role="alert" className="text-sm text-[#B42318]">{error || removal.error}</p>}
-    <div data-card-photo className="flex items-center gap-3 rounded-2xl bg-[var(--vy-surface-soft)] p-3">
+    {!product.internalUse && <div data-card-photo className="flex items-center gap-3 rounded-2xl bg-[var(--vy-surface-soft)] p-3">
       <Thumb url={card?.imageUrl ?? null} size="size-14" alt="Foto de la tarjeta en la tienda" />
       <p className="min-w-0 text-sm"><span className="block font-semibold">Foto de la tarjeta en la tienda</span>
         <span data-card-photo-source className="block text-[var(--vy-text-muted)]">{!card ? "Sin foto: el producto no sale en la tienda hasta que tenga una." : card.source === "GENERAL" ? "La foto principal de arriba." : "La de la primera variante con foto. Sube una foto general para elegirla tú."}</span></p>
-    </div>
+    </div>}
   </section>;
 }
 
@@ -134,7 +134,7 @@ export function VariantPhotos({ product, variant, command, onSaved }: { product:
     {!current && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando fotos…</p>}
     {current?.error && <p role="alert" className="text-sm text-[#B42318]">{current.error}</p>}
     {current && !current.error && current.photos.length === 0 && <p data-variant-photo-source className="text-sm text-[var(--vy-text-muted)]">
-      {product.images.length ? "Sin fotos propias: muestra las fotos para todas las variantes." : "Sin fotos propias ni generales: no sale en la tienda hasta que tenga una."}</p>}
+      {product.images.length ? "Sin fotos propias: muestra las fotos para todas las variantes." : product.internalUse ? "Sin fotos propias ni generales." : "Sin fotos propias ni generales: no sale en la tienda hasta que tenga una."}</p>}
     {current && current.photos.length > 0 && <>
       <p data-variant-photo-source className="text-sm text-[var(--vy-text-muted)]">Muestra sus propias fotos, no las generales.</p>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">{current.photos.map((photo, index) => <li key={photo.id} data-variant-photo={photo.id} className="min-w-0 space-y-1.5 rounded-2xl border border-[var(--vy-border)] p-2">

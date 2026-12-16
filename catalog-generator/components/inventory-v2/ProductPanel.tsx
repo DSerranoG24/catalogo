@@ -13,6 +13,8 @@ import { QuickProductSheet } from "./quick";
 import { GeneralPhotos, VariantPhotos } from "./photos";
 import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 import { ConvertDialog, UnitsTab } from "./units";
+import { MoveSection } from "./parts";
+import { partEntryInput } from "@/lib/spare-parts-ui.mjs";
 import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
 
 // I-5b: a UNIT product shows «Equipos» where a QUANTITY one shows «Existencias» (same tab id: the link and the tests keep working).
@@ -64,7 +66,8 @@ function MovementList({ itemId, revision, limit }: { itemId: string; revision: n
  * Ficha of one reference (I-3, design docs/diseno/inventario.png): tabs Variantes, Existencias, Ficha and Movimientos.
  * Side panel on desktop, bottom sheet on mobile. Every write goes through useSafeCommand.
  */
-export default function ProductPanel({ productId, variantId, unitId = null, categories, onClose, onChanged, inSheet = false, refreshKey = 0 }: {
+export default function ProductPanel({ productId, variantId, unitId = null, categories, onClose, onChanged, onMoved, inSheet = false, refreshKey = 0 }: {
+  /** F4-3: it went to the other section: this list no longer has it. */ onMoved: (message: string) => void;
   productId: string; variantId: string | null; unitId?: string | null; categories: Category[]; onClose: () => void; onChanged: (message?: string) => void; inSheet?: boolean;
   /** C-5: the list changed this product (shown or hidden in the store): read it again, keeping the tab. */ refreshKey?: number;
 }) {
@@ -79,7 +82,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const [bulk, setBulk] = useState(false), [fits, setFits] = useState<number | null>(null);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
-  const [movement, setMovement] = useState({ type: "IN", quantity: "1", reason: "" });
+  const [movement, setMovement] = useState<{ type: string; quantity: string; reason: string; cost: string | null }>({ type: "IN", quantity: "1", reason: "", cost: null });
   const [convert, setConvert] = useState<number | null>(null);
   const reload = useCallback(() => setRevision(value => value + 1), []);
   const command = useInventoryCommand(reload);
@@ -107,6 +110,9 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const archived = product.status === "ARCHIVED";
   const unitKind = product.kind === "UNIT";
   const service = product.kind === "SERVICE";
+  // F4-3: a spare part: no price, offer nor store; its entries bring their cost (the last one is proposed).
+  const part = Boolean(product.internalUse), partEntry = part && movement.type === "IN";
+  const entryCost = movement.cost ?? (variant?.cost ? amountText(variant.cost) : "");
   const TABS = unitKind ? TAB_SETS.UNIT : service ? TAB_SETS.SERVICE : TAB_SETS.QUANTITY;
   function onTabKey(event: KeyboardEvent, index: number) {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : null;
@@ -117,12 +123,19 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   }
   function saveMovement() {
     if (!variant) return;
+    if (partEntry) {
+      const entry = partEntryInput({ quantity: movement.quantity, cost: entryCost, reason: movement.reason }, parseAmountText);
+      setErrors(entry.errors);
+      if (entry.body) void command.send({ action: "partEntry", resourceId: variant.id, path: `/inventory/variants/${variant.id}/part-entries`, label: "Guardando entrada…", body: entry.body },
+        () => { setMovement({ type: "IN", quantity: "1", reason: "", cost: null }); changed("Entrada registrada con su costo."); });
+      return;
+    }
     const quantity = Number(movement.quantity);
     if (!/^\d{1,9}$/.test(movement.quantity.trim()) || (movement.type !== "ADJUSTMENT" && quantity < 1)) { setErrors([movement.type === "ADJUSTMENT" ? "Escribe el conteo final, 0 o más." : "Escribe una cantidad de 1 o más."]); return; }
     if (movement.reason.trim().length < 3) { setErrors(["El motivo es obligatorio (3 a 300 caracteres)."]); return; }
     setErrors([]);
     void command.send({ action: "movement", resourceId: variant.id, path: `/inventory/items/${variant.id}/movements`, keyField: "key", withRequestId: false, label: "Guardando movimiento…",
-      body: { type: movement.type, quantity, reason: movement.reason.trim() } }, () => { setMovement({ type: movement.type, quantity: "1", reason: "" }); changed("Movimiento registrado."); });
+      body: { type: movement.type, quantity, reason: movement.reason.trim() } }, () => { setMovement({ type: movement.type, quantity: "1", reason: "", cost: null }); changed("Movimiento registrado."); });
   }
 
   return <section aria-labelledby="inventory-product-title" data-inventory-product={product.id} className="min-w-0 space-y-4">
@@ -130,7 +143,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <Thumb url={variant?.imageUrl ?? product.primaryImage?.imageUrl ?? null} size="size-16" />
       <div className="min-w-0 flex-1 space-y-1">
         <h2 id="inventory-product-title" className="break-words text-xl font-bold">{product.name}</h2>
-        <p className="flex flex-wrap gap-1.5"><Pill tone="muted">{KINDS[product.kind]}</Pill>{product.category && <Pill tone="muted">{product.category.name}</Pill>}{archived && <Pill tone="out">Archivado</Pill>}</p>
+        <p className="flex flex-wrap gap-1.5"><Pill tone="muted">{part ? "Repuesto" : KINDS[product.kind]}</Pill>{product.category && <Pill tone="muted">{product.category.name}</Pill>}{archived && <Pill tone="out">Archivado</Pill>}</p>
         {variant && <p className="text-sm text-[var(--vy-text-muted)]">Garantía: {variant.warrantyDays ? `${variant.warrantyDays} días` : "sin garantía"}</p>}
       </div>
       {!inSheet && <button type="button" onClick={onClose} aria-label="Cerrar la ficha del producto" className={`grid size-11 shrink-0 place-items-center rounded-xl hover:bg-[var(--vy-surface-soft)] ${focus}`}><X aria-hidden="true" className="size-5" /></button>}
@@ -140,7 +153,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
     {command.failureView}
     {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
 
-    <StoreSwitch product={product} command={command} onSaved={changed} />
+    {!part && <StoreSwitch product={product} command={command} onSaved={changed} />}
     <div role="tablist" aria-label="Secciones del producto" className="grid grid-cols-4 gap-1 rounded-2xl bg-[var(--vy-surface-soft)] p-1">
       {TABS.map((item, index) => <button key={item.id} ref={element => { tabs.current[index] = element; }} type="button" role="tab" id={`tab-${item.id}`} aria-controls={`panel-${item.id}`} aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1}
         onClick={() => setTab(item.id)} onKeyDown={event => onTabKey(event, index)} className={`min-h-11 rounded-xl px-0.5 text-xs font-semibold sm:px-1 sm:text-sm ${tab === item.id ? "bg-white text-[var(--vy-text)] shadow-sm" : "text-[var(--vy-text-muted)]"} ${focus}`}>{item.text}</button>)}
@@ -151,27 +164,27 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">{product.variants.length} {product.variants.length === 1 ? "variante" : "variantes"}</h3>
         {!archived && <button type="button" data-add-variant onClick={() => setAdding(Date.now())} className={ghost}><Plus aria-hidden="true" className="size-4" />Agregar variantes</button>}
       </div>
-      {adding !== null && <QuickProductSheet key={adding} open onOpenChange={value => { if (!value) setAdding(null); }} categories={categories} product={product}
+      {adding !== null && <QuickProductSheet key={adding} open onOpenChange={value => { if (!value) setAdding(null); }} categories={categories} product={product} part={part}
         onDone={(_id, _kind, text) => { setAdding(null); changed(text); }} />}
       <table className="w-full text-sm" aria-label="Variantes"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]">
-        <th className="w-10 py-2"><span className="sr-only">Seleccionar</span></th><th className="py-2 font-semibold">Diseño · código</th><th className="py-2 text-right font-semibold">Precio / costo</th><th className="py-2 pl-3 text-right font-semibold">Stock</th></tr></thead>
+        <th className="w-10 py-2"><span className="sr-only">Seleccionar</span></th><th className="py-2 font-semibold">Diseño · código</th><th className="py-2 text-right font-semibold">{part ? "Costo" : "Precio / costo"}</th><th className="py-2 pl-3 text-right font-semibold">Stock</th></tr></thead>
         <tbody>{product.variants.map(row => <tr key={row.id} data-variant-row={row.id} aria-current={row.id === variant?.id ? "true" : undefined} className={`border-t border-[var(--vy-border)] ${row.id === variant?.id ? "bg-[#F5F8FF]" : ""}`}>
           <td className="py-2"><input type="checkbox" aria-label={`Seleccionar ${variantLabel(row, product)}`} checked={checked.has(row.id)} disabled={archived}
             onChange={event => setChecked(current => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} className="size-5" /></td>
           <td className="py-2 pr-2"><button type="button" onClick={() => setCurrentId(row.id)} className={`text-left ${focus}`}><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}{row.condition !== "NEW" ? ` · ${CONDITIONS[row.condition]}` : ""}</span>
             {/* I-10: the models it also fits, at a glance before choosing variants for «Agregar compatibilidad». */}
             {row.compatibleModels.length > 0 && <span data-row-fits className="block text-xs font-semibold text-[#5925DC]">También: {row.compatibleModels.map(model => model.name).join(", ")}</span>}</button>
-            {(row.offer || (!service && variantStoreText(row))) && <span className="mt-1 flex flex-wrap gap-1">{row.offer && <OfferState offer={row.offer} short />}
+            {!part && (row.offer || (!service && variantStoreText(row))) && <span className="mt-1 flex flex-wrap gap-1">{row.offer && <OfferState offer={row.offer} short />}
               {!service && variantStoreText(row) && <span data-variant-store className="rounded-full border border-[#F9DBAF] bg-[#FFF6ED] px-2 py-0.5 text-xs font-semibold text-[#B93815]">{variantStoreText(row)}</span>}</span>}</td>
-          <td className="py-2 text-right"><span className="block font-semibold">{row.currentPrice ? formatPesos(row.currentPrice) : "Sin precio"}</span>
-            {row.offerApplied && row.price && <s className="block text-xs text-[var(--vy-text-muted)]"><span className="sr-only">Precio de lista </span>{formatPesos(row.price)}</s>}<span className="block text-xs text-[var(--vy-text-muted)]">{row.cost ? formatPesos(row.cost) : "—"}</span></td>
+          {part ? <td className="py-2 text-right font-semibold">{row.cost ? formatPesos(row.cost) : "Sin costo"}</td> : <td className="py-2 text-right"><span className="block font-semibold">{row.currentPrice ? formatPesos(row.currentPrice) : "Sin precio"}</span>
+            {row.offerApplied && row.price && <s className="block text-xs text-[var(--vy-text-muted)]"><span className="sr-only">Precio de lista </span>{formatPesos(row.price)}</s>}<span className="block text-xs text-[var(--vy-text-muted)]">{row.cost ? formatPesos(row.cost) : "—"}</span></td>}
           {service ? <td className="py-2 pl-3 text-right text-[var(--vy-text-muted)]">—</td> : <td className={`py-2 pl-3 text-right text-base font-bold ${toneText[stockTone(row)]}`}>{row.stock}</td>}</tr>)}</tbody></table>
       {selected.length > 0 && <div data-selection-bar className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E8EFFE] p-3">
         <span className="flex items-center gap-2 font-semibold text-[var(--vy-blue-700)]"><Tag aria-hidden="true" className="size-5" />{selected.length} {selected.length === 1 ? "seleccionada" : "seleccionadas"}</span>
         <span className="flex flex-wrap gap-2">
           {/* I-10: one model to the chosen variants at once. */}
           <button type="button" data-open-bulk-compatibility onClick={() => setFits(Date.now())} className={`${secondary} min-h-11`}><Link2 aria-hidden="true" className="size-4" />Agregar compatibilidad</button>
-          <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>Editar precio, costo o mínimo</button></span>
+          <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>{part ? "Editar costo o mínimo" : "Editar precio, costo o mínimo"}</button></span>
       </div>}
       {fits !== null && <BulkCompatibilityDialog key={fits} open onOpenChange={value => { if (!value) setFits(null); }} variants={selected} onDone={text => { setFits(null); setChecked(new Set()); changed(text); }} />}
       {bulk && <BulkPriceDialog open onOpenChange={setBulk} product={product} variants={selected} onReload={reload} onDone={text => { setBulk(false); setChecked(new Set()); changed(text); }} />}
@@ -189,7 +202,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <p className="text-[var(--vy-text-muted)]">No se agota ni registra entradas, salidas o ajustes. En Vender se cobra en cualquier cantidad y su precio de lista se puede cambiar en cada venta.</p>
     </div>}
     {tab === "stock" && variant && !unitKind && !service && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
-      {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
+      {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => { setCurrentId(e.target.value); setMovement(current => ({ ...current, cost: null })); }} className={panelSelect}>
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#ECFDF3] p-4">
         <div><p data-stock-now className={`text-4xl font-bold ${toneText[stockTone(variant)]}`}>{variant.stock}</p><p className="text-sm text-[var(--vy-text-muted)]">Disponibles · mínimo {variant.minimumStock}</p></div>
@@ -213,6 +226,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         <label htmlFor="movement-type" className={label}>Tipo<select id="movement-type" value={movement.type} onChange={e => setMovement(current => ({ ...current, type: e.target.value }))} className={panelSelect}>
           <option value="IN">Entrada</option><option value="OUT">Salida</option><option value="ADJUSTMENT">Ajuste (conteo)</option></select></label>
         <label htmlFor="movement-quantity" className={label}>{movement.type === "ADJUSTMENT" ? "Existencia contada" : "Cantidad"}<input id="movement-quantity" inputMode="numeric" maxLength={9} value={movement.quantity} onChange={e => setMovement(current => ({ ...current, quantity: e.target.value }))} className={field} /></label>
+        {partEntry && <label htmlFor="movement-cost" className={`${label} sm:col-span-2`}>Costo de cada uno<AmountInput id="movement-cost" value={entryCost} onChange={value => setMovement(current => ({ ...current, cost: value }))} placeholder="95.000" />
+          <span className="text-sm font-normal text-[var(--vy-text-muted)]">Queda como costo de este repuesto. Las órdenes donde ya lo usaste conservan el que tenían.</span></label>}
         <label htmlFor="movement-reason" className={`${label} sm:col-span-2`}>Motivo (obligatorio)<input id="movement-reason" maxLength={300} value={movement.reason} onChange={e => setMovement(current => ({ ...current, reason: e.target.value }))} placeholder="Compra al proveedor" className={field} /></label>
         {movement.type === "ADJUSTMENT" && <p className="text-sm text-[var(--vy-text-muted)] sm:col-span-2">El ajuste reemplaza las existencias por la cantidad contada.</p>}
         {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318] sm:col-span-2">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
@@ -229,14 +244,16 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       {/* Keyed by what each form edits: saving the offer does not clear an unsaved change of the variant, nor the other way round. */}
       <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.price}:${variant.cost}`} product={product} variant={variant} command={command} onSaved={changed} />
-      {product.store && <OfferSection key={`offer-${variant.id}:${variant.offer ? `${variant.offer.price}:${variant.offer.startsOn}:${variant.offer.endsOn}` : ""}`} product={product} variant={variant} command={command} onSaved={changed} />}
+      {product.store && !part && <OfferSection key={`offer-${variant.id}:${variant.offer ? `${variant.offer.price}:${variant.offer.startsOn}:${variant.offer.endsOn}` : ""}`} product={product} variant={variant} command={command} onSaved={changed} />}
       <VariantPhotos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       {/* I-10: «También sirve para», per variant (the old section with statuses and «pendiente» was retired). */}
       <AlsoFits key={`fits-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       {/* I-5b: a product by quantity can become one by unit (phones with their IMEI). */}
-      {!archived && product.kind === "QUANTITY" && <button type="button" data-open-convert onClick={() => setConvert(Date.now())} className={`${secondary} w-full`}><Smartphone aria-hidden="true" className="size-4" />Convertir a por unidad (IMEI)</button>}
-      {!archived && <button type="button" data-archive onClick={() => void command.send({ action: "archive", resourceId: product.id, path: `/inventory/products/${product.id}/archive`, label: "Archivando…", body: { expectedVersion: product.version } }, () => changed("Producto archivado."))}
-        className={`${secondary} w-full text-[#B42318]`}><Archive aria-hidden="true" className="size-4" />Archivar producto</button>}
+      {!archived && product.kind === "QUANTITY" && !part && <button type="button" data-open-convert onClick={() => setConvert(Date.now())} className={`${secondary} w-full`}><Smartphone aria-hidden="true" className="size-4" />Convertir a por unidad (IMEI)</button>}
+      {/* F4-3: «Pasar a Repuestos» and back. Not with an API before it. */}
+      {!archived && product.kind === "QUANTITY" && product.internalUse !== null && <MoveSection key={`move-${product.version}`} product={product} onReload={reload} onMoved={onMoved} />}
+      {!archived && <button type="button" data-archive onClick={() => void command.send({ action: "archive", resourceId: product.id, path: `/inventory/products/${product.id}/archive`, label: "Archivando…", body: { expectedVersion: product.version } }, () => changed(part ? "Repuesto archivado." : "Producto archivado."))}
+        className={`${secondary} w-full text-[#B42318]`}><Archive aria-hidden="true" className="size-4" />Archivar {part ? "repuesto" : "producto"}</button>}
       {command.failure?.code === "PRODUCT_HAS_STOCK" && <p className="text-sm text-[#7A271A]">Tiene {String((command.failure.details as { stock?: number })?.stock ?? "")} unidades en existencia.</p>}
     </div>}
 
@@ -273,6 +290,7 @@ function ReferenceForm({ product, categories, command, onSaved }: { product: Pro
   </fieldset></form>;
 }
 function VariantForm({ product, variant, command, onSaved }: { product: Product; variant: Variant; command: Command; onSaved: (text: string) => void }) {
+  const part = Boolean(product.internalUse);
   const [sku, setSku] = useState(variant.sku), [barcode, setBarcode] = useState(variant.barcode ?? ""), [condition, setCondition] = useState<Condition>(variant.condition);
   const [warranty, setWarranty] = useState(String(variant.warrantyDays)), [minimum, setMinimum] = useState(String(variant.minimumStock));
   const [attrName, setAttrName] = useState(variant.attributes[0]?.name ?? "Diseño"), [attrValue, setAttrValue] = useState(variant.attributes[0]?.value ?? "");
@@ -285,8 +303,10 @@ function VariantForm({ product, variant, command, onSaved }: { product: Product;
     if (!/^\d{1,9}$/.test(minimum.trim())) problems.push("El mínimo es un número entero, 0 o más.");
     if (attrValue.trim() && !attrName.trim()) problems.push("Escribe el nombre del atributo.");
     const priceValue = price.trim() ? parseAmountText(price) : null, costValue = cost.trim() ? parseAmountText(cost) : null;
-    if (price.trim() && priceValue === null) problems.push("Escribe el precio en pesos.");
-    if (cost.trim() && (costValue === null || priceValue === null)) problems.push("El costo necesita un precio de venta.");
+    // F4-3: a part has no price here: the cost goes with the one it had before being a part, or with 0.
+    if (part && cost.trim() && costValue === null) problems.push("Escribe el costo en pesos.");
+    if (!part && price.trim() && priceValue === null) problems.push("Escribe el precio en pesos.");
+    if (!part && cost.trim() && (costValue === null || priceValue === null)) problems.push("El costo necesita un precio de venta.");
     setErrors(problems);
     if (problems.length) return;
     if (sku.trim().toUpperCase() !== variant.sku) body.sku = sku.trim();
@@ -296,7 +316,7 @@ function VariantForm({ product, variant, command, onSaved }: { product: Product;
     if (Number(minimum) !== variant.minimumStock) body.minimumStock = Number(minimum);
     const attributes = attrValue.trim() ? [{ name: attrName.trim(), value: attrValue.trim() }, ...variant.attributes.slice(1)] : [];
     if (JSON.stringify(attributes) !== JSON.stringify(variant.attributes)) body.attributes = attributes;
-    const nextPrice = priceValue?.toString() ?? null, nextCost = costValue?.toString() ?? null;
+    const nextPrice = part ? variant.price ?? (costValue === null ? null : "0") : priceValue?.toString() ?? null, nextCost = costValue?.toString() ?? null;
     if (nextPrice !== null && (nextPrice !== variant.price || nextCost !== variant.cost)) body.terms = { expectedVersion: variant.termsVersion, price: nextPrice, cost: nextCost };
     if (!Object.keys(body).length) { setErrors(["No hay cambios que guardar."]); return; }
     void command.send({ action: "variantUpdate", resourceId: variant.id, path: `/inventory/variants/${variant.id}`, method: "PATCH", label: "Guardando variante…", body: { expectedDataVersion: variant.dataVersion, ...body } }, () => onSaved("Variante guardada."));
@@ -307,9 +327,9 @@ function VariantForm({ product, variant, command, onSaved }: { product: Product;
       <label htmlFor="card-attr-value" className={label}>Valor<input id="card-attr-value" maxLength={80} value={attrValue} onChange={e => setAttrValue(e.target.value)} className={field} /></label>
       <label htmlFor="card-sku" className={label}>SKU<input id="card-sku" maxLength={80} value={sku} onChange={e => setSku(e.target.value)} className={field} /></label>
       <label htmlFor="card-barcode" className={label}>Código de barras<input id="card-barcode" maxLength={64} value={barcode} onChange={e => setBarcode(e.target.value)} className={field} /></label>
-      <label htmlFor="card-price" className={label}>Precio de venta<AmountInput id="card-price" value={price} onChange={setPrice} placeholder="0" /></label>
+      {!part && <label htmlFor="card-price" className={label}>Precio de venta<AmountInput id="card-price" value={price} onChange={setPrice} placeholder="0" /></label>}
       <label htmlFor="card-cost" className={label}>Costo<AmountInput id="card-cost" value={cost} onChange={setCost} placeholder="0" /></label>
-      <PauseNotice variant={variant} nextPrice={parseAmountText(price)?.toString() ?? null} className="sm:col-span-2" />
+      {!part && <PauseNotice variant={variant} nextPrice={parseAmountText(price)?.toString() ?? null} className="sm:col-span-2" />}
       <label htmlFor="card-condition" className={label}>Condición<select id="card-condition" value={condition} onChange={e => setCondition(e.target.value as Condition)} className={panelSelect}>{Object.entries(CONDITIONS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
       <label htmlFor="card-warranty" className={label}>Garantía (días)<input id="card-warranty" inputMode="numeric" maxLength={4} value={warranty} onChange={e => setWarranty(e.target.value)} className={field} /></label>
       <label htmlFor="card-minimum" className={label}>Stock mínimo<input id="card-minimum" inputMode="numeric" maxLength={9} value={minimum} onChange={e => setMinimum(e.target.value)} className={field} /></label>

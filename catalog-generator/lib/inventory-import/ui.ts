@@ -5,14 +5,14 @@ import { formatPesos } from "../pos-ui.mjs";
 import { FIELDS, type Field } from "./reader";
 
 export type Issue = { field: Field | null; code: string; message: string };
-export type Action = "CREATE_PRODUCT" | "ADD_VARIANT" | "UPDATE" | "DETAILS" | "STOCK" | "MODELS";
+export type Action = "CREATE_PRODUCT" | "ADD_VARIANT" | "UPDATE" | "DETAILS" | "MOVE" | "STOCK" | "MODELS";
 export type Detail = { field: Field; before: string | null; after: string };
 export type Row = { row: number; product: string; variant: string; sku: string; actions: Action[]; errors: Issue[]; warnings: Issue[]; repeat: boolean; part: number | null; done: boolean; isNew: boolean;
   price: { before: string | null; after: string } | null; cost: { before: string | null; after: string } | null; minimumStock: { before: number | null; after: number } | null;
-  entry: { quantity: number; unitCost: string; stockBefore: number } | null; models: { label: string; isNew: boolean }[]; details: Detail[] };
-export type Counts = { products: number; variants: number; updates: number; details: number; entries: number; units: number; compatibilities: number };
-export type Summary = { rows: number; withErrors: number; withWarnings: number; unchanged: number; newProducts: number; newVariants: number; updates: number; details: number; entries: number; units: number; valueAtCost: string; compatibilities: number; newModels: string[]; newCategories: string[]; repeatedEntries: number };
-export type View = { importId: string | null; status: "ERRORS" | "NOTHING" | "READY" | "PARTIAL" | "APPLIED"; rows: Row[]; summary: Summary; updateDetails: boolean; repeatedFile: { appliedAt: string } | null; needsRepeatConfirmation: boolean;
+  entry: { quantity: number; unitCost: string; stockBefore: number } | null; models: { label: string; isNew: boolean }[]; details: Detail[]; /** F4-3: between Inventario and Repuestos; absent with an API before it. */ section?: { before: string; after: string } | null };
+export type Counts = { products: number; variants: number; updates: number; details: number; entries: number; units: number; compatibilities: number; moves?: number };
+export type Summary = { rows: number; withErrors: number; withWarnings: number; unchanged: number; newProducts: number; newVariants: number; updates: number; details: number; moves?: number; entries: number; units: number; valueAtCost: string; compatibilities: number; newModels: string[]; newCategories: string[]; repeatedEntries: number };
+export type View = { importId: string | null; status: "ERRORS" | "NOTHING" | "READY" | "PARTIAL" | "APPLIED"; rows: Row[]; summary: Summary; updateDetails: boolean; moveSections?: boolean; repeatedFile: { appliedAt: string } | null; needsRepeatConfirmation: boolean;
   parts: { part: number; rows: number; planHash: string; status: "PENDING" | "APPLIED"; counts: Counts | null }[] };
 export type Overview = { current: View | null; previousSheet: boolean; export: { products: number; variants: number; files: number } };
 export type Applied = { part: number; counts: Counts; finished: boolean };
@@ -40,7 +40,7 @@ export function parseApplied(reply: unknown): Applied {
 /** The view after a part is applied, so that «Continuar» goes on from the next one. */
 export const withApplied = (view: View, applied: Applied): View => ({ ...view, status: applied.finished ? "APPLIED" : "PARTIAL", rows: view.rows.map(row => row.part === applied.part ? { ...row, done: true } : row),
   parts: view.parts.map(part => part.part === applied.part ? { ...part, status: "APPLIED" as const, counts: applied.counts } : part) });
-export function totals(view: View): Counts { const sum = { products: 0, variants: 0, updates: 0, details: 0, entries: 0, units: 0, compatibilities: 0 }; for (const part of view.parts) if (part.counts) for (const name of COUNTS) sum[name] += part.counts[name]; return sum; }
+export function totals(view: View): Counts { const sum = { products: 0, variants: 0, updates: 0, details: 0, entries: 0, units: 0, compatibilities: 0, moves: 0 }; for (const part of view.parts) if (part.counts) { for (const name of COUNTS) sum[name] += part.counts[name]; sum.moves += part.counts.moves ?? 0; } return sum; }
 export const progress = (view: View) => { const done = view.parts.filter(part => part.status === "APPLIED"); return { done: done.reduce((sum, part) => sum + part.rows, 0), total: view.parts.reduce((sum, part) => sum + part.rows, 0), part: Math.min(done.length + 1, view.parts.length), parts: view.parts.length }; };
 
 const number = (value: number) => value.toLocaleString("es-CO");
@@ -49,19 +49,19 @@ const price = (value: string | null) => value === null ? "sin dato" : formatPeso
 
 export type Filter = "all" | "errors" | "warnings" | "new" | "updates" | "stock" | "unchanged";
 export const FILTERS: [Filter, string, (row: Row) => boolean][] = [["all", "Todas", () => true], ["errors", "Con errores", row => row.errors.length > 0], ["warnings", "Con avisos", row => row.warnings.length > 0], ["new", "Nuevas", row => !row.errors.length && row.isNew],
-  ["updates", "Actualizan", row => row.actions.includes("UPDATE") || row.actions.includes("DETAILS") || row.actions.includes("MODELS") && !row.isNew], ["stock", "Con entrada", row => row.actions.includes("STOCK")], ["unchanged", "Sin cambios", row => !row.errors.length && !row.actions.length]];
+  ["updates", "Actualizan", row => row.actions.includes("UPDATE") || row.actions.includes("DETAILS") || row.actions.includes("MOVE") || row.actions.includes("MODELS") && !row.isNew], ["stock", "Con entrada", row => row.actions.includes("STOCK")], ["unchanged", "Sin cambios", row => !row.errors.length && !row.actions.length]];
 
 /** What the row will do, in the words of the screen. */
 export function rowActions(row: Row): { text: string; tone: "ok" | "low" | "out" | "muted" }[] {
   if (row.errors.length) return [{ text: "Hay que corregirla", tone: "out" }];
   if (!row.actions.length) return [{ text: "Sin cambios", tone: "muted" }];
   const changes = [row.price && "precio", row.cost && "costo", row.minimumStock && "mínimo"].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " y $1");
-  return row.actions.map(action => ({ tone: "ok" as const, text: { CREATE_PRODUCT: "Crear producto", ADD_VARIANT: "Agregar variante", UPDATE: `Actualizar ${changes}`, DETAILS: "Actualizar ficha", STOCK: "Entrada de stock", MODELS: "Agregar modelos" }[action] }));
+  return row.actions.map(action => ({ tone: "ok" as const, text: { CREATE_PRODUCT: "Crear producto", ADD_VARIANT: "Agregar variante", UPDATE: `Actualizar ${changes}`, DETAILS: "Actualizar ficha", MOVE: `Pasar a ${row.section?.after ?? "otra sección"}`, STOCK: "Entrada de stock", MODELS: "Agregar modelos" }[action] }));
 }
 export function rowChanges(row: Row): string[] {
   if (row.errors.length) return [];
   const change = (name: string, before: string | null, after: string) => row.isNew ? `${name} ${after}` : `${name} ${before} → ${after}`;
-  return [row.price && change("Precio", price(row.price.before), price(row.price.after)), row.cost && change("Costo", price(row.cost.before), price(row.cost.after)),
+  return [row.section && `De ${row.section.before} a ${row.section.after} (todo el producto)`, row.price && change("Precio", price(row.price.before), price(row.price.after)), row.cost && change("Costo", price(row.cost.before), price(row.cost.after)),
     row.minimumStock && change("Stock mínimo", number(row.minimumStock.before ?? 0), number(row.minimumStock.after)),
     row.entry && `Entran ${number(row.entry.quantity)} a ${price(row.entry.unitCost)} c/u${row.isNew ? "" : `: de ${number(row.entry.stockBefore)} a ${number(row.entry.stockBefore + row.entry.quantity)}`}`,
     row.models.length && `También sirve para ${row.models.map(model => `${model.label}${model.isNew ? " (modelo nuevo)" : ""}`).join(", ")}`].filter((text): text is string => Boolean(text));
@@ -76,11 +76,13 @@ export function rowDetails(row: Row): { name: string; before: string; after: str
 export const issueText = (row: number, issue: Issue) => `Fila ${row}${issue.field ? `, columna ${FIELDS[issue.field]}` : ""}: ${issue.message}.`;
 export function summaryCards(summary: Summary): { name: string; value: string; detail?: string }[] {
   return [{ name: "Productos nuevos", value: number(summary.newProducts) }, { name: "Variantes nuevas", value: number(summary.newVariants) }, { name: "Actualizaciones", value: number(summary.updates), detail: "precio, costo o mínimo" }, ...(summary.details ? [{ name: "Fichas que cambian", value: number(summary.details), detail: "categoría, marca, código…" }] : []),
+    ...(summary.moves ? [{ name: "Cambian de sección", value: number(summary.moves), detail: "Inventario y Repuestos" }] : []),
     { name: "Unidades que entran", value: number(summary.units), detail: `${formatPesos(summary.valueAtCost)} a costo` }, { name: "Compatibilidades", value: number(summary.compatibilities), detail: summary.newModels.length ? plural(summary.newModels.length, "modelo nuevo", "modelos nuevos") : undefined }, { name: "Sin cambios", value: number(summary.unchanged) }];
 }
 export const rowsText = (count: number) => plural(count, "fila", "filas");
 export function resultLines(counts: Counts): string[] {
   return [counts.products && plural(counts.products, "producto creado", "productos creados"), counts.variants && plural(counts.variants, "variante creada", "variantes creadas"), counts.updates && plural(counts.updates, "variante actualizada", "variantes actualizadas"), counts.details && plural(counts.details, "ficha actualizada", "fichas actualizadas"),
+    counts.moves && plural(counts.moves, "producto cambió de sección", "productos cambiaron de sección"),
     counts.units && `${plural(counts.units, "unidad entró", "unidades entraron")} a tu inventario`, counts.compatibilities && plural(counts.compatibilities, "compatibilidad agregada", "compatibilidades agregadas")].filter((text): text is string => Boolean(text));
 }
 /** A list of names that may be long: «A, B, C y 12 más». */

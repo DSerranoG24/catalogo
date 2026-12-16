@@ -3,10 +3,11 @@ import { lockHighlightWrites } from "./catalog-write-lock";
 import { bannerFieldsSchema, createBannerSchema, type BannerInput } from "../schemas/catalog-banner.schema";
 import type { Prisma } from "@prisma/client";
 import { storeFilterWhere } from "../services/store-eligibility";
+import { NOT_A_PART } from "../services/spare-parts";
 
 /** C-6: the target is a reference or a category of the owner's inventory. A hidden one can be chosen: the store leaves the banner out until it is shown. */
 async function validateTarget(tx: Prisma.TransactionClient, userId: string, data: BannerInput) {
-  const found = data.linkType === "PRODUCT" ? await tx.inventoryProduct.findFirst({ where: { id: data.linkValue, ownerId: userId, status: "ACTIVE", kind: { not: "SERVICE" } }, select: { id: true } })
+  const found = data.linkType === "PRODUCT" ? await tx.inventoryProduct.findFirst({ where: { id: data.linkValue, ownerId: userId, status: "ACTIVE", kind: { not: "SERVICE" }, ...NOT_A_PART }, select: { id: true } })
     : data.linkType === "CATEGORY" ? await tx.inventoryCategory.findFirst({ where: { id: data.linkValue, ownerId: userId }, select: { id: true } }) : true;
   if (!found) throw new Error("BANNER_TARGET_INVALID");
 }

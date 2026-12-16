@@ -20,7 +20,7 @@ export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone,
   const [mode, setMode] = useState<PriceChange["mode"]>("SET"), [value, setValue] = useState(""), [cost, setCost] = useState(""), [minimum, setMinimum] = useState("");
   const [preview, setPreview] = useState<{ change: PriceChange | null; body: Record<string, unknown>; cost: string | null; minimum: number | null } | null>(null), [errors, setErrors] = useState<string[]>([]);
   const command = useInventoryCommand(() => { onOpenChange(false); onReload(); });
-  const service = product.kind === "SERVICE";
+  const service = product.kind === "SERVICE", part = Boolean(product.internalUse); // F4-3: a part has no sale price
   // C-5: an offer the new price would pause is said per row and above, before confirming.
   const rows = preview ? variants.map(variant => { const next = preview.change ? previewPrice(variant.price, preview.change) : variant.price; return { variant, next, paused: preview.change ? offerPausedBy(variant, next) : null }; }) : [];
   const pausedCount = rows.filter(row => row.paused).length;
@@ -33,7 +33,7 @@ export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone,
       const parsed = mode === "SET" ? priceChange(mode, value.replace(/\./g, "")) : priceChange(mode, value);
       if (parsed.error) problems.push(parsed.error); else change = parsed.change!;
     }
-    const request = bulkEditRequest(variants, { change, cost, minimumStock: minimum }, product.kind);
+    const request = bulkEditRequest(variants, { change, cost, minimumStock: minimum }, product.kind, part);
     if (problems.length || !request.body) { setErrors([...problems, ...request.errors]); setPreview(null); return; }
     setErrors([]);
     setPreview({ change, body: request.body, cost: typeof request.body.cost === "string" ? request.body.cost : null, minimum: typeof request.body.minimumStock === "number" ? request.body.minimumStock : null });
@@ -49,7 +49,7 @@ export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone,
   }
   return <Sheet open={open} onOpenChange={onOpenChange} title={`Editar ${variants.length} ${variants.length === 1 ? "variante" : "variantes"}`} description="Deja vacío lo que no quieras cambiar. Revisa la vista previa antes de confirmar: si algo cambió mientras tanto, no se aplica nada.">
     <div data-bulk-price className="space-y-4">
-      <fieldset className="space-y-2"><legend className="mb-1 text-sm font-bold">Precio de venta</legend>
+      {!part && <fieldset className="space-y-2"><legend className="mb-1 text-sm font-bold">Precio de venta</legend>
         <div className="flex flex-wrap gap-2">
           {MODES.map(option => <label key={option.id} className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${mode === option.id ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white"}`}>
             <input type="radio" name="bulk-mode" value={option.id} checked={mode === option.id} onChange={() => { setMode(option.id); reset(); }} className="size-4" />{option.text}</label>)}
@@ -57,7 +57,7 @@ export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone,
         <label htmlFor="bulk-value" className={label}>{mode === "SET" ? "Precio nuevo (vacío: no cambia)" : mode === "ADD" ? "Pesos a sumar (o restar con -)" : "Porcentaje (o descuento con -)"}
           {mode === "SET" ? <AmountInput id="bulk-value" value={value} onChange={next => { setValue(next); reset(); }} placeholder="Sin cambio" />
             : <input id="bulk-value" inputMode="decimal" maxLength={16} value={value} onChange={e => { setValue(e.target.value); reset(); }} placeholder={MODES.find(option => option.id === mode)!.hint} className={field} />}</label>
-      </fieldset>
+      </fieldset>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label htmlFor="bulk-cost" className={label}>Costo nuevo (vacío: no cambia)<AmountInput id="bulk-cost" value={cost} onChange={next => { setCost(next); reset(); }} placeholder="Sin cambio" /></label>
         {!service && <label htmlFor="bulk-minimum" className={label}>Stock mínimo nuevo (vacío: no cambia)<input id="bulk-minimum" inputMode="numeric" maxLength={9} value={minimum} onChange={e => { setMinimum(e.target.value); reset(); }} placeholder="Sin cambio" className={field} /></label>}
@@ -68,13 +68,13 @@ export function BulkPriceDialog({ open, onOpenChange, product, variants, onDone,
         {pausedCount > 0 && <p role="status" data-bulk-pause className="flex items-start gap-1.5 rounded-xl border border-[#F9DBAF] bg-[#FFF6ED] px-3 py-2 text-sm font-medium text-[#B93815]"><AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           {pausedCount === 1 ? "1 oferta quedará en pausa" : `${pausedCount} ofertas quedarán en pausa`}: el precio nuevo es igual o menor que la oferta. No se borran: vuelven a aplicar si subes el precio y siguen en fecha.</p>}
         <div className="overflow-x-auto"><table className="w-full min-w-[22rem] text-sm" aria-label="Vista previa de los cambios"><thead><tr className="text-left text-xs uppercase tracking-wide text-[var(--vy-text-muted)]">
-          <th className="py-2 font-semibold">Variante</th><th className="py-2 text-right font-semibold">Precio</th>{preview.cost !== null && <th className="py-2 pl-3 text-right font-semibold">Costo</th>}{preview.minimum !== null && <th className="py-2 pl-3 text-right font-semibold">Mínimo</th>}</tr></thead>
+          <th className="py-2 font-semibold">Variante</th>{!part && <th className="py-2 text-right font-semibold">Precio</th>}{preview.cost !== null && <th className="py-2 pl-3 text-right font-semibold">Costo</th>}{preview.minimum !== null && <th className="py-2 pl-3 text-right font-semibold">Mínimo</th>}</tr></thead>
           <tbody>{rows.map(({ variant, next, paused }) => <tr key={variant.id} data-preview-row={variant.id} className="border-t border-[var(--vy-border)]">
             <td className="py-2 pr-2">{variantLabel(variant, product)}</td>
-            <td className="py-2 text-right">{!preview.change ? <span className="text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</span>
+            {!part && <td className="py-2 text-right">{!preview.change ? <span className="text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</span>
               : <><span className="block text-xs text-[var(--vy-text-muted)]">{variant.price ? formatPesos(variant.price) : "Sin precio"}</span>
                 <span className="font-bold">{next === "PRICE_REQUIRED" ? <span className="text-[#B42318]">Necesita precio</span> : next === null ? <span className="text-[#B42318]">Quedaría negativo</span> : formatPesos(next)}</span></>}
-              {paused && <span data-row-pause className="block text-xs font-semibold text-[#B93815]">La oferta de {formatPesos(paused.price)} quedará en pausa</span>}</td>
+              {paused && <span data-row-pause className="block text-xs font-semibold text-[#B93815]">La oferta de {formatPesos(paused.price)} quedará en pausa</span>}</td>}
             {preview.cost !== null && <td className="py-2 pl-3 text-right"><span className="block text-xs text-[var(--vy-text-muted)]">{variant.cost ? formatPesos(variant.cost) : "Sin costo"}</span><span className="font-bold">{formatPesos(preview.cost)}</span></td>}
             {preview.minimum !== null && <td className="py-2 pl-3 text-right"><span className="block text-xs text-[var(--vy-text-muted)]">{variant.minimumStock}</span><span className="font-bold">{preview.minimum}</span></td>}</tr>)}</tbody></table></div>
         {blocked && <p role="alert" className="text-sm text-[#B42318]">Corrige el ajuste: alguna variante no tiene precio o quedaría por debajo de cero.</p>}

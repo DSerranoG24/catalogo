@@ -7,7 +7,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import {
   addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitiesSchema, removeCompatibilitySchema,
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
-  photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, updateProductSchema, updateVariantSchema,
+  photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, internalUseSchema, partEntrySchema, summaryQuerySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { VARIANT_MODELS_MAX } from "../services/item-compatibilities";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
@@ -47,6 +47,12 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   KIND_NOT_SUPPORTED: [409, "Esa acción no aplica a este tipo de producto."],
   KIND_MISMATCH: [409, "Solo se agrupan variantes del mismo tipo."],
   VARIANT_ALREADY_IN_PRODUCT: [409, "Alguna variante ya pertenece a este producto."],
+  // F4-3: Repuestos.
+  SECTION_MISMATCH: [409, "No se puede agrupar un repuesto con un producto de Inventario. Pasa primero uno de los dos a la otra sección."],
+  SECTION_SAME: [409, "El producto ya está en esa sección. Recarga la lista."],
+  PART_KIND: [409, "Un repuesto se maneja por cantidad: un celular con IMEI o un servicio no pueden ser repuestos."],
+  PART_REQUIRED: [409, "Este producto no es un repuesto. Registra la entrada desde Inventario."],
+  PRODUCT_MOVE_CONFIRM: [409, "El producto tiene historial. Revisa qué cambia y confirma para pasarlo de sección."],
   IDEMPOTENCY_CONFLICT: [409, "Esta operación ya se registró con otros datos."],
   // I-5a: units with IMEI (contract 9.5).
   UNIT_KIND_REQUIRED: [409, "Este producto no se maneja por unidad (IMEI)."],
@@ -169,6 +175,9 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.get("/products/:id", authentication, route((owner, req) => repository.getProduct(owner, id(req))));
   router.patch("/products/:id", authentication, body, route((owner, req) => repository.updateProduct(owner, id(req), updateProductSchema.parse(req.body))));
   router.post("/products/:id/archive", authentication, body, route((owner, req) => repository.archiveProduct(owner, id(req), archiveProductSchema.parse(req.body))));
+  // F4-3: «Pasar a Repuestos», its way back and the entries with their cost.
+  router.post("/products/:id/internal-use", authentication, body, route((owner, req) => repository.setInternalUse(owner, id(req), internalUseSchema.parse(req.body))));
+  router.post("/variants/:id/part-entries", authentication, body, route((owner, req) => repository.partEntry(owner, id(req), partEntrySchema.parse(req.body))));
   router.post("/products/:id/variants", authentication, body, route((owner, req) => repository.createVariant(owner, id(req), createVariantSchema.parse(req.body))));
   router.post("/products/:id/variants/bulk", authentication, quickBody, route((owner, req) => { limit(req); return repository.addVariants(owner, id(req), addVariantsSchema.parse(req.body)); }));
   router.post("/products/:id/group", authentication, body, route((owner, req) => repository.groupVariants(owner, id(req), groupVariantsSchema.parse(req.body))));
@@ -176,7 +185,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.patch("/variants/:id", authentication, body, route((owner, req) => repository.updateVariant(owner, id(req), updateVariantSchema.parse(req.body))));
   router.put("/variants/:id/offer", authentication, body, route((owner, req) => repository.setOffer(owner, id(req), setOfferSchema.parse(req.body))));
   router.post("/variants/:id/offer/remove", authentication, body, route((owner, req) => repository.removeOffer(owner, id(req), removeOfferSchema.parse(req.body))));
-  router.get("/summary", authentication, route((owner, req) => { if (Object.keys(req.query).length) throw new z.ZodError([]); return repository.summary(owner); }, true));
+  router.get("/summary", authentication, route((owner, req) => repository.summary(owner, summaryQuerySchema.parse(req.query).section === "parts"), true));
   // I-10: «También sirve para» (contract 9.15).
   router.get("/device-models/suggest", authentication, route((owner, req) => repository.suggestDeviceModels(owner, deviceSuggestSchema.parse(req.query).q), true));
   router.post("/device-models/resolve", authentication, body, route((owner, req) => repository.resolveDeviceModels(owner, resolveModelsSchema.parse(req.body).names)));
@@ -193,7 +202,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   }));
   router.post("/variants/:id/compatibilities/remove", authentication, body, route((owner, req) => repository.removeCompatibility(owner, id(req), removeCompatibilitySchema.parse(req.body))));
   router.get("/variants/:id/compatibilities/history", authentication, route((owner, req) => repository.compatibilityHistory(owner, id(req), compatibilityHistorySchema.parse(req.query).page), true));
-  router.get("/search", authentication, route((owner, req) => { const query = searchSchema.parse(req.query); return repository.search(owner, query.q, query.limit); }, true));
+  router.get("/search", authentication, route((owner, req) => { const query = searchSchema.parse(req.query); return repository.search(owner, query.q, query.limit, query.section === "parts"); }, true));
   router.post("/prices", authentication, body, route((owner, req) => repository.bulkPrice(owner, bulkPriceSchema.parse(req.body))));
   // I-5a: units with IMEI.
   // Up to 500 phones with their IMEIs: a larger body than the other writes.

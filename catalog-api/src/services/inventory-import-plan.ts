@@ -12,9 +12,14 @@ export const ATTRIBUTE_SEPARATOR = " / ";
 export const DEFAULT_ATTRIBUTE = "Modelo";
 export const KIND_LABELS: Record<InventoryKind, string> = { QUANTITY: "Por cantidad", UNIT: "Por unidad (IMEI)", SERVICE: "Servicio" };
 export const CONDITION_LABELS: Record<InventoryCondition, string> = { NEW: "Nuevo", USED: "Usado", REFURBISHED: "Reacondicionado" };
+/** F4-3: the spare parts go in the same sheet, with their section in a column. */
+export const SECTION_LABELS = { inventory: "Inventario", parts: "Repuestos" } as const;
+export const sectionOf = (value: string) => /^(inventario|productos?|no)$/.test(fold(value)) ? false : /^(repuestos?|si)$/.test(fold(value)) ? true : null;
+const sectionName = (internalUse: boolean) => SECTION_LABELS[internalUse ? "parts" : "inventory"];
 const INT_MAX = 2147483647, MONEY_MAX = 9223372036854775807n;
 
-export type StateProduct = { id: string; name: string; kind: InventoryKind; archived: boolean; category: string | null; brand: string | null; description: string | null };
+export type StateProduct = { id: string; name: string; kind: InventoryKind; archived: boolean; category: string | null; brand: string | null; description: string | null;
+  /** F4-3: a spare part; and, whether it has sales (only asked when the file may move products). */ internalUse: boolean; sold?: boolean };
 export type StateItem = {
   id: string; productId: string; name: string; sku: string; barcode: string | null; attributes: VariantAttribute[]; condition: InventoryCondition; warrantyDays: number; minimumStock: number;
   stock: number; dataVersion: number; price: string | null; cost: string | null; termsVersion: number | null;
@@ -31,7 +36,7 @@ export type ImportState = {
   recentEntries: Set<string>;
 };
 export type Issue = { field: ImportField | null; code: string; message: string };
-export type RowAction = "CREATE_PRODUCT" | "ADD_VARIANT" | "UPDATE" | "DETAILS" | "STOCK" | "MODELS";
+export type RowAction = "CREATE_PRODUCT" | "ADD_VARIANT" | "UPDATE" | "DETAILS" | "MOVE" | "STOCK" | "MODELS";
 /** The data of the ficha that change only with «Actualizar también los datos de la ficha». Category, brand and description are of the whole reference. */
 export const PRODUCT_DETAILS = ["category", "brand", "description"] as const, ITEM_DETAILS = ["barcode", "warrantyDays", "condition"] as const;
 export type ProductDetail = typeof PRODUCT_DETAILS[number];
@@ -39,19 +44,21 @@ export type DetailChange = { field: ProductDetail | typeof ITEM_DETAILS[number];
 export type PlanModel = { key: string; label: string; input: CompatibleModelInput };
 export type RowWrite = {
   productId: string; itemId: string;
-  product: null | { name: string; kind: InventoryKind; category: string | null; brand: string | null; description: string | null };
+  product: null | { name: string; kind: InventoryKind; internalUse: boolean; category: string | null; brand: string | null; description: string | null };
   variant: null | { name: string; sku: string; barcode: string | null; attributes: VariantAttribute[]; condition: InventoryCondition; warrantyDays: number; minimumStock: number };
   minimumStock: null | { value: number; expectedDataVersion: number };
   terms: null | { price: string; cost: string | null; expectedVersion: number | null };
   /** Of an existing reference: each value with the one it replaces, which must still be there. */
   productDetails: { field: ProductDetail; before: string | null; after: string }[];
+  /** F4-3: the section of an existing reference, in one of its rows. */
+  section: null | { before: boolean; after: boolean };
   itemDetails: null | { barcode: string | null; warrantyDays: number | null; condition: InventoryCondition | null; expectedDataVersion: number };
 };
 export type PlanRow = {
   row: number; product: string; variant: string; sku: string; actions: RowAction[]; errors: Issue[]; warnings: Issue[]; repeat: boolean;
   /** What the panel shows: before and after of what changes. */
   price: { before: string | null; after: string } | null; cost: { before: string | null; after: string } | null; minimumStock: { before: number | null; after: number } | null;
-  entry: { quantity: number; unitCost: string; stockBefore: number } | null; models: PlanModel[]; details: DetailChange[];
+  entry: { quantity: number; unitCost: string; stockBefore: number } | null; models: PlanModel[]; details: DetailChange[]; section: { before: string; after: string } | null;
   /** What is written. Null when the row has errors or changes nothing. */
   write: RowWrite | null;
 };
@@ -83,7 +90,7 @@ const CELL_MESSAGES: Record<string, string> = {
 
 type Parsed = {
   source: ImportRow; plan: PlanRow; text: Record<ImportField, string>; price: string | null; cost: string | null; minimumStock: number | null; entry: number | null; warrantyDays: number | null;
-  kind: InventoryKind | null; condition: InventoryCondition | null; sku: string | null; barcode: string | null; modelTexts: string[]; item: StateItem | null; product: StateProduct | null;
+  kind: InventoryKind | null; internalUse: boolean | null; condition: InventoryCondition | null; sku: string | null; barcode: string | null; modelTexts: string[]; item: StateItem | null; product: StateProduct | null;
 };
 const error = (row: Parsed, field: ImportField | null, code: string, message: string) => { row.plan.errors.push({ field, code, message }); };
 const warning = (row: Parsed, field: ImportField | null, code: string, message: string) => { row.plan.warnings.push({ field, code, message }); };
@@ -99,17 +106,18 @@ const distinct = (texts: string[]) => { const seen = new Set<string>(); return t
 
 /** Each cell of a row on its own. */
 function parseRow(source: ImportRow): Parsed {
-  const text = Object.fromEntries((["product", "kind", "category", "brand", "attribute", "variant", "sku", "barcode", "price", "cost", "minimumStock", "warrantyDays", "condition", "entry"] as const)
+  const text = Object.fromEntries((["product", "section", "kind", "category", "brand", "attribute", "variant", "sku", "barcode", "price", "cost", "minimumStock", "warrantyDays", "condition", "entry"] as const)
     .map(field => [field, oneLine(clean(source.values[field]))])) as Record<ImportField, string>;
   text.description = clean(source.values.description); text.models = clean(source.values.models);
-  const row: Parsed = { source, text, price: null, cost: null, minimumStock: null, entry: null, warrantyDays: null, kind: null, condition: null, sku: null, barcode: null, modelTexts: [], item: null, product: null,
-    plan: { row: source.row, product: text.product, variant: text.variant, sku: text.sku.toUpperCase(), actions: [], errors: [], warnings: [], repeat: false, price: null, cost: null, minimumStock: null, entry: null, models: [], details: [], write: null } };
+  const row: Parsed = { source, text, price: null, cost: null, minimumStock: null, entry: null, warrantyDays: null, kind: null, internalUse: null, condition: null, sku: null, barcode: null, modelTexts: [], item: null, product: null,
+    plan: { row: source.row, product: text.product, variant: text.variant, sku: text.sku.toUpperCase(), actions: [], errors: [], warnings: [], repeat: false, price: null, cost: null, minimumStock: null, entry: null, models: [], details: [], section: null, write: null } };
   const broken = new Set((source.issues ?? []).map(issue => issue.field));
   for (const issue of source.issues ?? []) error(row, issue.field, issue.code, CELL_MESSAGES[issue.code]!);
   const read = (field: ImportField, work: (value: string) => void) => { if (!broken.has(field) && text[field]) work(text[field]); };
   if (!text.product && !broken.has("product")) error(row, "product", "PRODUCT_REQUIRED", "falta el nombre del producto");
   for (const [field, max] of [["product", 160], ["category", 80], ["brand", 80], ["description", 2000]] as const) read(field, value => { if (value.length > max) error(row, field, "TOO_LONG", `el texto es demasiado largo: máximo ${max} caracteres`); });
   read("kind", value => { row.kind = kindOf(value); if (!row.kind) error(row, "kind", "KIND_INVALID", `«${shown(value)}» no es un tipo. Usa ${options(KIND_LABELS)}`); });
+  read("section", value => { row.internalUse = sectionOf(value); if (row.internalUse === null) error(row, "section", "SECTION_INVALID", `«${shown(value)}» no es una sección. Usa ${options(SECTION_LABELS)}`); });
   read("condition", value => { row.condition = conditionOf(value); if (!row.condition) error(row, "condition", "CONDITION_INVALID", `«${shown(value)}» no es una condición. Usa ${options(CONDITION_LABELS)}`); });
   read("sku", value => { const sku = skuSchema.safeParse(value); if (sku.success) row.sku = sku.data; else error(row, "sku", "TOO_LONG", "el SKU es demasiado largo: máximo 80 caracteres"); });
   read("barcode", value => { const barcode = barcodeSchema.safeParse(value); if (barcode.success) row.barcode = barcode.data; else error(row, "barcode", "BARCODE_INVALID", "el código de barras no lleva espacios ni tildes, y tiene máximo 64 caracteres"); });
@@ -139,20 +147,23 @@ function markRepeated(rows: Parsed[], field: "sku" | "barcode", name: string) {
 /**
  * The plan of a file: one answer per row, in the same order. Rows that share «Producto» are one reference. The stock is never set to a
  * value: «Stock inicial / Entrada» is added by a movement. An empty cell changes nothing. `updateDetails`: the data of the ficha of what
- * already exists change too; without it they are only noted.
+ * already exists change too; without it they are only noted. `moveSections` (F4-3): a row may take its product from Inventario to Repuestos, or
+ * back; without it, a row of the other section is an error, so the stock of one never enters in the other.
  */
-export function planImport(source: ImportRow[], state: ImportState, newId: () => string = randomUUID, updateDetails = false): PlanRow[] {
+export function planImport(source: ImportRow[], state: ImportState, newId: () => string = randomUUID, updateDetails = false, moveSections = false): PlanRow[] {
   const productById = new Map(state.products.map(product => [product.id, product])), byName = grouped(state.products, product => fold(product.name)), itemsOf = grouped(state.items, item => item.productId);
   const bySku = new Map(state.items.map(item => [item.sku.toUpperCase(), item])), byBarcode = new Map(state.items.filter(item => item.barcode).map(item => [item.barcode!, item]));
   const categories = new Map(state.categories.map(category => [fold(category.name), category.name]));
   const rows = source.map(parseRow);
   markRepeated(rows, "sku", "el SKU"); markRepeated(rows, "barcode", "el código de barras");
 
+  const moved = new Set<Parsed>();
   // Product by product: which reference and which variant each row is.
   const takenSkus = new Set([...bySku.keys(), ...rows.flatMap(row => row.sku ? [row.sku] : [])]);
-  const groups = grouped(rows.filter(row => row.text.product), row => fold(row.text.product)), kinds = new Map<string, InventoryKind>();
+  const groups = grouped(rows.filter(row => row.text.product), row => fold(row.text.product)), kinds = new Map<string, InventoryKind>(), sections = new Map<string, boolean>();
   for (const [key, group] of groups) {
-    const title = group[0]!.text.product, named = byName.get(key) ?? [], active = named.filter(product => !product.archived);
+    const title = group[0]!.text.product, named = byName.get(key) ?? [];
+    let active = named.filter(product => !product.archived);
     for (const row of group) {
       const item = row.sku ? bySku.get(row.sku) : undefined;
       if (!item) continue;
@@ -163,9 +174,14 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
       else { row.item = item; row.product = owner; }
     }
     const rest = group.filter(row => !row.item && !failedIn(row, "sku"));
+    // F4-3: the same name may be in both sections: the one written chooses. One section for the whole product.
+    const leaderOfSection = group.find(row => row.internalUse !== null), written = leaderOfSection?.internalUse ?? null;
+    for (const row of group) if (row.internalUse !== null && row.internalUse !== written) error(row, "section", "SECTION_MISMATCH", `la sección es distinta a la de la fila ${leaderOfSection!.source.row}, que es del mismo producto`);
+    if (active.length > 1 && written !== null) { const same = active.filter(product => product.internalUse === written); if (same.length) active = same; }
     const product = active[0] ?? null, existing = product ? itemsOf.get(product.id) ?? [] : [];
     const leaderOfKind = group.find(row => row.kind), kind = product?.kind ?? leaderOfKind?.kind ?? "QUANTITY";
-    kinds.set(key, kind);
+    kinds.set(key, kind); sections.set(key, product?.internalUse ?? written ?? false);
+    if (!product && written && kind !== "QUANTITY") error(leaderOfSection!, "section", "PART_KIND", "un repuesto se maneja por cantidad: no puede ser un celular con IMEI ni un servicio");
     if (active.length > 1) { for (const row of rest) error(row, "product", "PRODUCT_AMBIGUOUS", `tienes ${active.length} productos llamados «${title}». Escribe el SKU de la variante, o cambia el nombre de uno en Inventario`); continue; }
     const first = (field: "category" | "brand" | "description" | "attribute") => group.find(row => row.text[field])?.text[field] ?? "";
     const productId = product?.id ?? newId(), fresh: Parsed[] = [];
@@ -182,8 +198,8 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
       }
       if (!variant && existing.length) { error(row, "variant", "VARIANT_REQUIRED", "falta la variante: este producto ya tiene otras"); continue; }
       if (!variant && group.length > 1) { error(row, "variant", "VARIANT_REQUIRED", "falta la variante: hay varias filas de este producto y cada una necesita la suya"); continue; }
-      const written = attribute || first("attribute");
-      const names = !variant ? [] : written ? written.split(ATTRIBUTE_SEPARATOR).map(name => name.trim()) : existing.find(item => item.attributes.length)?.attributes.map(pair => pair.name) ?? [DEFAULT_ATTRIBUTE];
+      const attributeText = attribute || first("attribute");
+      const names = !variant ? [] : attributeText ? attributeText.split(ATTRIBUTE_SEPARATOR).map(name => name.trim()) : existing.find(item => item.attributes.length)?.attributes.map(pair => pair.name) ?? [DEFAULT_ATTRIBUTE];
       const values = !variant ? [] : names.length === 1 ? [variant] : variant.split(ATTRIBUTE_SEPARATOR).map(value => value.trim());
       if (names.length > 3 || names.some(name => !name || name.length > 40) || new Set(names.map(fold)).size !== names.length) { error(row, "attribute", "ATTRIBUTE_INVALID", "el atributo no es válido: hasta 3 distintos de 40 caracteres, separados por « / », por ejemplo «Color / Capacidad»"); continue; }
       if (values.length !== names.length || values.some(value => !value)) { error(row, "variant", "VARIANT_PARTS", `la variante debe tener ${names.length} partes separadas por « / », una para cada atributo: «${names.join(ATTRIBUTE_SEPARATOR)}»`); continue; }
@@ -194,7 +210,7 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
       if (owner) error(row, "barcode", "BARCODE_TAKEN", `el código de barras «${row.barcode}» ya es de «${owner.name}»`);
       const condition = row.condition ?? "NEW", sku = row.sku ?? freeSku(skuBase(productName, attributes), takenSkus);
       takenSkus.add(sku.toUpperCase()); row.plan.sku = sku; fresh.push(row);
-      row.plan.write = { productId, itemId: newId(), product: null, minimumStock: null, terms: null, productDetails: [], itemDetails: null,
+      row.plan.write = { productId, itemId: newId(), product: null, minimumStock: null, terms: null, productDetails: [], section: null, itemDetails: null,
         variant: { name, sku, barcode: row.barcode, attributes, condition, warrantyDays: row.warrantyDays ?? defaultWarrantyDays(kind, condition), minimumStock: row.minimumStock ?? 0 } };
     }
     for (const list of grouped(fresh.filter(row => row.text.variant), row => fold(row.text.variant)).values()) for (const row of list.slice(1)) error(row, "variant", "REPEATED_IN_FILE", `«${row.text.variant}» ya está en la fila ${list[0]!.source.row}`);
@@ -204,7 +220,7 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
       // The category of the account with that name; a new one, as it is written the first time.
       const category = first("category") || null;
       if (category && !categories.has(fold(category))) categories.set(fold(category), category);
-      fresh[0].plan.write!.product = { name: title, kind, category: category && categories.get(fold(category))!, brand: first("brand") || null, description: first("description") || null };
+      fresh[0].plan.write!.product = { name: title, kind, internalUse: written ?? false, category: category && categories.get(fold(category))!, brand: first("brand") || null, description: first("description") || null };
       if (named.length) warning(fresh[0], "product", "ARCHIVED_NAMESAKE", "tienes un producto archivado con este nombre. Se crea uno nuevo");
     }
     for (const row of rest) {
@@ -229,10 +245,23 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
     changed[0].plan.details.push({ field, before: product[field], after });
   }
 
+  // F4-3: the section of each existing reference.
+  for (const group of grouped(rows.filter(row => row.product), row => row.product!.id).values()) {
+    const product = group[0]!.product!, changed = group.filter(row => row.internalUse !== null && row.internalUse !== product.internalUse);
+    if (!changed[0]) continue;
+    const after = !product.internalUse;
+    if (!moveSections) { for (const row of changed) error(row, "section", "SECTION_MOVE", `«${product.name}» está en ${sectionName(product.internalUse)}. Para pasarlo a ${sectionName(after)} marca «Permitir pasar productos entre Inventario y Repuestos», o cambia el nombre o la sección`); continue; }
+    if (after && product.kind !== "QUANTITY") { error(changed[0], "section", "PART_KIND", "un repuesto se maneja por cantidad: un celular con IMEI o un servicio no pasan a Repuestos"); continue; }
+    changed[0].plan.section = { before: sectionName(product.internalUse), after: sectionName(after) };
+    for (const row of group) moved.add(row);
+    if (after) warning(changed[0], "section", "SECTION_MOVED", product.sold ? "tiene ventas: se conservan, pero ya no se podrá vender ni se verá en tu tienda" : "pasa a Repuestos: ya no se podrá vender ni se verá en tu tienda");
+    else warning(changed[0], "section", "SECTION_MOVED", "pasa a Inventario: se podrá vender. Revisa su precio");
+  }
+
   // The models: known ones by any of their names; new ones, with brand and model.
   const texts = distinct(rows.flatMap(row => row.modelTexts));
   const answers = new Map(resolveDeviceNames(texts, state.models, state.brands).map(answer => [fold(answer.name), answer]));
-  for (const row of rows) changesOf(row, kinds.get(fold(row.text.product)) ?? "QUANTITY", state, answers, updateDetails, byBarcode);
+  for (const row of rows) changesOf(row, kinds.get(fold(row.text.product)) ?? "QUANTITY", (row.product?.internalUse ?? sections.get(fold(row.text.product)) ?? false) !== moved.has(row), state, answers, updateDetails, byBarcode);
   return rows.map(row => row.plan);
 }
 
@@ -243,13 +272,13 @@ const categoryName = (row: Parsed, field: ProductDetail, categories: Map<string,
 const differs = (field: ProductDetail, after: string, before: string | null) => { const plain = (value: string) => { const text = clean(value).replace(/\r\n?/g, "\n"); return field === "description" ? text : oneLine(text); }; return plain(after) !== plain(before ?? ""); };
 const notFromExcel = (row: Parsed, field: ImportField, name: string) => warning(row, field, "IGNORED", `${name} de algo que ya existe no se cambia. Para cambiarl${name.startsWith("la") ? "a" : "o"} marca «Actualizar también los datos de la ficha»`);
 
-/** What a row changes, once its reference and its variant are known. */
-function changesOf(row: Parsed, groupKind: InventoryKind, state: ImportState, answers: Map<string, ReturnType<typeof resolveDeviceNames>[number]>, updateDetails: boolean, byBarcode: Map<string, StateItem>) {
+/** What a row changes, once its reference and its variant are known. `part`: it is a spare part once the file is applied. */
+function changesOf(row: Parsed, groupKind: InventoryKind, part: boolean, state: ImportState, answers: Map<string, ReturnType<typeof resolveDeviceNames>[number]>, updateDetails: boolean, byBarcode: Map<string, StateItem>) {
   const { plan, item, product, text } = row, kind = product?.kind ?? groupKind;
   if (product && row.kind && row.kind !== product.kind) error(row, "kind", "KIND_MISMATCH", `este producto ya existe como «${KIND_LABELS[product.kind]}». El tipo no se cambia desde Excel`);
   if (item) {
     plan.sku = item.sku; plan.variant = joinedVariant(item.attributes);
-    plan.write = { productId: item.productId, itemId: item.id, product: null, variant: null, minimumStock: null, terms: null, productDetails: [], itemDetails: null };
+    plan.write = { productId: item.productId, itemId: item.id, product: null, variant: null, minimumStock: null, terms: null, productDetails: [], section: null, itemDetails: null };
     const barcode = row.barcode && row.barcode !== item.barcode ? row.barcode : null, warrantyDays = row.warrantyDays !== null && row.warrantyDays !== item.warrantyDays ? row.warrantyDays : null, condition = row.condition && row.condition !== item.condition ? row.condition : null;
     if (!updateDetails) {
       if (barcode) notFromExcel(row, "barcode", "el código de barras");
@@ -265,7 +294,9 @@ function changesOf(row: Parsed, groupKind: InventoryKind, state: ImportState, an
     }
   }
   // Price, cost and minimum.
-  const price = row.price ?? item?.price ?? null, cost = row.cost ?? item?.cost ?? null;
+  // F4-3: a spare part has no sale price: its cost is kept with the one it had, or 0.
+  if (part && row.price !== null) { if (row.price !== "0") warning(row, "price", "IGNORED", "un repuesto no lleva precio de venta. No se guarda"); row.price = null; }
+  const price = row.price ?? item?.price ?? (part && row.cost !== null ? "0" : null), cost = row.cost ?? item?.cost ?? null;
   if (row.cost !== null && price === null && !failedIn(row, "price")) error(row, "price", "PRICE_REQUIRED", "falta el precio: el costo se guarda junto con el precio de venta");
   if (row.price !== null && row.price !== (item?.price ?? null)) plan.price = { before: item?.price ?? null, after: row.price };
   if (row.cost !== null && row.cost !== (item?.cost ?? null)) plan.cost = { before: item?.cost ?? null, after: row.cost };
@@ -298,8 +329,8 @@ function changesOf(row: Parsed, groupKind: InventoryKind, state: ImportState, an
   if (plan.models.length && total > VARIANT_MODELS_MAX) error(row, "models", "MODEL_LIMIT", `quedaría con ${total} modelos en «También sirve para» y el máximo es ${VARIANT_MODELS_MAX}`);
   // Notes that do not stop the row.
   if (plan.price && item?.offerPrice && BigInt(plan.price.after) <= BigInt(item.offerPrice)) warning(row, "price", "OFFER_PAUSED", `el precio baja a ${pesos(plan.price.after)} y pausa la oferta de ${pesos(item.offerPrice)}`);
-  if (price !== null && cost !== null && (plan.price || plan.cost || plan.entry) && BigInt(cost) > BigInt(price)) warning(row, "cost", "COST_ABOVE_PRICE", `el costo (${pesos(cost)}) es mayor que el precio (${pesos(price)})`);
-  if (!item && plan.write && price === null && !plan.errors.length) warning(row, "price", "WITHOUT_PRICE", "queda sin precio: no se podrá vender ni se verá en tu tienda");
+  if (!part && price !== null && cost !== null && (plan.price || plan.cost || plan.entry) && BigInt(cost) > BigInt(price)) warning(row, "cost", "COST_ABOVE_PRICE", `el costo (${pesos(cost)}) es mayor que el precio (${pesos(price)})`);
+  if (!part && !item && plan.write && price === null && !plan.errors.length) warning(row, "price", "WITHOUT_PRICE", "queda sin precio: no se podrá vender ni se verá en tu tienda");
 
   if (plan.errors.length || !plan.write) { plan.write = null; return; }
   if (plan.write.variant) plan.actions.push(plan.write.product ? "CREATE_PRODUCT" : "ADD_VARIANT");
@@ -308,6 +339,7 @@ function changesOf(row: Parsed, groupKind: InventoryKind, state: ImportState, an
   if (price !== null && (plan.price || plan.cost)) plan.write.terms = { price, cost, expectedVersion: item?.termsVersion ?? null };
   plan.write.productDetails = plan.details.filter((change): change is RowWrite["productDetails"][number] => PRODUCT_DETAILS.some(field => field === change.field));
   if (plan.details.length) plan.actions.push("DETAILS");
+  if (plan.section) { plan.write.section = { before: !part, after: part }; plan.actions.push("MOVE"); }
   if (plan.entry) plan.actions.push("STOCK");
   if (plan.models.length) plan.actions.push("MODELS");
   if (!plan.actions.length) plan.write = null;
@@ -326,7 +358,7 @@ export function importSummary(rows: PlanRow[], known: string[]) {
   }
   return {
     rows: rows.length, withErrors: rows.length - ok.length, withWarnings: rows.filter(row => row.warnings.length).length, unchanged: ok.filter(row => !row.actions.length).length,
-    newProducts: ok.filter(row => row.write?.product).length, newVariants: ok.filter(row => row.write?.variant).length, updates: ok.filter(row => row.actions.includes("UPDATE")).length, details: ok.filter(row => row.actions.includes("DETAILS")).length,
+    newProducts: ok.filter(row => row.write?.product).length, newVariants: ok.filter(row => row.write?.variant).length, updates: ok.filter(row => row.actions.includes("UPDATE")).length, details: ok.filter(row => row.actions.includes("DETAILS")).length, moves: ok.filter(row => row.actions.includes("MOVE")).length,
     entries: ok.filter(row => row.entry).length, units: ok.reduce((total, row) => total + (row.entry?.quantity ?? 0), 0),
     valueAtCost: ok.reduce((total, row) => total + (row.entry ? BigInt(row.entry.unitCost) * BigInt(row.entry.quantity) : 0n), 0n).toString(),
     compatibilities: ok.reduce((total, row) => total + row.models.length, 0), newModels: [...models.values()], newCategories: [...categories.values()], repeatedEntries: ok.filter(row => row.repeat).length,

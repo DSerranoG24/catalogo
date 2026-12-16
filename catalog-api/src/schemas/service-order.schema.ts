@@ -44,7 +44,13 @@ export const stepServiceOrderSchema = z.object({ ...versioned, reason: optional(
 export const quoteServiceOrderSchema = z.object({ ...versioned, repairPrice: money, diagnosticPrice: money.nullable().optional(), workDescription: optional(text(3, 1000)) }).strict();
 /** `approvedAt`: when the customer said yes; without it, now. */
 export const approveServiceOrderSchema = z.object({ ...versioned, method: z.enum(["IN_PERSON", "WHATSAPP", "CALL"]), approvedAt: z.iso.datetime({ offset: true }).optional(), note: optional(text(1, 300)) }).strict();
-export const cancelServiceOrderSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
+/** F4-3: what happened to each part used, when the repair is not going on. Without it, the order answers with the list. */
+const partDecisions = z.array(z.object({ costId: z.uuid(), decision: z.enum(["RETURN", "INSTALLED"]) }).strict()).max(200).refine(list => new Set(list.map(row => row.costId)).size === list.length).optional();
+export const rejectServiceOrderSchema = z.object({ ...versioned, reason: optional(text(3, 300)), parts: partDecisions }).strict();
+export const cancelServiceOrderSchema = z.object({ ...versioned, reason: text(3, 300), parts: partDecisions }).strict();
+export const usePartSchema = z.object({ ...versioned, itemId: z.uuid(), quantity: z.number().int().min(1).max(9999) }).strict();
+export const returnPartSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
+export const partOptionsSchema = z.object({ q: z.string().trim().max(160).default("") }).strict();
 export const priceServiceOrderSchema = z.object({ ...versioned, repairPrice: money.optional(), diagnosticPrice: money.nullable().optional(), reason: optional(text(3, 300)) }).strict()
   .refine(value => value.repairPrice !== undefined || value.diagnosticPrice !== undefined, { path: ["repairPrice"] });
 /** F4-2b: the data of the reception that were written wrong. Only what comes changes; null or an empty text clears it. The model and the customer are not here. */

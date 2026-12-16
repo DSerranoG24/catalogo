@@ -88,10 +88,12 @@ export const quickCreateSchema = z.object({
   product: z.object({
     name: text(160),
     kind: z.enum(["QUANTITY", "UNIT", "SERVICE"]).default("QUANTITY"),
+    /** F4-3: a spare part. Omitted = a product of Inventario, so the bodies of the earlier panel keep their hash. */
+    internalUse: z.literal(true).optional(),
     categoryId: z.uuid().nullable().optional(),
     brand: optionalText(80).optional(),
     description: optionalText(2000).optional(),
-  }).strict(),
+  }).strict().refine(value => !value.internalUse || value.kind === "QUANTITY", { message: "Un repuesto se maneja por cantidad", path: ["kind"] }),
   variants: quickVariants,
   /** I-10b: «Todas sirven también para»: added to the models of every row. */
   compatibleModelsForAll: compatibleModels,
@@ -128,6 +130,15 @@ export const groupVariantsSchema = z.object({
   variants: z.array(z.object({ itemId: z.uuid(), expectedDataVersion: version, attributes: attributesSchema.optional() }).strict()).min(1).max(100),
 }).strict().refine(value => new Set(value.variants.map(variant => variant.itemId)).size === value.variants.length, "Variantes repetidas");
 
+// ---- Repuestos (F4-3, docs/service-contract.md 19) ----
+/** Omitted = Inventario, which never has the spare parts. */
+const section = z.enum(["inventory", "parts"]).default("inventory");
+export const summaryQuerySchema = z.object({ section }).strict();
+/** «Pasar a Repuestos» and back. `accept`: the owner read what changes for a product with history (PRODUCT_MOVE_CONFIRM). */
+export const internalUseSchema = z.object({ ...operation, expectedVersion: version, internalUse: z.boolean(), accept: z.literal(true).optional() }).strict();
+/** Parts that come in with what each one cost: the cost of the variant becomes this one. */
+export const partEntrySchema = z.object({ ...operation, quantity: z.number().int().min(1).max(2147483647), unitCost: money, reason: z.string().trim().min(3).max(300) }).strict();
+
 const flag = z.enum(["true", "false"]).transform(value => value === "true").optional();
 export const productListSchema = z.object({
   q: z.string().trim().max(160).default(""),
@@ -143,11 +154,13 @@ export const productListSchema = z.object({
   /** C-5: in the store, hidden by the owner, or shown by the owner but out of it (no photo, no price, hidden category). */
   store: z.enum(["visible", "hidden", "missing"]).optional(),
   status: z.enum(["active", "archived", "all"]).default("active"),
+  section,
   page: z.coerce.number().int().min(1).max(10000).default(1),
 }).strict();
 export const searchSchema = z.object({
   q: z.string().trim().min(1).max(160),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  section,
 }).strict();
 
 // ---- Offer of a variant (C-3): Bogotá days, both included. The order of the days and the list price are checked with their own message ----

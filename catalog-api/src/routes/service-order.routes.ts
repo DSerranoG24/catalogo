@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
-import { approveServiceOrderSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, priceServiceOrderSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
+import { approveServiceOrderSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
   serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { makeServiceOrderService, type ServiceOrderService } from "../services/service-order.service";
 import { ServiceOrderError } from "../services/service-orders";
@@ -35,6 +35,15 @@ export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
   SERVICE_INTAKE_UNCHANGED: [409, "No hay nada que corregir: los datos son los que ya tiene la orden."],
   SERVICE_INTAKE_FIELD: [409, "Ese dato no se puede corregir en esta orden."],
   SERVICE_DELIVERY_NOT_AVAILABLE: [409, "Entregar y cobrar todavía no está disponible. La orden sigue como está."],
+  SERVICE_PART_NOT_FOUND: [404, "No encontramos ese repuesto."],
+  SERVICE_PART_REQUIRED: [409, "Ese producto no es un repuesto. Pásalo a Repuestos para usarlo en una orden."],
+  SERVICE_PART_ARCHIVED: [409, "Ese repuesto está archivado."],
+  SERVICE_PART_STOCK: [409, "No hay suficientes existencias de ese repuesto."],
+  SERVICE_PART_LIMIT: [409, "La cantidad o el costo superan el límite permitido."],
+  SERVICE_PART_READY: [409, "La orden ya está lista: no se le agregan repuestos."],
+  SERVICE_PART_RETURNED: [409, "Ese repuesto ya volvió a las existencias."],
+  SERVICE_PARTS_PENDING: [409, "Se usaron repuestos en esta orden. Di de cada uno si vuelve a las existencias o si quedó instalado."],
+  SERVICE_PARTS_CHANGED: [409, "Los repuestos de la orden cambiaron. Recárgala y vuelve a elegir."],
   SERVICE_NOTE_NOT_FOUND: [404, "No encontramos esa nota en la orden."],
   SERVICE_NOTE_ANNULLED: [409, "Esa nota ya está anulada. Recarga la orden para ver la que la reemplaza."],
   SERVICE_PHOTO_NOT_FOUND: [404, "No encontramos esa foto en la orden."],
@@ -80,6 +89,7 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
       // An id that is not one is an order that does not exist.
       if (req.params.id !== undefined && !z.uuid().safeParse(req.params.id).success) return send(res, "SERVICE_ORDER_NOT_FOUND");
       if (req.params.photoId !== undefined && !z.uuid().safeParse(req.params.photoId).success) return send(res, "SERVICE_PHOTO_NOT_FOUND");
+      if (req.params.costId !== undefined && !z.uuid().safeParse(req.params.costId).success) return send(res, "SERVICE_PART_NOT_FOUND");
       return res.json({ result: await work(req.user.id, req) });
     } catch (error) {
       // Only the names of the fields, never what was written in them.
@@ -103,15 +113,21 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.post("/service-orders", authentication, route(async (owner, req) => answer(await service.create(owner, parseCreateServiceOrder(req.body)))));
   router.get("/service-orders/:id", authentication, route(async (owner, req) => ({ order: await view(await service.detail(owner, id(req))) })));
 
-  const steps = { diagnose: service.diagnose, reject: service.reject, start: service.start, "not-repairable": service.notRepairable, ready: service.ready };
+  const steps = { diagnose: service.diagnose, start: service.start, "not-repairable": service.notRepairable, ready: service.ready };
   for (const [path, work] of Object.entries(steps)) router.post(`/service-orders/:id/${path}`, authentication, route(async (owner, req) => answer(await work(owner, id(req), stepServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/quote", authentication, route(async (owner, req) => answer(await service.quote(owner, id(req), quoteServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/approve", authentication, route(async (owner, req) => answer(await service.approve(owner, id(req), approveServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/reject", authentication, route(async (owner, req) => answer(await service.reject(owner, id(req), rejectServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/cancel", authentication, route(async (owner, req) => answer(await service.cancel(owner, id(req), cancelServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/price", authentication, route(async (owner, req) => answer(await service.changePrice(owner, id(req), priceServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/intake", authentication, route(async (owner, req) => answer(await service.editIntake(owner, id(req), intakeServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/deliver", authentication, route((owner, req) => service.deliver(owner, id(req))));
   router.post("/service-orders/:id/notes", authentication, route(async (owner, req) => answer(await service.addNote(owner, id(req), serviceNoteSchema.parse(req.body)))));
+
+  // F4-3: spare parts.
+  router.get("/service-orders/:id/part-options", authentication, route((owner, req) => service.partOptions(owner, id(req), partOptionsSchema.parse(req.query).q), true));
+  router.post("/service-orders/:id/parts", authentication, route(async (owner, req) => answer(await service.usePart(owner, id(req), usePartSchema.parse(req.body)))));
+  router.post("/service-orders/:id/parts/:costId/return", authentication, route(async (owner, req) => answer(await service.returnPart(owner, id(req), String(req.params.costId), returnPartSchema.parse(req.body)))));
 
   router.put("/service-orders/:id/unlock", authentication, route(async (owner, req) => answer(await service.saveUnlock(owner, id(req), unlockServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/unlock/delete", authentication, route(async (owner, req) => answer(await service.deleteUnlock(owner, id(req), deleteUnlockSchema.parse(req.body)))));

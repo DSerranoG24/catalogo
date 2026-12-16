@@ -50,6 +50,11 @@ function DetailsBox({ checked, disabled, onChange }: { checked: boolean; disable
   return <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-[var(--vy-border)] p-3 text-left"><input type="checkbox" data-update-details checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} className="mt-0.5 size-5 shrink-0" />
     <span className="min-w-0"><span className="block font-semibold">Actualizar también los datos de la ficha</span><span className="block text-sm text-[var(--vy-text-muted)]">Cambia la categoría, marca, descripción, código de barras, garantía y condición de lo que ya tienes. Verás cada cambio antes de confirmar; una celda vacía no borra nada.</span></span></label>;
 }
+/** F4-3: without this box, a row never takes a product from Inventario to Repuestos, or back. */
+function SectionsBox({ checked, disabled, onChange }: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+  return <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-[var(--vy-border)] p-3 text-left"><input type="checkbox" data-move-sections checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} className="mt-0.5 size-5 shrink-0" />
+    <span className="min-w-0"><span className="block font-semibold">Permitir pasar productos entre Inventario y Repuestos</span><span className="block text-sm text-[var(--vy-text-muted)]">Según la columna «Sección». Un repuesto no se vende ni sale en tu tienda. Sin marcar, una fila con otra sección es un error y no cambia nada.</span></span></label>;
+}
 function ReviewRow({ row }: { row: Row }) {
   const changes = rowChanges(row), details = rowDetails(row);
   return <li data-import-row={row.row} data-state={row.errors.length ? "error" : row.done ? "done" : "ok"} className={`grid gap-x-4 gap-y-2 border-b border-[var(--vy-border)] px-3 py-3 last:border-0 sm:px-4 lg:grid-cols-[4rem_minmax(0,1fr)_minmax(0,1.6fr)] ${row.errors.length ? "bg-[#FFFBFA]" : ""}`}>
@@ -69,7 +74,7 @@ export function ImportPage() {
   const [overview, setOverview] = useState<Overview | null>(null), [loadError, setLoadError] = useState<Failure | null>(null), [nonce, setNonce] = useState(0);
   const [view, setView] = useState<View | null>(null), [read, setRead] = useState<{ name: string; ignored: string[]; hidden: boolean } | null>(null);
   const [busy, setBusy] = useState<"reading" | "checking" | "applying" | "file" | null>(null), [failure, setFailure] = useState<Failure | null>(null);
-  const [filter, setFilter] = useState<Filter>("all"), [page, setPage] = useState(1), [accept, setAccept] = useState(false), [content, setContent] = useState<{ name: string; file: ReadFile } | null>(null), [updateDetails, setUpdateDetails] = useState(false), [discarding, setDiscarding] = useState(false), [over, setOver] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all"), [page, setPage] = useState(1), [accept, setAccept] = useState(false), [content, setContent] = useState<{ name: string; file: ReadFile } | null>(null), [updateDetails, setUpdateDetails] = useState(false), [moveSections, setMoveSections] = useState(false), [discarding, setDiscarding] = useState(false), [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null), title = useRef<HTMLHeadingElement>(null), inFlight = useRef(false), focusTitle = useRef(false);
 
   const show = useCallback((next: View | null) => { setView(next); setFilter(next?.summary.withErrors ? "errors" : "all"); setPage(1); setAccept(false); setDiscarding(false); focusTitle.current = Boolean(next); }, []);
@@ -95,13 +100,13 @@ export function ImportPage() {
     void run("reading", async () => {
       let content: ReadFile;
       try { content = await readFile(file); } catch (error) { setFailure({ title: "No pudimos leer el archivo", detail: error instanceof Error ? error.message : "Vuelve a intentarlo." }); return; }
-      setBusy("checking"); await check({ name: file.name, file: content }, updateDetails);
+      setBusy("checking"); await check({ name: file.name, file: content }, updateDetails, moveSections);
     });
   }
-  async function check(next: { name: string; file: ReadFile }, details: boolean) {
+  async function check(next: { name: string; file: ReadFile }, details: boolean, moves: boolean) {
     try {
-      const plan = parsePreview(await apiRequest<unknown>("/inventory/imports/preview", { method: "POST", body: JSON.stringify({ importId: crypto.randomUUID(), rows: next.file.rows, updateDetails: details }) }));
-      setContent(next); setUpdateDetails(details); setRead({ name: next.name, ignored: next.file.ignored, hidden: next.file.hidden }); show(plan);
+      const plan = parsePreview(await apiRequest<unknown>("/inventory/imports/preview", { method: "POST", body: JSON.stringify({ importId: crypto.randomUUID(), rows: next.file.rows, updateDetails: details, ...(moves ? { moveSections: true } : {}) }) }));
+      setContent(next); setUpdateDetails(details); setMoveSections(moves); setRead({ name: next.name, ignored: next.file.ignored, hidden: next.file.hidden }); show(plan);
     } catch (error) {
       // Another tab left an import halfway: it is shown, to go on with it.
       if (error instanceof ApiError && error.code === "IMPORT_IN_PROGRESS") { const current = parseOverview(await apiRequest<unknown>("/inventory/imports")); setOverview(current); setRead(null); setContent(null); show(current.current); }
@@ -132,7 +137,7 @@ export function ImportPage() {
     const id = view.importId;
     void run("checking", async () => { await apiRequest<unknown>(`/inventory/imports/${id}/discard`, { method: "POST", body: "{}" }); restart(); });
   }
-  function restart() { show(null); setRead(null); setContent(null); setUpdateDetails(false); setFailure(null); setNonce(value => value + 1); }
+  function restart() { show(null); setRead(null); setContent(null); setUpdateDetails(false); setMoveSections(false); setFailure(null); setNonce(value => value + 1); }
 
   const finished = view?.status === "APPLIED", partial = view?.status === "PARTIAL", errors = view?.summary.withErrors ?? 0;
   const step = !view ? (overview ? 2 : 1) : finished || busy === "applying" ? 4 : 3, at = view && progress(view);
@@ -153,7 +158,7 @@ export function ImportPage() {
       <section aria-labelledby="download-title" className={`${card} space-y-4`}>
         <h2 id="download-title" className="text-xl font-bold">1. Descarga un archivo</h2>
         <div className="grid gap-3 md:grid-cols-2">
-          <Choice title="Plantilla vacía" detail="Para productos nuevos. Trae instrucciones y un ejemplo en la segunda hoja."><button type="button" data-download-template disabled={busy !== null} onClick={() => download("/inventory/imports/template", "plantilla-inventario.xlsx")} className={secondary}><Download aria-hidden="true" className="size-5" />Descargar plantilla vacía</button></Choice>
+          <Choice title="Plantilla vacía" detail="Para productos y repuestos nuevos. Trae instrucciones y un ejemplo en la segunda hoja."><button type="button" data-download-template disabled={busy !== null} onClick={() => download("/inventory/imports/template", "plantilla-inventario.xlsx")} className={secondary}><Download aria-hidden="true" className="size-5" />Descargar plantilla vacía</button></Choice>
           <Choice title="Mi inventario" detail={overview.export.variants ? `Para cambiar precios o agregar existencias: ${plural(overview.export.variants, "variante", "variantes")} de ${plural(overview.export.products, "producto", "productos")}.${overview.export.files > 1 ? ` Son ${overview.export.files} archivos, para que puedas volver a subirlos.` : ""}` : "Aún no tienes productos. Empieza con la plantilla vacía."}>
             {overview.export.files > 1 ? Array.from({ length: overview.export.files }, (_, index) => <button key={index} type="button" data-export={index + 1} disabled={busy !== null} onClick={() => download(`/inventory/imports/export?file=${index + 1}`, `mi-inventario-${index + 1}.xlsx`)} className={secondary}><Download aria-hidden="true" className="size-5" />Archivo {index + 1}</button>)
               : <button type="button" data-export="1" disabled={busy !== null || !overview.export.variants} onClick={() => download("/inventory/imports/export", "mi-inventario.xlsx")} className={secondary}><Download aria-hidden="true" className="size-5" />Exportar mi inventario</button>}</Choice>
@@ -170,6 +175,7 @@ export function ImportPage() {
           <button type="button" data-choose-file disabled={busy !== null} onClick={() => input.current?.click()} className={`${primary} w-full sm:w-auto`}>{busy === "reading" ? "Leyendo el archivo…" : busy === "checking" ? "Revisando las filas…" : "Elegir archivo"}</button>
         </div>
         {overview.export.variants > 0 && <DetailsBox checked={updateDetails} disabled={busy !== null} onChange={setUpdateDetails} />}
+        {overview.export.variants > 0 && <SectionsBox checked={moveSections} disabled={busy !== null} onChange={setMoveSections} />}
         <p role="status" className="sr-only">{busy === "reading" ? "Leyendo el archivo" : busy === "checking" ? "Revisando las filas" : busy === "file" ? "Preparando el archivo" : ""}</p>
       </section>
       {failed}
@@ -190,8 +196,9 @@ export function ImportPage() {
           <dl data-import-summary className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${view.summary.details ? "lg:grid-cols-7" : "lg:grid-cols-6"}`}>{summaryCards(view.summary).map(entry => <div key={entry.name} className="min-w-0 rounded-2xl bg-[var(--vy-surface-soft)] p-3"><dt className="text-sm text-[var(--vy-text-muted)]">{entry.name}</dt><dd className="text-xl font-bold">{entry.value}</dd>{entry.detail && <dd className="text-sm break-words text-[var(--vy-text-muted)]">{entry.detail}</dd>}</div>)}</dl>
           {(view.summary.newModels.length > 0 || view.summary.newCategories.length > 0) && <div className="space-y-1 text-sm break-words">{view.summary.newCategories.length > 0 && <p><strong>Categorías que se crean:</strong> {namesText(view.summary.newCategories)}.</p>}{view.summary.newModels.length > 0 && <p><strong>Modelos que se crean:</strong> {namesText(view.summary.newModels)}.</p>}</div>}
           {read && (read.ignored.length > 0 || read.hidden) && <div data-import-notes className="space-y-1 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm break-words text-[#7A2E0E]">{read.ignored.length > 0 && <p>No usamos estas columnas porque no son de la plantilla: {namesText(read.ignored)}.</p>}{read.hidden && <p>El archivo tiene filas ocultas o un filtro. También se leyeron.</p>}</div>}
-          {content && overview !== null && overview.export.variants > 0 && !partial && busy !== "applying" ? <DetailsBox checked={view.updateDetails} disabled={busy !== null} onChange={checked => void run("checking", () => check(content, checked))} />
-            : view.updateDetails && <p className="text-sm">También se actualizan los datos de la ficha.</p>}
+          {content && overview !== null && overview.export.variants > 0 && !partial && busy !== "applying" ? <><DetailsBox checked={view.updateDetails} disabled={busy !== null} onChange={checked => void run("checking", () => check(content, checked, moveSections))} />
+              {content.file.rows.some(row => row.values.section) && <SectionsBox checked={moveSections} disabled={busy !== null} onChange={checked => void run("checking", () => check(content, view.updateDetails, checked))} />}</>
+            : <>{view.updateDetails && <p className="text-sm">También se actualizan los datos de la ficha.</p>}{view.moveSections && <p className="text-sm">También pasan productos entre Inventario y Repuestos.</p>}</>}
         </>}
       </section>
       {failed}

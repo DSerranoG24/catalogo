@@ -1,3 +1,4 @@
+import { sectionSql } from "../services/spare-parts";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { presentMetrics } from "../services/admin-metrics";
@@ -11,10 +12,10 @@ export function adminMetricsSql(asOf: Date) {
       SELECT *, (today - interval '6 days') AT TIME ZONE 'America/Bogota' AT TIME ZONE 'UTC' AS start7,
         (today - interval '29 days') AT TIME ZONE 'America/Bogota' AT TIME ZONE 'UTC' AS start30 FROM bounds
     ), visible_references AS (
-      -- C-8: what the store shows (store-eligibility.ts, storeFilterWhere.visible): an active reference, not hidden, not a service, out of
+      -- C-8: what the store shows (store-eligibility.ts, storeFilterWhere.visible): an active reference, not hidden, not a service nor a spare part, out of
       -- a hidden category, with a variant that has a price and a photo (its own or the reference's). test:platform-metrics-postgres compares them.
       SELECT p.id, p."ownerId" FROM inventory_products p
-      WHERE p.status = 'ACTIVE' AND NOT p."storeHidden" AND p.kind <> 'SERVICE'
+      WHERE p.status = 'ACTIVE' AND NOT p."storeHidden" AND p.kind <> 'SERVICE' AND ${sectionSql("p")}
         AND NOT EXISTS (SELECT 1 FROM store_category_settings s WHERE s."categoryId" = p."categoryId" AND s."ownerId" = p."ownerId" AND s.hidden)
         AND EXISTS (SELECT 1 FROM inventory_items i JOIN item_commercial_terms t ON t."itemId" = i.id AND t."userId" = i."userId"
           WHERE i."productId" = p.id AND i."userId" = p."ownerId" AND t."unitSalePrice" > 0

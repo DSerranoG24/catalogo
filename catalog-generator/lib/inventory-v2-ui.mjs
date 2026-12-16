@@ -19,7 +19,7 @@ const UNIT_COUNT_KEYS = ["available", "reserved", "sold", "damaged", "inRepair",
 /** I-5b: units per status of a UNIT variant; null for other kinds or an API before I-5a. */
 const parseUnitCounts = raw => object(raw) && UNIT_COUNT_KEYS.every(key => int(raw[key])) ? Object.fromEntries(UNIT_COUNT_KEYS.map(key => [key, raw[key]])) : null;
 
-const STORE_REASONS = ["ARCHIVED", "HIDDEN", "SERVICE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"];
+const STORE_REASONS = ["ARCHIVED", "HIDDEN", "SERVICE", "INTERNAL_USE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"];
 const OFFER_STATUSES = ["ACTIVE", "SCHEDULED", "EXPIRED", "PAUSED"];
 /** C-5: { visible, reasons } of a reference, or { eligible, reasons } of a variant; null with an API before C-5. */
 const parseStore = (raw, flag) => object(raw) && typeof raw[flag] === "boolean" && Array.isArray(raw.reasons) ? { [flag]: raw[flag], reasons: raw.reasons.filter(reason => STORE_REASONS.includes(reason)) } : null;
@@ -56,6 +56,8 @@ export function parseProduct(raw) {
   const summary = raw.summary;
   if (!int(summary.variantCount) || !int(summary.stock) || !nullable(summary.minPrice, digits) || !nullable(summary.maxPrice, digits) || !int(summary.withoutPrice)) invalid("un producto");
   return { id: raw.id, name: raw.name, kind: raw.kind, status: raw.status, archivedAt: raw.archivedAt ?? null, version: raw.version, brand: raw.brand, description: raw.description,
+    // F4-3: a spare part; null with an API before it.
+    internalUse: typeof raw.internalUse === "boolean" ? raw.internalUse : null,
     category: raw.category ? { id: raw.category.id, name: raw.category.name } : null,
     primaryImage: raw.primaryImage ? { id: raw.primaryImage.id, imageUrl: text(raw.primaryImage.imageUrl) ? raw.primaryImage.imageUrl : null } : null,
     // I-8a: the general photos (the first is the main one) and the photo of the card in the store. An API before I-8a has neither:
@@ -131,7 +133,8 @@ export function productStatus(product) {
   const tones = product.variants.map(stockTone);
   if (tones.length && tones.every(tone => tone === "out")) return { tone: "out", label: "Agotado" };
   if (tones.some(tone => tone !== "ok")) return { tone: "low", label: "Stock bajo" };
-  if (product.summary.withoutPrice > 0) return { tone: "muted", label: "Sin precio" };
+  // F4-3: a spare part has no sale price to miss.
+  if (product.summary.withoutPrice > 0 && !product.internalUse) return { tone: "muted", label: "Sin precio" };
   return { tone: "ok", label: "Disponible" };
 }
 /** Price as shown in a row: full with thousands separators, or the short form («$ 1,2 M») from a million. */
@@ -280,7 +283,7 @@ export const SHOWN_LATER = "Se mostrará cuando tenga foto y precio";
 export const shownByOwner = store => !store.reasons.includes("HIDDEN");
 /** Label of a row: «En tienda» or the first reason. None for a service, an archived reference or an API before C-5. */
 export function storeTag(product) {
-  if (!product.store || product.kind === "SERVICE" || product.status === "ARCHIVED") return null;
+  if (!product.store || product.kind === "SERVICE" || product.internalUse || product.status === "ARCHIVED") return null;
   if (product.store.visible) return { tone: "in", label: "En tienda" };
   const reason = ["HIDDEN", "NO_PHOTO", "NO_PRICE", "CATEGORY_HIDDEN"].find(code => product.store.reasons.includes(code));
   return reason ? { tone: reason === "HIDDEN" ? "hidden" : "missing", label: STORE_LABELS[reason] } : null;
@@ -415,6 +418,12 @@ const ERRORS = {
   SKU_REPEATED: { title: "Hay un SKU repetido en la lista", detail: "Cada variante necesita un SKU distinto. Las filas repetidas están marcadas.", action: null },
   BARCODE_REPEATED: { title: "Hay un código de barras repetido en la lista", detail: "Cada variante lleva su propio código de barras.", action: null },
   STOCK_NOT_ALLOWED: { title: "Este tipo de producto no lleva ese stock", detail: "Los celulares se registran por IMEI y los servicios no tienen existencias ni stock mínimo.", action: null },
+  // F4-3: spare parts.
+  SECTION_MISMATCH: { title: "Hay repuestos y productos en la selección", detail: "Solo se agrupan referencias de la misma sección. Pasa primero una de ellas a la otra sección.", action: null },
+  SECTION_SAME: { title: "Ya está en esa sección", detail: "Otra pestaña lo movió. Recarga la ficha.", action: "reload" },
+  PART_KIND: { title: "Un repuesto se maneja por cantidad", detail: "Un celular con IMEI o un servicio no pueden ser repuestos.", action: null },
+  PART_REQUIRED: { title: "Ya no es un repuesto", detail: "Otra pestaña lo pasó a Inventario. Recarga la ficha.", action: "reload" },
+  PRODUCT_MOVE_CONFIRM: { title: "Revisa antes de pasarlo", detail: "Este producto ya se usó. Lee el aviso y confirma.", action: null },
   COST_REQUIRED: { title: "Falta el costo", detail: "Las variantes con stock inicial necesitan su costo (puede ser 0). Escríbelo o deja el stock inicial en 0.", action: null },
   COST_NEEDS_PRICE: { title: "Algunas variantes no tienen precio", detail: "El costo necesita un precio de venta: pon también un precio fijo. No se aplicó ningún cambio.", action: null },
   INVALID_INVENTORY_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },

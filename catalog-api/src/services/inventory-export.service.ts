@@ -1,4 +1,5 @@
 import { prisma } from "../config/prisma";
+import { NOT_A_PART } from "./spare-parts";
 import { inventoryItemView, lockInventoryOwner } from "../repositories/inventory.repository";
 
 export const INVENTORY_HEADERS = ["Formato", "ID", "SKU", "Nombre", "PrecioVentaCOP", "CostoRefCOP", "AccionCosto", "ExistenciaMinima", "ExistenciaActual", "ExistenciaObjetivo", "MotivoAjuste", "VersionProducto", "VersionExistencia", "VersionFicha"];
@@ -44,7 +45,7 @@ export async function exportInventory(userId: string, q: string, limit: number, 
     await lockInventoryOwner(tx, userId);
     if (cursor && !await tx.inventoryItem.findFirst({ where: { id: cursor, userId } })) throw new Error("NOT_FOUND");
     const term = q.replace(/[\\%_]/g, "\\$&");
-    const items = template ? [] : await tx.inventoryItem.findMany({ where: { userId, OR: [{ name: { contains: term, mode: "insensitive" } }, { sku: { contains: term, mode: "insensitive" } }] }, include: { commercialTerms: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const items = template ? [] : await tx.inventoryItem.findMany({ where: { userId, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" } }, { sku: { contains: term, mode: "insensitive" } }] }, include: { commercialTerms: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     if (items.length > limit && !segment) throw new Error("EXPORT_LIMIT");
     return { items: items.slice(0, limit).map(inventoryItemView), nextCursor: items.length > limit ? items[limit - 1]?.id : undefined, capturedAt: new Date().toISOString() };
   }, { isolationLevel: "RepeatableRead", timeout: 15000 });

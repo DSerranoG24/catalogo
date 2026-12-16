@@ -32,6 +32,8 @@ const SPANISH: Record<string, [number, string]> = {
   // V-1: a price cut on a product needs its reason; the final price never exceeds the list price; a service changes its price instead.
   DISCOUNT_REASON_REQUIRED: [400, "Indica el motivo de la rebaja (de 3 a 200 caracteres). Si no ves el campo del motivo, recarga la página."],
   PRICE_ABOVE_LIST: [400, "El precio final no puede ser mayor que el precio de lista."],
+  // F4-3: a spare part is used in a service order, not sold.
+  PART_NOT_SELLABLE: [409, "Un producto de esta venta es ahora un repuesto y no se vende suelto. Quítalo de la venta, o pásalo de nuevo a Inventario."],
   DISCOUNT_NOT_FOR_SERVICE: [400, "El precio de un servicio se cambia directamente; la rebaja con motivo es para productos."],
 };
 

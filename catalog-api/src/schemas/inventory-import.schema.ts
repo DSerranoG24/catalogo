@@ -10,7 +10,7 @@ export const IMPORT_PART_SIZE = 200;
 /** The proxy of the panel has the same limit for this route (backend-proxy-limits.ts). */
 export const IMPORT_BODY_LIMIT = 4 * 1024 * 1024;
 
-export const IMPORT_FIELDS = ["product", "kind", "category", "brand", "description", "attribute", "variant", "sku", "barcode", "price", "cost", "minimumStock", "warrantyDays", "condition", "entry", "models"] as const;
+export const IMPORT_FIELDS = ["product", "section", "kind", "category", "brand", "description", "attribute", "variant", "sku", "barcode", "price", "cost", "minimumStock", "warrantyDays", "condition", "entry", "models"] as const;
 export type ImportField = typeof IMPORT_FIELDS[number];
 
 /** Longer than any valid cell: the planner says which one is too long and how much fits. */
@@ -25,8 +25,8 @@ export const importRowSchema = z.object({
 }).strict();
 export type ImportRow = z.infer<typeof importRowSchema>;
 
-/** `updateDetails`: «Actualizar también los datos de la ficha», off unless the owner ticks it. */
-export const importPreviewSchema = z.object({ importId: z.uuid(), updateDetails: z.boolean().default(false), rows: z.array(importRowSchema).min(1).max(IMPORT_ROWS_MAX) }).strict()
+/** `updateDetails`: «Actualizar también los datos de la ficha», and `moveSections` (F4-3): «Permitir pasar productos entre Inventario y Repuestos». Both off unless the owner ticks them. */
+export const importPreviewSchema = z.object({ importId: z.uuid(), updateDetails: z.boolean().default(false), moveSections: z.boolean().default(false), rows: z.array(importRowSchema).min(1).max(IMPORT_ROWS_MAX) }).strict()
   .refine(value => new Set(value.rows.map(row => row.row)).size === value.rows.length, "Filas repetidas");
 /** `acceptRepeat`: «Sí, es mercancía nueva», asked for when an entry looks like one already imported. */
 export const importApplySchema = z.object({ planHash: z.string().regex(/^[a-f0-9]{64}$/), acceptRepeat: z.boolean().default(false) }).strict();

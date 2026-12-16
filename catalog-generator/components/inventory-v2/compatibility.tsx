@@ -128,7 +128,7 @@ export function AlsoFits({ product, variant, command, onSaved }: { product: Prod
         {!archived && <button type="button" aria-label={`Quitar ${text}`} data-remove-model={model.modelId} disabled={busy} onClick={() => remove(model.modelId, text)}
           className={`grid size-8 shrink-0 place-items-center rounded-full hover:bg-[#E9E5FF] disabled:opacity-50 ${focus}`}><X aria-hidden="true" className="size-4" /></button>}
       </li>; })}</ul>
-      : <p className="text-sm text-[var(--vy-text-muted)]">Agrega otros modelos en los que sirve: aparecerá cuando los busquen en Inventario, en Vender y en tu tienda.</p>}
+      : <p className="text-sm text-[var(--vy-text-muted)]">Agrega otros modelos en los que sirve: {product.internalUse ? "aparecerá cuando los busques en Repuestos y en las órdenes de esos equipos." : "aparecerá cuando los busquen en Inventario, en Vender y en tu tienda."}</p>}
     {variant.compatibleModels.length > 0 && <p data-store-note className="text-xs text-[var(--vy-text-muted)]">{storeNote(variant.compatibleModels)}</p>}
     {!archived && <AddModelField id={`add-model-${variant.id}`} existingIds={variant.compatibleModels.map(model => model.modelId)} disabled={busy} onPick={add} />}
   </section>;

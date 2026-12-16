@@ -10,7 +10,7 @@ export const IMPORT_BODY_MAX = 4 * 1024 * 1024;
 /** Rows looked at: blank or formatted ones below the data are left out, not counted. */
 const SCAN = { rows: 10_000, columns: 26, tags: 600_000 };
 
-export const FIELDS = { product: "Producto", kind: "Tipo", category: "Categoría", brand: "Marca", description: "Descripción", attribute: "Atributo", variant: "Variante", sku: "Código (SKU)", barcode: "Código de barras",
+export const FIELDS = { product: "Producto", section: "Sección", kind: "Tipo", category: "Categoría", brand: "Marca", description: "Descripción", attribute: "Atributo", variant: "Variante", sku: "Código (SKU)", barcode: "Código de barras",
   price: "Precio", cost: "Costo", minimumStock: "Stock mínimo", warrantyDays: "Garantía (días)", condition: "Condición", entry: "Stock inicial / Entrada", models: "También sirve para" } as const;
 export type Field = keyof typeof FIELDS;
 export type ImportRow = { row: number; values: Partial<Record<Field, string>>; issues?: { field: Field; code: "FORMULA" | "DATE" | "BOOLEAN" | "CELL_ERROR" }[] };

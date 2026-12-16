@@ -8,7 +8,7 @@ const photo = (id: string) => ({ id, storagePath: `owner/inventory/${id}.webp` }
 const terms = { unitSalePrice: 50_000n, offerPrice: null, offerStartsOn: null, offerEndsOn: null };
 const variant = (id: string, images: ReturnType<typeof photo>[] = []) => ({ id, commercialTerms: terms as typeof terms | null, images });
 const reference = (images: ReturnType<typeof photo>[], variants: ReturnType<typeof variant>[]) =>
-  ({ status: "ACTIVE" as const, storeHidden: false, kind: "QUANTITY" as const, category: null, images, variants });
+  ({ status: "ACTIVE" as const, storeHidden: false, internalUse: false, kind: "QUANTITY" as const, category: null, images, variants });
 
 test("a variant shows its own photos; without them, the general ones; never both", () => {
   const general = [photo("g1"), photo("g2")];

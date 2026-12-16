@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
-import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type deleteUnlockSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
   type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
@@ -14,6 +14,7 @@ import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inven
 import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
 import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { costsView, partOptions, returnPart, settleParts, usePart, type PartDecision } from "./service-order-parts";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 
 /**
@@ -74,10 +75,12 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     await event(tx, order.ownerId, order.id, operationId, { action: "STATUS", statusVersion: after.statusVersion, fromStatus: order.status, toStatus: to, reason });
     return after;
   }
-  async function step(ownerId: string, id: string, kind: string, to: ServiceOrderStatus, input: Step, data: (order: ServiceOrder) => Prisma.ServiceOrderUncheckedUpdateInput = () => ({})) {
+  async function step(ownerId: string, id: string, kind: string, to: ServiceOrderStatus, input: Step, data: (order: ServiceOrder) => Prisma.ServiceOrderUncheckedUpdateInput = () => ({}), settle?: { parts: PartDecision[]; reason: string }) {
     const { idempotent } = await write(ownerId, `SERVICE_ORDER_${kind}`, id, input, async tx => {
       const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
       assertTransition(order, to);
+      // F4-3: before the change of status: a cancelled order takes no more movements.
+      if (settle) await settleParts(tx, order, settle.parts, settle.reason);
       return receipt(await move(tx, order, to, input.operationId, data(order), input.reason ?? null));
     });
     return { order: await detail(ownerId, id), idempotent };
@@ -88,6 +91,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       events: { orderBy: [{ createdAt: "asc" }, { orderVersion: "asc" }, { id: "asc" }], include: { actor: { select: { name: true } } } },
       notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { name: true } } } },
       photos: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+      costs: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { item: { select: { name: true, sku: true } } } },
     } });
     if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
     return {
@@ -96,6 +100,8 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       device: { brandId: order.deviceBrandId, brand: order.deviceBrandLabel, modelId: order.deviceModelId, model: order.deviceModelLabel, color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
       reportedFault: order.reportedFault, intakeNotes: order.intakeNotes, accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: order.intakeChecklist, workDescription: order.workDescription,
       diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(customerPays(order)), outcome: order.outcome,
+      // F4-3: the costs are only for the owner: nothing of this is for the customer's receipt.
+      ...costsView(order, order.costs),
       approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
       cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
       createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
@@ -211,12 +217,12 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       if (approvedAt.getTime() > now.getTime() + 300_000 || bogotaToday(approvedAt) < bogotaToday(order.createdAt)) fail("SERVICE_APPROVAL_DATE_INVALID");
       return { approvalMethod: input.method, approvedAt, approvalNote: input.note ?? null };
     }),
-    reject: (ownerId: string, id: string, input: Step) => step(ownerId, id, "REJECT", "REJECTED", input),
+    reject: (ownerId: string, id: string, input: z.infer<typeof rejectServiceOrderSchema>) => step(ownerId, id, "REJECT", "REJECTED", input, undefined, { parts: input.parts ?? [], reason: "Presupuesto rechazado" }),
     start: (ownerId: string, id: string, input: Step) => step(ownerId, id, "START", "IN_REPAIR", input),
     notRepairable: (ownerId: string, id: string, input: Step) => step(ownerId, id, "NOT_REPAIRABLE", "NOT_REPAIRABLE", input),
     ready: (ownerId: string, id: string, input: Step) => step(ownerId, id, "READY", "READY", input),
     /** The database also clears the password of the device. */
-    cancel: (ownerId: string, id: string, input: z.infer<typeof cancelServiceOrderSchema>) => step(ownerId, id, "CANCEL", "CANCELLED", input, () => ({ cancelReason: input.reason })),
+    cancel: (ownerId: string, id: string, input: z.infer<typeof cancelServiceOrderSchema>) => step(ownerId, id, "CANCEL", "CANCELLED", input, () => ({ cancelReason: input.reason }), { parts: input.parts ?? [], reason: "Orden cancelada" }),
 
     /** One route for every change of price: planPriceChange says if it just changes, goes down with its event or has to be approved again. */
     async changePrice(ownerId: string, id: string, input: z.infer<typeof priceServiceOrderSchema>) {
@@ -240,6 +246,29 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         return receipt(after);
       });
       return { order: await detail(ownerId, id), warnings: idempotent ? [] : imeiWarning(input.imei, "el cambio se guardó"), idempotent };
+    },
+
+    // ---- F4-3: parts (service-order-parts.ts) ----
+    async partOptions(ownerId: string, id: string, q: string) {
+      return database.$transaction(async tx => partOptions(tx, await tx.serviceOrder.findFirst({ where: { id, ownerId } }) ?? fail("SERVICE_ORDER_NOT_FOUND"), q), { isolationLevel: "RepeatableRead" });
+    },
+    async usePart(ownerId: string, id: string, input: z.infer<typeof usePartSchema>) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_PART", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        const { after, costId } = await usePart(tx, order, input);
+        return { ...receipt(after), costId };
+      });
+      return { order: await detail(ownerId, id), costId: refText(ref, "costId"), idempotent };
+    },
+    /** A part that was not installed. The reason stays with the cost, not in the receipt. */
+    async returnPart(ownerId: string, id: string, costId: string, input: z.infer<typeof returnPartSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_PART_RETURN", costId, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        return { ...receipt(await returnPart(tx, order, costId, input.reason)), costId };
+      });
+      return { order: await detail(ownerId, id), idempotent };
     },
 
     async addNote(ownerId: string, id: string, input: z.infer<typeof serviceNoteSchema>) {

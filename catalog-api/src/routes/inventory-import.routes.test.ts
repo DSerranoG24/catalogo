@@ -28,7 +28,7 @@ test("each route gives the repository the user of the session and what was check
     const rows = [{ row: 2, values: { product: "Forro" } }];
     for (const [method, path, body] of [["GET", ""], ["POST", "/preview", { importId, rows }], ["POST", `/${importId}/review`, {}], ["POST", `/${importId}/parts/2/apply`, { planHash }], ["POST", `/${importId}/discard`, {}]] as const) assert.equal((await call(method, path, body)).status, 200, path);
     for (const path of ["/template", "/export", "/export?file=2", "/previous-sheet", `/${importId}/pending`]) { const file = await call("GET", path); assert.equal(file.status, 200, path); assert.match(file.type, /spreadsheetml\.sheet/); }
-    assert.deepEqual(calls, [["overview", "owner"], ["preview", "owner", importId, rows, false], ["review", "owner", importId], ["apply", "owner", importId, 2, { planHash, acceptRepeat: false }], ["discard", "owner", importId], ["exportFile", "owner", 1], ["exportFile", "owner", 2], ["previousSheet", "owner"], ["pendingFile", "owner", importId]]);
+    assert.deepEqual(calls, [["overview", "owner"], ["preview", "owner", importId, rows, false, false], ["review", "owner", importId], ["apply", "owner", importId, 2, { planHash, acceptRepeat: false }], ["discard", "owner", importId], ["exportFile", "owner", 1], ["exportFile", "owner", 2], ["previousSheet", "owner"], ["pendingFile", "owner", importId]]);
     for (const [method, path] of [["GET", ""], ["GET", "/template"], ["GET", "/export"], ["POST", "/preview"], ["POST", `/${importId}/review`]] as const) assert.equal((await call(method, path, method === "POST" ? {} : undefined, "")).status, 401);
   });
 });

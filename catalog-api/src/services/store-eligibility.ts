@@ -1,15 +1,16 @@
 import type { InventoryProductKind, InventoryProductStatus, Prisma } from "@prisma/client";
 import type { PricedTerms } from "./current-price";
 import { variantPhotos } from "./inventory-photos";
+import { NOT_A_PART } from "./spare-parts";
 
 /**
  * What the store shows (docs/catalog-contract.md, 4.4), in one place: the store, the cart and the orders ask here. A variant has no
  * archived state of its own: it is active while its reference is.
  */
-export type StoreExclusion = "ARCHIVED" | "HIDDEN" | "SERVICE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
+export type StoreExclusion = "ARCHIVED" | "HIDDEN" | "SERVICE" | "INTERNAL_USE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
 
 type Reference = {
-  status: InventoryProductStatus; storeHidden: boolean; kind: InventoryProductKind;
+  status: InventoryProductStatus; storeHidden: boolean; kind: InventoryProductKind; internalUse: boolean;
   category: { storeSettings: { hidden: boolean }[] } | null;
   /** I-8a: the general photos of the reference (inventory-photos.ts chooses which ones a variant shows). */
   images: readonly object[];
@@ -22,6 +23,7 @@ function referenceExclusions(reference: Reference): StoreExclusion[] {
   if (reference.status === "ARCHIVED") reasons.push("ARCHIVED");
   if (reference.storeHidden) reasons.push("HIDDEN");
   if (reference.kind === "SERVICE") reasons.push("SERVICE");
+  if (reference.internalUse) reasons.push("INTERNAL_USE"); // F4-3: a spare part
   if (reference.category?.storeSettings.some(setting => setting.hidden)) reasons.push("CATEGORY_HIDDEN");
   return reasons;
 }
@@ -52,7 +54,7 @@ export function storeState<V extends Variant & { id: string }>(reference: Refere
 
 /** The rules of the reference for the database, so the store does not read what it will not show. `variantExclusions` still decides. */
 export const visibleReferenceWhere = {
-  status: "ACTIVE", storeHidden: false, kind: { not: "SERVICE" },
+  status: "ACTIVE", storeHidden: false, kind: { not: "SERVICE" }, ...NOT_A_PART,
   OR: [{ categoryId: null }, { category: { storeSettings: { none: { hidden: true } } } }],
 } satisfies Prisma.InventoryProductWhereInput;
 
@@ -63,11 +65,11 @@ const inStoreWhere = {
     { variants: { some: { commercialTerms: { is: { unitSalePrice: { gt: 0n } } }, images: { some: {} } } } },
   ] }],
 } satisfies Prisma.InventoryProductWhereInput;
-/** The filters of Inventario. A service never goes to the store, so it is in none of them. «missing»: the owner shows it, but something else keeps it out. */
+/** The filters of Inventario. Neither a service nor a spare part goes to the store, so they are in none of them. «missing»: the owner shows it, but something else keeps it out. */
 export const storeFilterWhere = {
   visible: inStoreWhere,
-  hidden: { kind: { not: "SERVICE" }, storeHidden: true },
-  missing: { kind: { not: "SERVICE" }, storeHidden: false, NOT: inStoreWhere },
+  hidden: { kind: { not: "SERVICE" }, ...NOT_A_PART, storeHidden: true },
+  missing: { kind: { not: "SERVICE" }, ...NOT_A_PART, storeHidden: false, NOT: inStoreWhere },
 } satisfies Record<string, Prisma.InventoryProductWhereInput>;
 
 /**
