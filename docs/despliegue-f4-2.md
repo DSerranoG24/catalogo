@@ -1,10 +1,10 @@
 # Despliegue de F4-2
 
-F4-2 añade la API de Servicio técnico. No tiene pantallas: el dueño no ve ningún cambio en el panel hasta F4-4. Rutas y reglas: [contrato, sección 17](service-contract.md#17-api-de-f4-2-rama-f4-2-sin-publicar-sin-migración).
+F4-2 añade la API de Servicio técnico. No tiene pantallas: el dueño no ve ningún cambio en el panel hasta F4-4. Rutas y reglas: [contrato, sección 17](service-contract.md#17-api-de-f4-2-sin-migración).
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-2` sobre `main` (`9a7f69c`) | Ninguna. Usa la de F4-1, ya aplicada | Sin publicar |
+| `f4-2` sobre `main` (`9a7f69c`) | Ninguna. Usa la de F4-1, ya aplicada | Merge y push autorizados por el dueño (16/12/2026) |
 
 ## Antes de publicar
 

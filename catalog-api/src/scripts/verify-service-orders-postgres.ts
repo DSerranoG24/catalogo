@@ -116,7 +116,7 @@ async function main() {
       await step(first, "diagnose");
       await refused(`/service-orders/${first}/price`, { ...op(), expectedVersion: 2, repairPrice: "100000" }, 409, "SERVICE_QUOTE_FIRST");
       let order = await step(first, "quote", { repairPrice: "100000", workDescription: "Cambiar el módulo de carga" });
-      assert.deepEqual([order.status, order.repairPrice, order.diagnosticPrice, order.total, order.nextStatuses], ["QUOTED", "100000", "20000", null, ["APPROVED", "REJECTED", "NOT_REPAIRABLE", "CANCELLED"]]);
+      assert.deepEqual([order.status, order.repairPrice, order.diagnosticPrice, order.total, order.customerPays, order.nextStatuses], ["QUOTED", "100000", "20000", null, "100000", ["APPROVED", "REJECTED", "NOT_REPAIRABLE", "CANCELLED"]]);
       for (const approvedAt of [new Date(Date.now() + 3_600_000), new Date(Date.now() - 3 * 86_400_000)]) await refused(`/service-orders/${first}/approve`, { ...op(), expectedVersion: order.version, method: "WHATSAPP", approvedAt: approvedAt.toISOString() }, 400, "SERVICE_APPROVAL_DATE_INVALID");
       order = await step(first, "approve", { method: "WHATSAPP", note: "Dijo que sí" }); assert.deepEqual([order.status, order.approval.method, order.approval.note], ["APPROVED", "WHATSAPP", "Dijo que sí"]);
       order = await step(first, "price", { repairPrice: "130000", reason: "También la batería" }); assert.deepEqual([order.status, order.approval, order.repairPrice], ["QUOTED", null, "130000"], "up: back to the quote");
@@ -134,7 +134,7 @@ async function main() {
       assert.equal((await db.serviceOrder.findUniqueOrThrow({ where: { id: first } })).status, "READY");
     });
     await check("Other ends: rejected and not repairable charge only the diagnosis; a quick service, its price, without customer", async () => {
-      const rejected = await newOrder({ diagnosticPrice: "20000" }); await step(rejected.id, "diagnose"); await step(rejected.id, "quote", { repairPrice: "90000" }); await step(rejected.id, "reject", { reason: "Muy caro" });
+      const rejected = await newOrder({ diagnosticPrice: "20000" }); await step(rejected.id, "diagnose"); await step(rejected.id, "quote", { repairPrice: "90000" }); assert.equal((await step(rejected.id, "reject", { reason: "Muy caro" })).customerPays, "20000");
       assert.deepEqual([(await step(rejected.id, "ready")).total], ["20000"]);
       const broken = await newOrder(); await step(broken.id, "not-repairable"); const end = await step(broken.id, "ready"); assert.deepEqual([end.total, end.outcome], ["0", "NOT_REPAIRED"]);
       const { order: quick } = await ok("POST", "/service-orders", { ...op(), type: "QUICK", workDescription: "Pasar música", price: "10000" });
@@ -220,6 +220,7 @@ async function main() {
       await readyFor(89); assert.deepEqual([await codes("group=toAbandon"), (await ok("GET", "/service-orders/summary")).toAbandon], [[], 0]);
       await readyFor(90); assert.deepEqual([await codes("group=toAbandon"), await codes("group=toAbandon&q=beto"), (await ok("GET", "/service-orders/summary")).toAbandon, (await ok("GET", `/service-orders/${first}`)).order.toAbandon], [["OS-0001"], [], 1, true]);
       assert.equal((await ok("GET", "/service-orders/summary")).ready, summary.ready, "it is still in Listas"); assert.equal((await codes("group=inWorkshop")).length, Math.min(25, summary.inWorkshop)); assert.equal((await codes("group=toDiagnose")).length, summary.toDiagnose); assert.equal((await codes("type=QUICK")).length, 2);
+      const all = (await ok("GET", "/service-orders")).orders; assert.ok(all.every((row: { total: string | null; customerPays: string | null; status: string }) => row.total === null ? (row.status !== "CANCELLED" || row.customerPays === null) : row.customerPays === row.total)); assert.equal(all.find((row: { id: string }) => row.id === beto.id).customerPays, null);
       const copies = 60 - rows.length; for (let index = 0; index < copies; index++) await newOrder();
       const pages = [1, 2, 3].map(page => ok("GET", `/service-orders?page=${page}`)), [page1, page2, page3] = await Promise.all(pages); assert.deepEqual([page1, page2, page3].map(page => [page.orders.length, page.hasMore]), [[25, true], [25, true], [10, false]]);
       assert.equal(new Set([...page1.orders, ...page2.orders, ...page3.orders].map(row => row.id)).size, 60);

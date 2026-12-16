@@ -9,7 +9,7 @@ import { makeServiceOrderRouter, SERVICE_ORDER_ERRORS, type ServicePhotoFiles } 
 import { parseCreateServiceOrder, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { serviceOrderWhere, type ServiceOrderService } from "./service-order.service";
-import { annullingNoteId, assertTransition, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertTransition, customerPays, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { makeServiceSecret, ServiceSecretError } from "./service-secret";
 
 const code = (run: () => unknown) => { try { run(); return "OK"; } catch (error) { assert.ok(error instanceof ServiceOrderError, String(error)); return error.code; } };
@@ -22,6 +22,15 @@ test("total (D2): reparada, el mayor; sin reparar, solo el diagnóstico; servici
   ] as const) assert.equal(serviceTotal({ ...repair, outcome: outcomeFrom(from), diagnosticPrice, repairPrice }), total, `${from} ${diagnosticPrice} ${repairPrice}`);
   assert.equal(serviceTotal({ type: "QUICK", outcome: "REPAIRED", diagnosticPrice: null, repairPrice: 10000n }), 10000n);
   assert.equal(serviceTotal({ type: "WARRANTY", outcome: "REPAIRED", diagnosticPrice: null, repairPrice: null }), 0n);
+});
+
+test("«Paga el cliente»: desde el presupuesto, lo mismo que será el total; antes o cancelada, nada", () => {
+  const of = (status: ServiceOrderStatus, diagnosticPrice: bigint | null, repairPrice: bigint | null, total: bigint | null = null, type: "REPAIR" | "QUICK" | "WARRANTY" = "REPAIR") => customerPays({ type, status, diagnosticPrice, repairPrice, total });
+  for (const status of ["RECEIVED", "DIAGNOSING"] as const) assert.equal(of(status, 30000n, null), null, status);
+  for (const status of ["QUOTED", "APPROVED", "IN_REPAIR", "AT_COLLEAGUE"] as const) assert.deepEqual([of(status, 30000n, 100000n), of(status, 50000n, 30000n)], [100000n, 50000n], status);
+  assert.deepEqual([of("REJECTED", 30000n, 100000n), of("NOT_REPAIRABLE", 30000n, 100000n), of("NOT_REPAIRABLE", null, null)], [30000n, 30000n, 0n]);
+  assert.deepEqual([of("READY", 30000n, 100000n, 100000n), of("DELIVERED", 30000n, 100000n, 30000n), of("CANCELLED", 30000n, 100000n)], [100000n, 30000n, null]);
+  assert.deepEqual([of("RECEIVED", null, 10000n, null, "QUICK"), of("IN_REPAIR", null, null, null, "WARRANTY")], [10000n, 0n]);
 });
 
 test("precio después de aprobado: bajar no pide aprobación, subir vuelve a presupuesto y en «Listo» no sube", () => {

@@ -69,6 +69,16 @@ export function serviceTotal(order: Prices & { type: ServiceOrderType; outcome: 
   return order.outcome === "REPAIRED" && repair > diagnosis ? repair : diagnosis;
 }
 
+/**
+ * «Paga el cliente» (docs/diseno/servicio.png): what the order would charge as it is now. READY and later, its total. A repair has none before its
+ * quote, and a cancelled order charges nothing: null.
+ */
+export function customerPays(order: Prices & { type: ServiceOrderType; status: ServiceOrderStatus; total: bigint | null }): bigint | null {
+  if (order.total !== null) return order.total;
+  if (order.status === "CANCELLED" || (order.type === "REPAIR" && order.status !== "NOT_REPAIRABLE" && order.repairPrice === null)) return null;
+  return serviceTotal({ ...order, outcome: outcomeFrom(order.status) });
+}
+
 /** EDIT: nobody has answered yet, it just changes. LOWER: it goes down with its event and without a new approval. REQUOTE: it goes up, so it has to be approved again. */
 export type PriceChange = { kind: "EDIT" | "LOWER" | "REQUOTE" } & Prices;
 /** `undefined` keeps a price. */

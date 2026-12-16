@@ -134,6 +134,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | R4 | Maqueta de Servicio técnico (planificador) | No |
 | F4-1 | Esquema: órdenes, eventos, bitácora, fotos, repuestos (marca de uso interno), costos internos, numeración | Sí |
 | F4-2 | API: crear y recibir, estados, presupuesto y aprobación, bitácora, fotos | No |
+| F4-2b | Corregir los datos de la recepción y borrar la contraseña sin cancelar, con su evento (antes de F4-4) | Sí |
 | F4-3 | Repuestos: pantalla, uso en órdenes con movimientos | No |
 | F4-4 | Interfaz R4 y comprobantes (PDF y WhatsApp) | No |
 | F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller | Posible |
@@ -159,11 +160,19 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 - Firma digital del cliente.
 - Portal para que el cliente consulte su orden (posible fase futura).
 
-## 16. Pendiente de incorporar
+## 16. Decisiones tras F4-0 (2026-12-15)
 
-El archivo del contrato que está en el repositorio no trae la sección 16 que cita el encargo de F4-2. De ella se aplicó solo lo que el encargo repite (16.2: en un servicio rápido el cliente es opcional). El dueño debe entregarla para comprobar el resto: el 16/12/2026 anunció el archivo, pero al agente solo le llegó la maqueta.
+1. **Cobro (opción a):** al entregar, la orden crea una venta entregada con una línea sin producto (reutiliza pagos mixtos, fiado, Cartera, devoluciones y utilidad). Los anticipos quedan como saldo a favor del cliente reservado para la orden y se aplican al entregar.
+2. **Cliente:** el anticipo y el fiado exigen cliente. Un servicio rápido de mostrador pagado completo puede ir sin cliente.
+3. **Costos de órdenes no cobradas** (p. ej. garantías) restan de la utilidad.
+4. **«Anonimizar cliente»** borra IMEI y serial de los equipos que el cliente trajo a reparar; la garantía de esas reparaciones se verifica por número de orden; si tiene una garantía vigente, la app avisa antes.
+5. **Equipo abandonado que el negocio vendió antes:** reingresa la unidad existente (su IMEI ya está registrado); sin IMEI entra por cantidad o como repuesto.
+6. **Caja:** el cobro cuenta en ventas, utilidad y Cartera; el arqueo llega con Reportes (F5).
+7. **Además (2026-12-16):** bajar el precio aprobado no pide nueva aprobación y queda en el historial; subirlo vuelve a presupuesto; en «Listo» no se puede subir; la garantía salta el presupuesto con total $0.
 
-## 17. API de F4-2 (rama `f4-2`, sin publicar, sin migración)
+Datos de producción (2026-12-15): 0 referencias de tipo servicio y 0 ventas con servicios; bucket privado; 0 unidades con IMEI; 6 clientes.
+
+## 17. API de F4-2 (sin migración)
 
 Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 404. Detalle de campos y errores: `catalog-api/openapi.json`.
 
@@ -199,6 +208,7 @@ Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 
 | No reparable, sin diagnóstico | — | — | 0 |
 | Servicio rápido | — | 10.000 | 10.000 |
 
+- **«Paga el cliente»** (`customerPays`, en la lista y el detalle). Lo que cobraría la orden como está ahora, con la misma regla del total. Aparece desde el presupuesto; en un servicio rápido, desde el principio. Es nulo antes del presupuesto y en una orden cancelada. Desde «Listo» es el total.
 - **Precio después de aprobado.** Bajar deja el evento y no cambia el estado. Subir cualquiera de los dos importes vuelve a presupuesto. En «Listo» solo puede bajar. En una orden rechazada o no reparable solo se puede bajar el diagnóstico.
 - **Bitácora.** Las notas no se editan. Una nota nueva puede anular otra, una sola vez; las dos se siguen viendo.
 - **Fotos.** Siempre en el bucket privado de R2, aunque las de productos sigan en Supabase. La ruta solo lleva ids. Las URL duran 10 minutos. Al borrar una foto, la cola de limpieza retira el archivo y su miniatura.
@@ -220,6 +230,16 @@ Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 
   Los mismos nombres sirven de filtro en `group`, menos `atColleague`, que se filtra con `status=AT_COLLEAGUE`. La lista y el detalle dicen `toAbandon` por orden. «Ganancia del mes» necesita el cobro y los costos (F4-3 y F4-5).
 - **Búsqueda.** Todas las palabras deben coincidir. El número se puede escribir `12` u `OS-0012`. El teléfono, el IMEI y el serial se buscan desde 4 dígitos.
 
-### 17.3 Límites de esta fase
+### 17.3 Revisión contra la sección 16 (16/12/2026)
 
-- **Corregir la recepción y borrar la contraseña sin cancelar** (pedidos por el dueño el 16/12/2026) **necesitan una migración** y están sin hacer. `service_order_events` solo admite las acciones `STATUS`, `PRICE_LOWERED`, `UNLOCK_SAVED` y `UNLOCK_VIEWED`, y no tiene dónde guardar el valor anterior y el nuevo: `reason` admite 300 caracteres, y la falla y el estado físico llegan a 1.000 y 2.000.
+Sin diferencias. De la API de F4-2 dependen:
+
+- **16.2:** el servicio rápido admite una orden sin cliente; la reparación lo exige.
+- **16.4:** las órdenes abiertas bloquean la anonimización; después, IMEI y serial quedan vacíos y la orden se encuentra por su número.
+- **16.7:** bajar, subir y «Listo» como está escrito, en la API y en la base. La garantía está en la base; su recorrido llega con F4-6.
+
+Los puntos 1, 3, 5 y 6 son de F4-5, F4-6 y F5.
+
+### 17.4 Límites de esta fase
+
+- **Corregir la recepción y borrar la contraseña sin cancelar** (pedidos por el dueño el 16/12/2026) **necesitan una migración** y van en F4-2b. `service_order_events` solo admite las acciones `STATUS`, `PRICE_LOWERED`, `UNLOCK_SAVED` y `UNLOCK_VIEWED`, y no tiene dónde guardar el valor anterior y el nuevo: `reason` admite 300 caracteres, y la falla y el estado físico llegan a 1.000 y 2.000.

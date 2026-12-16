@@ -13,7 +13,7 @@ import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inventory-v2.repository";
 import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
-import { annullingNoteId, assertOpen, assertTransition, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertOpen, assertTransition, customerPays, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 
 /**
@@ -93,7 +93,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       customer: order.customerId ? { id: order.customerId, name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
       device: { brandId: order.deviceBrandId, brand: order.deviceBrandLabel, modelId: order.deviceModelId, model: order.deviceModelLabel, color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
       reportedFault: order.reportedFault, intakeNotes: order.intakeNotes, accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: order.intakeChecklist, workDescription: order.workDescription,
-      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), outcome: order.outcome,
+      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(customerPays(order)), outcome: order.outcome,
       approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
       cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
       createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
@@ -157,7 +157,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       return {
         orders: rows.slice(0, SERVICE_PAGE_SIZE).map(row => ({ id: row.id, number: row.number, code: orderCode(row.number), type: row.type, status: row.status, version: row.version,
           customer: row.customerId ? { id: row.customerId, name: row.customerNameSnapshot, phone: row.customerPhoneSnapshot } : null, device: { brand: row.deviceBrandLabel, model: row.deviceModelLabel, color: row.deviceColor },
-          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt), toAbandon: isToAbandon(row) })),
+          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), customerPays: amount(customerPays(row)), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt), toAbandon: isToAbandon(row) })),
         page: query.page, pageSize: SERVICE_PAGE_SIZE, hasMore: rows.length > SERVICE_PAGE_SIZE,
       };
     },

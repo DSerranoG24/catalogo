@@ -5730,7 +5730,7 @@
             }
           }
         ],
-        "description": "Páginas de 25 (ServiceOrderListQuery). q busca por número, cliente, teléfono, marca, modelo, IMEI o serial; status y group no van juntos. {result:{orders,page,hasMore}}. Nunca incluye la contraseña."
+        "description": "Páginas de 25 (ServiceOrderListQuery). q busca por número, cliente, teléfono, marca, modelo, IMEI o serial; status y group no van juntos. {result:{orders,page,hasMore}}. customerPays es lo que paga el cliente según el estado actual, calculado en el servidor: null antes del presupuesto y en una cancelada. Nunca incluye la contraseña."
       },
       "post": {
         "summary": "Recibir un equipo o anotar un servicio rápido",
@@ -5819,7 +5819,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "Las fotos llevan URL firmadas de 10 minutos. hasUnlockCode dice si hay contraseña, nunca cuál."
+        "description": "Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
       }
     },
     "/api/service-orders/{id}/diagnose": {
