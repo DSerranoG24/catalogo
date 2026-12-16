@@ -138,7 +138,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | F4-2b | Corregir los datos de la recepción y borrar la contraseña sin cancelar, con su evento (antes de F4-4) | Sí |
 | F4-3 | Repuestos: pantalla, uso en órdenes con movimientos | No |
 | F4-4 | Interfaz R4 y comprobantes (PDF y WhatsApp) | No |
-| F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller; corregir la marca y el modelo del equipo, con su evento de antes y después | Sí |
+| F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller; corregir la marca y el modelo del equipo, con su evento de antes y después; guardar la decisión «quedó instalado» de cada repuesto | Sí |
 | F4-6 | Colega, garantía, recordatorios, abandono y «Pasar a inventario» | No |
 | F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender | No |
 | F4-8 | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3) | Posible |
@@ -272,7 +272,7 @@ Sin migración: la marca `internalUse`, los costos internos y el enlace del movi
 - **La regla vive en un solo lugar:** `catalog-api/src/services/spare-parts.ts`. La usan la tienda (elegibilidad, carrito, pedidos, banners y destacados), la búsqueda y las tarjetas de Vender, la lista y las cifras de Inventario, Inicio, Catálogo y las métricas de plataforma.
 - Una venta nueva, una en curso o un pedido con un repuesto responden 409 `PART_NOT_SELLABLE`. Las ventas confirmadas antes siguen igual, con sus entregas y devoluciones.
 - `GET /api/inventory/products`, `/summary` y `/search` aceptan `section`: sin ella, o con `inventory`, no hay repuestos; con `parts`, solo repuestos.
-- **Inicio** no cuenta como agotados los servicios ni los repuestos. Los repuestos bajos o agotados se ven en su pantalla.
+- **Inicio** no cuenta como agotados los servicios, los repuestos ni los productos archivados. Los repuestos bajos o agotados se ven en su pantalla.
 
 ### 19.2 Pantalla Repuestos
 
@@ -303,7 +303,7 @@ Sin migración: la marca `internalUse`, los costos internos y el enlace del movi
 - **Usar.** En una sola transacción descuenta las existencias con un movimiento enlazado a la orden y copia el costo de ese día. Sin existencias suficientes responde 409 y dice cuántas hay. Se puede con la orden abierta, menos en «Listo».
 - **Devolver.** Un movimiento contrario, una sola vez y por la cantidad completa. El uso queda en el historial como devuelto y su costo deja de sumar. Se puede en cualquier orden abierta.
 - **Cancelar o rechazar.** Cada repuesto usado necesita una respuesta: `RETURN` (vuelve) o `INSTALLED` (queda como costo). Si falta alguna, 409 `SERVICE_PARTS_PENDING` con la lista y no cambia nada.
-  - «Instalado» no se guarda aparte: si una orden rechazada se cancela después, se vuelve a preguntar.
+  - «Instalado» no se guarda aparte: si una orden rechazada se cancela después, se vuelve a preguntar. La migración de F4-5 guardará la decisión de cada repuesto (decisión del dueño, 16/12/2026).
   - «No reparable» no pregunta: lo que sobre se devuelve a mano.
 - **Detalle.** `parts` trae cada uso; `costs`, los totales; `provisionalProfit`, lo que paga el cliente menos los costos. `costs.withoutCost` cuenta los usos sin costo conocido, que la ganancia no descuenta. La ganancia definitiva llega con el cobro (F4-5).
 - Todas son idempotentes y siguen el orden de bloqueo: cuenta → recibo → orden → artículos. El recibo guarda ids y cantidades.
@@ -314,8 +314,7 @@ Una columna **«Sección»** («Inventario» o «Repuestos») en la misma hoja. 
 
 ### 19.6 Límites
 
-- «Compatibilidades por modelo» (I-10c) y el contador de productos por categoría incluyen los repuestos.
-- Inicio sigue contando como agotado un producto archivado sin existencias, como antes.
+- «Compatibilidades por modelo» (I-10c) y el contador de productos por categoría incluyen los repuestos (decisión del dueño, 16/12/2026).
 - **Volver a la versión anterior.** La API anterior a F4-3 (`063ba0c`) no conoce la regla: con repuestos ya creados, los mostraría en Inventario y en Vender con precio 0. En la tienda no saldrían los creados aquí, porque no tienen precio; uno pasado desde Inventario sí volvería a salir.
 - **Durante el despliegue.** El panel nuevo con la API anterior dice «Repuestos estará disponible en unos minutos». El panel anterior con la API nueva sigue igual, sin repuestos a la vista.
 - Compras y proveedores van en F2c; el costo del colega, en F4-6.

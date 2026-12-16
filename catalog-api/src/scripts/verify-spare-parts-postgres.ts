@@ -96,12 +96,14 @@ async function main() {
       assert.equal(await stockOf(itemId), 4);
     });
 
-    await check("Inicio: a service is not out of stock, and neither is a part; a product is", async () => {
+    await check("Inicio: a service is not out of stock, and neither is a part nor an archived product; an active product is", async () => {
       const outOf = async () => (await ok("GET", "/dashboard/summary?days=7")).attention.outOfStockCount as number;
       assert.equal(await outOf(), 0);
       await quick("Cambio de pantalla", [{ price: "80000" }], { kind: "SERVICE" }); assert.equal(await outOf(), 0, "a service");
       await quick("Flex", [row("A36")], { internalUse: true }); assert.equal(await outOf(), 0, "a part");
       await quick("Cable", [{ price: "15000" }]); assert.equal(await outOf(), 1, "a product");
+      const old = await quick("Cable viejo", [{ price: "9000" }]); assert.equal(await outOf(), 2, "another product");
+      await ok("POST", `/inventory/products/${old.id}/archive`, { ...op(), expectedVersion: old.version }); assert.equal(await outOf(), 1, "archived");
     });
 
     await check("Entry with its cost: adds stock, its cost becomes the reference; only for parts", async () => {

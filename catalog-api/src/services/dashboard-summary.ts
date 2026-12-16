@@ -18,7 +18,7 @@ import { z } from "zod";
  * - estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). It can be negative.
  * - Month = from the 1st of the current Bogotá month to today (inclusive); previous month = the whole previous
  *   calendar month.
- * - lowStockCount: items with minimumStock > 0 and 0 < stock ≤ minimumStock. outOfStockCount: stock = 0, without the services (they have none). Neither counts the spare parts (F4-3).
+ * - lowStockCount: items with minimumStock > 0 and 0 < stock ≤ minimumStock. outOfStockCount: stock = 0, without the services (they have none) nor the archived products. Neither counts the spare parts (F4-3).
  * - pendingOrdersCount: PENDING orders, not anonymized, of any catalog of the owner.
  * - scheduledDueSoonCount / scheduledOverdueCount (F1b): PENDING scheduled payments due between today and today + 7, and
  *   before today. Scheduled payments never add to sales, costs, expenses or profit; this read never generates them.

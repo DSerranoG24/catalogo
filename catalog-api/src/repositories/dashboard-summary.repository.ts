@@ -67,8 +67,8 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       FROM bounds b LEFT JOIN daily d ON true
     ), stock AS (
       SELECT count(*) FILTER (WHERE i."minimumStock" > 0 AND i.stock > 0 AND i.stock <= i."minimumStock") AS low,
-        -- F4-3: a service has no stock, so it is never out of it; the spare parts have their own screen (spare-parts.ts).
-        count(*) FILTER (WHERE i.stock = 0 AND p.kind <> 'SERVICE') AS out, count(*) AS total
+        -- F4-3: a service has no stock, so it is never out of it, and an archived product is not missed; the spare parts have their own screen (spare-parts.ts).
+        count(*) FILTER (WHERE i.stock = 0 AND p.kind <> 'SERVICE' AND p.status = 'ACTIVE') AS out, count(*) AS total
       FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
       WHERE i."userId" = ${ownerId} AND ${sectionSql("p")}
     ), recent AS (
