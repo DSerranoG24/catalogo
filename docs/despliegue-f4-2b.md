@@ -4,7 +4,7 @@ F4-2b permite corregir los datos de la recepción de una orden de servicio y bor
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| En `main` (código `19044e8`) | `20261216200000_service_intake_changes` | **Aplicada por el dueño**, con `migrate status` al día. Merge y push autorizados |
+| En `main` (`063ba0c`, código `19044e8`) | `20261216200000_service_intake_changes` | **Aplicada por el dueño**, con `migrate status` al día. Publicada |
 
 ## Runbook
 
