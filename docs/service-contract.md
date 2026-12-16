@@ -137,7 +137,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | F4-2b | Corregir los datos de la recepción y borrar la contraseña sin cancelar, con su evento (antes de F4-4) | Sí |
 | F4-3 | Repuestos: pantalla, uso en órdenes con movimientos | No |
 | F4-4 | Interfaz R4 y comprobantes (PDF y WhatsApp) | No |
-| F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller | Posible |
+| F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller; corregir la marca y el modelo del equipo, con su evento de antes y después | Sí |
 | F4-6 | Colega, garantía, recordatorios, abandono y «Pasar a inventario» | No |
 | F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender | No |
 | F4-8 | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3) | Posible |
@@ -259,4 +259,4 @@ Migración `20261216200000_service_intake_changes` ([despliegue](despliegue-f4-2
   - `UNLOCK_DELETED` guarda solo quién y cuándo.
   - La base rechaza el cambio si su evento falta o no coincide con los valores reales.
 - **Privacidad.** `changes` puede llevar IMEI y textos del cliente. El cierre de cuenta y «Anonimizar cliente» dejan los nombres de los campos, sin valores.
-- **Fuera:** el cliente, la marca y el modelo no se pueden corregir.
+- **Fuera:** el cliente, la marca y el modelo no se pueden corregir. La marca y el modelo llegan con la migración de F4-5 (decisión del dueño).
