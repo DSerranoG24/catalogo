@@ -25,7 +25,8 @@ export default function PrivacyPage() {
     <PendingReview>Determinar las bases del tratamiento y las responsabilidades de cada interviniente para cada finalidad.</PendingReview>
     <h2>Proveedores y comunicaciones</h2>
     <ul>
-      <li>Supabase: PostgreSQL y Storage para datos e imágenes.</li>
+      <li>Supabase: PostgreSQL para los datos, y las imágenes guardadas antes de usar Cloudflare.</li>
+      <li>Cloudflare R2: imágenes de productos, logos y banners, que son públicas.</li>
       <li>Render: ejecución de la API.</li>
       <li>Vercel: frontend y proxy de la aplicación.</li>
       <li>Brevo: correos de verificación y recuperación de cuenta.</li>

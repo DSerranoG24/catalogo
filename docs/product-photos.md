@@ -1,5 +1,52 @@
 # Fotos de productos
 
+## P-2: fotos en Cloudflare R2 (rama `p-2`, sin publicar, sin migración)
+
+Las fotos pasan de Supabase Storage a Cloudflare R2, que no cobra por enviarlas. Todo el código usa una interfaz de almacenamiento; solo los archivos de [services/storage](../catalog-api/src/services/storage/types.ts) hablan con un proveedor. Pasos del dueño: [runbook](despliegue-p-2.md).
+
+### Cómo se sabe dónde está cada foto
+
+Por el nombre del archivo, que es un UUID. Su versión (la primera cifra del tercer grupo) lo dice:
+
+| Versión | Dónde | Ejemplo |
+|---|---|---|
+| 4 (al azar, la de siempre) | Supabase | `…/0b8f0a52-5b0e-`**4**`c57-9d59-3f1b7a3f2d11.webp` |
+| 8 (reservada para uso propio de cada aplicación, RFC 9562) | R2 | `…/0b8f0a52-5b0e-`**8**`c57-9d59-3f1b7a3f2d11.webp` |
+
+No hay columna nueva. Tampoco un prefijo en la ruta: rompería las reglas que comprueban que un archivo pertenece a su cuenta, también la de PostgreSQL en las fotos de Servicio técnico (F4-1). `STORAGE_PROVIDER` solo decide el nombre de los archivos nuevos; leer y borrar sigue al nombre.
+
+### Reglas
+
+| Parte | Regla |
+|---|---|
+| Bucket público | Productos, logos y banners. URL estable `R2_PUBLIC_BASE_URL/<ruta>`, sin firma y con caché de un año: el nombre nunca cambia de contenido |
+| Bucket privado | Todo lo de la carpeta `<cuenta>/service/…` y cualquier ruta que la API no reconozca. Solo con URL firmadas de 10 minutos como máximo (`createPrivatePhotoUrls`). Las funciones de URL públicas ignoran estas rutas |
+| Rutas | Solo identificadores de cuenta, tienda, producto, variante u orden. Ningún nombre, teléfono ni documento |
+| Miniatura | En R2 siempre existe: la URL se escribe sin preguntar si el archivo está. Si el panel no la envía, la propia foto ocupa su lugar; si no se puede guardar, falla la subida |
+| Supabase sin respuesta | Sus fotos faltan durante un minuto y la página sigue con lo demás. Antes, la página entera fallaba |
+| Huérfanos, cola de borrado y cierre de cuenta | Recorren los dos proveedores y los dos buckets. Cada archivo se borra del suyo. Si un proveedor no responde, la tarea espera; no se da por hecha |
+| Secretos | Solo en las variables de Render. Los errores y registros nombran variables o un código fijo, nunca valores, rutas ni lo que respondió el proveedor |
+| Compartir un enlace | La ruta `og` reconoce los archivos de R2 por su ruta completa, no por el dominio ([shared-image-source.mjs](../catalog-generator/lib/shared-image-source.mjs)) |
+
+R2 se usa con su API S3 y una firma propia ([s3-signature.ts](../catalog-api/src/services/storage/s3-signature.ts)), comprobada con los ejemplos que publica AWS. No hay dependencias nuevas.
+
+**Para F4-2:** subir con `<cuenta>/service/<orden>/${newFileId()}.<ext>` y `uploadInventoryImage`, y mostrar con `createPrivatePhotoUrls` después de comprobar la cuenta, en una respuesta `no-store`. «Anonimizar cliente» debe poner sus rutas en la cola de borrado, que ya conoce los dos proveedores.
+
+### Qué cambia respecto a Supabase
+
+- Una URL pública no caduca: quien la tenga puede abrir la foto mientras exista, también la de un producto oculto. Antes servía un día como máximo. La URL no se puede adivinar.
+- Una foto borrada desaparece de R2, pero puede quedar en la caché de quien ya la vio.
+
+### Pruebas
+
+- `npm.cmd test` de la API ([storage.test.ts](../catalog-api/src/services/storage/storage.test.ts)): firma, variables, público y privado, reintentos, listas y los dos proveedores juntos. R2 se simula con [local-r2-double.ts](../catalog-api/src/scripts/local-r2-double.ts), que comprueba cada firma por su cuenta.
+- `npm.cmd run test:migrate-photos-postgres` (API): el script del dueño completo, huérfanos y cierre de cuenta con los dos proveedores.
+- `npm.cmd run test:r2-photos-browser` (panel): subir, ver en la tienda, Supabase restringido y foto privada, en Chrome.
+
+Ninguna prueba se conecta a Cloudflare: la primera subida real es la comprobación del paso 3 del runbook.
+
+---
+
 ## P-1: fotos ligeras (rama `p-1`, sin publicar, sin migración)
 
 Supabase restringió el proyecto por pasar los 5 GB de egress del mes. Causas: fotos de 1,2 MB en promedio mostradas en recuadros de 50 a 200 px, y una URL firmada distinta en cada respuesta, así que el navegador volvía a descargar todo en cada visita.
@@ -20,7 +67,7 @@ Supabase restringió el proyecto por pasar los 5 GB de egress del mes. Causas: f
 | Carga diferida | `loading="lazy"` y `decoding="async"` en las fotos de las listas. |
 | Borrado | La cola de limpieza, los huérfanos de `/admin` y el cierre de cuenta tratan la foto y su miniatura juntas. |
 
-El bucket `product-images` sigue privado, y las rutas solo llevan identificadores. Servicio técnico (F4) puede usar este mismo mecanismo.
+El bucket `product-images` de Supabase sigue privado, y las rutas solo llevan identificadores. La firma y la caché de 24 horas valen para las fotos que aún están en Supabase.
 
 ### Medición
 
@@ -39,12 +86,11 @@ En Catálogo, la vista previa carga al bajar: en esta medición parte de ella ca
 
 ### Fotos anteriores a P-1
 
-Las reduce el dueño con un script: [despliegue de P-1](despliegue-p-1.md).
+Las reduce el script de P-2 al copiarlas a R2: [despliegue de P-2](despliegue-p-2.md#4-copiar-las-fotos-anteriores-1-de-enero-de-2027-o-después).
 
 ### Pruebas
 
 - `npm.cmd test` de la API: URL estables, nombres de miniatura, rechazo de archivos grandes, cola de limpieza y huérfanos. Del panel: `verify-photo-compress.mjs`.
-- `npm.cmd run test:recompress-photos-postgres` (API): el script completo con un corte, la cola de borrado y el cierre de cuenta.
 - `npm.cmd run test:light-photos-browser` (panel): subida de una foto de 5 MB en Chrome, listas, segunda visita y API anterior. Pide la URL local por la entrada estándar, como los ensayos de PostgreSQL.
 
 ---

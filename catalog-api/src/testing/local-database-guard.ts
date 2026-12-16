@@ -18,6 +18,7 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 /** API variables a test may not inherit from the shell (or, before this guard, from a .env file). */
 export const API_VARIABLES = ["DATABASE_URL", "DIRECT_URL", "SHADOW_DATABASE_URL", "JWT_SECRET", "SUPABASE_URL", "SUPABASE_SECRET_KEY",
+  "STORAGE_PROVIDER", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_PUBLIC_BUCKET", "R2_PRIVATE_BUCKET", "R2_PUBLIC_BASE_URL", "R2_TEST_ENDPOINT",
   "PUBLIC_API_URL", "APP_PUBLIC_URL", "CORS_ORIGINS", "MAIL_MODE", "MAIL_FROM", "BREVO_API_KEY", "BREVO_SENDER_NAME",
   "BREVO_SENDER_EMAIL", "GOOGLE_CLIENT_ID", "PORT", "STORE_SOURCE", "DOTENV_CONFIG_PATH"] as const;
 /** Harmless values for the variables the API requires at import: a fresh JWT secret and a storage URL where nothing listens. */

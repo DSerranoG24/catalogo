@@ -72,7 +72,8 @@ export async function readLogoPixels(source: File | string, signal: AbortSignal)
     if (typeof source === "string") {
       const url = new URL(source);
       if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
-      const response = await fetch(url, { mode: "cors", credentials: "omit", signal, redirect: "error" });
+      // no-store (P-2): the copy the <img> left in the cache has no CORS header, and it would be refused.
+      const response = await fetch(url, { mode: "cors", credentials: "omit", cache: "no-store", signal, redirect: "error" });
       if (!response.ok) return null;
       const declared = Number(response.headers.get("content-length"));
       if (declared > 5 * 1024 * 1024) return null;

@@ -1,10 +1,20 @@
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /**
  * Every file the API writes: `<catalog>/<product>/`, `<catalog>/branding/`, `<catalog>/banners/`, `<catalog>/categories/<category>/`,
- * `<user>/inventory/<item>/`, `<user>/inventory/products/<reference>/` (I-8a) and `<user>/business/` (the logo of «Mi negocio», C-7). Nothing else is ever deleted from Storage by the cleanup queue.
+ * `<user>/inventory/<item>/`, `<user>/inventory/products/<reference>/` (I-8a), `<user>/service/<order>/` (F4) and `<user>/business/` (the logo of «Mi negocio», C-7). Nothing else is ever deleted from Storage by the cleanup queue.
  */
-const filePath = `${uuid}/(?:${uuid}|branding|business|banners|categories/${uuid}|inventory/${uuid}|inventory/products/${uuid})/${uuid}\\.(?:jpeg|jpg|png|webp)`;
+const filePath = `${uuid}/(?:${uuid}|branding|business|banners|categories/${uuid}|inventory/${uuid}|inventory/products/${uuid}|service/${uuid})/${uuid}\\.(?:jpeg|jpg|png|webp)`;
 const exactPath = new RegExp(`^${filePath}$`, "i");
+/**
+ * P-2 (docs/product-photos.md): where a file is, by the version of the UUID of its name. 4 (the random one of always): Supabase. 8 (the one RFC 9562
+ * leaves for the use of each application): Cloudflare R2. No column says it, and the rules about paths (also the ones of PostgreSQL) stay the same.
+ */
+const R2_NAME = /\/[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.thumb)?\.[a-z]+$/i;
+export const isR2FilePath = (path: string) => R2_NAME.test(path);
+/** The same UUID, as version 8. */
+export const r2FileId = (uuid: string) => `${uuid.slice(0, 14)}8${uuid.slice(15)}`;
+/** Photos of customers (Servicio técnico): never in a public bucket nor with a public URL. */
+export const isPrivateFilePath = (path: string) => path.split("/")[1] === "service";
 const THUMBNAIL = /\.thumb(\.[a-z]+)$/i;
 
 /** A file a row may name. Its thumbnail (P-1) is never in a row: see originalPath. */

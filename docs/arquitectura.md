@@ -12,12 +12,14 @@ flowchart LR
   F -->|lectura pública de servidor| A
   B -->|lecturas públicas de cliente| A
   A --> D[(PostgreSQL con Prisma)]
-  A --> S[Supabase Storage privado]
+  A --> S[Supabase Storage privado, fotos anteriores a P-2]
+  A --> R[Cloudflare R2: bucket público y bucket privado]
+  B -->|fotos públicas| R
 ```
 
 - [catalog-generator](../catalog-generator/README.md): React, TypeScript y Tailwind; panel, páginas públicas y proxy. Los catálogos y productos públicos usan lectura de servidor para SEO; carrito y reseñas conservan consultas cliente.
 - [catalog-api](../catalog-api/README.md): rutas/controladores HTTP, validación Zod, servicios y repositorios Prisma. PostgreSQL conserva cuentas, catálogos, productos, pedidos e instantáneas de cotización.
-- Storage conserva imágenes; la API entrega URLs firmadas. El PDF se genera al descargar y no se publica como objeto de Storage. OG obtiene imágenes permitidas o genera un fallback.
+- Las imágenes están en Cloudflare R2 o, si son anteriores a P-2, en Supabase Storage ([detalle](product-photos.md)). Las públicas de R2 tienen una URL estable; las de Supabase y las privadas, una URL firmada. El PDF se genera al descargar y no se publica como objeto de Storage. OG obtiene imágenes permitidas o genera un fallback.
 - Cada aplicación tiene su propio manifiesto y lockfile; se instala y despliega por separado. No hay workspaces compartidos.
 
 ## Recorrido de una compra

@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { listBanners, saveBanner, removeBanner, reorderBanners } from "../repositories/catalog-banner.repository";
 import { findCatalogById } from "../repositories/catalog.repository";
-import { uploadProductImage, deleteProductImageFile, createProductImageSignedUrl } from "./storage.service";
+import { uploadProductImage, deleteProductImageFile, createProductImageSignedUrl, newFileId } from "./storage.service";
 import type { BannerInput } from "../schemas/catalog-banner.schema";
 
 type BannerDependencies = {
@@ -9,8 +8,11 @@ type BannerDependencies = {
   owner: (catalogId: string, userId: string) => Promise<{ id: string; archivedAt?: Date | null } | null>;
   upload: (buffer: Buffer, path: string, mime: string) => Promise<unknown>;
   deleteImage: (path: string) => Promise<unknown>;
-  sign: (path: string) => Promise<string>;
+  /** Null: the image cannot be shown now (its provider does not answer). */
+  sign: (path: string) => Promise<string | null>;
 };
+/** An empty image: the panel always draws one, and the banner can still be edited or replaced. */
+const NO_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 export function makeBannerService(deps: BannerDependencies = {
   list: listBanners, save: saveBanner, remove: removeBanner, reorder: reorderBanners,
   owner: findCatalogById, upload: uploadProductImage, deleteImage: deleteProductImageFile, sign: createProductImageSignedUrl,
@@ -23,7 +25,7 @@ export function makeBannerService(deps: BannerDependencies = {
   return {
     async list(catalogId: string, userId: string) {
       const banners = await deps.list(catalogId, userId);
-      return Promise.all(banners.map(async banner => ({ ...banner, imageUrl: await deps.sign(banner.imagePath) })));
+      return Promise.all(banners.map(async banner => ({ ...banner, imageUrl: await deps.sign(banner.imagePath) ?? NO_IMAGE })));
     },
     async save(catalogId: string, userId: string, id: string | undefined, input: Partial<BannerInput>, file?: { buffer: Buffer; mimetype: string }) {
       const catalog = await deps.owner(catalogId, userId);
@@ -32,7 +34,7 @@ export function makeBannerService(deps: BannerDependencies = {
       let path: string | undefined;
       if (file) {
         const extension = file.mimetype === "image/jpeg" ? "jpg" : file.mimetype === "image/png" ? "png" : "webp";
-        path = `${catalogId}/banners/${randomUUID()}.${extension}`;
+        path = `${catalogId}/banners/${newFileId()}.${extension}`;
         await deps.upload(file.buffer, path, file.mimetype);
       }
       let result: Awaited<ReturnType<typeof saveBanner>>;

@@ -64,7 +64,7 @@ export default function StorageOrphansPanel() {
         <FileTable label="Imágenes sin uso" rows={review.files} />
         <div className="mt-4"><Button variant="destructive" onClick={() => setConfirming(true)}>Borrar {review.files.length === 1 ? "este archivo" : `estos ${number(review.files.length)} archivos`}</Button></div>
       </>}
-      {review.unknown.total > 0 && <div className="mt-6"><h3 className="font-semibold">{files(review.unknown.total)} con una ruta desconocida</h3><p className="mt-1 text-sm text-[var(--vy-text-muted)]">La aplicación no guarda archivos con esta ruta. No se borran desde aquí: revísalos a mano en Supabase.</p><FileTable label="Archivos con una ruta desconocida" rows={review.unknown.files} /></div>}
+      {review.unknown.total > 0 && <div className="mt-6"><h3 className="font-semibold">{files(review.unknown.total)} con una ruta desconocida</h3><p className="mt-1 text-sm text-[var(--vy-text-muted)]">La aplicación no guarda archivos con esta ruta. No se borran desde aquí: revísalos a mano en Cloudflare R2 o en Supabase.</p><FileTable label="Archivos con una ruta desconocida" rows={review.unknown.files} /></div>}
     </div>}
     <AlertDialog theme="panel" open={confirming && review !== null} onOpenChange={open => { if (!open && !busy) { setConfirming(false); setWord(""); } }} busy={busy} title="¿Borrar las imágenes sin uso?"
       description={<>Se {review?.files.length === 1 ? "borrará" : "borrarán"} {files(review?.files.length ?? 0)} de la lista que acabas de ver. No se puede deshacer.</>}>

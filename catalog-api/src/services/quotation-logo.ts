@@ -77,36 +77,14 @@ function reasonableDimensions(bytes: Buffer): boolean {
 }
 
 /** `path` comes from the database: only the server writes it. It must still be a logo, of «Mi negocio» or of a store. */
-export async function loadCurrentQuotationLogo(path: string | null, fetcher = fetch): Promise<Buffer | undefined> {
+export async function loadCurrentQuotationLogo(path: string | null, read: (path: string, maxBytes: number) => Promise<Buffer | null> = readLogo): Promise<Buffer | undefined> {
   if (!path || /\.webp$/i.test(path)) return undefined;
   if (!isStoredFilePath(path) || !["branding", "business"].includes(path.split("/")[1]!)) return undefined;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const base = new URL(process.env.SUPABASE_URL ?? "");
-    const key = process.env.SUPABASE_SECRET_KEY;
-    if (!key || base.protocol !== "https:" || !/^[a-z0-9]+\.supabase\.co$/.test(base.hostname)
-      || base.port || base.username || base.password || base.search || base.hash) return undefined;
-    const url = new URL(`/storage/v1/object/authenticated/product-images/${path.split("/").map(encodeURIComponent).join("/")}`, base);
-    const response = await fetcher(url, {
-      headers: { apikey: key, Authorization: `Bearer ${key}` },
-      signal: controller.signal, redirect: "error", cache: "no-store",
-    });
-    if (!response.ok || !response.body) return undefined;
-    if (Number(response.headers.get("content-length")) > MAX_LOGO_BYTES) { await response.body.cancel(); return undefined; }
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > MAX_LOGO_BYTES) return undefined;
-        chunks.push(value);
-      }
-    } finally { await reader.cancel(); }
-    const bytes = Buffer.concat(chunks);
+    const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5000); });
+    const bytes = await Promise.race([read(path, MAX_LOGO_BYTES), late]);
+    if (!bytes || bytes.length > MAX_LOGO_BYTES) return undefined;
     if (!["image/png", "image/jpeg"].includes(detectImageMimeType(bytes) ?? "") || !reasonableDimensions(bytes)) return undefined;
     return bytes;
   } catch {
@@ -114,3 +92,5 @@ export async function loadCurrentQuotationLogo(path: string | null, fetcher = fe
     return undefined;
   } finally { clearTimeout(timer); }
 }
+/** Deferred: the storage needs its configuration at import. */
+const readLogo = async (path: string, maxBytes: number) => (await import("./storage.service.js")).readStoredFile(path, maxBytes);

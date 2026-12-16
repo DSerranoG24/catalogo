@@ -23,6 +23,7 @@
     "test:price-cut-browser": "node scripts/verify-price-cut-browser.mjs",
     "test:store-offers-browser": "node scripts/verify-store-offers-browser.mjs",
     "test:light-photos-browser": "node scripts/verify-light-photos-browser.mjs",
+    "test:r2-photos-browser": "node scripts/verify-r2-photos-browser.mjs",
     "test:store-browser": "node scripts/verify-store-browser.mjs",
     "test:business-browser": "node scripts/verify-business-browser.mjs",
     "test:sale-detail-browser": "node scripts/verify-sale-detail-browser.mjs",

@@ -22,13 +22,14 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** The Storage routes the API uses. As in Supabase, each signature carries its own time (another token each time) and a missing file is not signed. */
 export async function photoStorage() {
-  const objects = new Map(), served = [];
+  const objects = new Map(), served = [], state = { /** Restricted: every request fails, as Supabase does over its quota. */ down: false };
   let token = 0;
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", chunk => chunks.push(chunk));
     req.on("end", () => {
       const url = new URL(req.url, "http://localhost"), at = decodeURIComponent(url.pathname), body = Buffer.concat(chunks);
+      if (state.down) { res.writeHead(402, { "Content-Type": "application/json" }); return res.end('{"message":"restricted"}'); }
       const reply = (status, value) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
       const signed = file => `/object/sign/${BUCKET}/${file}?token=${Date.now()}.${++token}`, missing = "Either the object does not exist or you do not have access to it";
       if (req.method === "GET" && at.startsWith(`/storage/v1/object/sign/${BUCKET}/`)) {
@@ -51,7 +52,7 @@ export async function photoStorage() {
     });
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
-  return { objects, served, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); } };
+  return { objects, served, state, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); } };
 }
 
 /** A synthetic photo of a phone: a lit background, an object and the grain of a sensor. About 1.2 MB as a JPEG of 4000 × 3000. */
@@ -62,8 +63,8 @@ export async function phonePhoto(hue = 210, { width = 4000, height = 3000, quali
 }
 
 /** Starts everything, calls `run` and removes what it created: its schema, its folder and its processes. */
-export async function lightPhotosStack(run) {
-  let folder, schema, db, backend, app, ui, chrome, socket, storage, serial = 0;
+export async function lightPhotosStack(run, { r2 = false } = {}) {
+  let folder, schema, db, backend, app, ui, chrome, socket, storage, cloud, serial = 0;
   const pending = new Map(), errors = [];
   async function poll(work, timeout = 60000, label = "") {
     const until = Date.now() + timeout; let failure;
@@ -91,7 +92,9 @@ export async function lightPhotosStack(run) {
     const migration = spawnSync(process.execPath, [requireApi.resolve("prisma/build/index.js"), "migrate", "deploy", "--schema", path.join(prismaFolder, "schema.prisma")], { cwd: prismaFolder, env, encoding: "utf8", timeout: 120000, windowsHide: true });
     assert.equal(migration.status, 0, "MIGRATION_DEPLOY_FAILED");
     storage = await photoStorage();
-    const backendEnv = { ...env, NODE_ENV: "development", JWT_SECRET: randomBytes(48).toString("hex"), MAIL_MODE: "log", APP_PUBLIC_URL: base, SUPABASE_URL: storage.url, SUPABASE_SECRET_KEY: "e2e-unused-placeholder", CORS_ORIGINS: base };
+    // P-2: the simulated R2 of the API, with the variables the owner writes in Render.
+    if (r2) cloud = await requireApi("./dist/scripts/local-r2-double.js").r2Double();
+    const backendEnv = { ...env, NODE_ENV: "development", JWT_SECRET: randomBytes(48).toString("hex"), MAIL_MODE: "log", APP_PUBLIC_URL: base, SUPABASE_URL: storage.url, SUPABASE_SECRET_KEY: "e2e-unused-placeholder", CORS_ORIGINS: base, ...cloud?.env };
     /** A new process: its own request budget, and nothing remembered (the signed URLs either). */
     const restartApi = async () => {
       if (backend && backend.exitCode === null) { backend.kill(); await once(backend, "exit"); }
@@ -133,7 +136,7 @@ export async function lightPhotosStack(run) {
     await evaluate(`localStorage.setItem('catalogo-session',JSON.stringify({user:${JSON.stringify(session.user)}}))`);
     const owner = await db.user.findUniqueOrThrow({ where: { email: account.email } });
     const setFile = async (selector, files) => { const { root: node } = await command("DOM.getDocument"), { nodeId } = await command("DOM.querySelector", { nodeId: node.nodeId, selector }); assert.ok(nodeId, selector); await command("DOM.setFileInputFiles", { nodeId, files }); };
-    const result = await run({ db, owner, storage, folder, command, evaluate, poll, wait, viewport, go, setFile, restartApi, errors, apiUrl: `http://127.0.0.1:${apiPort}/api`, requireApi });
+    const result = await run({ db, owner, storage, cloud, folder, command, evaluate, poll, wait, viewport, go, setFile, restartApi, errors, apiUrl: `http://127.0.0.1:${apiPort}/api`, requireApi });
     return result;
   } finally {
     if (socket?.readyState === WebSocket.OPEN) await command("Browser.close").catch(() => {});
@@ -141,7 +144,7 @@ export async function lightPhotosStack(run) {
     if (ui) { ui.closeAllConnections(); await Promise.race([new Promise(resolve => ui.close(resolve)), wait(2000)]); }
     await Promise.race([app?.close(), wait(5000)]);
     if (backend && backend.exitCode === null) { backend.kill(); await Promise.race([once(backend, "exit"), wait(2000)]); }
-    await storage?.close();
+    await storage?.close(); cloud?.close();
     if (db && schema) await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`).catch(() => {});
     await db?.$disconnect();
     if (folder && path.basename(folder).startsWith("vitrinaya-light-photos-")) {

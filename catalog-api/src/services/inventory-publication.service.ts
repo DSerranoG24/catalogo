@@ -1,11 +1,11 @@
 import { prisma } from "../config/prisma";
 import { lockInventoryOwner } from "../repositories/inventory.repository";
-import { uploadInventoryImage, deleteProductImageFile } from "./storage.service";
+import { uploadInventoryImage, deleteProductImageFile, newFileId } from "./storage.service";
 import { VARIANT_PHOTOS_MAX } from "./inventory-photos";
 /** `thumbnail` (P-1): the small copy for the lists, if the panel sent it. */
 type ImageFile = { buffer: Buffer; mimetype: string; thumbnail?: Buffer };
-type ImageDeps = { upload: typeof uploadInventoryImage; remove: typeof deleteProductImageFile; uuid: () => string };
-const defaultImageDeps: ImageDeps = { upload: uploadInventoryImage, remove: deleteProductImageFile, uuid: () => crypto.randomUUID() };
+type ImageDeps = { upload: (...args: Parameters<typeof uploadInventoryImage>) => Promise<unknown>; remove: (path: string) => Promise<unknown>; uuid: () => string };
+const defaultImageDeps: ImageDeps = { upload: uploadInventoryImage, remove: deleteProductImageFile, uuid: newFileId };
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 /** I-8c: a variant takes up to 8 photos of its own. Called with the owner lock held, so two uploads at once cannot both pass. */
 async function checkRoom(tx: Tx, itemId: string) { if (await tx.inventoryItemImage.count({ where: { inventoryItemId: itemId } }) >= VARIANT_PHOTOS_MAX) throw new Error("IMAGE_LIMIT"); }

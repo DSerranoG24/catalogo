@@ -9,10 +9,10 @@ export type ClosureStorage = {
 };
 
 /**
- * Storage folders of an account: its catalogs (listed before they are deleted) its inventory photos and the logo of «Mi negocio». Derived on every batch, so
+ * Storage folders of an account: its catalogs (listed before they are deleted) its inventory photos, the photos of its service orders (F4) and the logo of «Mi negocio». Derived on every batch, so
  * the periodic reconciliation also cleans the accounts closed before C-1, whose jobs only list catalogs.
  */
-export const closureFolders = (job: { userId: string; catalogIds: string[] }) => [...job.catalogIds, `${job.userId}/inventory`, `${job.userId}/business`];
+export const closureFolders = (job: { userId: string; catalogIds: string[] }) => [...job.catalogIds, `${job.userId}/inventory`, `${job.userId}/service`, `${job.userId}/business`];
 
 export function assertOwnedStoragePath(path: string, folders: string[]) {
   if (!folders.some(id => path.startsWith(`${id}/`)) || path.split("/").some(part => !part || part === "." || part === "..") || path.includes("\\")) throw new Error("INVALID_CLEANUP_PATH");
@@ -55,7 +55,8 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
           (entry.folder ? folders : paths).push(path);
         }
         await tx.accountClosureJob.update({ where: { id: job.id }, data: {
-          scanQueue: [...(entries.length < 100 ? job.scanQueue.slice(1) : job.scanQueue), ...folders],
+          // P-2: a folder that is in both providers is listed twice.
+          scanQueue: [...new Set([...(entries.length < 100 ? job.scanQueue.slice(1) : job.scanQueue), ...folders])],
           scanOffset: entries.length < 100 ? 0 : job.scanOffset + 100,
           pendingPaths: [...new Set([...job.pendingPaths, ...paths])], attempts: { increment: 1 },
         } });

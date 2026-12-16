@@ -1,35 +1,33 @@
-import { supabase } from "../config/supabase";
 import { prisma } from "../config/prisma";
 import type { ClosureStorage } from "./account-closure-worker";
-import type { StorageEntry } from "./storage-orphans.service";
-import { makeStableUrls, PHOTO_CACHE_SECONDS } from "./photo-urls";
-import { thumbnailPath, withThumbnails } from "./storage-path";
+import { makeStableUrls } from "./photo-urls";
+import { createStorage, StorageError, type StorageEntry } from "./storage";
+import { isPrivateFilePath, isR2FilePath, thumbnailPath, withThumbnails } from "./storage-path";
 
-export const BUCKET_NAME = "product-images";
-
-const options = (contentType: string) => ({ contentType, upsert: false, cacheControl: PHOTO_CACHE_SECONDS });
+/** The photos, logos and banners of the API. Which provider keeps each one is decided in ./storage (P-2, docs/product-photos.md). */
+const storage = createStorage(process.env);
+/** The name of a new file, without extension. */
+export const newFileId = storage.newFileId;
+const storeOf = (path: string) => { const store = storage.storeOf(path); if (!store) throw new StorageError("STORAGE_NOT_CONFIGURED"); return store; };
 
 /**
- * P-1: the thumbnail the browser prepared, next to its photo. Without it the lists show the photo itself, so its failure does not undo
- * the upload: the script of docs/product-photos.md creates the ones that are missing.
+ * A photo and its thumbnail (P-1). In R2 the URL is written without asking whether the file exists, so the thumbnail must always be there: without
+ * one (a panel before P-1) the photo itself takes its place. In Supabase a missing thumbnail is seen when signing, and the lists show the photo.
  */
-async function uploadThumbnail(filePath: string, contentType: string, thumbnail?: Buffer) {
-  const path = thumbnail && thumbnailPath(filePath);
-  if (!path) return;
-  try {
-    const { error } = await supabase.storage.from(BUCKET_NAME).upload(path, thumbnail, options(contentType));
-    if (error) throw error;
-  } catch { console.error("PHOTO_THUMBNAIL_UPLOAD_FAILED"); }
-  stableUrls.forget([path]);
-}
-
 export async function uploadInventoryImage(fileBuffer: Buffer, filePath: string, contentType: string, thumbnail?: Buffer) {
-  const { data, error } = await supabase.storage.from(BUCKET_NAME).upload(filePath, fileBuffer, options(contentType));
-  if (error) throw error;
-  await uploadThumbnail(filePath, contentType, thumbnail);
-  return data;
+  const store = storeOf(filePath), small = thumbnailPath(filePath);
+  await store.put(filePath, fileBuffer, { contentType });
+  if (!small) return;
+  if (isR2FilePath(filePath)) {
+    try { await store.put(small, thumbnail ?? fileBuffer, { contentType }); }
+    catch (error) { try { await store.delete([filePath, small]); } catch { /* The orphan review finds it. */ } throw error; }
+  } else if (thumbnail) {
+    try { await store.put(small, thumbnail, { contentType }); } catch { console.error("PHOTO_THUMBNAIL_UPLOAD_FAILED"); }
+    stableUrls.forget([small]);
+  }
 }
 
+/** A banner: a file in the folder of a store. */
 export async function uploadProductImage(
   fileBuffer: Buffer,
   filePath: string,
@@ -37,92 +35,101 @@ export async function uploadProductImage(
 ) {
   // Closure waits for uploads already in flight before persisting its scan frontier.
   const catalogId = filePath.split("/")[0];
-  let uploadedPath: string | undefined;
+  let uploaded = false;
   try {
-    return await prisma.$transaction(async tx => {
+    await prisma.$transaction(async tx => {
       const catalogs = await tx.$queryRaw<{ userId: string }[]>`SELECT "userId" FROM catalogs WHERE id = ${catalogId} FOR SHARE`;
       const catalog = catalogs[0];
       if (!catalog || await tx.accountClosureJob.findUnique({ where: { userId: catalog.userId }, select: { id: true } })) throw new Error("ACCOUNT_CLOSED");
-      const { data, error } = await supabase.storage.from(BUCKET_NAME).upload(filePath, fileBuffer, options(contentType));
-      if (error) throw error;
-      uploadedPath = data.path;
-      return data;
+      await uploadInventoryImage(fileBuffer, filePath, contentType);
+      uploaded = true;
     }, { timeout: 25000 });
   } catch (error) {
-    if (uploadedPath) {
+    if (uploaded) {
       // A failed lock/commit must not leak the object just uploaded by this attempt.
-      try { await deleteProductImageFile(uploadedPath); } catch { /* Closure reconciliation also scans orphan objects. */ }
+      try { await deleteProductImageFile(filePath); } catch { /* Closure reconciliation also scans orphan objects. */ }
     }
     throw error;
   }
 }
 
+/** One page of a folder with dates and sizes, through both providers. */
+export const listStorageFolder = (prefix: string, offset: number): Promise<StorageEntry[]> => storage.list(prefix, offset, 100);
+
 export const closureStorage: ClosureStorage = {
-  async list(prefix, offset) {
-    const { data, error } = await supabase.storage.from(BUCKET_NAME).list(prefix, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
-    if (error) throw new Error("STORAGE_LIST_FAILED");
-    return data.map(entry => ({ name: entry.name, folder: entry.id === null }));
-  },
-  async remove(paths) {
-    const { error } = await supabase.storage.from(BUCKET_NAME).remove(paths);
-    if (error) throw new Error("STORAGE_REMOVE_FAILED");
-  },
+  list: async (prefix, offset) => (await listStorageFolder(prefix, offset)).map(({ name, folder }) => ({ name, folder })),
+  remove: paths => storage.remove(paths),
 };
 
-/** One page of a folder with dates and sizes, for the orphan review. */
-export async function listStorageFolder(prefix: string, offset: number): Promise<StorageEntry[]> {
-  const { data, error } = await supabase.storage.from(BUCKET_NAME).list(prefix, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
-  if (error) throw new Error("STORAGE_LIST_FAILED");
-  return data.map(entry => {
-    const size: unknown = entry.metadata?.size;
-    return { name: entry.name, folder: entry.id === null, createdAt: entry.created_at ?? null, updatedAt: entry.updated_at ?? null, bytes: typeof size === "number" ? size : null };
-  });
-}
-
-export async function createProductImageSignedUrl(filePath: string) {
-  const url = (await createProductImageSignedUrls([filePath])).get(filePath);
-  if (!url) throw new Error("STORAGE_SIGN_FAILED");
-  return url;
-}
-
 export async function deleteProductImageFile(filePath: string) {
-  const { data, error } = await supabase.storage
-    .from(BUCKET_NAME)
-    .remove(withThumbnails([filePath]));
-
-  if (error) {
-    throw error;
-  }
-
-  stableUrls.forget(withThumbnails([filePath]));
-  return data;
+  const files = withThumbnails([filePath]);
+  await storage.remove(files);
+  stableUrls.forget(files);
 }
 
-const SIGN_BATCH = 500;
+/** The bytes of a file for the API itself (the logo of a PDF). Null: it is not there, it is too large or its provider does not answer. */
+export async function readStoredFile(path: string, maxBytes: number) {
+  try { return await storage.storeOf(path)?.get(path, maxBytes) ?? null; } catch { return null; }
+}
 
-/** Signs several private images, up to 500 per call. A path without a file is left out of the map. */
-async function signNow(unique: string[], expiresIn: number) {
-  const urls = new Map<string, string>();
-  const batches = Array.from({ length: Math.ceil(unique.length / SIGN_BATCH) }, (_, index) => unique.slice(index * SIGN_BATCH, (index + 1) * SIGN_BATCH));
-  await Promise.all(batches.map(async batch => {
-    const { data, error } = await supabase.storage.from(BUCKET_NAME).createSignedUrls(batch, expiresIn);
-    if (error) throw error;
-    for (const entry of data ?? []) if (entry.path && entry.signedUrl && !entry.error) urls.set(entry.path, entry.signedUrl);
-  }));
+// ---- URLs of what anybody can see: products, logos and banners ----
+
+const LEGACY_TIMEOUT_MS = 5_000, LEGACY_PAUSE_MS = 60_000;
+let legacyPausedUntil = 0;
+/** P-1: the same signature for a whole day (photo-urls.ts). */
+const stableUrls = makeStableUrls(async (paths, expiresIn) => {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StorageError("STORAGE_TIMEOUT")), LEGACY_TIMEOUT_MS); });
+  try { return await Promise.race([storage.supabase!.signedUrls(paths, expiresIn), late]); }
+  finally { clearTimeout(timer); }
+});
+
+/**
+ * The files still in Supabase. P-2: if it does not answer (it may be restricted), their photos are missing for a minute and the page keeps
+ * everything else, with the photos of R2. Before, a failed signature closed the whole page.
+ */
+async function legacyUrls(paths: string[]): Promise<Map<string, string>> {
+  if (!paths.length || !storage.supabase || Date.now() < legacyPausedUntil) return new Map();
+  try { return await stableUrls.sign(paths); }
+  catch { legacyPausedUntil = Date.now() + LEGACY_PAUSE_MS; console.error("LEGACY_STORAGE_UNAVAILABLE"); return new Map(); }
+}
+
+/** Only the files anybody may see. A private one never gets a URL here, whoever asks. */
+async function publicUrls(paths: string[], small: boolean) {
+  const urls = new Map<string, string>(), legacy: string[] = [], thumbnails = new Map<string, string>();
+  for (const path of new Set(paths)) {
+    if (isPrivateFilePath(path)) continue;
+    const thumbnail = small ? thumbnailPath(path) : null;
+    if (isR2FilePath(path)) { const url = storage.r2?.publicUrl(thumbnail ?? path); if (url) urls.set(path, url); continue; }
+    legacy.push(path);
+    if (thumbnail) thumbnails.set(path, thumbnail);
+  }
+  const signed = await legacyUrls([...thumbnails.values()]), without: string[] = [];
+  for (const path of legacy) { const url = signed.get(thumbnails.get(path) ?? ""); if (url) urls.set(path, url); else without.push(path); }
+  for (const [path, url] of await legacyUrls(without)) urls.set(path, url);
   return urls;
 }
 
-const stableUrls = makeStableUrls(signNow);
-
-/** Signed URLs of private images, the same ones for a whole day (P-1, photo-urls.ts). Paths not signed are left out of the map. */
-export const createProductImageSignedUrls = (paths: string[]) => stableUrls.sign(paths);
-
+/** Paths without a URL are left out of the map. The URL of a file in R2 never changes; the one of Supabase, every day. */
+export const createProductImageSignedUrls = (paths: string[]) => publicUrls(paths, false);
 /** P-1: for lists, cards and any small photo: the URL of the thumbnail or, while a photo has none, of the photo itself. */
-export async function createThumbnailSignedUrls(paths: string[]) {
-  const thumbnails = new Map([...new Set(paths)].map(path => [path, thumbnailPath(path)] as const));
-  const small = await stableUrls.sign([...thumbnails.values()].filter(path => path !== null));
-  const urls = new Map<string, string>(), without: string[] = [];
-  for (const [path, thumbnail] of thumbnails) { const url = thumbnail && small.get(thumbnail); if (url) urls.set(path, url); else without.push(path); }
-  for (const [path, url] of await stableUrls.sign(without)) urls.set(path, url);
+export const createThumbnailSignedUrls = (paths: string[]) => publicUrls(paths, true);
+export async function createProductImageSignedUrl(filePath: string) { return (await createProductImageSignedUrls([filePath])).get(filePath) ?? null; }
+
+// ---- URLs of what only the owner can see: the photos of Servicio técnico (F4) ----
+
+export const PRIVATE_URL_SECONDS = 600;
+/**
+ * A URL of ten minutes at most for each private photo, new every time: it is not remembered, logged nor stored. The route that calls it has
+ * already checked that the photo belongs to the account of the session, and answers `no-store`.
+ */
+export async function createPrivatePhotoUrls(paths: string[], { small = false, ttl = PRIVATE_URL_SECONDS } = {}) {
+  const seconds = Math.max(1, Math.min(PRIVATE_URL_SECONDS, Math.floor(ttl))), urls = new Map<string, string>();
+  for (const path of new Set(paths)) {
+    if (!isPrivateFilePath(path)) throw new StorageError("NOT_A_PRIVATE_PATH");
+    const store = storeOf(path), thumbnail = small ? thumbnailPath(path) : null;
+    const url = (thumbnail && await store.signedUrl(thumbnail, seconds)) || await store.signedUrl(path, seconds);
+    if (url) urls.set(path, url);
+  }
   return urls;
 }

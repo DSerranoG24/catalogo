@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { fitInside, LOGO_SIDE, PhotoError, PHOTO_BYTES, PHOTO_SIDE, preparePhoto, THUMBNAIL_BYTES, THUMBNAIL_SIDE } from "../lib/photo-compress.mjs";
+import { sharedImageUrl } from "../lib/shared-image-source.mjs";
 
 // P-1 (docs/product-photos.md): the steps that reduce a photo, with a canvas that only computes sizes. The real one: verify-light-photos-browser.mjs.
 const file = (name, type, bytes = 4 * 1024 * 1024) => Object.defineProperty(new File(["x"], name, { type }), "size", { value: bytes });
@@ -57,4 +58,11 @@ for (const [bad, tools, message] of [
   [file("a.jpg", "image/jpeg"), { ...canvas().tools, decode: async () => { throw new Error("InvalidStateError"); } }, /No se pudo leer esa foto/],
   [file("a.jpg", "image/jpeg"), { ...canvas().tools, draw: async () => null }, /Este navegador no pudo/],
 ]) await assert.rejects(preparePhoto(bad, "photo", tools), error => error instanceof PhotoError && message.test(error.message));
+// P-2: what the sharing card may download: our files in Supabase and in R2, with any public domain, and nothing else.
+{
+  const a = "0b8f0a52-5b0e-4c57-9d59-3f1b7a3f2d11", r2 = "3f1b7a3f-5b0e-8c57-9d59-0b8f0a520b8f", supabase = "https://abc123.supabase.co/storage/v1/object/sign/product-images/";
+  for (const url of [`${supabase}${a}/branding/${a}.png?token=x`, `https://pub-0123456789abcdef0123456789abcdef.r2.dev/${a}/inventory/products/${a}/${r2}.webp`, `https://fotos.tienda.co/${a}/business/${r2}.thumb.png`]) assert.equal(sharedImageUrl(url).href, url);
+  for (const url of [`http://pub-1.r2.dev/${a}/business/${r2}.png`, `https://pub-1.r2.dev/${a}/business/${a}.png`, `https://pub-1.r2.dev/${a}/service/${a}/${r2}.webp`, `https://pub-1.r2.dev/${a}/business/${r2}.png?x=1`, `https://127.0.0.1/${a}/business/${r2}.png`,
+    `https://[::1]/${a}/business/${r2}.png`, `https://localhost/${a}/business/${r2}.png`, `https://metadata.google.internal/${a}/business/${r2}.png`, `https://x.co:8443/${a}/business/${r2}.png`, `https://u:p@x.co/${a}/business/${r2}.png`, "https://x.co/otra.png", `https://abc.supabase.co.x.co/storage/v1/object/sign/product-images/a.png`]) assert.throws(() => sharedImageUrl(url), url);
+}
 console.log("PHOTO_COMPRESS_OK");

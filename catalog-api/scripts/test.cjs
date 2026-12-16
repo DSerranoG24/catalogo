@@ -60,6 +60,7 @@ const testFiles = [
   "src/repositories/order-idempotency.test.ts",
   "src/utils/image-validation.test.ts",
   "src/services/photo-urls.test.ts",
+  "src/services/storage/storage.test.ts",
   "src/middlewares/upload.middleware.test.ts",
   "src/utils/safe-log.test.ts",
   "src/services/quotation-pdf.test.ts",

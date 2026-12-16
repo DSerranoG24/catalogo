@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { queueOrphans, readStorageReferences } from "../repositories/storage-orphans.repository";
+import type { StorageEntry } from "./storage";
 import { isWrittenFilePath, originalPath, storedFilePathsIn } from "./storage-path";
 
 /**
  * Files in Storage that no row uses (docs/catalog-contract.md, D16 and 4.7c). Listing only reads. Deleting repeats the review and
  * only accepts the list just seen; it queues the files, and the cleanup worker checks again that nobody uses each one.
  */
-export type StorageEntry = { name: string; folder: boolean; createdAt: string | null; updatedAt: string | null; bytes: number | null };
+export type { StorageEntry };
 type Deps = {
   list(prefix: string, offset: number): Promise<StorageEntry[]>;
   references(): Promise<{ used: string[]; pending: string[] }>;
@@ -27,7 +28,7 @@ const defaultDeps: Deps = {
 };
 
 export function makeStorageOrphansService(deps: Deps = defaultDeps) {
-  /** The whole bucket. Any failure rejects: a partial list is never shown. */
+  /** Every bucket of both providers. Any failure rejects: a partial list is never shown. */
   async function scan() {
     const files: StoredFile[] = [], started = deps.now();
     let level = [""];
@@ -49,7 +50,8 @@ export function makeStorageOrphansService(deps: Deps = defaultDeps) {
           if (entries.length < PAGE) break;
         }
       }));
-      level = next;
+      // P-2: a folder that is in both providers is listed twice.
+      level = [...new Set(next)];
     }
     return [...new Map(files.map(file => [file.path, file])).values()].sort((a, b) => a.path < b.path ? -1 : 1);
   }

@@ -1,5 +1,5 @@
 import express, { Router, type NextFunction, type Response } from "express";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
@@ -11,7 +11,7 @@ import {
 } from "../schemas/inventory-v2.schema";
 import { VARIANT_MODELS_MAX } from "../services/item-compatibilities";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
-import { createThumbnailSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
+import { createThumbnailSignedUrls, deleteProductImageFile, newFileId, uploadInventoryImage } from "../services/storage.service";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
 import { detectImageMimeType } from "../utils/image-validation";
 
@@ -216,7 +216,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
     if (!file) throw new InventoryV2Error("IMAGE_REQUIRED");
     if (detectImageMimeType(file.buffer) !== file.mimetype) throw new InventoryV2Error("IMAGE_INVALID");
     // The file goes to Storage first, under the account and the reference; the receipt names it. A replay keeps the first file.
-    const storagePath = `${owner}/inventory/products/${id(req)}/${randomUUID()}.${file.mimetype.split("/")[1]}`;
+    const storagePath = `${owner}/inventory/products/${id(req)}/${newFileId()}.${file.mimetype.split("/")[1]}`;
     try { await files.upload(file.buffer, storagePath, file.mimetype, (req as PhotoRequest).thumbnail); } catch { throw new InventoryV2Error("IMAGE_UPLOAD_FAILED"); }
     let reply: Awaited<ReturnType<InventoryV2Repository["addGeneralPhoto"]>>;
     try {

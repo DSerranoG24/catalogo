@@ -1,16 +1,10 @@
 import { ImageResponse } from "next/og";
 import { readPublicCatalog, readPublicProduct } from "@/lib/public-catalog.server";
+import { sharedImageUrl } from "@/lib/shared-image-source.mjs";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store, max-age=0", "X-Content-Type-Options": "nosniff" };
 const MAX_BYTES = 5 * 1024 * 1024;
 
-function allowedImageUrl(value: string): URL {
-  const url = new URL(value);
-  if (url.protocol !== "https:" || !/^[a-z0-9]+\.supabase\.co$/.test(url.hostname)
-    || url.port || url.username || url.password
-    || !url.pathname.startsWith("/storage/v1/object/sign/product-images/")) throw new Error("Invalid image source");
-  return url;
-}
 function imageMime(bytes: Uint8Array): string | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   if ([137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v)) return "image/png";
@@ -20,7 +14,7 @@ function imageMime(bytes: Uint8Array): string | null {
   return null;
 }
 async function downloadImage(source: string) {
-  const url = allowedImageUrl(source);
+  const url = sharedImageUrl(source);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {

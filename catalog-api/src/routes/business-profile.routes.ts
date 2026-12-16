@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
@@ -6,7 +6,7 @@ import { uploadPhoto, validateImageContent, type PhotoRequest } from "../middlew
 import { makeBusinessProfileRepository, type BusinessData, type BusinessProfileRepository } from "../repositories/business-profile.repository";
 import { InventoryV2Error } from "../repositories/inventory-v2.repository";
 import { businessLogoSchema, saveBusinessProfileSchema } from "../schemas/business-profile.schema";
-import { createThumbnailSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
+import { createThumbnailSignedUrls, deleteProductImageFile, newFileId, uploadInventoryImage } from "../services/storage.service";
 import type { AuthenticatedRequest } from "../types/auth.types";
 
 const ERRORS: Record<string, [number, string]> = {
@@ -58,7 +58,7 @@ export function makeBusinessProfileRouter(repository: BusinessProfileRepository 
   router.post("/logo", uploadPhoto, validateImageContent, route(async (owner, req) => {
     const input = businessLogoSchema.parse(req.body);
     if (!req.file) throw new InventoryV2Error("LOGO_REQUIRED");
-    const { buffer, mimetype } = req.file, path = `${owner}/business/${randomUUID()}.${mimetype === "image/jpeg" ? "jpg" : mimetype.split("/")[1]}`;
+    const { buffer, mimetype } = req.file, path = `${owner}/business/${newFileId()}.${mimetype === "image/jpeg" ? "jpg" : mimetype.split("/")[1]}`;
     await deps.upload(buffer, path, mimetype, (req as PhotoRequest).thumbnail);
     // Not used by the ficha (a retry of a saved one, or a refusal): the file just uploaded is not left behind.
     const discard = async () => { try { await deps.remove(path); } catch { /* the review of orphans finds it */ } };

@@ -2,7 +2,7 @@ import "dotenv/config";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { createClient } from "@supabase/supabase-js";
+import { makeSupabaseStore } from "../services/storage/supabase";
 
 const bucket = "product-images";
 const pageSize = 100;
@@ -212,15 +212,10 @@ async function main() {
   if (!process.env.DATABASE_URL || !process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) throw new Error("CONFIGURATION_REQUIRED");
   const database = new PrismaClient({ log: [] });
   try {
-    const client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { fetch: listingOnlyFetch(process.env.SUPABASE_URL) },
-    });
+    const files = makeSupabaseStore({ url: process.env.SUPABASE_URL, key: process.env.SUPABASE_SECRET_KEY }, listingOnlyFetch(process.env.SUPABASE_URL));
     const report = await buildProductImageOrphanReport({ readReferences: () => readSnapshot(database),
       list: async (prefix, offset) => {
-        const result = await client.storage.from(bucket).list(prefix, { limit: pageSize, offset, sortBy: { column: "name", order: "asc" } });
-        if (result.error) throw new Error("STORAGE_LIST_FAILED");
-        return result.data;
+        return (await files.list(prefix, offset, pageSize)).map(entry => ({ name: entry.name, id: entry.folder ? null : "file", created_at: entry.createdAt, updated_at: entry.updatedAt, metadata: { size: entry.bytes } }));
       },
     });
     // Refuse to overwrite an existing file, including configuration accidentally supplied as output.
