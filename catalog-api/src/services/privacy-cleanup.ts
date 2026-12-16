@@ -75,7 +75,9 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
     WHERE id IN (SELECT id FROM service_orders WHERE "ownerId" = $1 AND (${dirty("customerNameSnapshot", "privacy_name()")} OR "customerPhoneSnapshot" IS NOT NULL OR "unlockSecret" IS NOT NULL
       OR ${dirty("deviceImei", "privacy_imei(id, 1)")} OR ${dirty("deviceSerial", "privacy_serial(id)")} OR ${any(SERVICE_ORDER_TEXTS)}
       OR ${SERVICE_ORDER_SELLER.map(c => `${q(c)} IS NOT NULL`).join(" OR ")}) ORDER BY id LIMIT $2 FOR UPDATE)` },
-  update("service_order_events", `"ownerId" = $1`, ["reason"]),
+  // F4-2b: the corrections of the reception keep which fields changed, without their values.
+  { name: "service_order_events", sql: `UPDATE service_order_events SET ${anon("reason")}, changes = privacy_service_changes(changes)
+    WHERE id IN (SELECT id FROM service_order_events WHERE "ownerId" = $1 AND (${dirty("reason")} OR changes IS DISTINCT FROM privacy_service_changes(changes)) ORDER BY id LIMIT $2 FOR UPDATE)` },
   update("service_order_notes", `"ownerId" = $1`, ["body"]),
   update("service_order_costs", `"ownerId" = $1`, ["restockReason", "colleagueName"]),
   remove("service_order_photos", "id", `"ownerId" = $1`),

@@ -386,6 +386,7 @@ Migración `20261215100000_service_orders`, aplicada en producción por el dueñ
 | | `reportedFault`, `intakeNotes`, `accessoriesNote`, `workDescription`, `approvalNote`, `cancelReason`, `warrantyNote`, `outOfWarrantyReason` | `ANON-<id corto>` | Igual |
 | | `sellerNameSnapshot`, `sellerPhoneSnapshot`, `sellerAddressSnapshot`, `sellerNitSnapshot`, `termsSnapshot` | NULL | Se conservan: son del negocio |
 | `service_order_events` | `reason` | `ANON-<id corto>` | Igual |
+| | `changes` (F4-2b: correcciones de la recepción) | Nombres de los campos, sin valores | Igual |
 | `service_order_notes` | `body` | `ANON-<id corto>` | Igual |
 | `service_order_costs` | `restockReason` | `ANON-<id corto>` | Igual |
 | | `colleagueName` | `ANON-<id corto>` | Se conserva: es de un tercero |

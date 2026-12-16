@@ -19,6 +19,7 @@ export const unlockSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const ACCESSORIES = ["CHARGER", "CASE", "SIM", "MEMORY_CARD", "OTHER"] as const;
+const accessoriesSchema = z.array(z.enum(ACCESSORIES)).max(ACCESSORIES.length).refine(list => new Set(list).size === list.length);
 const reviewed = z.enum(["OK", "FAIL", "NOT_TESTED"]).optional();
 const checklistSchema = z.object({ powersOn: reviewed, screen: reviewed, touch: reviewed, cameras: reviewed, buttons: reviewed, charging: reviewed, audio: reviewed, signal: reviewed, scratches: reviewed, moisture: reviewed }).strict();
 /** A model of the dictionary (its brand comes with it), or a brand and a model by name: they are reused if they exist and created with the order if not (I-10b). */
@@ -29,7 +30,7 @@ const oneCustomer = (value: { customerId?: string; customer?: unknown }) => !(va
 
 export const createRepairOrderSchema = z.object({
   ...keys, type: z.literal("REPAIR"), ...customer, device: deviceSchema, reportedFault: text(3, 1000), intakeNotes: optional(text(1, 2000)),
-  accessories: z.array(z.enum(ACCESSORIES)).max(ACCESSORIES.length).refine(list => new Set(list).size === list.length).default([]), accessoriesNote: optional(text(1, 300)),
+  accessories: accessoriesSchema.default([]), accessoriesNote: optional(text(1, 300)),
   checklist: checklistSchema.default({}), diagnosticPrice: money.nullable().optional(), unlock: unlockSchema.nullable().optional(),
 }).strict().refine(value => oneCustomer(value) && Boolean(value.customerId || value.customer), { path: ["customer"] });
 export const createQuickOrderSchema = z.object({ ...keys, type: z.literal("QUICK"), ...customer, workDescription: text(3, 1000), price: money, device: deviceSchema.nullable().optional() })
@@ -46,6 +47,10 @@ export const approveServiceOrderSchema = z.object({ ...versioned, method: z.enum
 export const cancelServiceOrderSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
 export const priceServiceOrderSchema = z.object({ ...versioned, repairPrice: money.optional(), diagnosticPrice: money.nullable().optional(), reason: optional(text(3, 300)) }).strict()
   .refine(value => value.repairPrice !== undefined || value.diagnosticPrice !== undefined, { path: ["repairPrice"] });
+/** F4-2b: the data of the reception that were written wrong. Only what comes changes; null or an empty text clears it. The model and the customer are not here. */
+export const intakeServiceOrderSchema = z.object({ ...versioned, color: optional(text(1, 40)), imei: optional(imeiSchema), serial: optional(serialSchema), reportedFault: text(3, 1000).optional(), intakeNotes: optional(text(1, 2000)),
+  accessories: accessoriesSchema.optional(), accessoriesNote: optional(text(1, 300)), checklist: checklistSchema.optional() }).strict();
+export const deleteUnlockSchema = z.object(versioned).strict();
 export const unlockServiceOrderSchema = z.object({ ...versioned, unlock: unlockSchema }).strict();
 export const serviceNoteSchema = z.object({ ...keys, visibility: z.enum(["INTERNAL", "CUSTOMER"]), body: text(1, 1000), annulsId: z.uuid().optional() }).strict();
 export const servicePhotoSchema = z.object(keys).strict();

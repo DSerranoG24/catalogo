@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
-import { approveServiceOrderSchema, cancelServiceOrderSchema, parseCreateServiceOrder, priceServiceOrderSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
+import { approveServiceOrderSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, priceServiceOrderSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
   serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { makeServiceOrderService, type ServiceOrderService } from "../services/service-order.service";
 import { ServiceOrderError } from "../services/service-orders";
@@ -32,6 +32,8 @@ export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
   SERVICE_PRICE_UNCHANGED: [409, "Ese ya es el precio de la orden."],
   SERVICE_PRICE_READY: [409, "La orden está lista: el precio ya no puede subir, solo bajar."],
   SERVICE_PRICE_LOCKED: [409, "La reparación no se va a cobrar: aquí solo se puede bajar el diagnóstico."],
+  SERVICE_INTAKE_UNCHANGED: [409, "No hay nada que corregir: los datos son los que ya tiene la orden."],
+  SERVICE_INTAKE_FIELD: [409, "Ese dato no se puede corregir en esta orden."],
   SERVICE_DELIVERY_NOT_AVAILABLE: [409, "Entregar y cobrar todavía no está disponible. La orden sigue como está."],
   SERVICE_NOTE_NOT_FOUND: [404, "No encontramos esa nota en la orden."],
   SERVICE_NOTE_ANNULLED: [409, "Esa nota ya está anulada. Recarga la orden para ver la que la reemplaza."],
@@ -107,10 +109,12 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.post("/service-orders/:id/approve", authentication, route(async (owner, req) => answer(await service.approve(owner, id(req), approveServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/cancel", authentication, route(async (owner, req) => answer(await service.cancel(owner, id(req), cancelServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/price", authentication, route(async (owner, req) => answer(await service.changePrice(owner, id(req), priceServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/intake", authentication, route(async (owner, req) => answer(await service.editIntake(owner, id(req), intakeServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/deliver", authentication, route((owner, req) => service.deliver(owner, id(req))));
   router.post("/service-orders/:id/notes", authentication, route(async (owner, req) => answer(await service.addNote(owner, id(req), serviceNoteSchema.parse(req.body)))));
 
   router.put("/service-orders/:id/unlock", authentication, route(async (owner, req) => answer(await service.saveUnlock(owner, id(req), unlockServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/unlock/delete", authentication, route(async (owner, req) => answer(await service.deleteUnlock(owner, id(req), deleteUnlockSchema.parse(req.body)))));
   // POST: it writes who read it and when, and no cache nor history of the browser keeps it.
   router.post("/service-orders/:id/unlock/view", authentication, route(async (owner, req) => ({ unlock: await service.viewUnlock(owner, id(req)) })));
 

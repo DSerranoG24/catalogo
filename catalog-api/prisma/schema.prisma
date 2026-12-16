@@ -1925,6 +1925,8 @@ model ServiceOrderEvent {
   diagnosticPrice BigInt?
   repairPrice BigInt?
   reason String? @db.VarChar(300)
+  /// INTAKE_EDITED only (F4-2b): { column: { from, to } }. Personal data: emptied by the closure and «Anonimizar cliente».
+  changes Json?
   operationId String
   actorId String
   createdAt DateTime @default(now())

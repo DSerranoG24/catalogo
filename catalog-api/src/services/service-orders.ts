@@ -102,6 +102,37 @@ export function planPriceChange(order: Prices & { type: ServiceOrderType; status
   return { kind: "LOWER", ...next };
 }
 
+// ---- Reception (F4-2b) ----
+
+type Intake = { deviceColor: string | null; deviceImei: string | null; deviceSerial: string | null; accessories: string[]; accessoriesNote: string | null; reportedFault: string | null; intakeNotes: string | null; intakeChecklist: unknown };
+type IntakeInput = { color?: string | null; imei?: string | null; serial?: string | null; accessories?: string[]; accessoriesNote?: string | null; reportedFault?: string; intakeNotes?: string | null; checklist?: Record<string, string | undefined> };
+/** The columns of a correction, with their names in the API. */
+const INTAKE_FIELDS = { color: "deviceColor", imei: "deviceImei", serial: "deviceSerial", accessories: "accessories", accessoriesNote: "accessoriesNote", reportedFault: "reportedFault", intakeNotes: "intakeNotes", checklist: "intakeChecklist" } as const;
+/** A list without its order, and a checklist without the one of its keys. */
+const comparable = (value: unknown) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value && typeof value === "object" ? Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a < b ? -1 : 1) : value ?? null);
+/**
+ * What a correction writes, and its event: each field that really changes, with the value before and after. The database asks for exactly these
+ * values in the same transaction. A quick service has no reception: only the data of its device, if it has one.
+ */
+export function planIntakeChange(order: Intake & { type: ServiceOrderType; status: ServiceOrderStatus; deviceModelId: string | null }, input: IntakeInput) {
+  assertOpen(order);
+  const data: Record<string, unknown> = {}, changes: Record<string, { from: unknown; to: unknown }> = {};
+  for (const [field, column] of Object.entries(INTAKE_FIELDS) as [keyof typeof INTAKE_FIELDS, (typeof INTAKE_FIELDS)[keyof typeof INTAKE_FIELDS]][]) {
+    const value = input[field];
+    if (value === undefined) continue;
+    const device = field === "color" || field === "imei" || field === "serial";
+    if (device ? !order.deviceModelId : order.type === "QUICK") fail("SERVICE_INTAKE_FIELD", { field }, device ? "Esta orden no tiene un equipo: no se le puede anotar color, IMEI ni serial." : "Un servicio rápido no tiene recepción: solo se puede corregir el color, el IMEI o el serial de su equipo.");
+    const to = field === "checklist" ? Object.fromEntries(Object.entries(value as object).filter(([, item]) => item !== undefined)) : value;
+    if (comparable(to) === comparable(order[column])) continue;
+    data[column] = to; changes[column] = { from: order[column] ?? null, to };
+  }
+  if (!Object.keys(changes).length) fail("SERVICE_INTAKE_UNCHANGED");
+  return { data, changes };
+}
+/** The changes of an event with the names of the API. */
+export const intakeChangesView = (changes: unknown) => changes && typeof changes === "object"
+  ? Object.fromEntries(Object.entries(INTAKE_FIELDS).flatMap(([field, column]) => column in changes ? [[field, (changes as Record<string, unknown>)[column]]] : [])) : null;
+
 // ---- Logbook ----
 
 /**

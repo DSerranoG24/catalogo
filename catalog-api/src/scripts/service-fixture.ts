@@ -39,6 +39,16 @@ export function serviceWriter(db: PrismaClient, ownerId: string) {
     await t.serviceOrderEvent.create({ data: { ownerId, orderId, action: "PRICE_LOWERED", reason: reason ?? null, operationId: randomUUID(), actorId: ownerId } });
     return after;
   });
+  /** F4-2b: corregir la recepción, con su evento de antes y después; y borrar la contraseña, con el suyo. */
+  const editIntake = (orderId: string, data: Record<string, unknown>) => db.$transaction(async t => {
+    const before = await t.serviceOrder.findUniqueOrThrow({ where: { id: orderId } }) as Record<string, unknown>;
+    await t.serviceOrder.update({ where: { id: orderId }, data: data as never });
+    await t.serviceOrderEvent.create({ data: { ownerId, orderId, action: "INTAKE_EDITED", changes: Object.fromEntries(Object.entries(data).map(([key, to]) => [key, { from: before[key] ?? null, to }])) as never, operationId: randomUUID(), actorId: ownerId } });
+  });
+  const deleteUnlock = (orderId: string) => db.$transaction(async t => {
+    await t.serviceOrder.update({ where: { id: orderId }, data: { unlockSecret: null } });
+    await t.serviceOrderEvent.create({ data: { ownerId, orderId, action: "UNLOCK_DELETED", operationId: randomUUID(), actorId: ownerId } });
+  });
   const stock = async (t: Tx, itemId: string, type: "IN" | "OUT", quantity: number, reason: string, links: Record<string, unknown>) => {
     const item = await t.inventoryItem.findUniqueOrThrow({ where: { id: itemId } }), delta = type === "IN" ? quantity : -quantity;
     await t.inventoryMovement.create({ data: { itemId, key: randomUUID(), type, quantity, previousStock: item.stock, resultingStock: item.stock + delta, delta, reason, actorUserId: ownerId, origin: "SERVICE_ORDER", ...links } as never });
@@ -58,7 +68,7 @@ export function serviceWriter(db: PrismaClient, ownerId: string) {
   const note = (orderId: string, visibility: "INTERNAL" | "CUSTOMER", body: string) => db.serviceOrderNote.create({ data: { ownerId, orderId, visibility, body, authorId: ownerId } });
   const photo = (orderId: string, position: number) =>
     db.serviceOrderPhoto.create({ data: { ownerId, orderId, position, storagePath: `${ownerId}/service/${orderId}/${randomUUID()}.webp`, createdById: ownerId } });
-  return { create, move, lowerPrice, stock, usePart, restock, colleague, note, photo };
+  return { create, move, lowerPrice, editIntake, deleteUnlock, stock, usePart, restock, colleague, note, photo };
 }
 
 /** A claim of I-6 in the workshop: OPEN → IN_SERVICE together with its warranty order. */
@@ -88,8 +98,11 @@ export async function seedServiceOrders(db: PrismaClient, owner: string, custome
     deviceModelLabel: "Modelo", deviceColor: "Negro", deviceImei: marked.serviceImei, deviceSerial: marked.serviceSerial, reportedFault: marked.fault, intakeNotes: marked.fault, accessories: ["CHARGER", "OTHER"],
     accessoriesNote: marked.fault, intakeChecklist: { powersOn: "FAIL", screen: "OK", moisture: "NOT_TESTED" }, ...seller };
   const id = randomUUID();
-  const repair = await w.create({ id, type: "REPAIR", ...about, diagnosticPrice: 20000n, warrantyDays: 30, warrantyNote: marked.fault, unlockSecret: testSecret.encrypt(owner, id, marked.unlock) });
+  // Received with mistakes and corrected at once (F4-2b): the event keeps the values before and after.
+  const mistaken = { deviceImei: null, deviceSerial: `${marked.serviceSerial}X`, reportedFault: `Antes ${marked.fault}` };
+  const repair = await w.create({ id, type: "REPAIR", ...about, ...mistaken, diagnosticPrice: 20000n, warrantyDays: 30, warrantyNote: marked.fault, unlockSecret: testSecret.encrypt(owner, id, marked.unlock) });
   await db.serviceOrderEvent.create({ data: { ownerId: owner, orderId: repair, action: "UNLOCK_VIEWED", operationId: randomUUID(), actorId: owner } });
+  await w.editIntake(repair, { deviceImei: marked.serviceImei, deviceSerial: marked.serviceSerial, reportedFault: marked.fault });
   await w.note(repair, "INTERNAL", `Interna ${marked.fault}`); await w.note(repair, "CUSTOMER", `Para el cliente ${marked.fault}`);
   await w.photo(repair, 0); await w.photo(repair, 1);
   await w.move(repair, "DIAGNOSING");
@@ -102,7 +115,9 @@ export async function seedServiceOrders(db: PrismaClient, owner: string, custome
   await w.colleague(repair, marked.colleague, 40000n);
   await w.move(repair, "AT_COLLEAGUE"); await w.move(repair, "READY", { total: 140000n }); await w.move(repair, "DELIVERED");
 
-  const followUp = await w.create({ type: "WARRANTY", ...about, originOrderId: repair, outOfWarranty: true, outOfWarrantyReason: marked.fault });
+  const followUpId = randomUUID();
+  const followUp = await w.create({ id: followUpId, type: "WARRANTY", ...about, originOrderId: repair, outOfWarranty: true, outOfWarrantyReason: marked.fault, unlockSecret: testSecret.encrypt(owner, followUpId, marked.unlock) });
+  await w.deleteUnlock(followUp);
   await w.move(followUp, "CANCELLED", { cancelReason: marked.fault }, marked.fault);
 
   const quick = await w.create({ type: "QUICK", workDescription: `Pasar música ${marked.ownerText}`, repairPrice: 10000n, ...seller });

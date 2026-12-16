@@ -227,7 +227,7 @@ async function main() {
       const edit = (order: string, data: Record<string, unknown>) => failure(db.serviceOrder.update({ where: { id: order }, data: data as never }));
       for (const data of [{ number: 99999 }, { type: "QUICK" }, { createdAt: new Date(0) }, { abandonDays: 5 }, { sellerNameSnapshot: "Otro" }, { originOrderId: V.service.repair }])
         assert.equal(await edit(id, data), "SERVICE_ORDER_IMMUTABLE", Object.keys(data)[0]);
-      const edited = await db.serviceOrder.update({ where: { id }, data: { deviceColor: "Azul", version: 77, statusVersion: 9, readyAt: new Date(), outcome: "REPAIRED" } });
+      const edited = await db.serviceOrder.update({ where: { id }, data: { workDescription: "Cambiar el flex", version: 77, statusVersion: 9, readyAt: new Date(), outcome: "REPAIRED" } });
       assert.deepEqual([edited.version, edited.statusVersion, edited.readyAt, edited.outcome], [2, 1, null, null], "the trigger keeps what it owns");
       for (const data of [{ deviceColor: "Azul" }, { total: 0n }, { customerNameSnapshot: "Otra" }, { warrantyDays: 3650 }, { status: "READY" }])
         assert.equal(await edit(V.service.repair, data), "SERVICE_ORDER_FINAL", Object.keys(data)[0]);
@@ -418,6 +418,7 @@ async function main() {
           `"sellerNameSnapshot" = NULL, "sellerPhoneSnapshot" = NULL, "sellerAddressSnapshot" = NULL, "sellerNitSnapshot" = NULL, "termsSnapshot" = NULL`] },
       { table: "service_orders", where: `type = 'WARRANTY' AND status = 'CANCELLED'`, wrong: `"cancelReason" = 'Otro motivo'`, other: `version = version + 1`, personal: [`"cancelReason" = privacy_text(id)`, `"outOfWarrantyReason" = privacy_text(id)`] },
       { table: "service_order_events", where: "reason IS NOT NULL", personal: [`reason = privacy_text(id)`], wrong: `reason = 'Otro'`, other: `"createdAt" = "createdAt" + INTERVAL '1 day'` },
+      { table: "service_order_events", where: "changes IS NOT NULL", personal: [`changes = privacy_service_changes(changes)`], wrong: `changes = '{"deviceImei": {"from": null, "to": "1"}}'::jsonb`, other: `"createdAt" = "createdAt" + INTERVAL '1 day'` },
       { table: "service_order_notes", where: "true", personal: [`body = privacy_text(id)`], wrong: `body = 'Otra'`, other: `"createdAt" = "createdAt" + INTERVAL '1 day'` },
       { table: "service_order_costs", where: `kind = 'COLLEAGUE'`, personal: [`"colleagueName" = privacy_text(id)`], wrong: `"colleagueName" = 'Otro'`, other: `amount = amount + 1` },
       { table: "service_order_costs", where: `"restockReason" IS NOT NULL`, personal: [`"restockReason" = privacy_text(id)`], wrong: `"restockReason" = 'Otro'`, other: `"restockedAt" = "restockedAt" + INTERVAL '1 day'` },
@@ -439,7 +440,7 @@ async function main() {
     const PERSONAL: Record<string, string[]> = {
       service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason",
         "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
-      service_order_events: ["reason"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName"], inventory_movements: ["reason", "supplierName", "supplierNote"],
+      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName"], inventory_movements: ["reason", "supplierName", "supplierNote"],
     };
     /** Every other column (amounts, dates, quantities, states, versions, ids) of the orders and movements of an account. */
     const figures = async (owner: string) => {

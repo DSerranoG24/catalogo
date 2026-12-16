@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
-import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type deleteUnlockSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
   type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
@@ -13,7 +13,7 @@ import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inventory-v2.repository";
 import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
-import { annullingNoteId, assertOpen, assertTransition, customerPays, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 
 /**
@@ -35,6 +35,8 @@ const SETTINGS_DEFAULTS = { printedTerms: null as string | null, reminderDays: 1
 
 type Step = z.infer<typeof stepServiceOrderSchema>;
 type Operation = { operationId: string; requestId?: string };
+
+const imeiWarning = (imei: string | null | undefined, done: string) => imei && imeiCheckDigitValid(imei) === false ? [{ code: "IMEI_CHECK_DIGIT", message: `El último dígito del IMEI no coincide. Revísalo en el equipo; ${done}.` }] : [];
 
 export function makeServiceOrderService(database = prisma, secret: ReturnType<typeof makeServiceSecret> = serviceSecret) {
   /** One idempotent write. `input` is what the hash covers: never the password of a device (a PIN is guessed from its hash). */
@@ -61,7 +63,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     if (expectedVersion !== undefined && order.version !== expectedVersion) fail("SERVICE_VERSION_CONFLICT", { version: order.version, status: order.status });
     return order;
   }
-  const event = (tx: Tx, ownerId: string, orderId: string, operationId: string, data: Pick<Prisma.ServiceOrderEventUncheckedCreateInput, "action" | "statusVersion" | "fromStatus" | "toStatus" | "reason">) =>
+  const event = (tx: Tx, ownerId: string, orderId: string, operationId: string, data: Pick<Prisma.ServiceOrderEventUncheckedCreateInput, "action" | "statusVersion" | "fromStatus" | "toStatus" | "reason" | "changes">) =>
     tx.serviceOrderEvent.create({ data: { ...data, ownerId, orderId, operationId, actorId: ownerId } });
   const receipt = (order: Pick<ServiceOrder, "id" | "status" | "version">) => ({ orderId: order.id, status: order.status, version: order.version });
 
@@ -98,7 +100,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
       createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
       history: order.events.map(row => ({ id: row.id, action: row.action, fromStatus: row.fromStatus, toStatus: row.toStatus, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice),
-        reason: row.reason, actorId: row.actorId, actorName: row.actor.name, createdAt: iso(row.createdAt) })),
+        reason: row.reason, changes: intakeChangesView(row.changes), actorId: row.actorId, actorName: row.actor.name, createdAt: iso(row.createdAt) })),
       notes: linkNotes(order.notes).map(row => ({ id: row.id, visibility: row.visibility, body: row.body, annulsId: row.annulsId, annulledById: row.annulledById, authorId: row.authorId, authorName: row.author.name, createdAt: iso(row.createdAt) })),
       // `storagePath` stays in the API: the route changes it for two URLs of ten minutes.
       photos: order.photos.map(row => ({ id: row.id, storagePath: row.storagePath, createdAt: iso(row.createdAt) })),
@@ -193,7 +195,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         await event(tx, ownerId, id, input.operationId, { action: "STATUS", statusVersion: 1, toStatus: "RECEIVED" });
         if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
         if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
-        if (input.device?.imei && imeiCheckDigitValid(input.device.imei) === false) warnings.push({ code: "IMEI_CHECK_DIGIT", message: "El último dígito del IMEI no coincide. Revísalo en el equipo; la orden se creó." });
+        warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
         return receipt(order);
       }, Boolean(input.device && !input.device.modelId));
       return { order: await detail(ownerId, refText(ref, "orderId")), warnings, idempotent };
@@ -229,6 +231,17 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       return { order: await detail(ownerId, id), idempotent };
     },
 
+    /** F4-2b: corrects the reception while the order is open. The event keeps each value before and after, and the receipt none. */
+    async editIntake(ownerId: string, id: string, input: z.infer<typeof intakeServiceOrderSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_INTAKE", id, input, async tx => {
+        const { data, changes } = planIntakeChange(await lockOrder(tx, ownerId, id, input.expectedVersion), input);
+        const after = await tx.serviceOrder.update({ where: { id }, data });
+        await event(tx, ownerId, id, input.operationId, { action: "INTAKE_EDITED", changes: changes as Prisma.InputJsonObject });
+        return receipt(after);
+      });
+      return { order: await detail(ownerId, id), warnings: idempotent ? [] : imeiWarning(input.imei, "el cambio se guardó"), idempotent };
+    },
+
     async addNote(ownerId: string, id: string, input: z.infer<typeof serviceNoteSchema>) {
       const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_NOTE", id, input, async tx => {
         assertOpen(await lockOrder(tx, ownerId, id));
@@ -248,6 +261,18 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         assertOpen(await lockOrder(tx, ownerId, id, hashed.expectedVersion));
         const after = await tx.serviceOrder.update({ where: { id }, data: { unlockSecret: sealed(ownerId, id, unlock) } });
         await event(tx, ownerId, id, hashed.operationId, { action: "UNLOCK_SAVED" });
+        return receipt(after);
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+    /** F4-2b: without the password, also when the server has no key for it. Its event says who and when. */
+    async deleteUnlock(ownerId: string, id: string, input: z.infer<typeof deleteUnlockSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_UNLOCK_DELETE", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        if (!order.unlockSecret) fail("SERVICE_SECRET_NOT_SAVED");
+        const after = await tx.serviceOrder.update({ where: { id }, data: { unlockSecret: null } });
+        await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_DELETED" });
         return receipt(after);
       });
       return { order: await detail(ownerId, id), idempotent };

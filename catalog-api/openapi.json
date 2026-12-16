@@ -6471,6 +6471,98 @@
           }
         }
       }
+    },
+    "/api/service-orders/{id}/intake": {
+      "post": {
+        "summary": "Corregir los datos de la recepción mientras la orden esté abierta",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectServiceOrderIntake"
+              }
+            }
+          }
+        },
+        "description": "Solo cambia lo que llega; null o un texto vacío lo borra (la falla es obligatoria). Deja el evento INTAKE_EDITED: changes lleva cada campo con from y to. {result:{order,warnings,idempotent}}. 409: SERVICE_INTAKE_UNCHANGED o SERVICE_INTAKE_FIELD, además de los comunes."
+      }
+    },
+    "/api/service-orders/{id}/unlock/delete": {
+      "post": {
+        "summary": "Borrar la contraseña del equipo sin cancelar la orden",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND o SERVICE_SECRET_NOT_SAVED"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteServiceOrderUnlock"
+              }
+            }
+          }
+        },
+        "description": "Deja el evento UNLOCK_DELETED: solo quién y cuándo. Funciona también sin la clave del servidor."
+      }
     }
   },
   "components": {
@@ -11576,6 +11668,218 @@
           "expectedVersion",
           "reminderDays",
           "abandonDays"
+        ],
+        "additionalProperties": false
+      },
+      "DeleteServiceOrderUnlock": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "CorrectServiceOrderIntake": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imei": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[!-~]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reportedFault": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1000,
+            "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          },
+          "intakeNotes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessories": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CHARGER",
+                "CASE",
+                "SIM",
+                "MEMORY_CARD",
+                "OTHER"
+              ]
+            }
+          },
+          "accessoriesNote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checklist": {
+            "type": "object",
+            "properties": {
+              "powersOn": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "screen": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "touch": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "cameras": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "buttons": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "charging": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "audio": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "signal": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "scratches": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "moisture": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
         ],
         "additionalProperties": false
       }

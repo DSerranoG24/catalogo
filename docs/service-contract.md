@@ -242,4 +242,21 @@ Los puntos 1, 3, 5 y 6 son de F4-5, F4-6 y F5.
 
 ### 17.4 Límites de esta fase
 
-- **Corregir la recepción y borrar la contraseña sin cancelar** (pedidos por el dueño el 16/12/2026) **necesitan una migración** y van en F4-2b. `service_order_events` solo admite las acciones `STATUS`, `PRICE_LOWERED`, `UNLOCK_SAVED` y `UNLOCK_VIEWED`, y no tiene dónde guardar el valor anterior y el nuevo: `reason` admite 300 caracteres, y la falla y el estado físico llegan a 1.000 y 2.000.
+- Corregir la recepción y borrar la contraseña sin cancelar van en F4-2b ([sección 18](#18-f4-2b-corregir-la-recepción-y-borrar-la-contraseña)).
+
+## 18. F4-2b: corregir la recepción y borrar la contraseña
+
+Migración `20261216200000_service_intake_changes` ([despliegue](despliegue-f4-2b.md)). Solo con la orden abierta, también en «Listo».
+
+- **`POST /api/service-orders/:id/intake`** corrige `color`, `imei`, `serial`, `accessories`, `accessoriesNote`, `reportedFault`, `intakeNotes` y `checklist`.
+  - Solo cambia lo que llega. `null` o un texto vacío borra el dato; la falla es obligatoria. `checklist` reemplaza la lista completa.
+  - Pide `expectedVersion`. Si nada cambia, responde 409 «No hay nada que corregir».
+  - Un servicio rápido solo admite color, IMEI y serial, y solo si tiene un equipo.
+  - Avisa si el último dígito del IMEI no coincide, sin impedir el cambio.
+- **`POST /api/service-orders/:id/unlock/delete`** borra la contraseña. Funciona también si falta la clave del servidor.
+- **Historial.**
+  - `INTAKE_EDITED` trae en `changes` cada campo corregido, con `from` y `to`.
+  - `UNLOCK_DELETED` guarda solo quién y cuándo.
+  - La base rechaza el cambio si su evento falta o no coincide con los valores reales.
+- **Privacidad.** `changes` puede llevar IMEI y textos del cliente. El cierre de cuenta y «Anonimizar cliente» dejan los nombres de los campos, sin valores.
+- **Fuera:** el cliente, la marca y el modelo no se pueden corregir.

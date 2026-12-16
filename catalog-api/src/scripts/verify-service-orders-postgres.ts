@@ -153,6 +153,22 @@ async function main() {
       assert.equal(await db.serviceOrderEvent.count({ where: { orderId: other1.id } }), 2);
       await refused(path, { ...repeated, reason: "Otra cosa" }, 409, "IDEMPOTENCY_CONFLICT"); await refused(path, { ...op(), expectedVersion: 1 }, 409, "SERVICE_VERSION_CONFLICT");
     });
+    await check("Correct the reception: only what changes, with before and after in the history; also in «Listo»; nothing in the receipt; not once finished", async () => {
+      const { id } = await newOrder(), path = `/service-orders/${id}/intake`, body = { ...op(), expectedVersion: 1, color: "Negro", imei: "490154203237518", serial: "", reportedFault: "No carga", accessories: ["SIM", "CHARGER"], checklist: { powersOn: "OK" } };
+      const { order, warnings, idempotent } = await ok("POST", path, body); assert.deepEqual([order.version, order.status, warnings, idempotent], [2, "RECEIVED", [], false]);
+      assert.deepEqual([order.device.color, order.device.imei, order.device.serial, order.reportedFault, order.accessories, order.checklist, order.intakeNotes], ["Negro", "490154203237518", null, "No carga", ["CHARGER", "SIM"], { powersOn: "OK" }, "Rayón en la esquina"]);
+      const last = order.history.at(-1); assert.deepEqual([last.action, last.actorId, last.reason], ["INTAKE_EDITED", owner, null]);
+      assert.deepEqual(last.changes, { color: { from: "Azul", to: "Negro" }, imei: { from: "356938035643809", to: "490154203237518" }, serial: { from: "R58X-77", to: null }, reportedFault: { from: "No enciende", to: "No carga" }, checklist: { from: { powersOn: "FAIL", screen: "OK" }, to: { powersOn: "OK" } } });
+      assert.equal(order.history[0].changes, null); assert.deepEqual([(await ok("POST", path, body)).idempotent, await db.serviceOrderEvent.count({ where: { orderId: id, action: "INTAKE_EDITED" } })], [true, 1]);
+      await refused(path, { ...body, color: "Rojo" }, 409, "IDEMPOTENCY_CONFLICT"); await refused(path, { ...op(), expectedVersion: 1, color: "Rojo" }, 409, "SERVICE_VERSION_CONFLICT"); await refused(path, { ...op(), expectedVersion: 2, color: "Negro" }, 409, "SERVICE_INTAKE_UNCHANGED");
+      const { fields } = await refused(path, { ...op(), expectedVersion: 2, imei: "123" }, 400, "INVALID_SERVICE_INPUT"); assert.deepEqual(fields, ["imei"]);
+      const wrong = await ok("POST", path, { ...op(), expectedVersion: 2, imei: "490154203237519" }); assert.deepEqual(wrong.warnings.map((warning: { code: string }) => warning.code), ["IMEI_CHECK_DIGIT"]);
+      assert.deepEqual((await ok("GET", "/service-orders?q=490154203237519")).orders.map((row: { id: string }) => row.id), [id], "found by its corrected IMEI");
+      await step(id, "not-repairable"); await step(id, "ready"); assert.equal((await step(id, "intake", { intakeNotes: "Sin rayones" })).intakeNotes, "Sin rayones");
+      await step(id, "cancel", { reason: "Se arrepintió" }); const { version } = await db.serviceOrder.findUniqueOrThrow({ where: { id } }); await refused(path, { ...op(), expectedVersion: version, color: "Rojo" }, 409, "SERVICE_ORDER_FINAL");
+      const { order: quick } = await ok("POST", "/service-orders", { ...op(), type: "QUICK", workDescription: "Vidrio templado", price: "5000" }); const none = await refused(`/service-orders/${quick.id}/intake`, { ...op(), expectedVersion: 1, color: "Rojo" }, 409, "SERVICE_INTAKE_FIELD"); assert.match(none.message, /no tiene un equipo/);
+      await step(quick.id, "cancel", { reason: "Solo para probar" });
+    });
     await check("Logbook: internal and customer notes; one is annulled by another, only once; nothing is edited", async () => {
       const wrong = await ok("POST", `/service-orders/${first}/notes`, { ...op(), visibility: "CUSTOMER", body: "Se cambió la pantalla" });
       const fixed = await ok("POST", `/service-orders/${first}/notes`, { ...op(), visibility: "CUSTOMER", body: "Se cambió el módulo de carga", annulsId: wrong.noteId });
@@ -172,12 +188,19 @@ async function main() {
       const cancelled = await step(id, "cancel", { reason: "Se arrepintió" }); assert.equal(cancelled.hasUnlockCode, false);
       assert.equal((await db.serviceOrder.findUniqueOrThrow({ where: { id } })).unlockSecret, null); await refused(`/service-orders/${id}/unlock/view`, {}, 404, "SERVICE_SECRET_NOT_SAVED");
 
+      const { id: kept } = await newOrder({ unlock: { kind: "PIN", value: SECOND } }), drop = { ...op(), expectedVersion: 1 }, gone = (await ok("POST", `/service-orders/${kept}/unlock/delete`, drop)).order, erased = gone.history.at(-1);
+      assert.deepEqual([gone.hasUnlockCode, gone.status, gone.version, erased.action, erased.actorId, erased.reason, erased.changes], [false, "RECEIVED", 2, "UNLOCK_DELETED", owner, null, null], "deleted without cancelling: who and when");
+      assert.deepEqual([(await ok("POST", `/service-orders/${kept}/unlock/delete`, drop)).idempotent, (await db.serviceOrder.findUniqueOrThrow({ where: { id: kept } })).unlockSecret], [true, null]);
+      await refused(`/service-orders/${kept}/unlock/delete`, { ...op(), expectedVersion: 2 }, 404, "SERVICE_SECRET_NOT_SAVED"); await refused(`/service-orders/${kept}/unlock/view`, {}, 404, "SERVICE_SECRET_NOT_SAVED");
+      const { id: stuck } = await newOrder({ unlock: { kind: "PIN", value: SECOND } });
+
       const before = await db.serviceSettings.findUniqueOrThrow({ where: { ownerId: owner } }); delete process.env.SERVICE_SECRET_KEYS;
       try {
         assert.equal((await ok("GET", "/service-settings")).unlockAvailable, false);
         const off = await refused("/service-orders", { ...op(), ...received, customerId: anaId, unlock: { kind: "PIN", value: SECOND } }, 503, "SERVICE_SECRET_UNAVAILABLE"); assert.match(off.message, /sin ella\.$/);
         await refused(`${path}/view`, {}, 503, "SERVICE_SECRET_UNAVAILABLE"); assert.equal((await views()).length, 1);
         assert.equal((await db.serviceSettings.findUniqueOrThrow({ where: { ownerId: owner } })).lastOrderNumber, before.lastOrderNumber);
+        assert.equal((await step(stuck, "unlock/delete")).hasUnlockCode, false, "it can also be deleted without the key");
         assert.equal((await newOrder()).hasUnlockCode, false, "without the password the order is received as always");
       } finally { process.env.SERVICE_SECRET_KEYS = KEYS; }
     });
@@ -219,7 +242,7 @@ async function main() {
       const readyFor = (days: number) => db.$transaction([db.$executeRaw`SET LOCAL session_replication_role = replica`, db.$executeRaw`UPDATE service_orders SET "readyAt" = (now() AT TIME ZONE 'UTC') - make_interval(days => ${days}::int) WHERE id = ${first}`]);
       await readyFor(89); assert.deepEqual([await codes("group=toAbandon"), (await ok("GET", "/service-orders/summary")).toAbandon], [[], 0]);
       await readyFor(90); assert.deepEqual([await codes("group=toAbandon"), await codes("group=toAbandon&q=beto"), (await ok("GET", "/service-orders/summary")).toAbandon, (await ok("GET", `/service-orders/${first}`)).order.toAbandon], [["OS-0001"], [], 1, true]);
-      assert.equal((await ok("GET", "/service-orders/summary")).ready, summary.ready, "it is still in Listas"); assert.equal((await codes("group=inWorkshop")).length, Math.min(25, summary.inWorkshop)); assert.equal((await codes("group=toDiagnose")).length, summary.toDiagnose); assert.equal((await codes("type=QUICK")).length, 2);
+      assert.equal((await ok("GET", "/service-orders/summary")).ready, summary.ready, "it is still in Listas"); assert.equal((await codes("group=inWorkshop")).length, Math.min(25, summary.inWorkshop)); assert.equal((await codes("group=toDiagnose")).length, summary.toDiagnose); assert.equal((await codes("type=QUICK")).length, 3);
       const all = (await ok("GET", "/service-orders")).orders; assert.ok(all.every((row: { total: string | null; customerPays: string | null; status: string }) => row.total === null ? (row.status !== "CANCELLED" || row.customerPays === null) : row.customerPays === row.total)); assert.equal(all.find((row: { id: string }) => row.id === beto.id).customerPays, null);
       const copies = 60 - rows.length; for (let index = 0; index < copies; index++) await newOrder();
       const pages = [1, 2, 3].map(page => ok("GET", `/service-orders?page=${page}`)), [page1, page2, page3] = await Promise.all(pages); assert.deepEqual([page1, page2, page3].map(page => [page.orders.length, page.hasMore]), [[25, true], [25, true], [10, false]]);
@@ -238,7 +261,7 @@ async function main() {
       const before = await db.serviceOrder.findUniqueOrThrow({ where: { id: first } }), counts = () => Promise.all([db.serviceOrderEvent.count(), db.serviceOrderNote.count(), db.serviceOrderPhoto.count()]), was = await counts();
       const version = { ...op(), expectedVersion: before.version }, unlock = { kind: "PIN", value: "1234" }, photoId = (await db.serviceOrderPhoto.findFirstOrThrow()).id;
       for (const [method, path, body] of [["GET", ""], ["POST", "/diagnose", version], ["POST", "/quote", { ...version, repairPrice: "1" }], ["POST", "/approve", { ...version, method: "CALL" }], ["POST", "/reject", version], ["POST", "/start", version], ["POST", "/not-repairable", version],
-        ["POST", "/ready", version], ["POST", "/cancel", { ...version, reason: "Ajena" }], ["POST", "/price", { ...version, repairPrice: "1" }], ["POST", "/deliver", {}], ["POST", "/notes", { ...op(), visibility: "INTERNAL", body: "Ajena" }], ["PUT", "/unlock", { ...version, unlock }],
+        ["POST", "/ready", version], ["POST", "/cancel", { ...version, reason: "Ajena" }], ["POST", "/price", { ...version, repairPrice: "1" }], ["POST", "/deliver", {}], ["POST", "/notes", { ...op(), visibility: "INTERNAL", body: "Ajena" }], ["PUT", "/unlock", { ...version, unlock }], ["POST", "/unlock/delete", version], ["POST", "/intake", { ...version, color: "Rojo" }],
         ["POST", "/unlock/view", {}], ["POST", `/photos/${photoId}/delete`, op()]] as [string, string, object?][]) {
         const answer = await call(method, `/service-orders/${first}${path}`, body && "operationId" in body ? { ...body, operationId: randomUUID() } : body, other);
         assert.deepEqual([answer.status, answer.body.error], [404, "SERVICE_ORDER_NOT_FOUND"], `${method} ${path}`);
@@ -248,11 +271,11 @@ async function main() {
     });
     await check("«Anonimizar cliente»: blocked with open orders; once they are cancelled, their texts, IMEI and notes go", async () => {
       const privacy = makeCustomerPrivacyService(db), { order } = await ok("POST", "/service-orders", { ...op(), ...received, customer: { fullName: "Carla Mora", phone: "3201112233" } }), customerId = order.customer.id;
-      await ok("POST", `/service-orders/${order.id}/notes`, { ...op(), visibility: "INTERNAL", body: "Llamar a Carla" });
+      await ok("POST", `/service-orders/${order.id}/notes`, { ...op(), visibility: "INTERNAL", body: "Llamar a Carla" }); await step(order.id, "intake", { reportedFault: "No enciende desde que Carla lo mojó", serial: "CARLA-1" });
       await assert.rejects(privacy.anonymize(owner, customerId, { confirmation: "ANONIMIZAR" }), (error: { code?: string; details?: { openServiceOrders?: number } }) => error.code === "CUSTOMER_HAS_OPEN_DOCUMENTS" && error.details?.openServiceOrders === 1);
       await step(order.id, "cancel", { reason: "Pidió borrar sus datos" }); await privacy.anonymize(owner, customerId, { confirmation: "ANONIMIZAR" });
       const after = (await ok("GET", `/service-orders/${order.id}`)).order; assert.deepEqual([after.customer.name, after.customer.phone, after.device.imei, after.device.serial], ["Cliente anónimo", null, null, null]);
-      assert.ok(!/Carla|3201112233|enciende|Pidió/.test(JSON.stringify(after)), JSON.stringify(after)); await refused("/service-orders", { ...op(), ...received, customerId }, 409, "CUSTOMER_ANONYMIZED");
+      assert.ok(!/Carla|3201112233|enciende|Pidió|R58X/i.test(JSON.stringify(after)), JSON.stringify(after)); assert.deepEqual(after.history.find((row: { action: string }) => row.action === "INTAKE_EDITED").changes, { serial: { from: null, to: null }, reportedFault: { from: null, to: null } }); await refused("/service-orders", { ...op(), ...received, customerId }, 409, "CUSTOMER_ANONYMIZED");
     });
     await check("The password is in no answer (except «Ver contraseña»), no table and no log; no log line carries data of a customer", async () => {
       assert.ok(answers.length > 100, String(answers.length));

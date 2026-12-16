@@ -6,10 +6,10 @@ import test from "node:test";
 import express, { type NextFunction, type Response } from "express";
 import type { ServiceOrderStatus } from "@prisma/client";
 import { makeServiceOrderRouter, SERVICE_ORDER_ERRORS, type ServicePhotoFiles } from "../routes/service-order.routes";
-import { parseCreateServiceOrder, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
+import { intakeServiceOrderSchema, parseCreateServiceOrder, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { serviceOrderWhere, type ServiceOrderService } from "./service-order.service";
-import { annullingNoteId, assertTransition, customerPays, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { makeServiceSecret, ServiceSecretError } from "./service-secret";
 
 const code = (run: () => unknown) => { try { run(); return "OK"; } catch (error) { assert.ok(error instanceof ServiceOrderError, String(error)); return error.code; } };
@@ -75,6 +75,21 @@ test("contadores de la maqueta: cada orden abierta en un filtro; «por devolver�
   const now = new Date("2026-12-16T12:00:00Z"), ago = (ms: number) => new Date(now.getTime() - ms), day = 86_400_000;
   for (const [status, readyAt, abandonDays, late] of [["READY", ago(90 * day), 90, true], ["READY", ago(90 * day - 1), 90, false], ["READY", ago(61 * day), 60, true], ["DELIVERED", ago(200 * day), 90, false], ["REJECTED", null, 90, false]] as const)
     assert.equal(isToAbandon({ status, readyAt, abandonDays }, now), late, `${status} ${abandonDays}`);
+});
+
+test("corregir la recepción: solo lo que cambia, con antes y después; nada que corregir, 409; una orden terminada, no", () => {
+  const order = { type: "REPAIR" as const, status: "READY" as ServiceOrderStatus, deviceModelId: "m", deviceColor: "Azul", deviceImei: null, deviceSerial: "SN1", accessories: ["SIM", "CHARGER"], accessoriesNote: null, reportedFault: "No enciende", intakeNotes: "Rayón", intakeChecklist: { screen: "OK", powersOn: "FAIL" } };
+  const { data, changes } = planIntakeChange(order, { color: "Azul", imei: "356938035643809", serial: null, accessories: ["CHARGER", "SIM"], reportedFault: "No carga", checklist: { powersOn: "FAIL", screen: "OK", touch: undefined } });
+  assert.deepEqual(data, { deviceImei: "356938035643809", deviceSerial: null, reportedFault: "No carga" });
+  assert.deepEqual(changes, { deviceImei: { from: null, to: "356938035643809" }, deviceSerial: { from: "SN1", to: null }, reportedFault: { from: "No enciende", to: "No carga" } });
+  assert.deepEqual(Object.keys(intakeChangesView(changes)!), ["imei", "serial", "reportedFault"]); assert.equal(intakeChangesView(null), null);
+  assert.deepEqual(planIntakeChange(order, { checklist: { powersOn: "OK" } }).changes, { intakeChecklist: { from: order.intakeChecklist, to: { powersOn: "OK" } } });
+  for (const same of [{}, { color: "Azul" }, { accessories: ["CHARGER", "SIM"] }, { accessoriesNote: null }]) assert.equal(code(() => planIntakeChange(order, same)), "SERVICE_INTAKE_UNCHANGED");
+  for (const status of ["CANCELLED", "DELIVERED", "ABANDONED"] as const) assert.equal(code(() => planIntakeChange({ ...order, status }, { color: "Rojo" })), "SERVICE_ORDER_FINAL");
+  const quick = { ...order, type: "QUICK" as const, status: "RECEIVED" as const }; assert.deepEqual(planIntakeChange(quick, { color: "Rojo" }).data, { deviceColor: "Rojo" });
+  assert.equal(code(() => planIntakeChange(quick, { reportedFault: "No carga" })), "SERVICE_INTAKE_FIELD"); assert.equal(code(() => planIntakeChange({ ...quick, deviceModelId: null }, { color: "Rojo" })), "SERVICE_INTAKE_FIELD");
+  const valid = (body: object) => intakeServiceOrderSchema.safeParse({ operationId: randomUUID(), expectedVersion: 1, ...body }).success;
+  assert.ok(valid({ color: "", imei: null, intakeNotes: " " })); for (const bad of [{ reportedFault: null }, { reportedFault: "" }, { imei: "12" }, { modelId: randomUUID() }, { customerId: randomUUID() }, { checklist: { otra: "OK" } }, { accessories: ["SIM", "SIM"] }]) assert.ok(!valid(bad), JSON.stringify(bad));
 });
 
 test("bitácora: la nota que anula se reconoce por su id, y cada nota se anula una sola vez", () => {

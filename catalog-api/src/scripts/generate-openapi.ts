@@ -19,7 +19,7 @@ import { cancelScheduledSchema, createRecurringSchema, createScheduledSchema, pa
   updateRecurringSchema, updateScheduledSchema } from "../schemas/scheduled-expense.schema";
 import { createDeviceBrandSchema, createDeviceModelSchema, addBrandAliasSchema, addDeviceAliasSchema,
   addCompatibilitySchema, updateCompatibilitySchema, deviceListSchema, modelListSchema, compatibilityPageSchema } from "../schemas/compatibility.schema";
-import { approveServiceOrderSchema, cancelServiceOrderSchema, createQuickOrderSchema, createRepairOrderSchema, priceServiceOrderSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema,
+import { approveServiceOrderSchema, cancelServiceOrderSchema, createQuickOrderSchema, createRepairOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, priceServiceOrderSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema,
   servicePhotoSchema, serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 
 const schemas = {
@@ -87,6 +87,8 @@ const schemas = {
   CancelServiceOrder: cancelServiceOrderSchema,
   PriceServiceOrder: priceServiceOrderSchema,
   UnlockServiceOrder: unlockServiceOrderSchema,
+  DeleteServiceOrderUnlock: deleteUnlockSchema,
+  CorrectServiceOrderIntake: intakeServiceOrderSchema,
   ServiceNote: serviceNoteSchema,
   ServicePhotoOperation: servicePhotoSchema,
   ServiceSettings: serviceSettingsSchema,
@@ -140,6 +142,10 @@ const paths = {
   "/api/service-orders/{id}/deliver": { post: operation("Entregar (todavía no disponible)", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "Hasta F4-5 responde siempre 409 y no cambia nada.", responses: { "404": { description: "SERVICE_ORDER_NOT_FOUND" }, "409": { description: "SERVICE_DELIVERY_NOT_AVAILABLE o SERVICE_ORDER_FINAL" } } }) },
   "/api/service-orders/{id}/notes": { post: operation("Agregar una nota a la bitácora", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("ServiceNote"), description: "INTERNAL o CUSTOMER. No se editan: annulsId dice qué nota anterior anula, una sola vez.", responses: serviceResponses }) },
   "/api/service-orders/{id}/unlock": { put: operation("Guardar o reemplazar la contraseña, el PIN o el patrón del equipo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("UnlockServiceOrder"), description: "Se guarda cifrada. Sin la clave del servidor responde 503 y no guarda nada.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/intake": { post: operation("Corregir los datos de la recepción mientras la orden esté abierta", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("CorrectServiceOrderIntake"),
+    description: "Solo cambia lo que llega; null o un texto vacío lo borra (la falla es obligatoria). Deja el evento INTAKE_EDITED: changes lleva cada campo con from y to. {result:{order,warnings,idempotent}}. 409: SERVICE_INTAKE_UNCHANGED o SERVICE_INTAKE_FIELD, además de los comunes.", responses: serviceResponses }) },
+  "/api/service-orders/{id}/unlock/delete": { post: operation("Borrar la contraseña del equipo sin cancelar la orden", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], requestBody: jsonBody("DeleteServiceOrderUnlock"),
+    description: "Deja el evento UNLOCK_DELETED: solo quién y cuándo. Funciona también sin la clave del servidor.", responses: { ...serviceResponses, "404": { description: "SERVICE_ORDER_NOT_FOUND o SERVICE_SECRET_NOT_SAVED" } } }) },
   "/api/service-orders/{id}/unlock/view": { post: operation("Ver la contraseña del equipo", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "{result:{unlock:{kind,value}}}. Única respuesta que la incluye; deja el evento UNLOCK_VIEWED con quién y cuándo.", responses: { "200": response, "404": { description: "SERVICE_ORDER_NOT_FOUND o SERVICE_SECRET_NOT_SAVED" }, "503": { description: "SERVICE_SECRET_UNAVAILABLE" } } }) },
   "/api/service-orders/{id}/photos": { post: operation("Agregar una foto privada", { security: secured, parameters: [{ $ref: "#/components/parameters/id" }], description: "multipart/form-data con image (JPG, PNG o WebP de hasta 1,5 MB), thumbnail opcional y operationId. Máximo 8 por orden.",
     responses: { ...serviceResponses, "413": { description: "IMAGE_TOO_LARGE" }, "503": { description: "IMAGE_UPLOAD_FAILED" } } }) },

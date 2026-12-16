@@ -4,7 +4,7 @@ F4-2 añade la API de Servicio técnico. No tiene pantallas: el dueño no ve nin
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-2` sobre `main` (`9a7f69c`) | Ninguna. Usa la de F4-1, ya aplicada | Merge y push autorizados por el dueño (16/12/2026) |
+| En `main` (`cb6b3e0`) | Ninguna. Usa la de F4-1, ya aplicada | Publicada (16/12/2026) |
 
 ## Antes de publicar
 

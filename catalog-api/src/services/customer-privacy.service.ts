@@ -134,7 +134,7 @@ export function makeCustomerPrivacyService(database = prisma) {
           const ids = Prisma.join(serviceOrders);
           await tx.$executeRaw`UPDATE service_orders SET "customerNameSnapshot" = CASE WHEN "customerNameSnapshot" IS NULL THEN NULL ELSE privacy_name() END, "customerPhoneSnapshot" = NULL,
             "unlockSecret" = NULL, "deviceImei" = NULL, "deviceSerial" = NULL, ${Prisma.join(SERVICE_ORDER_TEXTS.map(anon))} WHERE id IN (${ids})`;
-          await tx.$executeRaw`UPDATE service_order_events SET ${anon("reason")} WHERE "orderId" IN (${ids})`;
+          await tx.$executeRaw`UPDATE service_order_events SET ${anon("reason")}, changes = privacy_service_changes(changes) WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_notes SET ${anon("body")} WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_costs SET ${anon("restockReason")} WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'SERVICE_ORDER' AND "serviceOrderId" IN (${ids})`;
