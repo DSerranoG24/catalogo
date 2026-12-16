@@ -161,7 +161,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 
 ## 16. Pendiente de incorporar
 
-El archivo del contrato que está en el repositorio no trae la sección 16 que cita el encargo de F4-2. De ella se aplicó solo lo que el encargo repite (16.2: en un servicio rápido el cliente es opcional). El dueño debe entregarla para comprobar el resto.
+El archivo del contrato que está en el repositorio no trae la sección 16 que cita el encargo de F4-2. De ella se aplicó solo lo que el encargo repite (16.2: en un servicio rápido el cliente es opcional). El dueño debe entregarla para comprobar el resto: el 16/12/2026 anunció el archivo, pero al agente solo le llegó la maqueta.
 
 ## 17. API de F4-2 (rama `f4-2`, sin publicar, sin migración)
 
@@ -203,9 +203,23 @@ Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 
 - **Bitácora.** Las notas no se editan. Una nota nueva puede anular otra, una sola vez; las dos se siguen viendo.
 - **Fotos.** Siempre en el bucket privado de R2, aunque las de productos sigan en Supabase. La ruta solo lleva ids. Las URL duran 10 minutos. Al borrar una foto, la cola de limpieza retira el archivo y su miniatura.
 - **Contraseña.** PIN, patrón (puntos del 1 al 9) o texto. Se guarda con AES-256-GCM, ligada a su cuenta y a su orden. Las listas y el detalle solo dicen si hay una. «Ver contraseña» deja el evento `UNLOCK_VIEWED`. Se borra al cancelar; al entregar, en F4-5.
+- **Marca y modelo.** Se elige un modelo del diccionario (`modelId`) o se escriben `brandName` y `modelName`. Como en I-10b, se reutilizan si ya existen, sin distinguir mayúsculas ni espacios, y si no, se crean con su historial en la misma transacción. Si la orden falla, no queda nada creado.
+- **Contadores** ([maqueta R4](diseno/servicio.png)):
+
+| Campo | Maqueta | Estados |
+|---|---|---|
+| `open` | Abiertas | Todas las no terminadas: `inWorkshop` + `waitingApproval` + `ready` |
+| `inWorkshop` | En taller | `toDiagnose` + `inRepair` + `atColleague` |
+| `atColleague` | «2 donde un colega» | `AT_COLLEAGUE` (llega con F4-6) |
+| `toDiagnose` | En diagnóstico | `RECEIVED`, `DIAGNOSING` |
+| `waitingApproval` | Sin respuesta, Esperando respuesta | `QUOTED` |
+| `inRepair` | En reparación | `APPROVED`, `IN_REPAIR` |
+| `ready` | Listos para entregar, Listas | `READY` y, por devolver, `REJECTED` y `NOT_REPAIRABLE` |
+| `toAbandon` | Para abandono | Las `READY` que cumplieron los días de abandono de su orden. Siguen contando en `ready` |
+
+  Los mismos nombres sirven de filtro en `group`, menos `atColleague`, que se filtra con `status=AT_COLLEAGUE`. La lista y el detalle dicen `toAbandon` por orden. «Ganancia del mes» necesita el cobro y los costos (F4-3 y F4-5).
 - **Búsqueda.** Todas las palabras deben coincidir. El número se puede escribir `12` u `OS-0012`. El teléfono, el IMEI y el serial se buscan desde 4 dígitos.
 
 ### 17.3 Límites de esta fase
 
-- No hay ruta para corregir los datos de la recepción (color, IMEI, falla, accesorios) ni para borrar la contraseña sin cancelar la orden.
-- Los contadores salen de los estados del contrato: la maqueta R4 no está en el repositorio y no se pudo comparar.
+- **Corregir la recepción y borrar la contraseña sin cancelar** (pedidos por el dueño el 16/12/2026) **necesitan una migración** y están sin hacer. `service_order_events` solo admite las acciones `STATUS`, `PRICE_LOWERED`, `UNLOCK_SAVED` y `UNLOCK_VIEWED`, y no tiene dónde guardar el valor anterior y el nuevo: `reason` admite 300 caracteres, y la falla y el estado físico llegan a 1.000 y 2.000.

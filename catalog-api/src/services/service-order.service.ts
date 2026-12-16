@@ -10,8 +10,10 @@ import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOr
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
 import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
+import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inventory-v2.repository";
+import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
-import { annullingNoteId, assertOpen, assertTransition, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS } from "./service-orders";
+import { annullingNoteId, assertOpen, assertTransition, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 
 /**
@@ -36,17 +38,19 @@ type Operation = { operationId: string; requestId?: string };
 
 export function makeServiceOrderService(database = prisma, secret: ReturnType<typeof makeServiceSecret> = serviceSecret) {
   /** One idempotent write. `input` is what the hash covers: never the password of a device (a PIN is guessed from its hash). */
-  async function write(ownerId: string, resourceKind: string, resourceId: string, input: Operation, work: (tx: Tx) => Promise<Record<string, unknown>>) {
+  async function write(ownerId: string, resourceKind: string, resourceId: string, input: Operation, work: (tx: Tx, dictionary: EventDraft[]) => Promise<Record<string, unknown>>, newModel = false) {
     const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind, resourceId, input: jsonSafe(input) })).digest("hex");
     return database.$transaction(async tx => {
-      await lockAccountForMoney(tx, ownerId);
+      // A brand or a model by name: also the locks of the dictionary, in the order of Inventario (Agents.md), before the receipt.
+      if (newModel) await lockInventoryWrite(tx, ownerId, "money-group"); else await lockAccountForMoney(tx, ownerId);
       const prior = await tx.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
       if (prior) {
         if (prior.requestHash !== requestHash || prior.resourceKind !== resourceKind || prior.resourceId !== resourceId || !isReceiptRef(prior.responseSnapshot)) return fail("IDEMPOTENCY_CONFLICT");
         return { ref: prior.responseSnapshot, idempotent: true };
       }
-      const ref = receiptRef(await work(tx));
+      const dictionary: EventDraft[] = [], ref = receiptRef(await work(tx, dictionary));
       await tx.compatibilityOperation.create({ data: { ownerId, operationId: input.operationId, resourceKind, resourceId, requestHash, responseSnapshot: ref as Prisma.InputJsonObject } });
+      await writeDictionaryEvents(tx, ownerId, input.operationId, dictionary);
       return { ref, idempotent: false };
     }, { timeout: 30000 });
   }
@@ -91,7 +95,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       reportedFault: order.reportedFault, intakeNotes: order.intakeNotes, accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: order.intakeChecklist, workDescription: order.workDescription,
       diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), outcome: order.outcome,
       approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
-      cancelReason: order.cancelReason, abandonDays: order.abandonDays, hasUnlockCode: order.unlockSecret !== null,
+      cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
       createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
       history: order.events.map(row => ({ id: row.id, action: row.action, fromStatus: row.fromStatus, toStatus: row.toStatus, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice),
         reason: row.reason, actorId: row.actorId, actorName: row.actor.name, createdAt: iso(row.createdAt) })),
@@ -118,10 +122,15 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     return { customer, repeated: false };
   }
   /** The model of the dictionary, with a copy of its names: renaming it later does not change the order. */
-  async function deviceFor(tx: Tx, ownerId: string, device: CreateServiceOrder["device"]) {
+  async function deviceFor(tx: Tx, ownerId: string, device: CreateServiceOrder["device"], dictionary: EventDraft[]) {
     if (!device) return {};
+    let modelId = device.modelId;
+    if (!modelId) {
+      const found = await findOrCreateModel(tx, ownerId, { brandName: device.brandName!, modelName: device.modelName! }, (code, details) => fail(code, details));
+      modelId = found.modelId; dictionary.push(...found.events);
+    }
     const names = { where: { isCanonical: true, retiredAt: null }, take: 1, select: { label: true } };
-    const model = await tx.deviceModel.findFirst({ where: { id: device.modelId, ownerId }, include: { names, brand: { include: { names } } } });
+    const model = await tx.deviceModel.findFirst({ where: { id: modelId, ownerId }, include: { names, brand: { include: { names } } } });
     if (!model) return fail("MODEL_NOT_FOUND");
     const label = model.names[0]?.label, brand = model.brand.names[0]?.label;
     if (model.retiredAt || model.brand.retiredAt || !label || !brand) return fail("DEVICE_RETIRED");
@@ -136,33 +145,37 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
   return {
     detail,
     async list(ownerId: string, query: ServiceOrderListQuery) {
+      // Each order has its own days, so the ones past them are asked first.
+      const late = query.group === "toAbandon" ? (await database.$queryRaw<{ id: string }[]>`SELECT id FROM service_orders WHERE "ownerId" = ${ownerId} AND status = 'READY'
+        AND "readyAt" + make_interval(days => "abandonDays") <= (now() AT TIME ZONE 'UTC')`).map(row => row.id) : null;
       const rows = await database.serviceOrder.findMany({
-        where: serviceOrderWhere(ownerId, query), orderBy: { number: "desc" }, skip: (query.page - 1) * SERVICE_PAGE_SIZE, take: SERVICE_PAGE_SIZE + 1,
+        where: { ...serviceOrderWhere(ownerId, query), ...(late ? { id: { in: late } } : {}) }, orderBy: { number: "desc" }, skip: (query.page - 1) * SERVICE_PAGE_SIZE, take: SERVICE_PAGE_SIZE + 1,
         // Named one by one: the password is not even read for a list.
         select: { id: true, number: true, type: true, status: true, version: true, customerId: true, customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true,
-          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true },
+          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true, abandonDays: true },
       });
       return {
         orders: rows.slice(0, SERVICE_PAGE_SIZE).map(row => ({ id: row.id, number: row.number, code: orderCode(row.number), type: row.type, status: row.status, version: row.version,
           customer: row.customerId ? { id: row.customerId, name: row.customerNameSnapshot, phone: row.customerPhoneSnapshot } : null, device: { brand: row.deviceBrandLabel, model: row.deviceModelLabel, color: row.deviceColor },
-          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt) })),
+          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt), toAbandon: isToAbandon(row) })),
         page: query.page, pageSize: SERVICE_PAGE_SIZE, hasMore: rows.length > SERVICE_PAGE_SIZE,
       };
     },
-    /** The cards: the open orders by what they are waiting for, and the finished ones. */
+    /** The cards and filters of the design. `toAbandon` is part of `ready`, and `atColleague` of `inWorkshop`. The profit of the month needs the charges: F4-5. */
     async summary(ownerId: string) {
-      const rows = await database.serviceOrder.groupBy({ by: ["status"], where: { ownerId }, _count: { _all: true } });
-      const of = (list: readonly ServiceOrderStatus[]) => rows.filter(row => list.includes(row.status)).reduce((total, row) => total + row._count._all, 0);
-      const { toDiagnose, waitingApproval, inRepair, toReturn, ready } = STATUS_GROUPS;
-      return { open: of(OPEN_STATUSES), toDiagnose: of(toDiagnose as ServiceOrderStatus[]), waitingApproval: of(waitingApproval as ServiceOrderStatus[]), inRepair: of(inRepair as ServiceOrderStatus[]), toReturn: of(toReturn as ServiceOrderStatus[]),
-        ready: of(ready as ServiceOrderStatus[]), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]) };
+      const rows = await database.$queryRaw<{ status: ServiceOrderStatus; total: number; late: number }[]>`SELECT status::text AS status, count(*)::int AS total,
+        (count(*) FILTER (WHERE status = 'READY' AND "readyAt" + make_interval(days => "abandonDays") <= (now() AT TIME ZONE 'UTC')))::int AS late FROM service_orders WHERE "ownerId" = ${ownerId} GROUP BY status`;
+      const of = (list: readonly ServiceOrderStatus[]) => rows.filter(row => list.includes(row.status)).reduce((total, row) => total + row.total, 0);
+      const { toDiagnose, waitingApproval, inRepair, atColleague, ready } = STATUS_GROUPS;
+      return { open: of(OPEN_STATUSES), inWorkshop: of(WORKSHOP_STATUSES), atColleague: of(atColleague), toDiagnose: of(toDiagnose), waitingApproval: of(waitingApproval), inRepair: of(inRepair),
+        ready: of(ready), toAbandon: rows.reduce((total, row) => total + row.late, 0), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]) };
     },
 
     async create(ownerId: string, input: CreateServiceOrder) {
       const unlock = input.type === "REPAIR" ? input.unlock ?? null : null, warnings: { code: string; message: string }[] = [];
       const hashed: Operation = input.type === "REPAIR" ? { ...input, unlock: unlock !== null } as Operation : input;
-      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_CREATE", ownerId, hashed, async tx => {
-        const { customer, repeated } = await customerFor(tx, ownerId, input), device = await deviceFor(tx, ownerId, input.device);
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_CREATE", ownerId, hashed, async (tx, dictionary) => {
+        const { customer, repeated } = await customerFor(tx, ownerId, input), device = await deviceFor(tx, ownerId, input.device, dictionary);
         const business = await datosDelNegocio(ownerId, tx), id = randomUUID();
         // In the same transaction: if the order fails, its number goes back.
         const [counter] = await tx.$queryRaw<{ number: number; abandonDays: number; printedTerms: string | null }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, CURRENT_TIMESTAMP)
@@ -182,7 +195,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
         if (input.device?.imei && imeiCheckDigitValid(input.device.imei) === false) warnings.push({ code: "IMEI_CHECK_DIGIT", message: "El último dígito del IMEI no coincide. Revísalo en el equipo; la orden se creó." });
         return receipt(order);
-      });
+      }, Boolean(input.device && !input.device.modelId));
       return { order: await detail(ownerId, refText(ref, "orderId")), warnings, idempotent };
     },
 
@@ -309,6 +322,9 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
 }
 export type ServiceOrderService = ReturnType<typeof makeServiceOrderService>;
 
+const groupStatuses = (group: NonNullable<ServiceOrderListQuery["group"]>): ServiceOrderStatus[] =>
+  group === "open" ? OPEN_STATUSES : group === "inWorkshop" ? WORKSHOP_STATUSES : group === "toAbandon" ? ["READY"] : STATUS_GROUPS[group];
+
 /**
  * Every word must be in the order: «samsung a36 ana». A whole number (12, OS-0012) is the number of an order; from 4 digits, also a part of the
  * phone, the IMEI or the serial. The current name and phone of the customer count too, not only the copy of the day of the reception.
@@ -329,7 +345,7 @@ export function serviceOrderWhere(ownerId: string, query: Pick<ServiceOrderListQ
   const words = !query.q ? [] : numeric ? [query.q.replace(/\s/g, "")] : query.q.split(" ");
   return {
     ownerId, ...(query.type ? { type: query.type } : {}),
-    ...(query.status ? { status: query.status } : query.group ? { status: { in: query.group === "open" ? OPEN_STATUSES : STATUS_GROUPS[query.group] as ServiceOrderStatus[] } } : {}),
+    ...(query.status ? { status: query.status } : query.group ? { status: { in: groupStatuses(query.group) } } : {}),
     ...(words.length ? { AND: words.map(matches) } : {}),
   };
 }

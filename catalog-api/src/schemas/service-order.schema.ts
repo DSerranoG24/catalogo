@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { deviceText } from "./compatibility.schema";
 import { createCustomerSchema } from "./customer.schema";
 import { imeiSchema, serialSchema } from "./inventory-v2.schema";
 
@@ -20,8 +21,9 @@ export const unlockSchema = z.discriminatedUnion("kind", [
 export const ACCESSORIES = ["CHARGER", "CASE", "SIM", "MEMORY_CARD", "OTHER"] as const;
 const reviewed = z.enum(["OK", "FAIL", "NOT_TESTED"]).optional();
 const checklistSchema = z.object({ powersOn: reviewed, screen: reviewed, touch: reviewed, cameras: reviewed, buttons: reviewed, charging: reviewed, audio: reviewed, signal: reviewed, scratches: reviewed, moisture: reviewed }).strict();
-/** The brand comes from the model (dictionary of I-10). A new model is created first with its own route. */
-const deviceSchema = z.object({ modelId: z.uuid(), color: optional(text(1, 40)), imei: optional(imeiSchema), serial: optional(serialSchema) }).strict();
+/** A model of the dictionary (its brand comes with it), or a brand and a model by name: they are reused if they exist and created with the order if not (I-10b). */
+const oneModel = (value: { modelId?: string; brandName?: string; modelName?: string }) => value.modelId ? !value.brandName && !value.modelName : Boolean(value.brandName && value.modelName);
+const deviceSchema = z.object({ modelId: z.uuid().optional(), brandName: deviceText(100).optional(), modelName: deviceText(160).optional(), color: optional(text(1, 40)), imei: optional(imeiSchema), serial: optional(serialSchema) }).strict().refine(oneModel, { path: ["modelId"] });
 const customer = { customerId: z.uuid().optional(), customer: createCustomerSchema.optional() };
 const oneCustomer = (value: { customerId?: string; customer?: unknown }) => !(value.customerId && value.customer);
 
@@ -52,7 +54,7 @@ export const SERVICE_PAGE_SIZE = 25;
 export const serviceOrderListSchema = z.object({
   q: z.string().trim().max(160).transform(value => value.replace(/\s+/g, " ")).default(""),
   status: z.enum(["RECEIVED", "DIAGNOSING", "QUOTED", "APPROVED", "REJECTED", "IN_REPAIR", "AT_COLLEAGUE", "NOT_REPAIRABLE", "READY", "DELIVERED", "ABANDONED", "CANCELLED"]).optional(),
-  group: z.enum(["open", "toDiagnose", "waitingApproval", "inRepair", "toReturn", "ready"]).optional(),
+  group: z.enum(["open", "inWorkshop", "toDiagnose", "waitingApproval", "inRepair", "ready", "toAbandon"]).optional(),
   type: z.enum(["REPAIR", "QUICK", "WARRANTY"]).optional(),
   page: z.string().regex(/^[1-9][0-9]{0,4}$/).transform(Number).pipe(z.number().max(10000)).default(1),
 }).strict().refine(value => !(value.status && value.group), { path: ["group"] });

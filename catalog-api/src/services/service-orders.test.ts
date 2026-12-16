@@ -9,7 +9,7 @@ import { makeServiceOrderRouter, SERVICE_ORDER_ERRORS, type ServicePhotoFiles } 
 import { parseCreateServiceOrder, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { serviceOrderWhere, type ServiceOrderService } from "./service-order.service";
-import { annullingNoteId, assertTransition, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal } from "./service-orders";
+import { annullingNoteId, assertTransition, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { makeServiceSecret, ServiceSecretError } from "./service-secret";
 
 const code = (run: () => unknown) => { try { run(); return "OK"; } catch (error) { assert.ok(error instanceof ServiceOrderError, String(error)); return error.code; } };
@@ -59,6 +59,15 @@ test("transiciones: las de esta fase y ninguna más; el mensaje dice los dos est
   assert.deepEqual([orderCode(1), orderCode(142), orderCode(12345)], ["OS-0001", "OS-0142", "OS-12345"]);
 });
 
+test("contadores de la maqueta: cada orden abierta en un filtro; «por devolver» en Listas; «para abandono», al cumplir los días de su orden", () => {
+  const grouped = Object.values(STATUS_GROUPS).flat(); assert.equal(new Set(grouped).size, grouped.length); assert.deepEqual([...grouped].sort(), [...OPEN_STATUSES].sort());
+  assert.deepEqual([...STATUS_GROUPS.ready].sort(), ["NOT_REPAIRABLE", "READY", "REJECTED"]); assert.ok(WORKSHOP_STATUSES.includes("AT_COLLEAGUE") && !(STATUS_GROUPS.inRepair as string[]).includes("AT_COLLEAGUE"));
+  assert.equal(OPEN_STATUSES.length, WORKSHOP_STATUSES.length + STATUS_GROUPS.waitingApproval.length + STATUS_GROUPS.ready.length, "En taller + Sin respuesta + Listos = Abiertas");
+  const now = new Date("2026-12-16T12:00:00Z"), ago = (ms: number) => new Date(now.getTime() - ms), day = 86_400_000;
+  for (const [status, readyAt, abandonDays, late] of [["READY", ago(90 * day), 90, true], ["READY", ago(90 * day - 1), 90, false], ["READY", ago(61 * day), 60, true], ["DELIVERED", ago(200 * day), 90, false], ["REJECTED", null, 90, false]] as const)
+    assert.equal(isToAbandon({ status, readyAt, abandonDays }, now), late, `${status} ${abandonDays}`);
+});
+
 test("bitácora: la nota que anula se reconoce por su id, y cada nota se anula una sola vez", () => {
   const first = randomUUID(), second = annullingNoteId(first), third = annullingNoteId(second), alone = randomUUID();
   assert.match(second, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/); assert.equal(second, annullingNoteId(first));
@@ -68,9 +77,10 @@ test("bitácora: la nota que anula se reconoce por su id, y cada nota se anula u
 const base = { operationId: randomUUID(), type: "REPAIR", customerId: randomUUID(), device: { modelId: randomUUID() }, reportedFault: "No enciende" };
 test("datos de entrada: ni total, ni número, ni estado; importes enteros; el cliente, uno y solo uno", () => {
   const valid = (body: object) => { try { parseCreateServiceOrder(body); return true; } catch { return false; } };
-  assert.ok(valid(base));
+  assert.ok(valid(base)); assert.ok(valid({ ...base, device: { brandName: "Samsung", modelName: "Galaxy A36", color: "Azul" } }), "a brand and a model by name");
   for (const extra of [{ total: "1" }, { number: 9 }, { status: "READY" }, { ownerId: randomUUID() }, { diagnosticPrice: 20000 }, { diagnosticPrice: "-1" }, { diagnosticPrice: "1.5" }, { diagnosticPrice: "1000000000001" },
-    { accessories: ["CHARGER", "CHARGER"] }, { checklist: { powersOn: "SÍ" } }, { checklist: { otra: "OK" } }, { customerId: undefined }, { customer: { fullName: "Ana", phone: "3001234567" } }, { device: undefined }]) assert.ok(!valid({ ...base, ...extra }), JSON.stringify(extra));
+    { accessories: ["CHARGER", "CHARGER"] }, { checklist: { powersOn: "SÍ" } }, { checklist: { otra: "OK" } }, { customerId: undefined }, { customer: { fullName: "Ana", phone: "3001234567" } }, { device: undefined },
+    { device: {} }, { device: { brandName: "Samsung" } }, { device: { modelName: "A36" } }, { device: { modelId: randomUUID(), brandName: "Samsung", modelName: "A36" } }, { device: { brandName: "Samsung", modelName: " " } }]) assert.ok(!valid({ ...base, ...extra }), JSON.stringify(extra));
   const parsed = parseCreateServiceOrder({ ...base, customerId: undefined, customer: { fullName: " Ana  Ruiz ", phone: "300 123 4567" }, device: { modelId: randomUUID(), imei: "35-693803 564380 9", serial: "" }, diagnosticPrice: "20000" });
   assert.deepEqual([parsed.customer?.phone, parsed.device?.imei, parsed.device?.serial, (parsed as { diagnosticPrice: bigint }).diagnosticPrice], ["3001234567", "356938035643809", null, 20000n]);
   assert.ok(valid({ operationId: randomUUID(), type: "QUICK", workDescription: "Pasar música", price: "10000" }), "a quick service without customer");

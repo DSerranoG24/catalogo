@@ -5776,7 +5776,7 @@
             }
           }
         },
-        "description": "REPAIR exige un cliente (customerId o customer, no los dos), un modelo del diccionario y la falla. QUICK, la descripción y el precio. El número (OS-0001) lo pone el servidor. {result:{order,idempotent,warnings}}; warnings: CUSTOMER_PHONE_MATCH, IMEI_CHECK_DIGIT."
+        "description": "REPAIR exige un cliente (customerId o customer, no los dos), un modelo (modelId, o brandName y modelName: se reutilizan si existen y se crean con la orden si no) y la falla. QUICK, la descripción y el precio. El número (OS-0001) lo pone el servidor. {result:{order,idempotent,warnings}}; warnings: CUSTOMER_PHONE_MATCH, IMEI_CHECK_DIGIT."
       }
     },
     "/api/service-orders/summary": {
@@ -5795,7 +5795,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "{result:{open,toDiagnose,waitingApproval,inRepair,toReturn,ready,delivered,abandoned,cancelled}}."
+        "description": "{result:{open,inWorkshop,atColleague,toDiagnose,waitingApproval,inRepair,ready,toAbandon,delivered,abandoned,cancelled}}. open = inWorkshop + waitingApproval + ready. inWorkshop incluye atColleague; ready incluye las que se devuelven sin reparar y las de toAbandon (listas que cumplieron los días de abandono de su orden)."
       }
     },
     "/api/service-orders/{id}": {
@@ -10687,6 +10687,16 @@
                 "format": "uuid",
                 "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
               },
+              "brandName": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+              },
+              "modelName": {
+                "type": "string",
+                "maxLength": 640,
+                "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+              },
               "color": {
                 "anyOf": [
                   {
@@ -10718,9 +10728,6 @@
                 ]
               }
             },
-            "required": [
-              "modelId"
-            ],
             "additionalProperties": false
           },
           "reportedFault": {
@@ -11041,6 +11048,16 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
+                  "brandName": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+                  },
+                  "modelName": {
+                    "type": "string",
+                    "maxLength": 640,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+                  },
                   "color": {
                     "anyOf": [
                       {
@@ -11072,9 +11089,6 @@
                     ]
                   }
                 },
-                "required": [
-                  "modelId"
-                ],
                 "additionalProperties": false
               },
               {
@@ -11119,11 +11133,12 @@
             "type": "string",
             "enum": [
               "open",
+              "inWorkshop",
               "toDiagnose",
               "waitingApproval",
               "inRepair",
-              "toReturn",
-              "ready"
+              "ready",
+              "toAbandon"
             ]
           },
           "type": {

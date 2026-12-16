@@ -13,10 +13,18 @@ export const STATUS_LABELS: Record<ServiceOrderStatus, string> = {
   RECEIVED: "Recibido", DIAGNOSING: "En diagnóstico", QUOTED: "Presupuestado", APPROVED: "Aprobado", REJECTED: "Presupuesto rechazado", IN_REPAIR: "En reparación",
   AT_COLLEAGUE: "Donde un colega", NOT_REPAIRABLE: "Sin arreglo", READY: "Listo", DELIVERED: "Entregado", ABANDONED: "Abandonado", CANCELLED: "Cancelado",
 };
-/** The cards of the list. Every open order is in exactly one, so they add up to `open`. */
+/**
+ * The filters of the design (docs/diseno/servicio.png). Every open order is in exactly one, so they add up to `open`. `ready` also has the ones to
+ * give back without repairing; the ones at a colleague are in «En taller», not in «En reparación».
+ */
 export const STATUS_GROUPS = {
-  toDiagnose: ["RECEIVED", "DIAGNOSING"], waitingApproval: ["QUOTED"], inRepair: ["APPROVED", "IN_REPAIR", "AT_COLLEAGUE"], toReturn: ["REJECTED", "NOT_REPAIRABLE"], ready: ["READY"],
+  toDiagnose: ["RECEIVED", "DIAGNOSING"], waitingApproval: ["QUOTED"], inRepair: ["APPROVED", "IN_REPAIR"], atColleague: ["AT_COLLEAGUE"], ready: ["REJECTED", "NOT_REPAIRABLE", "READY"],
 } satisfies Record<string, ServiceOrderStatus[]>;
+/** The card «En taller»: what has work pending in the workshop or at a colleague. */
+export const WORKSHOP_STATUSES: ServiceOrderStatus[] = [...STATUS_GROUPS.toDiagnose, ...STATUS_GROUPS.inRepair, ...STATUS_GROUPS.atColleague];
+/** «Para abandono»: ready for as many days as the order says (the same limit the database asks before ABANDONED). It is still in `ready`. */
+export const isToAbandon = (order: { status: ServiceOrderStatus; readyAt: Date | null; abandonDays: number }, now = new Date()) =>
+  order.status === "READY" && order.readyAt !== null && order.readyAt.getTime() + order.abandonDays * 86_400_000 <= now.getTime();
 export const OPEN_STATUSES: ServiceOrderStatus[] = Object.values(STATUS_GROUPS).flat() as ServiceOrderStatus[];
 export const isFinal = (status: ServiceOrderStatus) => !OPEN_STATUSES.includes(status);
 

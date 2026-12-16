@@ -97,6 +97,20 @@ async function main() {
       const { fields } = await refused("/service-orders", { ...op(), ...received }, 400, "INVALID_SERVICE_INPUT"); assert.deepEqual(fields, ["customer"]);
       const numbers = await Promise.all(Array.from({ length: 6 }, async () => (await newOrder()).number)); assert.deepEqual(numbers.sort((x, y) => x - y), [3, 4, 5, 6, 7, 8]);
     });
+    await check("A new brand and model with the order, as in I-10b: created once with their events, reused by any spelling, and undone if the order fails", async () => {
+      const dictionary = () => Promise.all([db.deviceBrand.count({ where: { ownerId: owner } }), db.deviceModel.count({ where: { ownerId: owner } })]), [brands, models] = await dictionary();
+      const body = { ...op(), ...received, customerId: anaId, device: { brandName: "Motorola", modelName: "Moto G84", color: "Gris" } }, { order } = await ok("POST", "/service-orders", body);
+      assert.deepEqual([order.device.brand, order.device.model, await dictionary()], ["Motorola", "Moto G84", [brands + 1, models + 1]]);
+      assert.deepEqual((await db.compatibilityEvent.findMany({ where: { ownerId: owner, operationId: body.operationId } })).map(row => `${row.entityKind} ${row.eventType}`).sort(), ["BRAND CREATED", "BRAND_NAME CANONICAL_CREATED", "MODEL CREATED", "MODEL_NAME CANONICAL_CREATED"]);
+      assert.deepEqual([(await ok("POST", "/service-orders", body)).idempotent, await dictionary()], [true, [brands + 1, models + 1]]);
+      const same = await newOrder({ device: { brandName: " motorola ", modelName: "MOTO  g84" } }); assert.deepEqual([same.device.modelId, same.device.model, await dictionary()], [order.device.modelId, "Moto G84", [brands + 1, models + 1]]);
+      assert.equal((await newOrder({ device: { brandName: "samsung", modelName: "galaxy a36" } })).device.modelId, a36);
+      const both = await Promise.all([newOrder({ device: { brandName: "Nokia", modelName: "G22" } }), newOrder({ device: { brandName: "Nokia", modelName: "G22" } })]); assert.equal(both[0].device.modelId, both[1].device.modelId); assert.deepEqual(await dictionary(), [brands + 2, models + 2]);
+      delete process.env.SERVICE_SECRET_KEYS;
+      try { await refused("/service-orders", { ...op(), ...received, customerId: anaId, device: { brandName: "Marca perdida", modelName: "X1" }, unlock: { kind: "PIN", value: SECOND } }, 503, "SERVICE_SECRET_UNAVAILABLE"); } finally { process.env.SERVICE_SECRET_KEYS = KEYS; }
+      assert.deepEqual(await dictionary(), [brands + 2, models + 2], "nothing left of an order that fails");
+      const quick = (await ok("POST", "/service-orders", { ...op(), type: "QUICK", workDescription: "Quitar cuenta", price: "60000", device: { brandName: "Huawei", modelName: "Y9" } })).order; assert.equal(quick.device.model, "Y9"); await step(quick.id, "cancel", { reason: "Solo para probar" });
+    });
     await check("Whole path to «Listo»: diagnose, quote, approve, raise, approve again, start, lower, ready, lower; the total is the server's", async () => {
       await refused(`/service-orders/${first}/quote`, { ...op(), expectedVersion: 1, repairPrice: "100000" }, 409, "SERVICE_TRANSITION_INVALID");
       await step(first, "diagnose");
@@ -198,11 +212,17 @@ async function main() {
       assert.deepEqual(await codes("q=beto%20samsung"), []); assert.ok((await codes("q=R58X-77")).includes("OS-0001"));
       await db.customer.update({ where: { id: beto.customer.id }, data: { fullName: "Roberto Peña" } }); assert.deepEqual(await codes("q=roberto"), [beto.code], "the current name too");
       const summary = await ok("GET", "/service-orders/summary"), rows = await db.serviceOrder.findMany({ where: { ownerId: owner } });
-      assert.equal(summary.open, summary.toDiagnose + summary.waitingApproval + summary.inRepair + summary.toReturn + summary.ready); assert.equal(summary.open + summary.delivered + summary.abandoned + summary.cancelled, rows.length);
-      assert.equal((await codes("status=READY")).length, summary.ready); assert.equal((await codes("group=toDiagnose")).length, summary.toDiagnose); assert.equal((await codes("type=QUICK")).length, 1);
-      const copies = 30 - rows.length; for (let index = 0; index < copies; index++) await newOrder();
-      const [page1, page2] = [await ok("GET", "/service-orders"), await ok("GET", "/service-orders?page=2")]; assert.deepEqual([page1.orders.length, page1.hasMore, page2.orders.length, page2.hasMore], [25, true, 5, false]);
-      assert.equal(new Set([...page1.orders, ...page2.orders].map(row => row.id)).size, 30);
+      assert.equal(summary.open, summary.inWorkshop + summary.waitingApproval + summary.ready); assert.equal(summary.inWorkshop, summary.toDiagnose + summary.inRepair + summary.atColleague); assert.equal(summary.toAbandon, 0); assert.equal(summary.open + summary.delivered + summary.abandoned + summary.cancelled, rows.length);
+      const back = await newOrder(); await step(back.id, "not-repairable"); const now = await ok("GET", "/service-orders/summary"); assert.deepEqual([now.ready, now.open], [summary.ready + 1, summary.open + 1], "to give back without repairing: in Listas");
+      assert.ok((await codes("group=ready")).includes(back.code)); assert.equal((await codes("group=ready")).length, now.ready); await step(back.id, "cancel", { reason: "Solo para contar" }); rows.push(back);
+      // As if it had been ready for 89 and for 90 days: the limit of its order is 90.
+      const readyFor = (days: number) => db.$transaction([db.$executeRaw`SET LOCAL session_replication_role = replica`, db.$executeRaw`UPDATE service_orders SET "readyAt" = (now() AT TIME ZONE 'UTC') - make_interval(days => ${days}::int) WHERE id = ${first}`]);
+      await readyFor(89); assert.deepEqual([await codes("group=toAbandon"), (await ok("GET", "/service-orders/summary")).toAbandon], [[], 0]);
+      await readyFor(90); assert.deepEqual([await codes("group=toAbandon"), await codes("group=toAbandon&q=beto"), (await ok("GET", "/service-orders/summary")).toAbandon, (await ok("GET", `/service-orders/${first}`)).order.toAbandon], [["OS-0001"], [], 1, true]);
+      assert.equal((await ok("GET", "/service-orders/summary")).ready, summary.ready, "it is still in Listas"); assert.equal((await codes("group=inWorkshop")).length, Math.min(25, summary.inWorkshop)); assert.equal((await codes("group=toDiagnose")).length, summary.toDiagnose); assert.equal((await codes("type=QUICK")).length, 2);
+      const copies = 60 - rows.length; for (let index = 0; index < copies; index++) await newOrder();
+      const pages = [1, 2, 3].map(page => ok("GET", `/service-orders?page=${page}`)), [page1, page2, page3] = await Promise.all(pages); assert.deepEqual([page1, page2, page3].map(page => [page.orders.length, page.hasMore]), [[25, true], [25, true], [10, false]]);
+      assert.equal(new Set([...page1.orders, ...page2.orders, ...page3.orders].map(row => row.id)).size, 60);
     });
     await check("Settings: the defaults; a change is for the next orders; an old version answers 409", async () => {
       const current = await ok("GET", "/service-settings"); assert.deepEqual(current, { printedTerms: null, reminderDays: 15, abandonDays: 90, version: 1, unlockAvailable: true });

@@ -176,6 +176,14 @@ export async function lockInventoryWrite(tx: Tx, ownerId: string, kind: Locks) {
  * their whole answer, which holds no personal data.
  */
 export type InventoryReceiptCodec<T> = { toRef: (tx: Tx, result: T) => Promise<Record<string, unknown>>; fromRef: (tx: Tx, ref: ReceiptRef) => Promise<T> };
+/** The history of the dictionary and its compatibilities, after the receipt of its operation. */
+export async function writeDictionaryEvents(tx: Tx, ownerId: string, operationId: string, events: EventDraft[]) {
+  // In parts: a quick creation with models (I-10b) writes one event per compatibility.
+  for (let start = 0; start < events.length; start += 500) await tx.compatibilityEvent.createMany({ data: events.slice(start, start + 500).map(event => ({
+    ownerId, operationId, setId: event.setId, actorId: ownerId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
+    before: event.before === undefined ? Prisma.DbNull : json(event.before), after: json(event.after),
+  })) });
+}
 /** The idempotent write of Inventario v2. */
 export function makeInventoryWrite(database = prisma) {
   const lock = lockInventoryWrite;
@@ -195,11 +203,7 @@ export function makeInventoryWrite(database = prisma) {
       const { result, events = [] } = await work(tx);
       const responseSnapshot = codec ? receiptRef(await codec.toRef(tx, result)) as Prisma.InputJsonObject : json(result);
       await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot } });
-      // In parts: a quick creation with models (I-10b) writes one event per compatibility.
-      for (let start = 0; start < events.length; start += 500) await tx.compatibilityEvent.createMany({ data: events.slice(start, start + 500).map(event => ({
-        ownerId, operationId, setId: event.setId, actorId: ownerId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
-        before: event.before === undefined ? Prisma.DbNull : json(event.before), after: json(event.after),
-      })) });
+      await writeDictionaryEvents(tx, ownerId, operationId, events);
       return { result: JSON.parse(JSON.stringify(result)) as T, idempotent: false };
     }, { timeout: 30000 });
   };

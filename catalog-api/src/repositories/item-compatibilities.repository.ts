@@ -11,7 +11,7 @@ import { attributesOf, searchNormalize } from "../services/inventory-v2";
 import { modelMatcher } from "../services/model-match";
 
 type Tx = Prisma.TransactionClient;
-type EventDraft = { setId?: string; entityKind: string; entityId: string; eventType: string; before?: unknown; after: unknown };
+export type EventDraft = { setId?: string; entityKind: string; entityId: string; eventType: string; before?: unknown; after: unknown };
 type Write = <T extends object>(ownerId: string, operationId: string, resourceKind: string, resourceId: string, input: unknown, locks: "group",
   work: (tx: Tx) => Promise<{ result: T; events?: EventDraft[] }>) => Promise<{ result: T; idempotent: boolean }>;
 type Read = <T>(work: (tx: Tx) => Promise<T>) => Promise<T>;
@@ -142,6 +142,11 @@ async function resolveModels(tx: Tx, ownerId: string, inputs: CompatibleModelInp
   const pending = [...new Set(idOf.values())].filter(id => !views.has(id));
   if (pending.length) await load(pending);
   return { models: inputs.map(input => views.get(idOf.get(input)!)!), createdBrands, createdModels };
+}
+/** F4-2: the model of a device received for repair, by brand and name, reused or created as in I-10b. The caller holds the compatibility lock and writes the events after its receipt. */
+export async function findOrCreateModel(tx: Tx, ownerId: string, input: { brandName: string; modelName: string }, fail: Fail) {
+  const events: EventDraft[] = [], { models } = await resolveModels(tx, ownerId, [input], events, fail);
+  return { modelId: models[0]!.modelId, events };
 }
 /** What a compatibility added by the owner keeps: VERIFIED with the seller's test. */
 const verifiedBy = (ownerId: string, now: Date) => ({ status: "VERIFIED" as const, evidenceType: SIMPLE_EVIDENCE.evidenceType, evidenceReference: null, note: SIMPLE_EVIDENCE.note, reviewReason: null, verifiedAt: now, verifiedById: ownerId, updatedById: ownerId });
