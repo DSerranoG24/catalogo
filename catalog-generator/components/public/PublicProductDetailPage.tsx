@@ -94,7 +94,7 @@ export default function PublicProductDetailPage({
           <span aria-hidden="true">←</span> Volver a {catalog.name}
         </Link>
         <div className={`mt-5 border-y py-2.5 text-[10px] font-semibold uppercase ${isTech ? "border-[var(--catalog-border-subtle,#26394a)] text-[var(--catalog-text-muted,#a9bccd)]" : "border-[var(--catalog-border-subtle,#e5d9d0)] text-[var(--catalog-text-muted,#766b64)]"}`}>
-          <span className="inline-flex items-center gap-2">{catalog.logoUrl && <img src={catalog.logoUrl} alt="" className="size-8 rounded-full bg-[var(--catalog-surface,#ffffff)] object-contain" />}<span>{catalog.name}</span></span><span className="px-2 text-[var(--catalog-primary,#bd4d36)]">/</span><span>{product.category?.name || "Producto"}</span>
+          <span className="inline-flex items-center gap-2">{catalog.logoUrl && <img decoding="async" src={catalog.logoUrl} alt="" className="size-8 rounded-full bg-[var(--catalog-surface,#ffffff)] object-contain" />}<span>{catalog.name}</span></span><span className="px-2 text-[var(--catalog-primary,#bd4d36)]">/</span><span>{product.category?.name || "Producto"}</span>
         </div>
 
         <section className="grid gap-8 pb-8 pt-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)] lg:gap-14 lg:pt-10">
@@ -114,7 +114,7 @@ export default function PublicProductDetailPage({
               <div className="mt-3 flex gap-2 overflow-x-auto">
                 {shown.images.map((item, index) => (
                   <button key={item.id} type="button" onClick={() => setSelectedImage(index)} aria-label={`Ver fotografía ${index + 1}`} aria-pressed={selectedImage === index} className={`relative size-16 shrink-0 overflow-hidden border-2 ${selectedImage === index ? "border-[var(--catalog-border,#bd4d36)]" : "border-transparent"}`}>
-                    <Image src={item.url} alt={item.alt || `${productName}, foto ${index + 1}`} fill unoptimized sizes="64px" className="object-cover" />
+                    <Image src={item.thumbUrl ?? item.url} alt={item.alt || `${productName}, foto ${index + 1}`} fill unoptimized sizes="64px" className="object-cover" />
                   </button>
                 ))}
               </div>

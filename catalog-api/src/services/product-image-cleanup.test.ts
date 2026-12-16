@@ -77,8 +77,17 @@ test("worker removes logos, banners, inventory photos and general photos (I-8a) 
     assert.equal(await runProductImageCleanupBatch(storage, f.database), false, `${table} still uses it`);
     assert.deepEqual([removed, f.tasks.length], [[], 1]);
     delete f.used[table]; f.tasks[0].nextAttemptAt = new Date(0);
-    assert.equal(await runProductImageCleanupBatch(storage, f.database), true); assert.deepEqual([removed, f.tasks.length], [[other], 0]);
+    assert.equal(await runProductImageCleanupBatch(storage, f.database), true); assert.deepEqual([removed, f.tasks.length], [table === "catalogBanner" ? [other] : [other, other.replace(".jpg", ".thumb.jpg")], 0], "P-1: with its thumbnail");
   }
+});
+
+test("P-1: an orphan thumbnail is removed by itself, and never while its photo is used", async () => {
+  const photo = `${catalogId}/inventory/${folderId}/${fileId}.webp`, thumbnail = photo.replace(".webp", ".thumb.webp");
+  const f = fixture(); f.queue(); f.tasks[0].path = thumbnail; f.used.inventoryItemImage = photo;
+  const removed: string[] = [], storage = { remove: async (paths: string[]) => { removed.push(...paths); } };
+  assert.equal(await runProductImageCleanupBatch(storage, f.database), false); assert.deepEqual(removed, []);
+  delete f.used.inventoryItemImage; f.tasks[0].nextAttemptAt = new Date(0);
+  assert.equal(await runProductImageCleanupBatch(storage, f.database), true); assert.deepEqual(removed, [thumbnail]);
 });
 
 test("worker retains invalid, foreign, wrong-bucket or still-referenced tasks without touching Storage", async () => {

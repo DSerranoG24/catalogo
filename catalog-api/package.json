@@ -38,6 +38,7 @@
     "test:public-store-postgres": "node dist/scripts/verify-public-store-postgres.js",
     "test:store-inventory-postgres": "node dist/scripts/verify-store-inventory-postgres.js",
     "test:store-visibility-postgres": "node dist/scripts/verify-store-visibility-postgres.js",
+    "test:recompress-photos-postgres": "node dist/scripts/verify-recompress-photos-postgres.js",
     "test:owner-store-postgres": "node dist/scripts/verify-owner-store-postgres.js",
     "test:business-profile-postgres": "node dist/scripts/verify-business-profile-postgres.js",
     "test:offers-postgres": "node dist/scripts/verify-offers-postgres.js",

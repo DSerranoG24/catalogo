@@ -31,7 +31,7 @@ async function main() {
     const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; next(); return undefined; };
     const sign = async (paths: string[]) => new Map(paths.map(path => [path, `https://example.invalid/${path}`]));
     const DAY = "2026-12-08";
-    const publicStore = makePublicStoreController({ catalog: id => findStoreCatalog(id, db), references: id => findStoreReferences(id, db), reference: (id, product) => findStoreReference(id, product, db), quote: (id, items, day) => quoteVariantCart(id, items, day, db), signAll: sign, today: () => DAY });
+    const publicStore = makePublicStoreController({ catalog: id => findStoreCatalog(id, db), references: id => findStoreReferences(id, db), reference: (id, product) => findStoreReference(id, product, db), quote: (id, items, day) => quoteVariantCart(id, items, day, db), signAll: sign, signThumbnails: sign, today: () => DAY });
     const app = express().use(express.json());
     app.use("/store", makeOwnerStoreRouter(makeOwnerStoreRepository(db, () => DAY), auth, sign));
     app.use("/inventory", makeInventoryV2Router(makeInventoryV2Repository(db), auth, sign));

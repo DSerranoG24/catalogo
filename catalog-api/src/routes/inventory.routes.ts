@@ -6,9 +6,9 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import { inventoryItemSchema, inventoryMovementSchema, inventoryPageSchema } from "../schemas/inventory.schema";
 import * as inventory from "../repositories/inventory.repository";
 import { withImageUrls } from "./inventory-v2.routes";
-import { createProductImageSignedUrls } from "../services/storage.service";
+import { createThumbnailSignedUrls } from "../services/storage.service";
 
-export function makeInventoryRouter(repository = inventory, authentication = authenticate, sign = createProductImageSignedUrls) {
+export function makeInventoryRouter(repository = inventory, authentication = authenticate, sign = createThumbnailSignedUrls) {
 const router = Router();
 router.use(authentication);
 for (const operation of ["list", "create", "history", "move"] as const) {

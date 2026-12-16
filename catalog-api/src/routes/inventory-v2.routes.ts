@@ -11,8 +11,8 @@ import {
 } from "../schemas/inventory-v2.schema";
 import { VARIANT_MODELS_MAX } from "../services/item-compatibilities";
 import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository } from "../repositories/inventory-v2.repository";
-import { createProductImageSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
-import { upload } from "../middlewares/upload.middleware";
+import { createThumbnailSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
+import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
 import { detectImageMimeType } from "../utils/image-validation";
 
 /**
@@ -76,7 +76,8 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   IMAGE_LIMIT: [409, "El producto ya tiene 8 fotos para todas las variantes. Quita una antes de agregar otra."],
   IMAGE_LIST_CHANGED: [409, "Las fotos cambiaron. Recarga la ficha antes de ordenarlas."],
   IMAGE_REQUIRED: [400, "Elige una foto."],
-  IMAGE_INVALID: [400, "La foto debe ser JPG, PNG o WebP de hasta 5 MB."],
+  IMAGE_INVALID: [400, "La foto debe ser JPG, PNG o WebP."],
+  IMAGE_TOO_LARGE: [413, PHOTO_TOO_LARGE_MESSAGE],
   IMAGE_UPLOAD_FAILED: [503, "No se pudo subir la foto. Intenta de nuevo."],
   // I-10: «También sirve para» (contract 9.15).
   COMPATIBILITY_LIMIT: [400, `Puedes agregar o quitar un modelo en hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
@@ -87,7 +88,10 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
 };
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
-/** Replaces every imagePath (private storage path) with imageUrl, signed in one call. A failed signature leaves null. */
+/**
+ * Replaces every imagePath (private storage path) with imageUrl, signed in one call. A failed signature leaves null. P-1: the panel only
+ * shows small photos (lists, chips and the grids of the ficha, of up to 200 px), so imageUrl is the one of the thumbnail.
+ */
 export async function withImageUrls(value: unknown, sign: Signer): Promise<unknown> {
   const paths: string[] = [];
   const collect = (node: unknown) => {
@@ -106,10 +110,10 @@ export async function withImageUrls(value: unknown, sign: Signer): Promise<unkno
 }
 
 /** I-8a: where the route keeps a file before the receipt is written. Tests replace it. */
-export type PhotoFiles = { upload: (buffer: Buffer, path: string, contentType: string) => Promise<unknown>; remove: (path: string) => Promise<unknown> };
+export type PhotoFiles = { upload: (buffer: Buffer, path: string, contentType: string, thumbnail?: Buffer) => Promise<unknown>; remove: (path: string) => Promise<unknown> };
 const storageFiles: PhotoFiles = { upload: uploadInventoryImage, remove: deleteProductImageFile };
 
-export function makeInventoryV2Router(repository: InventoryV2Repository = makeInventoryV2Repository(), authentication = authenticate, sign: Signer = createProductImageSignedUrls, files: PhotoFiles = storageFiles) {
+export function makeInventoryV2Router(repository: InventoryV2Repository = makeInventoryV2Repository(), authentication = authenticate, sign: Signer = createThumbnailSignedUrls, files: PhotoFiles = storageFiles) {
   const router = Router();
   const body = express.json({ limit: "64kb" });
   const route = (work: (owner: string, req: AuthenticatedRequest) => Promise<unknown>, query = false) => async (req: AuthenticatedRequest, res: Response) => {
@@ -200,7 +204,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.get("/units/:id", authentication, route((owner, req) => repository.getUnit(owner, id(req))));
 
   // I-8a: photos (contract 9.12). A multer error (type, size) answers in Spanish here, not in the general handler.
-  const photo = (req: AuthenticatedRequest, res: Response, next: NextFunction) => upload.single("image")(req, res, error => {
+  const photo = (req: AuthenticatedRequest, res: Response, next: NextFunction) => uploadPhoto(req, res, error => {
     if (!error) return next();
     res.set("Cache-Control", "private, no-store");
     return res.status(400).json({ error: "IMAGE_INVALID", message: INVENTORY_V2_ERRORS.IMAGE_INVALID![1] });
@@ -213,7 +217,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
     if (detectImageMimeType(file.buffer) !== file.mimetype) throw new InventoryV2Error("IMAGE_INVALID");
     // The file goes to Storage first, under the account and the reference; the receipt names it. A replay keeps the first file.
     const storagePath = `${owner}/inventory/products/${id(req)}/${randomUUID()}.${file.mimetype.split("/")[1]}`;
-    try { await files.upload(file.buffer, storagePath, file.mimetype); } catch { throw new InventoryV2Error("IMAGE_UPLOAD_FAILED"); }
+    try { await files.upload(file.buffer, storagePath, file.mimetype, (req as PhotoRequest).thumbnail); } catch { throw new InventoryV2Error("IMAGE_UPLOAD_FAILED"); }
     let reply: Awaited<ReturnType<InventoryV2Repository["addGeneralPhoto"]>>;
     try {
       reply = await repository.addGeneralPhoto(owner, id(req), { operationId: input.operationId, alt: input.alt, fileHash: createHash("sha256").update(file.buffer).digest("hex") }, storagePath);

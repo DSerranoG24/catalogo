@@ -415,7 +415,7 @@ test("I-8a: a general photo goes to Storage under the account and the reference;
     files.length = 0; const before = calls.length;
     const fake = await send(Buffer.from("no es una imagen"), "image/png", { operationId: crypto.randomUUID() });
     const gif = await send(png, "image/gif", { operationId: crypto.randomUUID() });
-    assert.deepEqual([fake.status, fake.body.error, gif.status, gif.body.error, gif.body.message], [400, "IMAGE_INVALID", 400, "IMAGE_INVALID", "La foto debe ser JPG, PNG o WebP de hasta 5 MB."]);
+    assert.deepEqual([fake.status, fake.body.error, gif.status, gif.body.error, gif.body.message], [400, "IMAGE_INVALID", 400, "IMAGE_INVALID", "La foto debe ser JPG, PNG o WebP."]);
     assert.deepEqual([files, calls.length], [[], before]);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });

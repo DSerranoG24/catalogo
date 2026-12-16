@@ -367,7 +367,9 @@ const ERRORS = {
   IMAGE_LIMIT: { title: "Ya tiene 8 fotos", detail: "Quita una antes de subir otra.", action: null },
   IMAGE_LIST_CHANGED: { title: "Las fotos cambiaron", detail: "Otra pestaña las modificó. Recarga el producto y vuelve a ordenarlas.", action: "reload" },
   IMAGE_REQUIRED: { title: "Elige una foto", detail: "No llegó ninguna foto.", action: null },
-  IMAGE_INVALID: { title: "Esa foto no sirve", detail: "La foto debe ser JPG, PNG o WebP de hasta 5 MB.", action: null },
+  IMAGE_INVALID: { title: "Esa foto no sirve", detail: "La foto debe ser JPG, PNG o WebP.", action: null },
+  // P-1: the panel reduces the photos, so only a page opened before it (or another program) sends one this heavy.
+  IMAGE_TOO_LARGE: { title: "La foto pesa demasiado", detail: "Pesa más de 1,5 MB. Recarga la página y vuelve a elegirla: el panel la reduce antes de subirla.", action: "reload" },
   IMAGE_UPLOAD_FAILED: { title: "No se pudo subir la foto", detail: "Reintenta en un momento: no se guardó nada.", action: "retry" },
   SKU_TAKEN: { title: "Ese SKU ya está en uso", detail: "Cada variante necesita un SKU distinto en tu inventario.", action: null },
   BARCODE_TAKEN: { title: "Ese código de barras ya está en uso", detail: "Otro producto de tu inventario ya lo tiene.", action: null },

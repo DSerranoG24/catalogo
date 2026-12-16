@@ -1,4 +1,55 @@
-# Carga de productos por fotografías
+# Fotos de productos
+
+## P-1: fotos ligeras (rama `p-1`, sin publicar, sin migración)
+
+Supabase restringió el proyecto por pasar los 5 GB de egress del mes. Causas: fotos de 1,2 MB en promedio mostradas en recuadros de 50 a 200 px, y una URL firmada distinta en cada respuesta, así que el navegador volvía a descargar todo en cada visita.
+
+### Cómo funciona
+
+| Parte | Regla |
+|---|---|
+| Al subir | El navegador reduce la foto antes de enviarla ([photo-compress.mjs](../catalog-generator/lib/photo-compress.mjs)): WebP, o JPEG si no escribe WebP; lado mayor de 1600 px; calidad 0,8, que baja hasta 0,4 y después reduce el lado hasta quedar en 300 KB o menos. Acepta archivos de hasta 20 MB y 40 megapíxeles. |
+| Miniatura | 400 px y 40 KB como máximo, del mismo tipo que la foto. Se guarda al lado con el nombre derivado: `<uuid>.webp` → `<uuid>.thumb.webp`. Ninguna columna la guarda. |
+| Logo | 800 px, en PNG si tiene transparencia o en JPEG si no: el PDF de las cotizaciones no lee WebP. Con miniatura. |
+| Banner | Como una foto, sin miniatura: siempre se muestra grande. |
+| Metadatos | La foto se vuelve a codificar: no se guardan el lugar, la fecha ni el modelo del teléfono. La orientación se aplica a la imagen. |
+| API | Campos `image` y `thumbnail` (opcional). Más de 1,5 MB: 413 `IMAGE_TOO_LARGE` con un mensaje en español. Una miniatura que no sea una imagen del mismo tipo, de hasta 400 px y 150 KB, se ignora. Si la miniatura no se puede guardar, la foto se guarda igual. |
+| Qué se muestra | Miniatura en Inventario, Vender, Catálogo, vista previa, tarjetas de la tienda, carrito, logos y tira de fotos del producto. Foto grande solo en el detalle público, y en los banners. Si una foto no tiene miniatura, se usa la foto. |
+| URL firmada | La misma todo el día ([photo-urls.ts](../catalog-api/src/services/photo-urls.ts)): cambia a las 3:00 a. m. de Bogotá y caduca una hora después. Vive en la memoria de la API: si Render la reinicia, las fotos se descargan una vez más. |
+| Caché | `Cache-Control` de 24 horas al subir, igual que la URL. Más no ahorraría nada. |
+| Carga diferida | `loading="lazy"` y `decoding="async"` en las fotos de las listas. |
+| Borrado | La cola de limpieza, los huérfanos de `/admin` y el cierre de cuenta tratan la foto y su miniatura juntas. |
+
+El bucket `product-images` sigue privado, y las rutas solo llevan identificadores. Servicio técnico (F4) puede usar este mismo mecanismo.
+
+### Medición
+
+Con Chrome, la API y PostgreSQL locales y un Storage simulado que cuenta los bytes: 60 productos con foto de 1,17 MB, uno de ellos con 67 variantes ([measure-light-photos.mjs](../catalog-generator/scripts/measure-light-photos.mjs)). «Después» supone el peor caso: cada foto con 300 KB y cada miniatura con 40 KB. Cada celda es: al abrir / al recorrerla toda / en la segunda visita del día.
+
+| Pantalla | Antes | Después |
+|---|---|---|
+| Inventario (24 productos) | 12,9 / 28,2 / 28,2 MB | 0,5 / 1,0 / 0 MB |
+| Ficha con 67 variantes | 12,9 / 35,2 / 35,2 MB | 0,4 / 1,1 / 0 MB |
+| Vender | 24,7 / 28,2 / 28,2 MB | 0,9 / 1,0 / 0 MB |
+| Catálogo con vista previa | 17,6 / 42,3 / 35,2 MB | 0,6 / 0,6 / 0,8 MB |
+| Tienda en el celular | 7,0 / 25,8 / 25,8 MB | 0,5 / 1,2 / 0 MB |
+| Un producto de la tienda | 2,3 / 2,3 / 2,3 MB | 0,3 / 0,3 / 0 MB |
+
+En Catálogo, la vista previa carga al bajar: en esta medición parte de ella cayó en la segunda visita. Las dos juntas suman 1,5 MB, frente a 77,5 MB. La fila del producto «antes» se calculó con el logo y una foto del mismo peso.
+
+### Fotos anteriores a P-1
+
+Las reduce el dueño con un script: [despliegue de P-1](despliegue-p-1.md).
+
+### Pruebas
+
+- `npm.cmd test` de la API: URL estables, nombres de miniatura, rechazo de archivos grandes, cola de limpieza y huérfanos. Del panel: `verify-photo-compress.mjs`.
+- `npm.cmd run test:recompress-photos-postgres` (API): el script completo con un corte, la cola de borrado y el cierre de cuenta.
+- `npm.cmd run test:light-photos-browser` (panel): subida de una foto de 5 MB en Chrome, listas, segunda visita y API anterior. Pide la URL local por la entrada estándar, como los ensayos de PostgreSQL.
+
+---
+
+# Historial: carga de productos por fotografías
 
 > Desde C-6, esta función no tiene pantalla: los productos se manejan en Inventario. Su API se retira en C-8 ([contrato de catálogo](catalog-contract.md)). Este documento queda como historial.
 

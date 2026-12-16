@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Star, Trash2, Upload } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { cardPhoto, inventoryFailure, photoAlt, photoImpactText, variantLabel, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { PhotoError } from "@/lib/photo-compress.mjs";
+import { uploadProductPhoto } from "@/lib/photo-upload";
 import { Thumb, ghost, secondary, type useInventoryCommand } from "./shared";
 
 // I-8a (docs/inventory-v2-contract.md 9.12): the general photos of a product and the photos of one variant. A variant with photos of
@@ -15,7 +17,7 @@ const GENERAL_MAX = 8;
 const VARIANT_MAX = 8;
 const heading = "text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]";
 const ACCEPT = "image/jpeg,image/png,image/webp";
-const errorText = (cause: unknown) => { const failure = inventoryFailure(cause); return `${failure.title}. ${failure.detail}`; };
+const errorText = (cause: unknown) => { if (cause instanceof PhotoError) return cause.message; const failure = inventoryFailure(cause); return `${failure.title}. ${failure.detail}`; };
 
 /** Asks the server what deleting a photo would do, then confirms. */
 function useRemoval(impactPath: (id: string) => string) {
@@ -40,14 +42,10 @@ function RemoveConfirm({ text, onConfirm, onCancel, busy }: { text: string; onCo
   </div>;
 }
 
-/** Uploads files one by one; on the I-8a route each with its own operation (a retry of the same file does not duplicate it). */
+/** Reduces (P-1) and uploads files one by one; on the I-8a route each with its own operation (a retry of the same file does not duplicate it). */
 async function uploadAll(files: File[], path: string, extra: (index: number) => Record<string, string>, operation: boolean) {
   for (const [index, file] of files.entries()) {
-    const body = new FormData();
-    if (operation) { body.append("operationId", crypto.randomUUID()); body.append("requestId", crypto.randomUUID()); }
-    for (const [key, value] of Object.entries(extra(index))) body.append(key, value);
-    body.append("image", file);
-    await apiRequest(path, { method: "POST", body });
+    await uploadProductPhoto(path, file, { ...(operation ? { operationId: crypto.randomUUID(), requestId: crypto.randomUUID() } : {}), ...extra(index) });
   }
 }
 

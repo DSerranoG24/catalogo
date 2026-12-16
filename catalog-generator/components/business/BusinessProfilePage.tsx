@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { PhotoError, preparePhoto } from "@/lib/photo-compress.mjs";
+import { appendPhoto, sendPhotoForm } from "@/lib/photo-upload";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type HTMLInputTypeAttribute, type ReactNode } from "react";
 import { FileText, HandCoins, ImagePlus, ShoppingBag, Tag } from "lucide-react";
 import { field, label, Notice, primary, secondary } from "@/components/inventory-v2/shared";
@@ -59,17 +61,17 @@ export default function BusinessProfilePage() {
   function pick(file?: File) {
     if (picker.current) picker.current.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) { setLogoFailure({ text: "Elige una imagen PNG, JPG o WebP, de hasta 5 MB." }); return; }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { setLogoFailure({ text: "Elige una imagen PNG, JPG o WebP." }); return; }
     setLogoFailure(null); setNotice(""); setLogo({ file, url: URL.createObjectURL(file), operationId: crypto.randomUUID() });
   }
   async function saveLogo(version: number, change: LogoChange) {
     setLogoBusy(true); setLogoFailure(null);
     try {
       let body: FormData | string = JSON.stringify({ operationId: change.operationId, expectedVersion: version });
-      if (change.file) { body = new FormData(); body.set("operationId", change.operationId); body.set("expectedVersion", String(version)); body.set("image", change.file); }
-      setData(parseSavedBusiness(await apiRequest<unknown>("/business-profile/logo", { method: change.file ? "POST" : "DELETE", body })));
+      if (change.file) { body = new FormData(); body.set("operationId", change.operationId); body.set("expectedVersion", String(version)); appendPhoto(body, await preparePhoto(change.file, "logo")); }
+      setData(parseSavedBusiness(body instanceof FormData ? await sendPhotoForm<unknown>("/business-profile/logo", body) : await apiRequest<unknown>("/business-profile/logo", { method: "DELETE", body })));
       setLogo(null); setNotice("Datos guardados. Ya se usan en todo el panel y en tu tienda.");
-    } catch (error) { const { title, detail, action } = businessFailure(error); setLogoFailure({ text: `Los demás datos están guardados, pero el logo no. ${title}. ${action === "retry" ? "Pulsa «Guardar» para intentarlo otra vez." : action === "reload" ? "Recarga la página." : detail}`, reload: action === "reload" }); }
+    } catch (error) { const { title, detail, action } = error instanceof PhotoError ? { title: "No se pudo preparar la imagen", detail: error.message, action: null } : businessFailure(error); setLogoFailure({ text: `Los demás datos están guardados, pero el logo no. ${title}. ${action === "retry" ? "Pulsa «Guardar» para intentarlo otra vez." : action === "reload" ? "Recarga la página." : detail}`, reload: action === "reload" }); }
     finally { setLogoBusy(false); }
   }
   async function save(event: FormEvent) {
@@ -105,7 +107,7 @@ export default function BusinessProfilePage() {
         <Card title="Identidad" text="Cómo te reconocen tus clientes.">
           <div className="flex min-w-0 flex-wrap items-center gap-4 sm:col-span-2"><div data-business-logo className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-2xl border border-[var(--vy-border)] bg-[#F8FAFF]">
             {shownLogo ? <Image src={shownLogo} alt="Logo del negocio" width={80} height={80} unoptimized className="size-full object-contain" /> : <ImagePlus aria-hidden="true" className="size-7 text-[#7A879F]" />}</div>
-            <div className="min-w-0 flex-1 basis-52"><p className="font-semibold text-[var(--vy-text)]">Logo</p><p className={muted}>{logo ? "Se cambia cuando guardes." : "PNG, JPG o WebP, de hasta 5 MB. En las cotizaciones solo sale si es PNG o JPG."}</p></div>
+            <div className="min-w-0 flex-1 basis-52"><p className="font-semibold text-[var(--vy-text)]">Logo</p><p className={muted}>{logo ? "Se cambia cuando guardes." : "PNG, JPG o WebP. Se reduce sola antes de subir."}</p></div>
             <div className="flex flex-wrap gap-2"><input ref={picker} id="business-logo-file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Archivo del logo" tabIndex={-1} className="sr-only" onChange={event => pick(event.target.files?.[0])} />
               <button type="button" disabled={Boolean(busy)} onClick={() => picker.current?.click()} className={secondary}>{shownLogo ? "Cambiar logo" : "Elegir logo"}</button>
               {logo ? <button type="button" disabled={Boolean(busy)} onClick={() => { setLogo(null); setLogoFailure(null); }} className={secondary}>Deshacer</button>

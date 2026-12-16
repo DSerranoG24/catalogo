@@ -33,7 +33,7 @@ export const ProductSearch = forwardRef<HTMLInputElement, { value: string; onCha
 function Thumb({ name, size = "lg", url = null }: { name: string; size?: "lg" | "sm"; url?: string | null }) {
   const box = size === "lg" ? "h-24 w-full text-3xl" : "size-12 text-lg";
   // eslint-disable-next-line @next/next/no-img-element -- signed private URLs of the API; next/image would need every Storage host configured.
-  if (url) return <img src={url} alt="" loading="lazy" className={`shrink-0 rounded-2xl bg-[#EEF3FF] object-contain ${box}`} />;
+  if (url) return <img loading="lazy" decoding="async" src={url} alt="" className={`shrink-0 rounded-2xl bg-[#EEF3FF] object-contain ${box}`} />;
   return <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-2xl bg-[linear-gradient(135deg,#EEF3FF,#DCE6FF)] font-bold text-[var(--vy-blue-600)] ${box}`}>
     {name.trim().charAt(0).toUpperCase() || <Package className="size-6" />}</span>;
 }

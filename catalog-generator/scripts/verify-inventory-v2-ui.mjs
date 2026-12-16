@@ -155,7 +155,7 @@ console.log("PASS store labels and messages, offer states, pause warning and off
   assert.equal(photoImpactText({ variantsWithoutPhoto: 3, variantsLeavingStore: 2, referenceLeavesStore: false }), "3 variantes se quedan sin foto; 2 salen de la tienda.");
   assert.equal(photoImpactText({ variantsWithoutPhoto: 2, variantsLeavingStore: 2, referenceLeavesStore: true }), "2 variantes se quedan sin foto y el producto sale de la tienda.");
   assert.equal(photoImpactText(null), "Ninguna variante se queda sin foto.");
-  for (const code of ["IMAGE_LIMIT", "IMAGE_LIST_CHANGED", "IMAGE_REQUIRED", "IMAGE_INVALID", "IMAGE_UPLOAD_FAILED", "IMAGE_NOT_FOUND"]) {
+  for (const code of ["IMAGE_LIMIT", "IMAGE_LIST_CHANGED", "IMAGE_REQUIRED", "IMAGE_INVALID", "IMAGE_TOO_LARGE", "IMAGE_UPLOAD_FAILED", "IMAGE_NOT_FOUND"]) {
     const failure = inventoryFailure({ status: 409, code });
     assert.ok(failure.title && !/IMAGE_/.test(JSON.stringify(failure)), code);
   }

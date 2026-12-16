@@ -2,7 +2,7 @@ import { Router, type Response, type NextFunction, type Request } from "express"
 import { z, ZodError } from "zod";
 import { MulterError } from "multer";
 import type { AuthenticatedRequest } from "../types/auth.types";
-import { upload, validateImageContent, validateBannerDimensions } from "../middlewares/upload.middleware";
+import { uploadPhoto, validateImageContent, validateBannerDimensions } from "../middlewares/upload.middleware";
 import { createBannerSchema, updateBannerSchema, bannerOrderSchema } from "../schemas/catalog-banner.schema";
 import type { BannerService } from "../services/catalog-banner.service";
 
@@ -29,12 +29,12 @@ export function makeBannerRouter(service: BannerService) {
   };
   router.get("/", handle(async (_req, res, userId, catalogId) => res.json({ success: true, banners: await service.list(catalogId, userId) })));
   router.put("/order", handle(async (req, res, userId, catalogId) => res.json({ success: true, result: await service.reorder(catalogId, userId, bannerOrderSchema.parse(req.body).ids) })));
-  router.post("/", upload.single("image"), validateImageContent, validateBannerDimensions, handle(async (req, res, userId, catalogId) => {
+  router.post("/", uploadPhoto, validateImageContent, validateBannerDimensions, handle(async (req, res, userId, catalogId) => {
     if (!req.file) throw new Error("BANNER_IMAGE_REQUIRED");
     const data = createBannerSchema.parse(multipartBody(req.body, Boolean(req.is("multipart/form-data"))));
     return res.status(201).json({ success: true, banner: await service.save(catalogId, userId, undefined, data, req.file) });
   }));
-  router.put("/:bannerId", upload.single("image"), validateImageContent, validateBannerDimensions, handle(async (req, res, userId, catalogId) => {
+  router.put("/:bannerId", uploadPhoto, validateImageContent, validateBannerDimensions, handle(async (req, res, userId, catalogId) => {
     const id = z.string().uuid().parse(req.params.bannerId);
     const data = updateBannerSchema.parse(multipartBody(req.body, Boolean(req.is("multipart/form-data"))));
     return res.json({ success: true, banner: await service.save(catalogId, userId, id, data, req.file) });
@@ -54,7 +54,7 @@ export function makeBannerRouter(service: BannerService) {
     };
     const invalidUpload = error instanceof MulterError || (typeof error === "object" && error !== null && "code" in error && error.code === "INVALID_IMAGE_TYPE");
     const status = code.endsWith("NOT_FOUND") ? 404 : code === "BANNER_LIMIT" || code === "BANNER_POSITION_OCCUPIED" || code === "CATALOG_ARCHIVED" ? 409 : error instanceof ZodError || code in messages || invalidUpload ? 400 : 500;
-    res.status(status).json({ success: false, message: messages[code] ?? (status === 400 ? "Revisa los datos y la imagen del banner (máximo 5 MiB)." : "No se pudo guardar el banner.") });
+    res.status(status).json({ success: false, message: messages[code] ?? (status === 400 ? "Revisa los datos y la imagen del banner (máximo 1,5 MB)." : "No se pudo guardar el banner.") });
   });
   return router;
 }

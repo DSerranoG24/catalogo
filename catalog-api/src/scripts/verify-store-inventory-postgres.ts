@@ -251,7 +251,7 @@ async function main() {
       const timed = async (path: string, body?: object) => { const times: number[] = []; let answer!: Answer; for (let run = 0; run < 5; run++) { const start = performance.now(); answer = body ? await post(path, body) : await read(path); times.push(performance.now() - start); assert.equal(answer.status, 200, answer.text.slice(0, 200)); } times.sort((a, b) => a - b); return { ms: Math.round(times[2]!), answer }; };
       storage.calls.sign = 0;
       const whole = await timed(big.catalog.publicId);
-      assert.equal(storage.calls.sign / 5, REFERENCES / 500, "one signature batch per 500 photos");
+      assert.equal(storage.calls.sign, REFERENCES / 500, "one signature batch per 500 photos, and only in the first of the five reads (P-1)");
       const reference = whole.answer.body.catalog.products[0];
       const detail = await timed(`${big.catalog.publicId}/products/${reference.id}`);
       const variants = detail.answer.body.product.variants as { id: string; price: string }[];

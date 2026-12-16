@@ -63,16 +63,16 @@ async function main() {
       // Each variant is born with its own reference (the default of inventory_items.productId); the store shows the references.
       const ofItem = (result: Awaited<ReturnType<typeof store>>, source: { productId: string }) => result.products.find(row => row.id === source.productId);
       storage.calls.sign = 0;
-      const complete = await store(shop);
-      assert.equal(complete.status, 200);
-      assert.equal(complete.products.length, 2);
-      assert.ok(complete.products.every(row => (row.images as unknown[]).length === 1));
-      assert.equal(storage.calls.sign, 1, "una llamada de firma por lectura de la tienda");
       storage.objects.delete(plainItem.path);
       const result = await store(shop);
       assert.equal(result.status, 200, "una foto que falta en Storage no cierra la tienda");
       assert.deepEqual(ofItem(result, plainItem)?.images, []);
       assert.equal((ofItem(result, offerItem)?.images as unknown[]).length, 1);
+      assert.equal(result.products.length, 2);
+      // P-1: the thumbnails in one call and, for the photos without one, another. Then the URLs are remembered.
+      assert.equal(storage.calls.sign, 2, "dos llamadas de firma en la primera lectura de la tienda");
+      assert.deepEqual(ofItem(await store(shop), offerItem)?.images, ofItem(result, offerItem)?.images, "la misma URL");
+      assert.equal(storage.calls.sign, 2, "ninguna firma más en la segunda lectura");
       storage.objects.add(plainItem.path);
     });
 

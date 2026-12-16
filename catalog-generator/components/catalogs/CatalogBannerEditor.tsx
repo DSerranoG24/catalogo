@@ -6,7 +6,7 @@ import { Input, Textarea } from "@/components/ui/Input";
 import { apiRequest } from "@/lib/api";
 import { parseStoreProducts } from "@/lib/owner-store-ui.mjs";
 import { safeExternalUrl, type CatalogBanner } from "@/lib/catalog-highlights";
-import { compressProductPhoto } from "@/lib/compress-product-photo";
+import { preparePhoto } from "@/lib/photo-compress.mjs";
 
 export default function CatalogBannerEditor({ banner, categories, disabled, onSave, onCancel }: {
   banner: CatalogBanner | null; categories: { id: string; name: string }[]; disabled: boolean;
@@ -45,7 +45,7 @@ export default function CatalogBannerEditor({ banner, categories, disabled, onSa
     if (!image || preparing || disabled) return;
     setPreparing(true); setError("");
     try {
-      const prepared = await compressProductPhoto(image, { maxDimension: 2400 });
+      const { image: prepared } = await preparePhoto(image, "banner");
       if (!mounted.current) return;
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
       objectUrl.current = URL.createObjectURL(prepared); setPreview(objectUrl.current); setFile(prepared);

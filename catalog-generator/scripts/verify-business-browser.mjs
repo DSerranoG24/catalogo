@@ -111,7 +111,7 @@ try {
       await pick("text/plain"); await waitText("Elige una imagen PNG, JPG o WebP", "[data-logo-failure]"); await pick(); await waitText("Se cambia cuando guardes."); await press("Deshacer"); await pick(); await waitText("Tienes cambios sin guardar.", "[data-business-notice]");
       await fill("#business-phone", "601 234 5678"); failLogo = true; await press("Guardar"); await waitText("Los demás datos están guardados, pero el logo no.", "[data-logo-failure]"); assert.deepEqual([ficha.phone, ficha.logoUrl], ["601 234 5678", svg]);
       const before = puts().length; await press("Guardar"); await saved(); const logos = mutations.filter(x => x.path.endsWith("/logo"));
-      assert.deepEqual([puts().length, logos.length, logos[0].body.operationId === logos[1].body.operationId, logos[1].body.image, ficha.logoUrl !== svg], [before, 2, true, "image/png:true", true], "only the logo is sent again");
+      assert.deepEqual([puts().length, logos.length, logos[0].body.operationId === logos[1].body.operationId, logos[1].body.image, ficha.logoUrl !== svg], [before, 2, true, "image/jpeg:true", true], "only the logo is sent again, as JPEG: it has no transparency (P-1)");
       await press("Quitar"); await press("Guardar"); await saved(); assert.equal(ficha.logoUrl, null); assert.equal(await exists("[data-business-logo] img"), false);
       checks.push(`${width}: the logo is chosen, changed and removed with «Guardar»; its failure keeps the rest and is repeated alone`);
 

@@ -1,6 +1,6 @@
 import { findCatalogsByUser, updateCatalog } from "../repositories/catalog.repository";
 import { datosDelNegocio, withBusiness } from "../repositories/business-profile.repository";
-import { createProductImageSignedUrl } from "./storage.service";
+import { createThumbnailSignedUrls } from "./storage.service";
 
 type CatalogTemplate = string;
 
@@ -49,6 +49,6 @@ export async function updateCatalogService(
 }
 
 export async function signCatalogLogo<T extends { logoUrl: string | null }>(catalog: T) {
-  return { ...catalog, logoUrl: catalog.logoUrl ? await createProductImageSignedUrl(catalog.logoUrl) : null };
+  return { ...catalog, logoUrl: catalog.logoUrl ? (await createThumbnailSignedUrls([catalog.logoUrl])).get(catalog.logoUrl) ?? null : null };
 }
 

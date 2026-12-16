@@ -154,6 +154,7 @@ async function withStore(work: (call: (path: string, body?: object) => Promise<{
     reference: (async (_owner: string, id: string) => id === rows.row.id ? rows.row : null) as never,
     quote: (async (_publicId: string, items: never, day: string) => resolveVariantCart(items, [{ ...rows.item, product: rows.row }] as CartVariant[], day)) as never,
     signAll: async paths => new Map(paths.map((path, index) => [path, `https://example.invalid/signed-${index}`])),
+    signThumbnails: async paths => new Map(paths.map((path, index) => [path, `https://example.invalid/small-${index}`])),
     today: () => DAY,
   });
   const app = express(); app.use(express.json());
@@ -195,6 +196,19 @@ test("whitelist: no public answer has a cost, SKU, barcode, IMEI, supplier, buck
       sameKeys(quote, ["available", "priceChanged", "total", "lines"]); sameKeys(quote.lines[0], ANSWER_KEYS.line);
       sameKeys(quote.lines[0].variant, [...ANSWER_KEYS.variant, "productId", "name", "category"]);
     }
+  });
+});
+
+test("P-1: only the photos of the product page are large; cards, cart and logo use the thumbnail", async () => {
+  await withStore(async call => {
+    const store = (await call("/public")).body.catalog, page = (await call(`/public/products/${uuid(2)}`)).body;
+    const cart = (await call("/public/quote", { items: [{ inventoryItemId: uuid(1), quantity: 1 }] })).body.quote.lines[0].variant;
+    const small = /\/small-\d+$/, large = /\/signed-\d+$/;
+    assert.match(store.logoUrl, small);
+    for (const image of [...store.products[0].images, ...cart.images]) { assert.match(image.url, small); assert.equal(image.thumbUrl, undefined); }
+    const photos = page.product.variants[0].images;
+    assert.ok(photos.length > 0);
+    for (const image of photos) { assert.match(image.url, large); assert.match(image.thumbUrl, small); }
   });
 });
 

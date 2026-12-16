@@ -2,11 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
-import { upload, validateImageContent } from "../middlewares/upload.middleware";
+import { uploadPhoto, validateImageContent, type PhotoRequest } from "../middlewares/upload.middleware";
 import { makeBusinessProfileRepository, type BusinessData, type BusinessProfileRepository } from "../repositories/business-profile.repository";
 import { InventoryV2Error } from "../repositories/inventory-v2.repository";
 import { businessLogoSchema, saveBusinessProfileSchema } from "../schemas/business-profile.schema";
-import { createProductImageSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
+import { createThumbnailSignedUrls, deleteProductImageFile, uploadInventoryImage } from "../services/storage.service";
 import type { AuthenticatedRequest } from "../types/auth.types";
 
 const ERRORS: Record<string, [number, string]> = {
@@ -27,8 +27,8 @@ const FIELDS: Record<string, string> = {
   quotationTerms: "Las condiciones admiten hasta 4.000 caracteres.",
 };
 
-type Deps = { sign: (paths: string[]) => Promise<Map<string, string>>; upload: (bytes: Buffer, path: string, type: string) => Promise<unknown>; remove: (path: string) => Promise<unknown> };
-const storage: Deps = { sign: paths => createProductImageSignedUrls(paths), upload: uploadInventoryImage, remove: deleteProductImageFile };
+type Deps = { sign: (paths: string[]) => Promise<Map<string, string>>; upload: (bytes: Buffer, path: string, type: string, thumbnail?: Buffer) => Promise<unknown>; remove: (path: string) => Promise<unknown> };
+const storage: Deps = { sign: paths => createThumbnailSignedUrls(paths), upload: uploadInventoryImage, remove: deleteProductImageFile };
 
 /** «Mi negocio» (C-7): always the ficha of the session's account. No route receives the id of an account. */
 export function makeBusinessProfileRouter(repository: BusinessProfileRepository = makeBusinessProfileRepository(), authentication = authenticate, deps = storage) {
@@ -55,11 +55,11 @@ export function makeBusinessProfileRouter(repository: BusinessProfileRepository 
   router.use(authentication);
   router.get("/", route(async owner => view(await repository.get(owner))));
   router.put("/", route(async (owner, req) => answer(await repository.save(owner, saveBusinessProfileSchema.parse(req.body)))));
-  router.post("/logo", upload.single("image"), validateImageContent, route(async (owner, req) => {
+  router.post("/logo", uploadPhoto, validateImageContent, route(async (owner, req) => {
     const input = businessLogoSchema.parse(req.body);
     if (!req.file) throw new InventoryV2Error("LOGO_REQUIRED");
     const { buffer, mimetype } = req.file, path = `${owner}/business/${randomUUID()}.${mimetype === "image/jpeg" ? "jpg" : mimetype.split("/")[1]}`;
-    await deps.upload(buffer, path, mimetype);
+    await deps.upload(buffer, path, mimetype, (req as PhotoRequest).thumbnail);
     // Not used by the ficha (a retry of a saved one, or a refusal): the file just uploaded is not left behind.
     const discard = async () => { try { await deps.remove(path); } catch { /* the review of orphans finds it */ } };
     try {

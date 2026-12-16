@@ -50,7 +50,7 @@ export function useInventoryCommand(onReload?: () => void, onRetry?: () => void)
 export function Thumb({ url, size = "size-14", alt = "" }: { url: string | null; size?: string; alt?: string }) {
   return <span className={`grid ${size} shrink-0 place-items-center overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#EEF4FF,#E0EAFF)] text-[var(--vy-blue-600)]`}>
     {/* eslint-disable-next-line @next/next/no-img-element -- signed private URLs of the API; next/image would need every Storage host configured. */}
-    {url ? <img src={url} alt={alt} className="size-full object-cover" loading="lazy" /> : alt ? <ImageIcon aria-hidden="true" className="size-6" /> : <Package aria-hidden="true" className="size-6" />}
+    {url ? <img loading="lazy" decoding="async" src={url} alt={alt} className="size-full object-cover" /> : alt ? <ImageIcon aria-hidden="true" className="size-6" /> : <Package aria-hidden="true" className="size-6" />}
   </span>;
 }
 

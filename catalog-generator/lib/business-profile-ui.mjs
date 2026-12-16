@@ -43,8 +43,8 @@ const ERRORS = {
   IDEMPOTENCY_CONFLICT: { title: "Esa operación ya se usó con otros datos", detail: "Recarga e inténtalo de nuevo.", action: "reload" },
   BUSINESS_NEEDED_BY_STORE: { title: "Tu tienda necesita el WhatsApp", detail: "Está publicada y por ahí te llegan los pedidos. Para quitarlo, pasa antes la tienda a borrador en Catálogo.", action: null },
   BUSINESS_NOT_SAVED: { title: "Guarda primero los datos de tu negocio", detail: "Después puedes subir el logo.", action: null },
-  LOGO_REQUIRED: { title: "Elige una imagen para el logo", detail: "Puede ser PNG, JPG o WebP, de hasta 5 MB.", action: null },
-  INVALID_IMAGE_CONTENT: { title: "Esa imagen no se puede usar", detail: "Elige un archivo PNG, JPG o WebP, de hasta 5 MB.", action: null },
+  LOGO_REQUIRED: { title: "Elige una imagen para el logo", detail: "Puede ser PNG, JPG o WebP.", action: null },
+  INVALID_IMAGE_CONTENT: { title: "Esa imagen no se puede usar", detail: "Elige un archivo PNG, JPG o WebP.", action: null },
   BUSINESS_UNAVAILABLE: { title: "El servidor no pudo completar la acción", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },
   // This screen can arrive before its API during a deployment.
   ROUTE_NOT_FOUND: { title: "Esta pantalla se está publicando", detail: "Inténtalo de nuevo en unos minutos.", action: "reload" },

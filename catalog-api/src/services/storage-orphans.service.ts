@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { queueOrphans, readStorageReferences } from "../repositories/storage-orphans.repository";
-import { isStoredFilePath, storedFilePathsIn } from "./storage-path";
+import { isWrittenFilePath, originalPath, storedFilePathsIn } from "./storage-path";
 
 /**
  * Files in Storage that no row uses (docs/catalog-contract.md, D16 and 4.7c). Listing only reads. Deleting repeats the review and
@@ -63,12 +63,13 @@ export function makeStorageOrphansService(deps: Deps = defaultDeps) {
     const orphans: StoredFile[] = [], unknown: StoredFile[] = [];
     let recent = 0, queued = 0;
     for (const file of files) {
-      const key = file.path.toLowerCase();
+      // P-1: a thumbnail follows its photo: used, queued or an orphan as it is.
+      const key = originalPath(file.path).toLowerCase();
       if (usedPaths.has(key)) continue;
       if (pendingPaths.has(key)) { queued++; continue; }
       // Not older than 24 hours, or without a date: its row may not exist yet.
       if (!file.uploadedAt || Date.parse(file.uploadedAt) >= cutoff) { recent++; continue; }
-      (isStoredFilePath(file.path) ? orphans : unknown).push(file);
+      (isWrittenFilePath(file.path) ? orphans : unknown).push(file);
     }
     const listHash = createHash("sha256").update(JSON.stringify([listId, orphans.map(file => [file.path, file.uploadedAt])])).digest("hex");
     return { reviewed: files.length, orphans, unknown, recent, queued, listHash };

@@ -7,6 +7,8 @@ import { AmountInput, Sheet, panelSelect } from "@/components/expenses/Sheet";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { formatAmountInput } from "@/lib/expenses-ui.mjs";
 import { CONDITIONS, variantLabel, type Category, type Condition, type Kind, type Product } from "@/lib/inventory-v2-ui.mjs";
+import { PhotoError } from "@/lib/photo-compress.mjs";
+import { uploadProductPhoto } from "@/lib/photo-upload";
 import { ATTRIBUTES_MAX, PHOTO_NOTICE, PHOTOS_MAX, QUICK_MAX, applyCommonToAll, applyListSuggestions, applySkuSuggestions, buildRows, commonFromVariant, createdMessage, defaultWarranty, editRow,
   existingNames, listAttributeOf, listRequest, listRow, listSkuRows, parseQuickResult, quickRequest, quickSummary, renameRepeated, repeatedAttributeText, setCommon, skuRows, summaryText,
   valuesOfAttribute, blankRow, type AttributeDraft, type Common, type CommonField, type ListRow, type QuickRow } from "@/lib/inventory-quick-ui.mjs";
@@ -204,10 +206,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
   // I-8a: the photos go to «Fotos para todas las variantes», in the order chosen (the first is the main one). Each file has its own
   // operation: a retry does not duplicate it.
   async function attachPhotos(productId: string) {
-    for (const file of files) {
-      const body = new FormData(); body.append("operationId", crypto.randomUUID()); body.append("requestId", crypto.randomUUID()); body.append("image", file);
-      await apiRequest(`/inventory/products/${productId}/images`, { method: "POST", body });
-    }
+    for (const file of files) await uploadProductPhoto(`/inventory/products/${productId}/images`, file, { operationId: crypto.randomUUID(), requestId: crypto.randomUUID() });
   }
   function submit() {
     setTried(true);
@@ -218,7 +217,7 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
       let message = createdMessage(kind, created.totals, mode, created.compatibilities);
       if (files.length) {
         try { await attachPhotos(created.productId); }
-        catch { message = `${message} No se pudo subir la foto: súbela desde la ficha del producto.`; }
+        catch (cause) { message = `${message} No se pudo subir la foto: súbela desde la ficha del producto.${cause instanceof PhotoError ? ` ${cause.message}` : ""}`; }
       }
       onDone(created.productId, kind, message, created.variantIds[0] ?? null);
     });

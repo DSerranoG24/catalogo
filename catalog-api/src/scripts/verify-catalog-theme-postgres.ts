@@ -123,7 +123,7 @@ async function main() {
   const { bogotaToday } = await import("../services/expense-dates.js");
   // C-8: the public store reads the inventory. Nothing to sign: these catalogs have no logo or references.
   const store = makePublicStoreController({ catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart,
-    signAll: async () => new Map<string, string>(), today: bogotaToday });
+    signAll: async () => new Map<string, string>(), signThumbnails: async () => new Map<string, string>(), today: bogotaToday });
   const app = express(); app.use(express.json());
   app.get("/api/public/catalogs/:publicId", store.store);
   app.put("/api/catalogs/:id", authenticate, updateCatalogController);

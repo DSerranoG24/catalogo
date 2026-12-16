@@ -7,7 +7,7 @@ import { makeOwnerStoreRepository, MAX_FEATURED, type OwnerStoreRepository } fro
 import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storeLinkQuerySchema, storeProductsQuerySchema, storePublicationSchema } from "../schemas/owner-store.schema";
 import { incompleteMessage, type StoreMissing } from "../services/owner-store";
 import { storePage, storePaths, type SignedUrl } from "../services/public-store";
-import { createProductImageSignedUrls } from "../services/storage.service";
+import { createThumbnailSignedUrls } from "../services/storage.service";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { INVENTORY_V2_ERRORS, withImageUrls } from "./inventory-v2.routes";
 
@@ -28,7 +28,7 @@ export const OWNER_STORE_ERRORS: Record<string, [number, string]> = {
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
 
 /** The store of the owner (C-6). Every route is private and works on the session's account; none receives the id of a store. */
-export function makeOwnerStoreRouter(repository: OwnerStoreRepository = makeOwnerStoreRepository(), authentication = authenticate, sign: Signer = createProductImageSignedUrls) {
+export function makeOwnerStoreRouter(repository: OwnerStoreRepository = makeOwnerStoreRepository(), authentication = authenticate, sign: Signer = createThumbnailSignedUrls) {
   const router = Router();
   const send = (res: Response, code: string, details: Record<string, unknown> = {}) => {
     const [status, message] = OWNER_STORE_ERRORS[code]!;

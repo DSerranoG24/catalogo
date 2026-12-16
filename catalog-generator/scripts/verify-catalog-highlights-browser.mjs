@@ -115,7 +115,7 @@ try {
     await evaluate(`(async()=>{const c=document.createElement('canvas');c.width=3000;c.height=1500;c.getContext('2d').fillRect(0,0,c.width,c.height);const blob=await new Promise(r=>c.toBlob(r,'image/png'));const d=new DataTransfer();d.items.add(new File([blob],'banner.png',{type:'image/png'}));const input=document.querySelector('form[aria-label="Nuevo banner"] input[type="file"]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await poll(()=>evaluate(`Boolean(document.querySelector('[data-banner-preview] img'))&&!document.querySelector('main').textContent.includes('Preparando imagen')`));
     const ratio=await evaluate(`(()=>{const r=document.querySelector('[data-banner-preview]').getBoundingClientRect();return r.width/r.height})()`);assert.ok(Math.abs(ratio-16/9)<0.02);
-    await poll(()=>evaluate(`document.querySelector('[data-banner-preview] img')?.naturalWidth===2400`));
+    await poll(()=>evaluate(`document.querySelector('[data-banner-preview] img')?.naturalWidth===1600`));
     const postsBefore=reads.filter(r=>r.method==='POST'&&r.path.endsWith('/banners')).length;
     await setInput(editor+' input[name="linkValue"]','javascript:alert(1)');await click('Guardar banner');await pause(100);
     assert.equal(reads.filter(r=>r.method==='POST'&&r.path.endsWith('/banners')).length,postsBefore);

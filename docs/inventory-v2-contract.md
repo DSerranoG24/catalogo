@@ -775,7 +775,7 @@ Las escrituras llevan `operationId` (y `requestId?`), guardan recibo con el orde
 
 | Ruta | Cuerpo | `result` | Errores propios |
 | --- | --- | --- | --- |
-| `POST /inventory/products/:id/images` | `multipart/form-data`: `image` (JPG, PNG o WebP de hasta 5 MB, comprobado por su contenido), `operationId`, `requestId?`, `alt?` (hasta 200) | `product`, `imageId` | 400 `IMAGE_REQUIRED`, 400 `IMAGE_INVALID`, 409 `IMAGE_LIMIT`, 503 `IMAGE_UPLOAD_FAILED` |
+| `POST /inventory/products/:id/images` | `multipart/form-data`: `image` (JPG, PNG o WebP de hasta 1,5 MB desde P-1, comprobado por su contenido), `thumbnail?` (P-1), `operationId`, `requestId?`, `alt?` (hasta 200) | `product`, `imageId` | 400 `IMAGE_REQUIRED`, 400 `IMAGE_INVALID`, 413 `IMAGE_TOO_LARGE` (P-1), 409 `IMAGE_LIMIT`, 503 `IMAGE_UPLOAD_FAILED` |
 | `PUT /inventory/products/:id/images/order` | `imageIds`: la lista completa en el orden nuevo (la primera es la principal) | `product` | 409 `IMAGE_LIST_CHANGED` si la lista no es exactamente la actual |
 | `POST /inventory/products/:id/images/:imageId/primary` | — | `product` | 404 `IMAGE_NOT_FOUND` |
 | `GET /inventory/products/:id/images/:imageId/impact` (lectura) | — | `impact` | 404 `IMAGE_NOT_FOUND` |
@@ -790,7 +790,7 @@ Las escrituras llevan `operationId` (y `requestId?`), guardan recibo con el orde
 - **«Usar para todas»** mueve la foto de la variante al final de las generales **con el mismo archivo**, sin subir ni copiar nada. Si es la primera general, queda como principal. Si el archivo ya estaba entre las generales, no se repite.
 - **Borrar y archivos compartidos (regla de C-1b):** al quitar una foto, general o de variante, el archivo solo va a la cola de limpieza si **ninguna** fila lo usa (fotos generales, fotos de variante ni catálogo antiguo). La cola lo vuelve a comprobar antes de borrarlo.
 - **Subir u ordenar fotos de una variante** sigue con las rutas publicadas (`POST /inventory/items/:id/images`, `PATCH /inventory/images/:id/primary`), que no cambian.
-- **Errores en español:** `IMAGE_LIMIT` «Ya tiene 8 fotos» (desde I-8c, también para las fotos propias de una variante), `IMAGE_LIST_CHANGED` «Las fotos cambiaron», `IMAGE_INVALID` «La foto debe ser JPG, PNG o WebP de hasta 5 MB.», `IMAGE_UPLOAD_FAILED` «No se pudo subir la foto»… Ningún código llega a la pantalla.
+- **Errores en español:** `IMAGE_LIMIT` «Ya tiene 8 fotos» (desde I-8c, también para las fotos propias de una variante), `IMAGE_LIST_CHANGED` «Las fotos cambiaron», `IMAGE_INVALID` «La foto debe ser JPG, PNG o WebP.», `IMAGE_TOO_LARGE` «La foto pesa más de 1,5 MB…» (P-1), `IMAGE_UPLOAD_FAILED` «No se pudo subir la foto»… Ningún código llega a la pantalla.
 
 #### Lo que cambia en las respuestas
 

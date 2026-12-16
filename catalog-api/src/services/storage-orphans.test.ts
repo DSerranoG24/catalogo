@@ -49,6 +49,18 @@ test("each kind of file in use is not listed; without its row it is", async () =
   }
 });
 
+test("P-1: a thumbnail follows its photo: used, queued or an orphan", async () => {
+  const thumbnail = paths.inventory.replace(".jpeg", ".thumb.jpeg"), { state, service } = bucket({ [paths.inventory]: old, [thumbnail]: old });
+  state.used = [paths.inventory]; assert.deepEqual([(await service.list()).total, (await service.list()).unknown.total], [0, 0]);
+  state.used = []; state.pending = [paths.inventory];
+  let review = await service.list(); assert.deepEqual([review.total, review.queued], [0, 2]);
+  state.pending = []; review = await service.list();
+  assert.deepEqual(review.files.map(file => file.path).sort(), [paths.inventory, thumbnail].sort());
+  await service.remove(review); assert.deepEqual([...state.queued].sort(), [paths.inventory, thumbnail].sort());
+  state.files.delete(paths.inventory); state.pending = []; review = await service.list();
+  assert.deepEqual(review.files.map(file => file.path), [thumbnail], "a thumbnail without its photo");
+});
+
 test("a file of 24 hours or less, or without a date, is never an orphan", async () => {
   const { service } = bucket({ [paths.product]: 24 * HOUR, [paths.logo]: HOUR, [paths.banner]: null, [paths.category]: 24 * HOUR + 1 });
   const review = await service.list();

@@ -60,7 +60,8 @@ export const orderedName = (referenceName: string, label: string | null) => labe
 const categoryOf = (reference: StoreReference) => reference.category ? { id: reference.category.id, name: reference.category.name } : { ...OTHER_CATEGORY };
 // I-8c (owner's decision of 10/12/2026): the text of a photo is never typed; it is «product · variant» (the card: the product name).
 // A stored alt is ignored, so a renamed product or variant is never described with its old name.
-const imageView = (images: StoreImage[], url: SignedUrl, alt: string) => images.flatMap(image => { const signed = url(image.storagePath); return signed ? [{ id: image.id, url: signed, alt }] : []; });
+// P-1: `url` is the size the screen shows; `thumbUrl`, only in the page of a product, the small one of its strip of photos.
+const imageView = (images: StoreImage[], url: SignedUrl, alt: string, small?: SignedUrl) => images.flatMap(image => { const signed = url(image.storagePath); return signed ? [{ id: image.id, url: signed, alt, ...(small ? { thumbUrl: small(image.storagePath) ?? signed } : {}) }] : []; });
 
 /** The price of an eligible variant. The list price and the last day are only known while the offer is charged. */
 export function priceOf(variant: StoreVariant, day: string) {
@@ -92,10 +93,10 @@ export function referenceView(reference: StoreReference, variants: StoreVariant[
     variantId: variants.length === 1 ? variants[0]!.id : null,
   };
 }
-function variantView(reference: StoreReference, variant: StoreVariant, day: string, url: SignedUrl) {
+function variantView(reference: StoreReference, variant: StoreVariant, day: string, url: SignedUrl, small?: SignedUrl) {
   const price = priceOf(variant, day);
   return {
-    id: variant.id, label: variantLabel(variant), images: imageView(variantPhotos(reference, variant).photos, url, orderedName(reference.name, variantLabel(variant))),
+    id: variant.id, label: variantLabel(variant), images: imageView(variantPhotos(reference, variant).photos, url, orderedName(reference.name, variantLabel(variant)), small),
     price: price.price.toString(), listPrice: money(price.listPrice), offerEndsOn: price.offerEndsOn,
     availability: publicAvailability(variant.stock, variant.minimumStock),
     // I-10: «También sirve para: A37» (the selector of C-9 reads it too). Only the canonical names.
@@ -159,10 +160,10 @@ export function productPaths(catalog: StoreCatalog, reference: StoreReferenceWit
   ];
 }
 /** The reference with its eligible variants. Null: it is not in the store. */
-export function productPage(reference: StoreReferenceWithVariants, day: string, url: SignedUrl) {
+export function productPage(reference: StoreReferenceWithVariants, day: string, url: SignedUrl, small?: SignedUrl) {
   const variants = eligibleVariants(reference);
   if (!variants.length) return null;
-  return { ...referenceView(reference, variants, day, url), variants: variants.map(variant => variantView(reference, variant, day, url)) };
+  return { ...referenceView(reference, variants, day, url), variants: variants.map(variant => variantView(reference, variant, day, url, small)) };
 }
 
 // ---- Cart and orders ----

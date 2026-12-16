@@ -48,6 +48,8 @@ export type Category = {
 export type ProductImage = {
   id: string;
   url: string;
+  /** P-1: the small one, in the page of a product of the store. Absent with an API before P-1. */
+  thumbUrl?: string | null;
   alt: string | null;
 };
 
