@@ -96,10 +96,10 @@ function ApproveForm(props: Props) {
 
 export type Chosen = Record<string, "RETURN" | "INSTALLED">;
 /** What happens with each part and product (F4-6) of an order that ends without the repair. Nothing is chosen beforehand. */
-export function Decisions({ rows, chosen, text = "¿Qué pasó con cada uno?", onChange }: { rows: ReturnType<typeof toDecide>; chosen: Chosen; text?: string; onChange: (chosen: Chosen) => void }) {
+export function Decisions({ rows, chosen, text = "¿Qué pasó con cada uno?", onChange }: { rows: ReturnType<typeof toDecide>; chosen: Chosen; text?: string; onChange: (next: (current: Chosen) => Chosen) => void }) {
   if (!rows.length) return null;
   const pending = rows.filter(row => !chosen[row.id]).length, products = rows.some(row => row.product);
-  const pick = (id: string, decision: "RETURN" | "INSTALLED") => onChange({ ...chosen, [id]: decision });
+  const pick = (id: string, decision: "RETURN" | "INSTALLED") => onChange(current => ({ ...current, [id]: decision }));
   return <fieldset data-parts-decision className="space-y-3"><legend className="text-sm font-medium">{products ? text : "¿Qué pasó con cada repuesto?"}</legend>{rows.map(row => <div key={row.id} data-part-decision={row.id} role="group" aria-label={row.name} className="space-y-2 rounded-2xl border border-[var(--vy-border)] p-3"><p className="break-words text-sm font-semibold">{row.quantity > 1 ? `${row.quantity} × ` : ""}{row.name}{products && <span className="font-normal text-[var(--vy-text-muted)]"> · {row.product ? row.charged ? "producto por cobrar" : "producto incluido" : "repuesto"}</span>}</p>
     <div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={chosen[row.id] === "RETURN"} data-decision="RETURN" onClick={() => pick(row.id, "RETURN")} className={choice(chosen[row.id] === "RETURN")}>Vuelve al stock</button>
       <button type="button" aria-pressed={chosen[row.id] === "INSTALLED"} data-decision="INSTALLED" onClick={() => pick(row.id, "INSTALLED")} className={choice(chosen[row.id] === "INSTALLED")}>{row.product ? "Se queda con el equipo" : "Quedó instalado"}</button></div></div>)}
