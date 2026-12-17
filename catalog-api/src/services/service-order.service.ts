@@ -158,11 +158,14 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     /** F4-4: the data of «Comprobante de recibido», one by one: the password, the notes and the costs are not even read. `logo`: the current one, as in the quotations. */
     async receiptData(ownerId: string, id: string): Promise<{ receipt: ServiceReceipt; logo: string | null }> {
       const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { type: true, number: true, createdAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true, termsSnapshot: true, abandonDays: true,
-        customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true } });
+        customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true,
+        events: { where: { action: "INTAKE_EDITED" }, orderBy: { createdAt: "desc" }, select: { createdAt: true, changes: true } } } });
       if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
       if (order.type === "QUICK") fail("SERVICE_RECEIPT_UNAVAILABLE");
+      // The internal notes are not printed, so a correction of only them leaves the receipt as it was.
+      const corrected = order.events.find(row => Object.keys((row.changes ?? {}) as object).some(field => field !== "intakeNotes"));
       return { logo: (await datosDelNegocio(ownerId, database)).logoUrl, receipt: {
-        number: order.number, receivedAt: order.createdAt, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
+        number: order.number, receivedAt: order.createdAt, correctedAt: corrected?.createdAt ?? null, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
         terms: order.termsSnapshot, abandonDays: order.abandonDays, customer: { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot },
         device: { name: [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" "), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
         accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: (order.intakeChecklist ?? {}) as Record<string, string>, reportedFault: order.reportedFault, diagnosticPrice: order.diagnosticPrice } };

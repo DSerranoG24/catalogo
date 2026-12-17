@@ -19,6 +19,12 @@ test("the receipt has the order, the business, the customer, the device, its con
   assert.equal((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length, 1, "a normal one fits in a page");
 });
 
+test("a corrected reception says the Bogotá day of the correction; one without corrections says nothing", async () => {
+  const pdf = await generateServiceReceiptPdf({ ...fixture, correctedAt: new Date("2026-12-18T03:30:00Z") });
+  assert.ok(extractPdfText(pdf).includes("Datos corregidos el 17/12")); assert.equal((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length, 1, "still a page");
+  assert.doesNotMatch(extractPdfText(await generateServiceReceiptPdf(fixture)), /corregidos/);
+});
+
 test("nothing that is only for the workshop is printed, even if somebody passes the whole order", async () => {
   const order = { ...fixture, unlock: { kind: "PASSWORD", value: "Clave-77" }, unlockSecret: "v1.k1.secreto", hasUnlockCode: true, intakeNotes: "Nota-interna", costs: { total: "90000" }, provisionalProfit: "70000" };
   const text = extractPdfText(await generateServiceReceiptPdf(order));

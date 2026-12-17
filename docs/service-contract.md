@@ -321,7 +321,7 @@ Una columna **«Sección»** («Inventario» o «Repuestos») en la misma hoja. 
 
 ## 20. F4-4: pantallas y comprobante de recibido
 
-Sin migración. Menú **Servicio técnico** (en el celular, dentro de «Más»), en `/dashboard/servicio`, según la maqueta R4. No entrega ni cobra: eso llega en F4-5.
+Sin migración. El menú tiene un grupo **Taller** con **Servicio técnico** y **Repuestos** (en el celular, dentro de «Más», con los mismos grupos). Inventario conserva un enlace discreto, «Ver repuestos» (decisión del dueño, 16/12/2026). Servicio técnico está en `/dashboard/servicio`, según la maqueta R4. No entrega ni cobra: eso llega en F4-5.
 
 ### 20.1 Pantallas
 
@@ -339,7 +339,8 @@ Sin migración. Menú **Servicio técnico** (en el celular, dentro de «Más»),
 - Trae los datos de la tienda, el cliente, el equipo con su IMEI, la revisión, los accesorios, la falla, el diagnóstico estimado, las condiciones copiadas al recibir y dos firmas.
 - **Nunca** trae la contraseña, las notas internas, los repuestos ni los costos.
 - Un servicio rápido responde 409 `SERVICE_RECEIPT_UNAVAILABLE`. Con dos PDF a la vez, el tercero responde 503 `SERVICE_RECEIPT_BUSY`.
-- Si se corrige la recepción, un PDF descargado después sale con los datos corregidos.
+- Si se corrigió la recepción, el PDF sale con los datos actuales y dice **«Datos corregidos el dd/mm»**, con el día de la última corrección. Una corrección que solo toca las notas internas no lo muestra, porque no se imprimen.
+- El plazo para recoger es de **90 días** si el dueño no lo cambia en Ajustes. Cada orden conserva el del día en que se recibió.
 - No hay enlace público: el PDF se descarga y el dueño lo adjunta si quiere enviarlo.
 
 ### 20.3 Mensajes de WhatsApp

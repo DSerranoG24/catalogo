@@ -8,6 +8,8 @@ import { orderCode } from "./service-orders";
  */
 export type ServiceReceipt = {
   number: number; receivedAt: Date;
+  /** The last correction of something printed here (F4-2b): this copy may differ from the one the customer took. */
+  correctedAt?: Date | null;
   /** The copy of «Mi negocio» and the terms that the order keeps since that day. */
   seller: { name: string | null; phone: string | null; address: string | null; nit: string | null };
   terms: string | null; abandonDays: number;
@@ -22,6 +24,7 @@ export const CHECKLIST_LABELS: Record<string, string> = { powersOn: "Enciende", 
 const SEEN: Record<string, [string, string]> = { powersOn: ["Sí", "No"], charging: ["Sí", "No"], scratches: ["No tiene", "Sí tiene"], moisture: ["No tiene", "Sí tiene"] };
 const reviewed = (key: string, value: string | undefined) => value === "OK" ? SEEN[key]?.[0] ?? "Bien" : value === "FAIL" ? SEEN[key]?.[1] ?? "Con daño" : "No se probó";
 
+const shortDay = (value: Date) => new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "2-digit" }).format(value);
 const money = (amount: bigint) => `$ ${amount.toLocaleString("es-CO")}`;
 const date = (value: Date) => new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", dateStyle: "long", timeStyle: "short" }).format(value);
 // The built-in print font covers Spanish text; what it has no glyph for is shown as «?», as in the quotations.
@@ -77,6 +80,7 @@ export async function generateServiceReceiptPdf(data: ServiceReceipt, logo?: Buf
     y = Math.max(y, logo ? 112 : y) + 8;
     write("Comprobante de recibido", { fontSize: 19, bold: true, color: BLUE, gap: 2 });
     write(`Orden ${code}  ·  ${date(data.receivedAt)}`, { fontSize: 11, bold: true });
+    if (data.correctedAt) write(`Datos corregidos el ${shortDay(data.correctedAt)}`, { fontSize: 9.5, color: MUTED });
 
     title("Cliente");
     grid([["Nombre", data.customer?.name || "-"], ["Teléfono", data.customer?.phone || "-"]]);

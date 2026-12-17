@@ -4,7 +4,7 @@ import Link from "next/link";
 import * as Sheet from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { LogOut, Menu, X } from "lucide-react";
-import { enabledEntries, isActive } from "@/lib/panel-navigation";
+import { enabledEntries, isActive, PANEL_GROUPS } from "@/lib/panel-navigation";
 
 /** Mobile (< lg) bottom bar: the mobileBar entries plus «Más», a sheet with the rest and Cerrar sesión. */
 export default function MobileNav({ pathname, signingOut, onSignOut }: { pathname: string; signingOut: boolean; onSignOut: () => void }) {
@@ -35,14 +35,18 @@ export default function MobileNav({ pathname, signingOut, onSignOut }: { pathnam
                   <Sheet.Title className="text-lg font-semibold">Más opciones</Sheet.Title>
                   <Sheet.Close aria-label="Cerrar" className="grid size-11 place-items-center rounded-xl hover:bg-[var(--vy-surface-soft)] focus-visible:outline-2 focus-visible:outline-[var(--vy-blue-600)]"><X aria-hidden="true" className="size-5" /></Sheet.Close>
                 </div>
-                <ul className="space-y-1">
-                  {more.map(entry => {
+                {PANEL_GROUPS.map(group => ({ group, items: more.filter(entry => entry.group === group) })).filter(({ items }) => items.length).map(({ group, items }) => <div key={group} className="mb-2">
+                <p id={`more-group-${group}`} className="px-3 pb-0.5 pt-1 text-sm font-medium text-[var(--vy-text-muted)]">{group}</p>
+                <ul aria-labelledby={`more-group-${group}`} className="space-y-1">
+                  {items.map(entry => {
                     const active = isActive(entry, pathname), Icon = entry.icon;
                     return <li key={entry.id}><Link href={entry.href} aria-current={active ? "page" : undefined} onClick={() => setOpen(false)}
                       className={`flex min-h-12 items-center gap-3 rounded-xl px-3 font-medium focus-visible:outline-2 focus-visible:outline-[var(--vy-blue-600)] ${active ? "bg-[var(--vy-blue-600)] text-white" : "hover:bg-[var(--vy-surface-soft)]"}`}>
                       <Icon aria-hidden="true" className="size-5" />{entry.label}
                     </Link></li>;
                   })}
+                </ul></div>)}
+                <ul>
                   <li className="border-t border-[var(--vy-border)] pt-1">
                     <button type="button" disabled={signingOut} onClick={onSignOut} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left font-medium hover:bg-[var(--vy-surface-soft)] focus-visible:outline-2 focus-visible:outline-[var(--vy-blue-600)] disabled:opacity-60">
                       <LogOut aria-hidden="true" className="size-5" />{signingOut ? "Cerrando sesión…" : "Cerrar sesión"}

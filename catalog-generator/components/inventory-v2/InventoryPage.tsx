@@ -170,7 +170,7 @@ export default function InventoryPage({ section = "inventory" }: { section?: "in
       {header}
       <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
         {parts ? <Link href="/dashboard/inventario" data-open-inventory className={`${secondary} min-h-12 flex-1 rounded-2xl sm:flex-none`}><ArrowLeft aria-hidden="true" className="size-5" />Inventario</Link>
-          : <Link href="/dashboard/inventario/repuestos" data-open-parts className={`${secondary} min-h-12 flex-1 rounded-2xl sm:flex-none`}><Wrench aria-hidden="true" className="size-5" />Repuestos</Link>}
+          : <Link href="/dashboard/inventario/repuestos" data-open-parts className={`inline-flex min-h-11 items-center rounded-xl px-2 text-sm font-semibold text-[var(--vy-blue-600)] underline-offset-4 hover:underline ${focus}`}>Ver repuestos</Link>}
         <Link href="/dashboard/inventario/importar" data-import-export className={`${secondary} min-h-12 flex-1 rounded-2xl sm:flex-none`}><Download aria-hidden="true" className="size-5" />Importar / Exportar</Link>
         <button type="button" data-new-product-open onClick={() => setDialog("new")} className={`${primary} flex-1 sm:flex-none`}><Plus aria-hidden="true" className="size-5" />{parts ? "Agregar repuesto" : "Agregar producto"}</button>
       </div>

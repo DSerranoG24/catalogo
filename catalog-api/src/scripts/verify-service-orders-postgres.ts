@@ -271,7 +271,11 @@ async function main() {
       // The password in any way that a PDF could carry it, and what is only for the workshop.
       for (const value of [PASSWORD, "Clave-", "Rayón en la esquina", "Otro nombre", "Condiciones nuevas"]) assert.ok(!text.includes(value) && !bytes.includes(value), value);
       assert.doesNotMatch(text, /contrase|patrón|v1\.k1/i);
-      assert.deepEqual(await db.serviceOrder.findUniqueOrThrow({ where: { id } }), before, "reading it writes nothing");
+      assert.deepEqual(await db.serviceOrder.findUniqueOrThrow({ where: { id } }), before, "reading it writes nothing"); assert.doesNotMatch(text, /corregidos/);
+      // A correction of only the internal notes changes nothing printed; one of the device is told with its Bogotá day.
+      await step(id, "intake", { intakeNotes: "Otra nota" }); assert.doesNotMatch(extractPdfText((await pdf(id)).bytes), /corregidos|Otra nota/);
+      await step(id, "intake", { color: "Verde" }); const fixed = extractPdfText((await pdf(id)).bytes), today = new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "2-digit" }).format(new Date());
+      assert.ok(fixed.includes(`Datos corregidos el ${today}`) && fixed.includes("Verde"), fixed);
       const json = async (id: string, user = owner) => { const { status, bytes } = await pdf(id, user); return [status, JSON.parse(bytes.toString()).error]; };
       const quick = await db.serviceOrder.findFirstOrThrow({ where: { ownerId: owner, type: "QUICK" } });
       assert.deepEqual([await json(id, other), await json(randomUUID()), await json("no-es-id"), await json(quick.id)], [[404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [409, "SERVICE_RECEIPT_UNAVAILABLE"]]);
