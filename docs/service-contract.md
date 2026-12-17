@@ -369,7 +369,7 @@ Textos para `wa.me`: recibido, presupuesto y listo para recoger. Se pueden revis
 
 ## 21. F4-5: entregar y cobrar
 
-Rama `f4-5`, con la migración aditiva `20261217100000_service_charges` ([runbook](despliegue-f4-5.md)). Aplica la sección 16, puntos 1, 2, 3 y 6.
+Publicada en `main` (`6025249`, 17/12/2026), con la migración aditiva `20261217100000_service_charges` aplicada en producción ([runbook](despliegue-f4-5.md)). El dueño aprobó ese día los puntos 21.3 (fiado apagado por defecto) y 21.4 (sin venta de $ 0). Aplica la sección 16, puntos 1, 2, 3 y 6.
 
 ### 21.1 Cómo se mueve el dinero
 
