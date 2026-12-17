@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { extractPdfText } from "../scripts/pdf-text";
-import { generateServiceReceiptPdf, pickupText, ServiceReceipt } from "./service-receipt-pdf";
+import { generateServiceDeliveryPdf, generateServiceReceiptPdf, pickupText, ServiceDeliveryReceipt, ServiceReceipt } from "./service-receipt-pdf";
 
 const fixture: ServiceReceipt = {
   number: 142, receivedAt: new Date("2026-12-16T15:12:00Z"),
@@ -42,4 +42,24 @@ test("the longest fault and terms go on in other pages, with nothing lost", asyn
   const text = extractPdfText(pdf), pages = (pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length;
   for (const value of ["FIN-FALLA", "Condici\u00f3n 90.", "FIN-CONDICIONES", "60 d\u00edas para", "Firma del cliente", `${pages}/${pages}`]) assert.ok(text.includes(value), value);
   assert.ok(pages >= 3 && pages <= 7, String(pages));
+});
+
+const delivery: ServiceDeliveryReceipt = {
+  number: 142, receivedAt: new Date("2026-12-16T15:12:00Z"), deliveredAt: new Date("2026-12-18T20:00:00Z"), seller: fixture.seller, customer: fixture.customer, device: fixture.device,
+  reportedFault: fixture.reportedFault, workDescription: "Cambio de pantalla", repaired: true, notes: ["Evita cargarlo con cables de otra marca"], total: 250000n,
+  payments: [{ label: "Abonos anteriores", amount: 50000n, at: new Date("2026-12-18T20:00:00Z") }, { label: "Nequi", amount: 120000n, at: new Date("2026-12-18T20:00:00Z") }], balance: 80000n, dueDate: "2027-01-17", returned: false,
+  warranty: { days: 90, endsOn: "2027-03-18", note: "Solo la pantalla" },
+};
+test("comprobante de entrega: trabajo, notas para el cliente, total, pagos, saldo y garantía con su último día", async () => {
+  const text = extractPdfText(await generateServiceDeliveryPdf(delivery));
+  for (const value of ["Comprobante de entrega", "OS-0142", "Cambio de pantalla", "Evita cargarlo", "Total: $ 250.000", "Abonos anteriores", "$ 50.000", "Nequi", "$ 120.000", "Saldo pendiente: $ 80.000", "17 de enero de 2027", "90 días, hasta el 18 de marzo de 2027", "Solo la pantalla", "Entregado por"]) assert.ok(text.includes(value), `${value}\n${text}`);
+  assert.doesNotMatch(text, /costo|contraseña|interna|ganancia/i);
+});
+test("comprobante de entrega: pagado, sin reparar, sin cobro, sin equipo ni cliente, y con una devolución", async () => {
+  const of = async (data: Partial<ServiceDeliveryReceipt>) => extractPdfText(await generateServiceDeliveryPdf({ ...delivery, ...data }));
+  assert.ok((await of({ balance: 0n })).includes("Pagado por completo."));
+  const broken = await of({ repaired: false, total: 0n, payments: [], balance: 0n, warranty: null, workDescription: "Placa quemada" });
+  for (const value of ["se entrega sin reparar", "Diagnóstico: Placa quemada", "Sin costo para el cliente", "sin garantía"]) assert.ok(broken.includes(value), value);
+  const quick = await of({ customer: null, device: null, reportedFault: null, notes: [], workDescription: "Pasar música" }); assert.doesNotMatch(quick, /Equipo|Cliente\n|Falla/); assert.ok(quick.includes("Pasar música"));
+  const returned = await of({ returned: true, balance: 0n }); assert.ok(returned.includes("tuvo una devolución")); assert.doesNotMatch(returned, /Pagado por completo/);
 });

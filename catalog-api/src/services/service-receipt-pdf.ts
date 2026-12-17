@@ -18,6 +18,18 @@ export type ServiceReceipt = {
   accessories: string[]; accessoriesNote: string | null; checklist: Record<string, string>; reportedFault: string | null; diagnosticPrice: bigint | null;
 };
 
+/**
+ * «Comprobante de entrega» (F4-5): what was done, how it was paid and until when it has a warranty. With the same care: no password, no costs and
+ * only the notes for the customer.
+ */
+export type ServiceDeliveryReceipt = {
+  number: number; receivedAt: Date; deliveredAt: Date; seller: ServiceReceipt["seller"]; customer: ServiceReceipt["customer"]; device: ServiceReceipt["device"] | null;
+  reportedFault: string | null; workDescription: string | null; repaired: boolean; notes: string[];
+  /** The payments that are in force and the balance, as they are when the PDF is made. `returned`: its sale was given back. */
+  total: bigint; payments: { label: string; amount: bigint; at: Date }[]; balance: bigint; dueDate: string | null; returned: boolean;
+  warranty: { days: number; endsOn: string; note: string | null } | null;
+};
+
 const ACCESSORY_LABELS: Record<(typeof ACCESSORIES)[number], string> = { CHARGER: "Cargador", CASE: "Forro", SIM: "SIM", MEMORY_CARD: "Memoria", OTHER: "Otro" };
 /** Same words as the panel (catalog-generator/lib/service-ui.mjs). */
 export const CHECKLIST_LABELS: Record<string, string> = { powersOn: "Enciende", screen: "Pantalla", touch: "Táctil", cameras: "Cámaras", buttons: "Botones", charging: "Carga", audio: "Audio", signal: "Señal", scratches: "Rayones o golpes", moisture: "Humedad" };
@@ -34,9 +46,11 @@ export const pickupText = (days: number) => `Cuando te avisemos que el equipo es
 
 const LEFT = 48, WIDTH = 499, BOTTOM = 762, BLUE = "#0450E5", INK = "#0B1B3B", MUTED = "#5B6B8C", LINE = "#D5DEEF";
 
-export async function generateServiceReceiptPdf(data: ServiceReceipt, logo?: Buffer): Promise<Buffer> {
+type Sheet = { write: (text: string, options?: { x?: number; width?: number; fontSize?: number; bold?: boolean; color?: string; gap?: number }) => void; title: (text: string) => void; grid: (cells: [string, string][], columns?: number) => void; signatures: (names: [string, string]) => void };
+/** The sheet that both receipts share: the business with its logo, the name of the document and the numbered pages. */
+async function sheet(data: { number: number; seller: ServiceReceipt["seller"]; name: string; at: Date; subtitle?: string | null }, content: (sheet: Sheet) => void, logo?: Buffer): Promise<Buffer> {
   const code = orderCode(data.number);
-  const doc = new PDFDocument({ size: "A4", margin: LEFT, bufferPages: true, info: { Title: `Comprobante de recibido ${code}`, Author: printable(data.seller.name ?? "Vitrinaya"), CreationDate: data.receivedAt } });
+  const doc = new PDFDocument({ size: "A4", margin: LEFT, bufferPages: true, info: { Title: `${data.name} ${code}`, Author: printable(data.seller.name ?? "Vitrinaya"), CreationDate: data.at } });
   const chunks: Buffer[] = [];
   let size = 0;
   const completed = new Promise<Buffer>((resolve, reject) => {
@@ -78,10 +92,31 @@ export async function generateServiceReceiptPdf(data: ServiceReceipt, logo?: Buf
     const contact = [data.seller.nit && `NIT ${data.seller.nit}`, data.seller.phone && `Tel. ${data.seller.phone}`, data.seller.address].filter((value): value is string => Boolean(value));
     if (contact.length) write(contact.join("  ·  "), { fontSize: 9, color: MUTED, width: 380 });
     y = Math.max(y, logo ? 112 : y) + 8;
-    write("Comprobante de recibido", { fontSize: 19, bold: true, color: BLUE, gap: 2 });
-    write(`Orden ${code}  ·  ${date(data.receivedAt)}`, { fontSize: 11, bold: true });
-    if (data.correctedAt) write(`Datos corregidos el ${shortDay(data.correctedAt)}`, { fontSize: 9.5, color: MUTED });
+    write(data.name, { fontSize: 19, bold: true, color: BLUE, gap: 2 });
+    write(`Orden ${code}  ·  ${date(data.at)}`, { fontSize: 11, bold: true });
+    if (data.subtitle) write(data.subtitle, { fontSize: 9.5, color: MUTED });
 
+    const signatures = (names: [string, string]) => {
+      room(64); y += 34;
+      for (const [index, text] of names.entries()) {
+        const x = LEFT + index * 266;
+        doc.strokeColor(MUTED).lineWidth(0.8).moveTo(x, y).lineTo(x + 233, y).stroke();
+        doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(text, x, y + 5, { width: 233 });
+      }
+    };
+    content({ write, title, grid, signatures });
+    const pages = doc.bufferedPageRange();
+    for (let page = pages.start; page < pages.start + pages.count; page++) {
+      doc.switchToPage(page);
+      doc.font("Helvetica").fontSize(8).fillColor(MUTED).text(`${code}  ·  ${page + 1}/${pages.count}`, LEFT, 780, { width: WIDTH, align: "center", lineBreak: false });
+    }
+    doc.end();
+  } catch (error) { doc.destroy(error instanceof Error ? error : new Error("SERVICE_RECEIPT_FAILED")); }
+  return completed;
+}
+
+export const generateServiceReceiptPdf = (data: ServiceReceipt, logo?: Buffer) =>
+  sheet({ number: data.number, seller: data.seller, name: "Comprobante de recibido", at: data.receivedAt, subtitle: data.correctedAt ? `Datos corregidos el ${shortDay(data.correctedAt)}` : null }, ({ write, title, grid, signatures }) => {
     title("Cliente");
     grid([["Nombre", data.customer?.name || "-"], ["Teléfono", data.customer?.phone || "-"]]);
     title("Equipo");
@@ -96,18 +131,29 @@ export async function generateServiceReceiptPdf(data: ServiceReceipt, logo?: Buf
     title("Condiciones");
     if (data.terms) write(data.terms, { fontSize: 9.5 });
     write(pickupText(data.abandonDays), { fontSize: 9.5, bold: true });
-    room(64); y += 34;
-    for (const [index, text] of ["Firma del cliente", "Recibido por"].entries()) {
-      const x = LEFT + index * 266;
-      doc.strokeColor(MUTED).lineWidth(0.8).moveTo(x, y).lineTo(x + 233, y).stroke();
-      doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(text, x, y + 5, { width: 233 });
-    }
-    const pages = doc.bufferedPageRange();
-    for (let page = pages.start; page < pages.start + pages.count; page++) {
-      doc.switchToPage(page);
-      doc.font("Helvetica").fontSize(8).fillColor(MUTED).text(`${code}  ·  ${page + 1}/${pages.count}`, LEFT, 780, { width: WIDTH, align: "center", lineBreak: false });
-    }
-    doc.end();
-  } catch (error) { doc.destroy(error instanceof Error ? error : new Error("SERVICE_RECEIPT_FAILED")); }
-  return completed;
-}
+    signatures(["Firma del cliente", "Recibido por"]);
+  }, logo);
+
+const calendarDay = (value: string) => new Intl.DateTimeFormat("es-CO", { timeZone: "UTC", dateStyle: "long" }).format(new Date(`${value}T00:00:00Z`));
+export const generateServiceDeliveryPdf = (data: ServiceDeliveryReceipt, logo?: Buffer) =>
+  sheet({ number: data.number, seller: data.seller, name: "Comprobante de entrega", at: data.deliveredAt, subtitle: data.customer || data.device ? `Recibido el ${date(data.receivedAt)}` : null }, ({ write, title, grid, signatures }) => {
+    if (data.customer) { title("Cliente"); grid([["Nombre", data.customer.name || "-"], ["Teléfono", data.customer.phone || "-"]]); }
+    if (data.device) { title("Equipo"); grid([["Marca y modelo", data.device.name || "-"], ["Color", data.device.color || "-"], ["IMEI", data.device.imei || "Sin registrar"], ["Serial", data.device.serial || "Sin registrar"]]); }
+    if (data.reportedFault) { title("Falla reportada por el cliente"); write(data.reportedFault, { fontSize: 10.5 }); }
+    title("Trabajo realizado");
+    if (!data.repaired) write("El equipo se entrega sin reparar.", { fontSize: 10.5, bold: true });
+    if (data.workDescription) write(data.repaired ? data.workDescription : `Diagnóstico: ${data.workDescription}`, { fontSize: 10.5 });
+    else if (data.repaired) write("Reparación terminada.", { fontSize: 10.5 });
+    if (data.notes.length) { title("Notas"); for (const note of data.notes) write(`•  ${note}`, { fontSize: 10 }); }
+    title("Cobro");
+    write(data.total > 0n ? `Total: ${money(data.total)}` : "Sin costo para el cliente.", { fontSize: 13, bold: true });
+    if (data.payments.length) grid(data.payments.map(payment => [`${payment.label}  ·  ${shortDay(payment.at)}`, money(payment.amount)]), 3);
+    if (data.returned) write("Este servicio tuvo una devolución.", { bold: true });
+    else if (data.total > 0n) write(data.balance > 0n ? `Saldo pendiente: ${money(data.balance)}${data.dueDate ? `  ·  vence el ${calendarDay(data.dueDate)}` : ""}` : "Pagado por completo.", { fontSize: 11, bold: true });
+    title("Garantía");
+    if (data.warranty) {
+      write(`${data.warranty.days} ${data.warranty.days === 1 ? "día" : "días"}, hasta el ${calendarDay(data.warranty.endsOn)}.`, { fontSize: 11, bold: true });
+      if (data.warranty.note) write(data.warranty.note, { fontSize: 9.5 });
+    } else write("Este servicio se entrega sin garantía del taller.", { fontSize: 10 });
+    signatures(["Firma del cliente", "Entregado por"]);
+  }, logo);

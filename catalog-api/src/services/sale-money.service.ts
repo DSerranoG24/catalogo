@@ -5,7 +5,7 @@ import { lockAccountForMoney, lockInventoryOwner } from "../repositories/account
 import type { creditRefundSchema, creditRefundVoidSchema, replaceSalePaymentSchema, saleCustomerLinkSchema, salePaymentsSchema, saleRefundSchema, voidSalePaymentSchema } from "../schemas/sales.schema";
 import { captureCustomer } from "./sale-customer";
 import { saleResultInclude } from "./sale.service";
-import { attachPayments, customerCreditBalance, entryKind, ledgerWriter, PaymentError, recordPayments, replaceEntry, reversedIds, saleMoneyState, voidEntry, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec } from "./sale-payment";
+import { attachPayments, customerCredit as creditOf, customerCreditAvailable, customerCreditBalance, entryKind, ledgerWriter, PaymentError, recordPayments, replaceEntry, reversedIds, saleMoneyState, voidEntry, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec } from "./sale-payment";
 import { refText } from "./receipt-ref";
 
 type Tx = Prisma.TransactionClient;
@@ -109,7 +109,7 @@ export function makeSaleMoneyService(database = prisma) {
     refundCredit(ownerId: string, customerId: string, input: z.infer<typeof creditRefundSchema>) {
       return run(async tx => { await lockAccountForMoney(tx, ownerId); return withMoneyReceipt(tx, ownerId, input, "CREDIT_REFUND", customerId, async () => {
         await ownedCustomer(tx, ownerId, customerId);
-        if (await customerCreditBalance(tx, ownerId, customerId) < BigInt(input.amount)) fail("CREDIT_INSUFFICIENT");
+        if (await customerCreditAvailable(tx, ownerId, customerId) < BigInt(input.amount)) fail("CREDIT_INSUFFICIENT");
         const entry = await ledgerWriter(tx, ownerId, input.operationId).credit(customerId, { kind: "REFUND", amount: BigInt(input.amount), method: input.method,
           methodNote: input.methodNote ?? null, reference: input.reference ?? null, reason: input.reason });
         return { customerId, entryId: entry.id, balance: await customerCreditBalance(tx, ownerId, customerId) };
@@ -134,8 +134,8 @@ export function makeSaleMoneyService(database = prisma) {
         if (!await tx.customer.findFirst({ where: { id: customerId, ownerId }, select: { id: true } })) fail("CUSTOMER_NOT_FOUND");
         const entries = await tx.customerCreditEntry.findMany({ where: { ownerId, customerId }, orderBy: [{ createdAt: "asc" }, { position: "asc" }, { id: "asc" }] });
         const reversed = reversedIds(entries);
-        return { customerId, balance: await customerCreditBalance(tx, ownerId, customerId), entries: entries.map(entry => ({ id: entry.id, kind: entry.kind, amount: entry.amount,
-          saleId: entry.saleId, method: entry.method, methodNote: entry.methodNote, reference: entry.reference, reversesEntryId: entry.reversesEntryId, reason: entry.reason,
+        return { customerId, ...await creditOf(tx, ownerId, customerId), entries: entries.map(entry => ({ id: entry.id, kind: entry.kind, amount: entry.amount,
+          saleId: entry.saleId, serviceOrderId: entry.serviceOrderId, method: entry.method, methodNote: entry.methodNote, reference: entry.reference, reversesEntryId: entry.reversesEntryId, reason: entry.reason,
           voided: reversed.has(entry.id), createdAt: entry.createdAt })) };
       });
     },

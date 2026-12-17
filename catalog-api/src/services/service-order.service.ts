@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
-import { SERVICE_PAGE_SIZE, type approveServiceOrderSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
   type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
@@ -13,14 +13,15 @@ import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inventory-v2.repository";
 import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
-import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
-import { costsView, partOptions, returnPart, settleParts, usePart, type PartDecision } from "./service-order-parts";
-import type { ServiceReceipt } from "./service-receipt-pdf";
+import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { costsView, partOptions, returnPart, settleParts, touch, usePart, type PartDecision } from "./service-order-parts";
+import { chargeOrder, moneyView, monthProfit, recordAdvance, voidAdvance } from "./service-order-charge";
+import type { ServiceDeliveryReceipt, ServiceReceipt } from "./service-receipt-pdf";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 
 /**
- * Servicio técnico, F4-2 (docs/service-contract.md): the owner's orders. Receive, statuses up to READY, price, logbook, private photos, password
- * of the device and settings of the workshop. Delivering and charging is F4-5.
+ * Servicio técnico (docs/service-contract.md): the owner's orders. Receive, statuses, price, logbook, private photos, password of the device,
+ * settings of the workshop and, since F4-5, advances and the delivery with its charge (service-order-charge.ts).
  *
  * - Every write: account money lock → receipt (compatibility_operations, resourceKind SERVICE_*) → customer → order FOR UPDATE, in one
  *   transaction and idempotent by operationId. Receipts keep ids, status and version only (S-2); a repetition reads the order again.
@@ -33,7 +34,7 @@ const amount = (value: bigint | null) => value === null ? null : value.toString(
 const iso = (value: Date | null) => value?.toISOString() ?? null;
 const PHOTO_LIMIT = 8;
 /** Version 1 is an account that never saved its settings (it may have no row, or the one its first order created for the numbers). */
-const SETTINGS_DEFAULTS = { printedTerms: null as string | null, reminderDays: 15, abandonDays: 90, version: 1 };
+const SETTINGS_DEFAULTS = { printedTerms: null as string | null, reminderDays: 15, abandonDays: 90, allowCredit: false, version: 1 };
 
 type Step = z.infer<typeof stepServiceOrderSchema>;
 type Operation = { operationId: string; requestId?: string };
@@ -65,13 +66,20 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     if (expectedVersion !== undefined && order.version !== expectedVersion) fail("SERVICE_VERSION_CONFLICT", { version: order.version, status: order.status });
     return order;
   }
+  /** An operation with the money of the customer: its row goes before the one of the order (Agents.md). The customer of an order never changes. */
+  async function lockWithCustomer(tx: Tx, ownerId: string, id: string, expectedVersion: number) {
+    const found = await tx.serviceOrder.findFirst({ where: { id, ownerId }, select: { customerId: true } });
+    if (!found) return fail("SERVICE_ORDER_NOT_FOUND");
+    if (found.customerId) await tx.$queryRaw`SELECT id FROM customers WHERE id = ${found.customerId} AND "ownerId" = ${ownerId} FOR UPDATE`;
+    return lockOrder(tx, ownerId, id, expectedVersion);
+  }
   const event = (tx: Tx, ownerId: string, orderId: string, operationId: string, data: Pick<Prisma.ServiceOrderEventUncheckedCreateInput, "action" | "statusVersion" | "fromStatus" | "toStatus" | "reason" | "changes">) =>
     tx.serviceOrderEvent.create({ data: { ...data, ownerId, orderId, operationId, actorId: ownerId } });
   const receipt = (order: Pick<ServiceOrder, "id" | "status" | "version">) => ({ orderId: order.id, status: order.status, version: order.version });
 
-  /** A change of status with its event. The total of READY is calculated here, never received. */
+  /** A change of status with its event. The total of READY (and of a quick service delivered at once) is calculated here, never received. */
   async function move(tx: Tx, order: ServiceOrder, to: ServiceOrderStatus, operationId: string, data: Prisma.ServiceOrderUncheckedUpdateInput = {}, reason: string | null = null) {
-    const total = to === "READY" ? { total: serviceTotal({ ...order, outcome: outcomeFrom(order.status) }) } : {};
+    const total = to === "READY" || (to === "DELIVERED" && order.status !== "READY") ? { total: serviceTotal({ ...order, outcome: outcomeFrom(order.status) }) } : {};
     const after = await tx.serviceOrder.update({ where: { id: order.id }, data: { ...data, ...total, status: to } });
     await event(tx, order.ownerId, order.id, operationId, { action: "STATUS", statusVersion: after.statusVersion, fromStatus: order.status, toStatus: to, reason });
     return after;
@@ -81,14 +89,16 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
       assertTransition(order, to);
       // F4-3: before the change of status: a cancelled order takes no more movements.
-      if (settle) await settleParts(tx, order, settle.parts, settle.reason);
+      if (settle) await settleParts(tx, order, input.operationId, settle.parts, settle.reason);
       return receipt(await move(tx, order, to, input.operationId, data(order), input.reason ?? null));
     });
     return { order: await detail(ownerId, id), idempotent };
   }
 
-  async function detail(ownerId: string, id: string) {
-    const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, include: {
+  /** One snapshot for the order and its money: a delivery between two readings would give an order with half of it. */
+  const detail = (ownerId: string, id: string) => database.$transaction(tx => read(tx, ownerId, id), { isolationLevel: "RepeatableRead", timeout: 15000 });
+  async function read(tx: Tx, ownerId: string, id: string) {
+    const order = await tx.serviceOrder.findFirst({ where: { id, ownerId }, include: {
       events: { orderBy: [{ createdAt: "asc" }, { orderVersion: "asc" }, { id: "asc" }], include: { actor: { select: { name: true } } } },
       notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { name: true } } } },
       photos: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
@@ -103,6 +113,9 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(customerPays(order)), outcome: order.outcome,
       // F4-3: the costs are only for the owner: nothing of this is for the customer's receipt.
       ...costsView(order, order.costs),
+      // F4-5: the advances, what was charged (null without a charge) and the credit of the customer that is not reserved.
+      ...await moneyView(tx, order),
+      warranty: { days: order.warrantyDays, note: order.warrantyNote, endsOn: order.warrantyEndsOn?.toISOString().slice(0, 10) ?? null },
       approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
       cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
       // F4-4: what the receipt and the messages say of the business: the copy of the day of the reception.
@@ -149,7 +162,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
   }
   const sealed = (ownerId: string, id: string, unlock: { kind: string; value: string }) => secret.encrypt(ownerId, id, JSON.stringify({ k: unlock.kind, v: unlock.value }));
 
-  const settingsRow = (reader: Pick<Tx, "serviceSettings">, ownerId: string) => reader.serviceSettings.findUnique({ where: { ownerId }, select: { printedTerms: true, reminderDays: true, abandonDays: true, version: true } });
+  const settingsRow = (reader: Pick<Tx, "serviceSettings">, ownerId: string) => reader.serviceSettings.findUnique({ where: { ownerId }, select: { printedTerms: true, reminderDays: true, abandonDays: true, allowCredit: true, version: true } });
   /** `unlockAvailable` false: SERVICE_SECRET_KEYS is missing or wrong in the server, and the panel disables the field. */
   const getSettings = async (ownerId: string) => ({ ...(await settingsRow(database, ownerId) ?? SETTINGS_DEFAULTS), unlockAvailable: secret.available() });
 
@@ -159,7 +172,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     async receiptData(ownerId: string, id: string): Promise<{ receipt: ServiceReceipt; logo: string | null }> {
       const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { type: true, number: true, createdAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true, termsSnapshot: true, abandonDays: true,
         customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true,
-        events: { where: { action: "INTAKE_EDITED" }, orderBy: { createdAt: "desc" }, select: { createdAt: true, changes: true } } } });
+        events: { where: { action: { in: ["INTAKE_EDITED", "DEVICE_CORRECTED"] } }, orderBy: { createdAt: "desc" }, select: { createdAt: true, changes: true } } } });
       if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
       if (order.type === "QUICK") fail("SERVICE_RECEIPT_UNAVAILABLE");
       // The internal notes are not printed, so a correction of only them leaves the receipt as it was.
@@ -169,6 +182,26 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         terms: order.termsSnapshot, abandonDays: order.abandonDays, customer: { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot },
         device: { name: [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" "), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
         accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: (order.intakeChecklist ?? {}) as Record<string, string>, reportedFault: order.reportedFault, diagnosticPrice: order.diagnosticPrice } };
+    },
+    /** F4-5: «Comprobante de entrega», one by one too: the payments and the balance as they are now. The internal notes are not even read. */
+    async deliveryData(ownerId: string, id: string): Promise<{ receipt: ServiceDeliveryReceipt; logo: string | null }> {
+      return database.$transaction(async tx => {
+        const order = await tx.serviceOrder.findFirst({ where: { id, ownerId }, select: { id: true, ownerId: true, customerId: true, number: true, type: true, status: true, outcome: true, total: true, createdAt: true, deliveredAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true,
+          customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, reportedFault: true, workDescription: true, warrantyDays: true, warrantyNote: true, warrantyEndsOn: true,
+          notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, visibility: true } } } });
+        if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
+        if (order.status !== "DELIVERED") fail("SERVICE_DELIVERY_RECEIPT_UNAVAILABLE");
+        const shown = linkNotes(order.notes).filter(note => note.visibility === "CUSTOMER" && !note.annulledById).map(note => note.id);
+        const notes = await tx.serviceOrderNote.findMany({ where: { id: { in: shown }, ownerId, visibility: "CUSTOMER" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { body: true } });
+        const { charge } = await moneyView(tx, order);
+        return { logo: (await datosDelNegocio(ownerId, tx)).logoUrl, receipt: {
+          number: order.number, receivedAt: order.createdAt, deliveredAt: order.deliveredAt!, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
+          customer: order.customerId ? { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
+          device: order.deviceModelLabel ? { name: [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" "), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial } : null,
+          reportedFault: order.reportedFault, workDescription: order.workDescription, repaired: order.outcome === "REPAIRED", notes: notes.map(note => note.body), total: order.total ?? 0n,
+          payments: charge?.payments.map(row => ({ label: row.label, amount: BigInt(row.amount), at: new Date(row.createdAt) })) ?? [], balance: BigInt(charge?.balance ?? 0), dueDate: charge?.dueDate ?? null, returned: charge?.status === "RETURNED",
+          warranty: order.warrantyEndsOn ? { days: order.warrantyDays, endsOn: order.warrantyEndsOn.toISOString().slice(0, 10), note: order.warrantyNote } : null } };
+      }, { isolationLevel: "RepeatableRead", timeout: 15000 });
     },
     async list(ownerId: string, query: ServiceOrderListQuery) {
       // Each order has its own days, so the ones past them are asked first.
@@ -187,14 +220,14 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         page: query.page, pageSize: SERVICE_PAGE_SIZE, hasMore: rows.length > SERVICE_PAGE_SIZE,
       };
     },
-    /** The cards and filters of the design. `toAbandon` is part of `ready`, and `atColleague` of `inWorkshop`. The profit of the month needs the charges: F4-5. */
+    /** The cards and filters of the design. `toAbandon` is part of `ready`, and `atColleague` of `inWorkshop`. `monthProfit`: «Ganancia del mes», with the same rules as Inicio. */
     async summary(ownerId: string) {
       const rows = await database.$queryRaw<{ status: ServiceOrderStatus; total: number; late: number }[]>`SELECT status::text AS status, count(*)::int AS total,
         (count(*) FILTER (WHERE status = 'READY' AND "readyAt" + make_interval(days => "abandonDays") <= (now() AT TIME ZONE 'UTC')))::int AS late FROM service_orders WHERE "ownerId" = ${ownerId} GROUP BY status`;
       const of = (list: readonly ServiceOrderStatus[]) => rows.filter(row => list.includes(row.status)).reduce((total, row) => total + row.total, 0);
       const { toDiagnose, waitingApproval, inRepair, atColleague, ready } = STATUS_GROUPS;
       return { open: of(OPEN_STATUSES), inWorkshop: of(WORKSHOP_STATUSES), atColleague: of(atColleague), toDiagnose: of(toDiagnose), waitingApproval: of(waitingApproval), inRepair: of(inRepair),
-        ready: of(ready), toAbandon: rows.reduce((total, row) => total + row.late, 0), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]) };
+        ready: of(ready), toAbandon: rows.reduce((total, row) => total + row.late, 0), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]), monthProfit: await monthProfit(database, ownerId) };
     },
 
     async create(ownerId: string, input: CreateServiceOrder) {
@@ -218,6 +251,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         } });
         await event(tx, ownerId, id, input.operationId, { action: "STATUS", statusVersion: 1, toStatus: "RECEIVED" });
         if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
+        if (input.type === "REPAIR" && input.advance) await recordAdvance(tx, order, input.operationId, input.advance);
         if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
         warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
         return receipt(order);
@@ -264,6 +298,42 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         return receipt(after);
       });
       return { order: await detail(ownerId, id), warnings: idempotent ? [] : imeiWarning(input.imei, "el cambio se guardó"), idempotent };
+    },
+
+    /** F4-5: the brand and the model written wrong, with both in the event. The color, the IMEI and the serial stay. */
+    async correctDevice(ownerId: string, id: string, input: z.infer<typeof deviceServiceOrderSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_DEVICE", id, input, async (tx, dictionary) => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        if (!order.deviceModelId) fail("SERVICE_INTAKE_FIELD", { field: "device" }, "Esta orden no tiene un equipo que corregir.");
+        const { deviceBrandId, deviceBrandLabel, deviceModelId, deviceModelLabel } = await deviceFor(tx, ownerId, input, dictionary) as Required<Awaited<ReturnType<typeof deviceFor>>>;
+        const { data, changes } = planDeviceChange(order, { deviceBrandId, deviceBrandLabel, deviceModelId, deviceModelLabel });
+        const after = await tx.serviceOrder.update({ where: { id }, data });
+        await event(tx, ownerId, id, input.operationId, { action: "DEVICE_CORRECTED", changes: changes as Prisma.InputJsonObject });
+        return receipt(after);
+      }, !input.modelId);
+      return { order: await detail(ownerId, id), idempotent };
+    },
+
+    // ---- F4-5: advances ----
+    /** Money received before the delivery: credit of the customer that is only for this order while it is open. */
+    async addAdvance(ownerId: string, id: string, input: z.infer<typeof advanceServiceOrderSchema>) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_ADVANCE", id, input, async tx => {
+        const order = await lockWithCustomer(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        const entry = await recordAdvance(tx, order, input.operationId, input.advance);
+        return { ...receipt(await touch(tx, id)), entryId: entry.id };
+      });
+      return { order: await detail(ownerId, id), entryId: refText(ref, "entryId"), idempotent };
+    },
+    async voidAdvance(ownerId: string, id: string, entryId: string, input: z.infer<typeof voidAdvanceSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_ADVANCE_VOID", entryId, input, async tx => {
+        const order = await lockWithCustomer(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        await voidAdvance(tx, order, entryId, input.operationId, input.reason);
+        return { ...receipt(await touch(tx, id)), entryId };
+      });
+      return { order: await detail(ownerId, id), idempotent };
     },
 
     // ---- F4-3: parts (service-order-parts.ts) ----
@@ -370,12 +440,19 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       return { order: await detail(ownerId, id), idempotent };
     },
 
-    /** Delivering charges the order: F4-5. Until then a clear answer, and 404 for the order of another account. */
-    async deliver(ownerId: string, id: string): Promise<never> {
-      const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { status: true } });
-      if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
-      assertOpen(order);
-      return fail("SERVICE_DELIVERY_NOT_AVAILABLE", { status: order.status });
+    /**
+     * F4-5: the device goes and the order is charged, in one transaction: the order ends (the database clears the password and sets the last day
+     * of the warranty) and its sale is born delivered, with the advances and the payments. The refusals of the money are the ones of Ventas.
+     */
+    async deliver(ownerId: string, id: string, input: z.infer<typeof deliverServiceOrderSchema>) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_DELIVER", id, input, async tx => {
+        const order = await lockWithCustomer(tx, ownerId, id, input.expectedVersion);
+        assertTransition(order, "DELIVERED");
+        if (input.warrantyDays && (order.outcome ?? outcomeFrom(order.status)) !== "REPAIRED") fail("SERVICE_WARRANTY_NOT_REPAIRED");
+        const after = await move(tx, order, "DELIVERED", input.operationId, { ...(input.warrantyDays === undefined ? {} : { warrantyDays: input.warrantyDays }), ...(input.warrantyNote === undefined ? {} : { warrantyNote: input.warrantyDays ? input.warrantyNote : null }) });
+        return { ...receipt(after), saleId: await chargeOrder(tx, after, input) };
+      });
+      return { order: await detail(ownerId, id), saleId: typeof ref.saleId === "string" ? ref.saleId : null, idempotent };
     },
 
     getSettings,
@@ -384,7 +461,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       const { idempotent } = await write(ownerId, "SERVICE_SETTINGS", ownerId, input, async tx => {
         const version = (await settingsRow(tx, ownerId))?.version ?? SETTINGS_DEFAULTS.version;
         if (version !== input.expectedVersion) fail("SERVICE_SETTINGS_CHANGED", { version });
-        const data = { printedTerms: input.printedTerms ?? null, reminderDays: input.reminderDays, abandonDays: input.abandonDays, version: version + 1 };
+        const data = { printedTerms: input.printedTerms ?? null, reminderDays: input.reminderDays, abandonDays: input.abandonDays, ...(input.allowCredit === undefined ? {} : { allowCredit: input.allowCredit }), version: version + 1 };
         await tx.serviceSettings.upsert({ where: { ownerId }, create: { ownerId, ...data }, update: data });
         return { version: version + 1 };
       });

@@ -653,7 +653,9 @@ model Sale {
 model SaleLine {
   id String @id @default(uuid())
   saleId String
-  inventoryItemId String
+  /// NULL only in the line that charges a service order (F4-5): exactly one of the two, CHECK "SaleLine_service_order_check".
+  inventoryItemId String?
+  serviceOrderId String? @unique
   quantity Int
   itemName String
   sku String
@@ -673,7 +675,8 @@ model SaleLine {
   /// C-2 (contract 4.3): the line was sold at the offer price.
   offerApplied Boolean @default(false)
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
-  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  serviceOrder ServiceOrder? @relation(fields: [serviceOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   movements InventoryMovement[]
   returns SaleReturnLine[]
   units SaleLineUnit[] @relation("SaleLineUnitLine")
@@ -1434,6 +1437,7 @@ enum CustomerCreditEntryKind {
   USED
   REFUND
   REVERSAL
+  SERVICE_ADVANCE
 }
 
 /// Append-only money ledger of one document: a sale or, from F2-1, an opening debt (exactly one, CHECK).
@@ -1491,6 +1495,8 @@ model CustomerCreditEntry {
   saleId          String?
   /// F2-1: FROM_SALE/USED of an opening debt (credit crossed against it, or the net paid of a voided one).
   openingDebtId   String?
+  /// F4-5: the advance of a service order (SERVICE_ADVANCE, or its reversal). Reserved for it while the order is open.
+  serviceOrderId  String?
   method          SalePaymentMethod?
   methodNote      String?                 @db.VarChar(80)
   reference       String?                 @db.VarChar(100)
@@ -1503,6 +1509,7 @@ model CustomerCreditEntry {
   customer        Customer                @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   sale            Sale?                   @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   openingDebt     CustomerOpeningDebt?    @relation(fields: [openingDebtId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
+  serviceOrder    ServiceOrder?           @relation(fields: [serviceOrderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   reverses        CustomerCreditEntry?    @relation("CustomerCreditReversal", fields: [reversesEntryId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
   reversedBy      CustomerCreditEntry[]   @relation("CustomerCreditReversal")
   saleEntries     SalePaymentEntry[]
@@ -1513,6 +1520,7 @@ model CustomerCreditEntry {
   @@index([ownerId, customerId, createdAt])
   @@index([saleId, ownerId])
   @@index([openingDebtId, ownerId])
+  @@index([serviceOrderId, ownerId])
   @@map("customer_credit_entries")
 }
 
@@ -1890,6 +1898,9 @@ model ServiceOrder {
   deviceModel DeviceModel? @relation(fields: [deviceModelId, ownerId, deviceBrandId], references: [id, ownerId, brandId], onDelete: Restrict, onUpdate: Restrict)
   originOrder ServiceOrder? @relation("ServiceOrderOrigin", fields: [originOrderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   followUps ServiceOrder[] @relation("ServiceOrderOrigin")
+  /// F4-5: the line of the sale that charged it, and its advances.
+  saleLine SaleLine?
+  advances CustomerCreditEntry[]
   warrantyClaim WarrantyClaim? @relation(fields: [warrantyClaimId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   stockItem InventoryItem? @relation(fields: [stockItemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   stockUnit InventoryUnit? @relation(fields: [stockUnitId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
@@ -1983,6 +1994,8 @@ model ServiceOrderCost {
   quantity Int?
   unitCost BigInt?
   restockedAt DateTime?
+  /// F4-5: «Quedó instalado», decided once: it is not asked again.
+  installedAt DateTime?
   restockReason String? @db.VarChar(300)
   colleagueName String? @db.VarChar(120)
   sentAt DateTime?

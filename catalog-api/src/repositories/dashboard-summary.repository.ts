@@ -4,6 +4,7 @@ import { DASHBOARD_MODULES, presentSummary, RECEIVABLES_MODULE, type DashboardDa
 import { readReceivablesSummary } from "../services/receivables.service";
 import { bogotaToday } from "../services/receivables";
 import { storeFilterWhere } from "../services/store-eligibility";
+import { unchargedCostsSql, withoutCostSql } from "../services/service-order-charge";
 import { sectionSql } from "../services/spare-parts";
 
 // Definitions: src/services/dashboard-summary.ts. DateTime columns are timestamp(3) holding UTC wall time, so the
@@ -28,7 +29,7 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       WHERE s."userId" = ${ownerId} AND s.status IN ('CONFIRMED', 'DELIVERED', 'RETURNED')
         AND s."confirmedAt" >= w.from_utc AND s."confirmedAt" < w.until_utc
     ), sale_costs AS (
-      SELECT l."saleId" AS id, coalesce(sum(l."unitCost"::numeric * l.quantity), 0) AS cost, bool_or(l."unitCost" IS NULL) AS missing
+      SELECT l."saleId" AS id, coalesce(sum(l."unitCost"::numeric * l.quantity), 0) AS cost, bool_or(l."unitCost" IS NULL OR ${withoutCostSql}) AS missing
       FROM "SaleLine" l JOIN sales s ON s.id = l."saleId"
       GROUP BY l."saleId"
     ), returned AS (
@@ -43,6 +44,12 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       WHERE r."userId" = ${ownerId} AND s.status IN ('DELIVERED', 'RETURNED')
         AND r."createdAt" >= w.from_utc AND r."createdAt" < w.until_utc
       GROUP BY 1
+    ), uncharged AS (
+      -- F4-5: internal costs of the service orders that ended without a charge. They are not a sale: they only lower the profit of that day.
+      SELECT (u.at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date AS day, coalesce(sum(u.amount::numeric), 0) AS cost, (count(*) FILTER (WHERE u.amount IS NULL))::int AS missing
+      FROM (${unchargedCostsSql(ownerId)}) u CROSS JOIN win w
+      WHERE u.at >= w.from_utc AND u.at < w.until_utc
+      GROUP BY 1
     ), daily AS (
       SELECT e.day, sum(e.sales) AS sales, sum(e.returns) AS returns, sum(e.cost) AS cost, sum(e.cost_back) AS cost_back,
         sum(e.n) AS n, sum(e.missing) AS missing
@@ -52,6 +59,8 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
         FROM sales s LEFT JOIN sale_costs c ON c.id = s.id
         UNION ALL
         SELECT r.day, 0, r.amount, 0, r.cost, 0, 0 FROM returned r
+        UNION ALL
+        SELECT u.day, 0, 0, u.cost, 0, 0, u.missing FROM uncharged u
       ) e
       GROUP BY e.day
     ), periods AS (

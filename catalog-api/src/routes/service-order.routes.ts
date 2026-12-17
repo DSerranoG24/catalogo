@@ -3,11 +3,12 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
-import { approveServiceOrderSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
+import { advanceServiceOrderSchema, approveServiceOrderSchema, deliverServiceOrderSchema, deviceServiceOrderSchema, voidAdvanceSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
   serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { makeServiceOrderService, type ServiceOrderService } from "../services/service-order.service";
 import { orderCode, ServiceOrderError } from "../services/service-orders";
-import { generateServiceReceiptPdf } from "../services/service-receipt-pdf";
+import { PaymentError } from "../services/sale-payment";
+import { generateServiceDeliveryPdf, generateServiceReceiptPdf } from "../services/service-receipt-pdf";
 import { loadCurrentQuotationLogo } from "../services/quotation-logo";
 import { ServiceSecretError } from "../services/service-secret";
 import { r2FileId } from "../services/storage-path";
@@ -36,7 +37,22 @@ export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
   SERVICE_PRICE_LOCKED: [409, "La reparación no se va a cobrar: aquí solo se puede bajar el diagnóstico."],
   SERVICE_INTAKE_UNCHANGED: [409, "No hay nada que corregir: los datos son los que ya tiene la orden."],
   SERVICE_INTAKE_FIELD: [409, "Ese dato no se puede corregir en esta orden."],
-  SERVICE_DELIVERY_NOT_AVAILABLE: [409, "Entregar y cobrar todavía no está disponible. La orden sigue como está."],
+  // F4-5: the delivery and the advances. The codes without SERVICE_ are the ones of Ventas and Cartera, said for an order.
+  SALE_BALANCE_DUE: [409, "Los pagos no completan lo que paga el cliente. Registra lo que falta antes de entregar."],
+  PAYMENT_EXCEEDS_BALANCE: [409, "Los pagos superan lo que falta por pagar. Revisa los valores."],
+  CREDIT_INSUFFICIENT: [409, "El saldo a favor disponible del cliente no alcanza."],
+  CREDIT_AMOUNT_MISMATCH: [409, "El fiado no coincide con lo que falta por pagar. Revisa las cifras y vuelve a confirmar."],
+  CREDIT_LIMIT_EXCEEDED: [409, "La entrega supera el cupo de fiado del cliente. Confirma para continuar."],
+  CUSTOMER_REQUIRED_FOR_CREDIT: [409, "Para fiar o usar saldo a favor, la orden necesita un cliente."],
+  CREDIT_NOT_ENABLED: [409, "El fiado no está disponible."],
+  CREDIT_ALREADY_USED: [409, "El saldo a favor del cliente ya se usó o se devolvió."],
+  SERVICE_CREDIT_DISABLED: [409, "El fiado en reparaciones está desactivado. Actívalo en Ajustes → Servicio técnico o cobra el total."],
+  SERVICE_NOTHING_TO_CHARGE: [409, "Esta orden no tiene nada que cobrar: entrégala sin pagos."],
+  SERVICE_WARRANTY_NOT_REPAIRED: [409, "Solo una reparación terminada lleva garantía."],
+  SERVICE_DELIVERY_RECEIPT_UNAVAILABLE: [409, "El comprobante de entrega está disponible cuando el equipo se entrega."],
+  SERVICE_ADVANCE_CUSTOMER: [409, "Un anticipo necesita un cliente. Esta orden no tiene."],
+  SERVICE_ADVANCE_NOT_FOUND: [404, "No encontramos ese anticipo en la orden."],
+  SERVICE_ADVANCE_VOIDED: [409, "Ese anticipo ya está anulado."],
   SERVICE_RECEIPT_UNAVAILABLE: [409, "Un servicio rápido no deja comprobante de recibido: el equipo no se queda en el taller."],
   SERVICE_RECEIPT_BUSY: [503, "Se están preparando otros comprobantes. Intenta de nuevo en unos segundos."],
   SERVICE_PART_NOT_FOUND: [404, "No encontramos ese repuesto."],
@@ -94,6 +110,7 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
       // An id that is not one is an order that does not exist.
       if (req.params.id !== undefined && !z.uuid().safeParse(req.params.id).success) return send(res, "SERVICE_ORDER_NOT_FOUND");
       if (req.params.photoId !== undefined && !z.uuid().safeParse(req.params.photoId).success) return send(res, "SERVICE_PHOTO_NOT_FOUND");
+      if (req.params.entryId !== undefined && !z.uuid().safeParse(req.params.entryId).success) return send(res, "SERVICE_ADVANCE_NOT_FOUND");
       if (req.params.costId !== undefined && !z.uuid().safeParse(req.params.costId).success) return send(res, "SERVICE_PART_NOT_FOUND");
       const result = await work(req.user.id, req, res);
       // A file (the receipt) has its own answer.
@@ -104,9 +121,11 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
       if (error instanceof ServiceSecretError) return send(res, error.code);
       if (error instanceof ServiceOrderError && SERVICE_ORDER_ERRORS[error.code]) return send(res, error.code, error.details, error.text);
+      // F4-5: the rules of the money (sale-payment.ts) are plain errors with their code; some carry figures.
+      if (error instanceof Error && !error.message.startsWith("SERVICE_") && Object.hasOwn(SERVICE_ORDER_ERRORS, error.message)) return send(res, error.message, error instanceof PaymentError && error.details ? error.details : {});
       // A rule of the database that the ones above did not foresee: the owner reads a clear answer, and the log keeps the class and the code.
       const errorId = logServerError("service_order_error", error, req);
-      if (error instanceof Error && /\bSERVICE_(ORDER|SETTINGS)_[A-Z]|\bservice_\w+_check\b/.test(error.message)) return send(res, "SERVICE_ORDER_REFUSED", { errorId });
+      if (error instanceof Error && /\bSERVICE_(ORDER|SETTINGS|ADVANCE)_[A-Z]|\bCUSTOMER_CREDIT_[A-Z]|\bservice_\w+_check\b/.test(error.message)) return send(res, "SERVICE_ORDER_REFUSED", { errorId });
       return res.status(500).json({ error: "SERVICE_UNAVAILABLE", message: "No se pudo completar la operación. Puedes reintentar.", errorId });
     }
   };
@@ -121,13 +140,22 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.get("/service-orders/:id", authentication, route(async (owner, req) => ({ order: await view(await service.detail(owner, id(req))) })));
 
   /** F4-4: «Comprobante de recibido». Only with the session of the account: there is no public link, it has data of the customer. */
-  router.get("/service-orders/:id/receipt", authentication, route(async (owner, req, res) => {
+  const pdf = (name: string, make: (owner: string, order: string) => Promise<{ number: number; bytes: Buffer }>) => route(async (owner, req, res) => {
     if (receipts >= 2) { res.set("Retry-After", "5"); throw new ServiceOrderError("SERVICE_RECEIPT_BUSY"); }
     receipts++;
     try {
-      const { receipt, logo } = await service.receiptData(owner, id(req)), bytes = await generateServiceReceiptPdf(receipt, await loadLogo(logo));
-      res.set({ "X-Content-Type-Options": "nosniff", "Content-Disposition": `attachment; filename="recibido-${orderCode(receipt.number)}.pdf"` }).type("application/pdf").send(bytes);
+      const { number, bytes } = await make(owner, id(req));
+      res.set({ "X-Content-Type-Options": "nosniff", "Content-Disposition": `attachment; filename="${name}-${orderCode(number)}.pdf"` }).type("application/pdf").send(bytes);
     } finally { receipts--; }
+  });
+  router.get("/service-orders/:id/receipt", authentication, pdf("recibido", async (owner, order) => {
+    const { receipt, logo } = await service.receiptData(owner, order);
+    return { number: receipt.number, bytes: await generateServiceReceiptPdf(receipt, await loadLogo(logo)) };
+  }));
+  /** F4-5: «Comprobante de entrega», with the same rules. */
+  router.get("/service-orders/:id/delivery-receipt", authentication, pdf("entrega", async (owner, order) => {
+    const { receipt, logo } = await service.deliveryData(owner, order);
+    return { number: receipt.number, bytes: await generateServiceDeliveryPdf(receipt, await loadLogo(logo)) };
   }));
 
   const steps = { diagnose: service.diagnose, start: service.start, "not-repairable": service.notRepairable, ready: service.ready };
@@ -138,7 +166,10 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.post("/service-orders/:id/cancel", authentication, route(async (owner, req) => answer(await service.cancel(owner, id(req), cancelServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/price", authentication, route(async (owner, req) => answer(await service.changePrice(owner, id(req), priceServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/intake", authentication, route(async (owner, req) => answer(await service.editIntake(owner, id(req), intakeServiceOrderSchema.parse(req.body)))));
-  router.post("/service-orders/:id/deliver", authentication, route((owner, req) => service.deliver(owner, id(req))));
+  router.post("/service-orders/:id/deliver", authentication, route(async (owner, req) => answer(await service.deliver(owner, id(req), deliverServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/device", authentication, route(async (owner, req) => answer(await service.correctDevice(owner, id(req), deviceServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/advances", authentication, route(async (owner, req) => answer(await service.addAdvance(owner, id(req), advanceServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/advances/:entryId/void", authentication, route(async (owner, req) => answer(await service.voidAdvance(owner, id(req), String(req.params.entryId), voidAdvanceSchema.parse(req.body)))));
   router.post("/service-orders/:id/notes", authentication, route(async (owner, req) => answer(await service.addNote(owner, id(req), serviceNoteSchema.parse(req.body)))));
 
   // F4-3: spare parts.

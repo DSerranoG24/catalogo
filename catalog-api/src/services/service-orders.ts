@@ -32,14 +32,14 @@ export const orderCode = (number: number) => `OS-${String(number).padStart(4, "0
 
 // ---- Status ----
 
-/** The transitions of this phase. AT_COLLEAGUE, ABANDONED and WARRANTY orders arrive with F4-6; DELIVERED, with F4-5. */
+/** The transitions of this phase. AT_COLLEAGUE, ABANDONED and WARRANTY orders arrive with F4-6. A quick service may be delivered as it is received. */
 type Transitions = Partial<Record<ServiceOrderStatus, ServiceOrderStatus[]>>;
 const REPAIR: Transitions = {
   RECEIVED: ["DIAGNOSING", "NOT_REPAIRABLE", "CANCELLED"], DIAGNOSING: ["QUOTED", "NOT_REPAIRABLE", "CANCELLED"], QUOTED: ["APPROVED", "REJECTED", "NOT_REPAIRABLE", "CANCELLED"],
   APPROVED: ["IN_REPAIR", "NOT_REPAIRABLE", "CANCELLED"], REJECTED: ["READY", "NOT_REPAIRABLE", "CANCELLED"], IN_REPAIR: ["READY", "NOT_REPAIRABLE", "CANCELLED"],
-  NOT_REPAIRABLE: ["READY", "CANCELLED"], READY: ["CANCELLED"],
+  NOT_REPAIRABLE: ["READY", "CANCELLED"], READY: ["DELIVERED", "CANCELLED"],
 };
-const QUICK: Transitions = { RECEIVED: ["READY", "CANCELLED"], READY: ["CANCELLED"] };
+const QUICK: Transitions = { RECEIVED: ["READY", "DELIVERED", "CANCELLED"], READY: ["DELIVERED", "CANCELLED"] };
 /** What the owner can do now with an order; the panel shows these buttons. Going back to QUOTED is not here: it comes from raising the price. */
 export const nextStatuses = (type: ServiceOrderType, status: ServiceOrderStatus): ServiceOrderStatus[] => (type === "REPAIR" ? REPAIR : type === "QUICK" ? QUICK : {})[status] ?? [];
 
@@ -129,9 +129,17 @@ export function planIntakeChange(order: Intake & { type: ServiceOrderType; statu
   if (!Object.keys(changes).length) fail("SERVICE_INTAKE_UNCHANGED");
   return { data, changes };
 }
-/** The changes of an event with the names of the API. */
-export const intakeChangesView = (changes: unknown) => changes && typeof changes === "object"
-  ? Object.fromEntries(Object.entries(INTAKE_FIELDS).flatMap(([field, column]) => column in changes ? [[field, (changes as Record<string, unknown>)[column]]] : [])) : null;
+type DeviceNames = Record<"deviceBrandId" | "deviceBrandLabel" | "deviceModelId" | "deviceModelLabel", string | null>;
+/** F4-5: the brand and the model of an open order that has a device. */
+export function planDeviceChange(order: DeviceNames, next: DeviceNames) {
+  const keys = (["deviceBrandId", "deviceBrandLabel", "deviceModelId", "deviceModelLabel"] as const).filter(key => next[key] !== order[key]);
+  if (!keys.some(key => key === "deviceBrandLabel" || key === "deviceModelLabel")) fail("SERVICE_INTAKE_UNCHANGED");
+  return { data: Object.fromEntries(keys.map(key => [key, next[key]])), changes: Object.fromEntries(keys.map(key => [key, { from: order[key], to: next[key] }])) };
+}
+type Change = { from: unknown; to: unknown };
+/** The changes of an event with the names of the API: no id of the dictionary. A part that did not change keeps the text that the order had. */
+export const intakeChangesView = (changes: unknown): Record<string, Change> | null => changes && typeof changes === "object"
+  ? Object.fromEntries([...Object.entries(INTAKE_FIELDS), ["brand", "deviceBrandLabel"], ["model", "deviceModelLabel"]].flatMap(([field, column]) => column! in changes ? [[field!, (changes as Record<string, Change>)[column!]!]] : [])) : null;
 
 // ---- Logbook ----
 

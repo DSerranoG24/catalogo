@@ -6,7 +6,7 @@ import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { refText, type ReceiptRef } from "./receipt-ref";
 import type { applyCreditSchema, dueDateChangeSchema, openingDebtSchema, openingDebtVoidSchema, paymentTermsSchema, receiptSchema, receiptVoidSchema,
   receivablesListSchema, receivableSettingsSchema } from "../schemas/receivables.schema";
-import { attachPayments, creditBalanceOf, customerCreditBalance, ledgerWriter, netPaid, PaymentError, reversedIds, reverseEntry, settleSale, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec,
+import { attachPayments, customerCredit, customerCreditAvailable, customerCreditBalance, ledgerWriter, netPaid, PaymentError, reversedIds, reverseEntry, settleSale, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec,
   type LedgerWriter } from "./sale-payment";
 import { allocate, bogotaToday, customerStatus, dateText, dateValue, decodeCursor, dueStatus, encodeCursor, oldestFirst, RECEIVABLES_PAGE_SIZE, DUE_SOON_DAYS,
   statementMovements, addDays, type ReceivableDocument } from "./receivables";
@@ -75,8 +75,8 @@ function pendingSql(ownerId: string, customerId: string | null) {
 function creditSql(ownerId: string, customerId: string | null) {
   const scope = customerId ? Prisma.sql`AND c."customerId" = ${customerId}` : Prisma.empty;
   return Prisma.sql`
-    SELECT c."customerId", SUM(CASE WHEN c."kind" = 'FROM_SALE' THEN c."amount" WHEN c."kind" IN ('USED', 'REFUND') THEN -c."amount"
-                                    WHEN o."kind" = 'FROM_SALE' THEN -c."amount" ELSE c."amount" END)::bigint AS "credit"
+    SELECT c."customerId", SUM(CASE WHEN c."kind"::text IN ('FROM_SALE', 'SERVICE_ADVANCE') THEN c."amount" WHEN c."kind" IN ('USED', 'REFUND') THEN -c."amount"
+                                    WHEN o."kind"::text IN ('FROM_SALE', 'SERVICE_ADVANCE') THEN -c."amount" ELSE c."amount" END)::bigint AS "credit"
       FROM customer_credit_entries c LEFT JOIN customer_credit_entries o ON o."id" = c."reversesEntryId"
      WHERE c."ownerId" = ${ownerId} ${scope}
      GROUP BY c."customerId"`;
@@ -294,7 +294,7 @@ export function makeReceivablesService(database = prisma) {
       const moved = await w.credit(debt.customerId, { kind: "FROM_SALE", amount: excess, openingDebtId: debtId });
       await w.document({ openingDebtId: debtId }, { kind: "EXCESS_TO_CREDIT", amount: excess, creditEntryId: moved.id });
     }
-    if (await customerCreditBalance(tx, ownerId, debt.customerId) < 0n) fail("CREDIT_ALREADY_USED");
+    if (await customerCreditAvailable(tx, ownerId, debt.customerId) < 0n) fail("CREDIT_ALREADY_USED");
   }
   async function debtView(tx: Tx, ownerId: string, debtId: string) {
     const debt = await tx.customerOpeningDebt.findFirstOrThrow({ where: { id: debtId, ownerId } });
@@ -380,7 +380,7 @@ export function makeReceivablesService(database = prisma) {
     applyCredit(ownerId: string, customerId: string, input: z.infer<typeof applyCreditSchema>) {
       return run(async tx => { await lockAccountForMoney(tx, ownerId); return withMoneyReceipt(tx, ownerId, input, "CUSTOMER_CREDIT_APPLY", customerId, async () => {
         await lockCustomer(tx, ownerId, customerId);
-        const credit = await customerCreditBalance(tx, ownerId, customerId), amount = BigInt(input.amount);
+        const credit = await customerCreditAvailable(tx, ownerId, customerId), amount = BigInt(input.amount);
         if (input.expectedCredit !== undefined && BigInt(input.expectedCredit) !== credit) fail("BALANCE_CHANGED", { credit: credit.toString() });
         if (amount > credit) fail("CREDIT_INSUFFICIENT", { credit: credit.toString() });
         const documents = await payable(tx, ownerId, customerId, input);
@@ -525,7 +525,7 @@ export function makeReceivablesService(database = prisma) {
           ?? fail("CUSTOMER_NOT_FOUND");
         const figures = await customerFigures(tx, ownerId, customerId, today);
         const sales = await tx.sale.findMany({ where: { userId: ownerId, customerId, paymentMode: "TRACKED", status: { in: ["DELIVERED", "RETURNED"] }, deliveredAt: { not: null } },
-          include: { lines: { select: { id: true, unitPrice: true, unitDiscount: true } }, returns: { select: { createdAt: true, lines: { select: { saleLineId: true, receivedQuantity: true } } } } } });
+          include: { lines: { select: { id: true, unitPrice: true, unitDiscount: true, serviceOrderId: true, sku: true } }, returns: { select: { createdAt: true, lines: { select: { saleLineId: true, receivedQuantity: true } } } } } });
         const saleIds = sales.map(s => s.id);
         const [saleEntries, deliveries, debts, debtEntries, receipts, creditEntries, changes] = await Promise.all([
           saleIds.length ? tx.salePaymentEntry.findMany({ where: { ownerId, saleId: { in: saleIds } } }) : [],
@@ -536,6 +536,9 @@ export function makeReceivablesService(database = prisma) {
           tx.customerCreditEntry.findMany({ where: { ownerId, customerId }, orderBy: [{ createdAt: "asc" }, { position: "asc" }, { id: "asc" }] }),
           tx.receivableDueDateChange.findMany({ where: { ownerId, OR: [{ saleId: { in: saleIds } }, { openingDebt: { customerId } }] }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
         ]);
+        const credit = await customerCredit(tx, ownerId, customerId);
+        // F4-5: the sale that charged a service order is known by the number of the order.
+        const services = new Map(sales.flatMap(s => s.lines[0]?.serviceOrderId ? [[s.id, s.lines[0].sku] as const] : []));
         const movements = statementMovements(
           sales.map(s => ({ id: s.id, total: s.total, deliveredAt: s.deliveredAt!, deliveryOperationIds: deliveries.filter(d => d.saleId === s.id).map(d => d.id), lines: s.lines,
             returns: s.returns, entries: saleEntries.filter(e => e.saleId === s.id) })),
@@ -547,16 +550,17 @@ export function makeReceivablesService(database = prisma) {
           ...presentFigures(figures),
           creditLimit: customer.creditLimit,
           creditLimitExceeded: customer.creditLimit !== null && figures.exposure > customer.creditLimit,
-          documents: figures.documents.map(d => presentDocument(d, today)),
-          movements: movements.map(m => ({ ...m, voided: m.entryId ? reversed.has(m.entryId) : false })),
+          documents: figures.documents.map(d => ({ ...presentDocument(d, today), serviceCode: services.get(d.id) ?? null })),
+          movements: movements.map(m => ({ ...m, serviceCode: services.get(m.documentId) ?? null, voided: m.entryId ? reversed.has(m.entryId) : false })),
           openingDebts: debts.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
             .map(d => presentDebt(d, d.status === "VOIDED" ? 0n : d.amount - netPaid(debtEntries.filter(e => e.openingDebtId === d.id)))),
           receipts: receipts.map(r => ({ ...presentReceipt(r), voided: r.allocations.some(a => reversed.has(a.id)),
             allocations: r.allocations.filter(a => a.kind === "RECEIPT_ALLOCATION").map(a => ({ type: a.saleId ? "SALE" : "OPENING_DEBT", id: a.saleId ?? a.openingDebtId, amount: a.amount })) })),
           dueDateChanges: changes.map(c => ({ ...presentChange(c), saleId: c.saleId, openingDebtId: c.openingDebtId })),
-          creditEntries: creditEntries.map(e => ({ id: e.id, kind: e.kind, amount: e.amount, saleId: e.saleId, openingDebtId: e.openingDebtId, method: e.method, methodNote: e.methodNote,
+          creditEntries: creditEntries.map(e => ({ id: e.id, kind: e.kind, amount: e.amount, saleId: e.saleId, openingDebtId: e.openingDebtId, serviceOrderId: e.serviceOrderId, method: e.method, methodNote: e.methodNote,
             reference: e.reference, reversesEntryId: e.reversesEntryId, reason: e.reason, voided: creditReversed.has(e.id), createdAt: e.createdAt })),
-          creditBalance: creditBalanceOf(creditEntries),
+          // What can be crossed or given back; `credit` is the whole balance, with what is reserved for open service orders.
+          creditBalance: credit.available, creditReserved: credit.reserved,
         };
       });
     },

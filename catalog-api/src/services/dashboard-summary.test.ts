@@ -76,7 +76,7 @@ test("raw rows are validated: money must be a decimal string, no extra keys, rec
 test("SQL: owner bound as a parameter in every owned table; fixed statements; expenses only with the module", async () => {
   const sql = dashboardSummarySql("owner-a", at, 30);
   assert.ok(!sql.sql.includes("owner-a"), "owner is never interpolated");
-  assert.equal(sql.values.filter(v => v === "owner-a").length, 9, "sales, returns ×2 (return and its sale), stock, recent, orders, hasSales, scheduled ×2");
+  assert.equal(sql.values.filter(v => v === "owner-a").length, 10, "sales, returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2");
   // C-8b: the step of the store is not in this SQL any more; readStoreSetup counts it with the rule of the store.
   assert.ok(!sql.sql.includes("'hasPublishedCatalog',") );
   // F4-3: a service has no stock to run out of, and the spare parts are counted in their own section.

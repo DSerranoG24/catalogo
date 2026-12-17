@@ -2,6 +2,7 @@ import { z } from "zod";
 import { deviceText } from "./compatibility.schema";
 import { createCustomerSchema } from "./customer.schema";
 import { imeiSchema, serialSchema } from "./inventory-v2.schema";
+import { paymentAmount, paymentsField, paymentTermDays, salePaymentInputSchema } from "./sales.schema";
 
 /** Servicio técnico, F4-2 (docs/service-contract.md). Amounts are whole COP as text; totals, numbers and statuses are never accepted from a client. */
 const keys = { operationId: z.uuid(), requestId: z.uuid().optional() };
@@ -28,10 +29,13 @@ const deviceSchema = z.object({ modelId: z.uuid().optional(), brandName: deviceT
 const customer = { customerId: z.uuid().optional(), customer: createCustomerSchema.optional() };
 const oneCustomer = (value: { customerId?: string; customer?: unknown }) => !(value.customerId && value.customer);
 
+/** F4-5: one payment per advance, with the means of payment of Ventas. The change is not for an advance: it is only shown. */
+const advance = salePaymentInputSchema.refine(value => value.cashReceived === undefined, { path: ["cashReceived"] });
+
 export const createRepairOrderSchema = z.object({
   ...keys, type: z.literal("REPAIR"), ...customer, device: deviceSchema, reportedFault: text(3, 1000), intakeNotes: optional(text(1, 2000)),
   accessories: accessoriesSchema.default([]), accessoriesNote: optional(text(1, 300)),
-  checklist: checklistSchema.default({}), diagnosticPrice: money.nullable().optional(), unlock: unlockSchema.nullable().optional(),
+  checklist: checklistSchema.default({}), diagnosticPrice: money.nullable().optional(), unlock: unlockSchema.nullable().optional(), advance: advance.nullable().optional(),
 }).strict().refine(value => oneCustomer(value) && Boolean(value.customerId || value.customer), { path: ["customer"] });
 export const createQuickOrderSchema = z.object({ ...keys, type: z.literal("QUICK"), ...customer, workDescription: text(3, 1000), price: money, device: deviceSchema.nullable().optional() })
   .strict().refine(oneCustomer, { path: ["customer"] });
@@ -56,6 +60,16 @@ export const priceServiceOrderSchema = z.object({ ...versioned, repairPrice: mon
 /** F4-2b: the data of the reception that were written wrong. Only what comes changes; null or an empty text clears it. The model and the customer are not here. */
 export const intakeServiceOrderSchema = z.object({ ...versioned, color: optional(text(1, 40)), imei: optional(imeiSchema), serial: optional(serialSchema), reportedFault: text(3, 1000).optional(), intakeNotes: optional(text(1, 2000)),
   accessories: accessoriesSchema.optional(), accessoriesNote: optional(text(1, 300)), checklist: checklistSchema.optional() }).strict();
+/** F4-5: the brand and the model written wrong: one of the dictionary, or by name, as in the reception. */
+export const deviceServiceOrderSchema = z.object({ ...versioned, modelId: z.uuid().optional(), brandName: deviceText(100).optional(), modelName: deviceText(160).optional() }).strict().refine(oneModel, { path: ["modelId"] });
+/**
+ * F4-5: delivering charges what the server calculates; the body only says how it is paid. The advances of the order go first, without asking.
+ * `customerCreditAmount`: other credit of the customer. `creditAmount`: the balance that stays as fiado, exact, as in Ventas.
+ */
+export const deliverServiceOrderSchema = z.object({ ...versioned, payments: paymentsField.optional(), customerCreditAmount: paymentAmount.optional(), creditAmount: paymentAmount.optional(), confirmCreditLimit: z.boolean().optional(),
+  paymentTermDays: paymentTermDays.optional(), warrantyDays: z.number().int().min(0).max(3650).optional(), warrantyNote: optional(text(1, 300)) }).strict();
+export const advanceServiceOrderSchema = z.object({ ...versioned, advance }).strict();
+export const voidAdvanceSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
 export const deleteUnlockSchema = z.object(versioned).strict();
 export const unlockServiceOrderSchema = z.object({ ...versioned, unlock: unlockSchema }).strict();
 export const serviceNoteSchema = z.object({ ...keys, visibility: z.enum(["INTERNAL", "CUSTOMER"]), body: text(1, 1000), annulsId: z.uuid().optional() }).strict();
@@ -71,4 +85,6 @@ export const serviceOrderListSchema = z.object({
 }).strict().refine(value => !(value.status && value.group), { path: ["group"] });
 export type ServiceOrderListQuery = z.infer<typeof serviceOrderListSchema>;
 
-export const serviceSettingsSchema = z.object({ ...versioned, printedTerms: optional(text(1, 4000)), reminderDays: z.number().int().min(1).max(3650), abandonDays: z.number().int().min(1).max(3650) }).strict();
+export const serviceSettingsSchema = z.object({ ...versioned, printedTerms: optional(text(1, 4000)), reminderDays: z.number().int().min(1).max(3650), abandonDays: z.number().int().min(1).max(3650),
+  /** F4-5. Optional: the panel before it does not send it, and then it stays as it is. */
+  allowCredit: z.boolean().optional() }).strict();

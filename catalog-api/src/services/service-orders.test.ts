@@ -9,7 +9,7 @@ import { makeServiceOrderRouter, SERVICE_ORDER_ERRORS, type ServicePhotoFiles } 
 import { intakeServiceOrderSchema, parseCreateServiceOrder, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { serviceOrderWhere, type ServiceOrderService } from "./service-order.service";
-import { annullingNoteId, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { makeServiceSecret, ServiceSecretError } from "./service-secret";
 
 const code = (run: () => unknown) => { try { run(); return "OK"; } catch (error) { assert.ok(error instanceof ServiceOrderError, String(error)); return error.code; } };
@@ -59,13 +59,23 @@ test("precio después de aprobado: bajar no pide aprobación, subir vuelve a pre
 
 test("transiciones: las de esta fase y ninguna más; el mensaje dice los dos estados en español", () => {
   for (const status of OPEN_STATUSES) for (const type of ["REPAIR", "QUICK", "WARRANTY"] as const)
-    for (const later of ["DELIVERED", "ABANDONED", "AT_COLLEAGUE"] as const) assert.ok(!nextStatuses(type, status).includes(later), `${type} ${status} ${later}`);
+    for (const later of ["ABANDONED", "AT_COLLEAGUE"] as const) assert.ok(!nextStatuses(type, status).includes(later), `${type} ${status} ${later}`);
+  // F4-5: from «Listo»; a quick service, also as it is received.
+  for (const status of OPEN_STATUSES) assert.deepEqual((["REPAIR", "QUICK"] as const).map(type => nextStatuses(type, status).includes("DELIVERED")), [status === "READY", status === "READY" || status === "RECEIVED"], status);
   assert.equal(code(() => assertTransition({ ...repair, status: "RECEIVED" }, "QUOTED")), "SERVICE_TRANSITION_INVALID");
   assert.equal(code(() => assertTransition({ ...repair, status: "CANCELLED" }, "DIAGNOSING")), "SERVICE_ORDER_FINAL");
   assert.equal(code(() => assertTransition({ type: "QUICK", status: "RECEIVED" }, "DIAGNOSING")), "SERVICE_TRANSITION_INVALID");
   assert.equal(code(() => assertTransition({ ...repair, status: "QUOTED" }, "APPROVED")), "OK");
   try { assertTransition({ ...repair, status: "RECEIVED" }, "APPROVED"); assert.fail(); } catch (error) { assert.equal((error as ServiceOrderError).text, "La orden está en «Recibido» y no puede pasar a «Aprobado»."); }
   assert.deepEqual([orderCode(1), orderCode(142), orderCode(12345)], ["OS-0001", "OS-0142", "OS-12345"]);
+});
+
+test("marca y modelo: solo lo que cambia, con antes y después; la vista dice los nombres y ningún id", () => {
+  const was = { deviceBrandId: "b1", deviceBrandLabel: "Samsung", deviceModelId: "m1", deviceModelLabel: "A35" };
+  const { data, changes } = planDeviceChange(was, { ...was, deviceModelId: "m2", deviceModelLabel: "A36" });
+  assert.deepEqual(data, { deviceModelId: "m2", deviceModelLabel: "A36" }); assert.deepEqual(changes, { deviceModelId: { from: "m1", to: "m2" }, deviceModelLabel: { from: "A35", to: "A36" } });
+  assert.deepEqual(intakeChangesView(changes), { model: { from: "A35", to: "A36" } });
+  assert.equal(code(() => planDeviceChange(was, { ...was })), "SERVICE_INTAKE_UNCHANGED");
 });
 
 test("contadores de la maqueta: cada orden abierta en un filtro; «por devolver» en Listas; «para abandono», al cumplir los días de su orden", () => {

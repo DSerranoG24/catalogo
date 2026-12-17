@@ -14,6 +14,9 @@ import { z } from "zod";
  *   − Σ unitCost × resellableQuantity of the returns registered in the period (resellable units go back to
  *   stock; damaged units keep their cost as a loss). Lines without unitCost add no cost; each sale with at least
  *   one such line counts once in salesWithoutCostCount.
+ * - F4-5: the charge of a service order is a sale like the others, and its cost, its internal costs. An order that ended without a charge
+ *   (cancelled, or delivered for $ 0) is not a sale: its internal costs add to costOfSales the Bogotá day it ended, and a part used without a
+ *   cost counts in salesWithoutCostCount, so that the profit says it is incomplete (service-order-charge.ts, unchargedCostsSql).
  * - expensesTotal: CONFIRMED expenses of the period (F1a), by expenseDate (a Bogotá calendar date); VOIDED never count.
  * - estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). It can be negative.
  * - Month = from the 1st of the current Bogotá month to today (inclusive); previous month = the whole previous

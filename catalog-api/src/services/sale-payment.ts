@@ -14,7 +14,7 @@ export const CREDIT_SALES_ENABLED = true;
 
 type Tx = Prisma.TransactionClient;
 export type EntryKind = "PAYMENT" | "CREDIT_USE" | "EXCESS_TO_CREDIT" | "SALE_REFUND" | "REVERSAL" | "RECEIPT_ALLOCATION";
-export type CreditKind = "FROM_SALE" | "USED" | "REFUND" | "REVERSAL";
+export type CreditKind = "FROM_SALE" | "USED" | "REFUND" | "REVERSAL" | "SERVICE_ADVANCE";
 export type PaymentMethod = "CASH" | "NEQUI" | "DAVIPLATA" | "BANK_TRANSFER" | "CARD" | "OTHER";
 export type LedgerEntry = { id: string; kind: EntryKind | string; amount: bigint; reversesEntryId: string | null; creditEntryId?: string | null };
 export type CreditEntry = { id: string; kind: CreditKind | string; amount: bigint; reversesEntryId: string | null };
@@ -47,15 +47,17 @@ export function netPaid(entries: LedgerEntry[]) {
 export function reversedIds(entries: { reversesEntryId: string | null }[]) {
   return new Set(entries.flatMap(entry => entry.reversesEntryId ? [entry.reversesEntryId] : []));
 }
+/** What adds to the credit balance: the excess of a document and, since F4-5, the advance of a service order. */
+const CREDIT_IN = new Set(["FROM_SALE", "SERVICE_ADVANCE"]);
 export function creditBalanceOf(entries: CreditEntry[]) {
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   return entries.reduce((sum, entry) => {
     if (entry.kind === "REVERSAL") {
       const original = entry.reversesEntryId ? byId.get(entry.reversesEntryId) : undefined;
       if (!original) throw new Error("REVERSAL_WITHOUT_ENTRY");
-      return sum + (original.kind === "FROM_SALE" ? -entry.amount : entry.amount);
+      return sum + (CREDIT_IN.has(original.kind) ? -entry.amount : entry.amount);
     }
-    return sum + (entry.kind === "FROM_SALE" ? entry.amount : -entry.amount);
+    return sum + (CREDIT_IN.has(entry.kind) ? entry.amount : -entry.amount);
   }, 0n);
 }
 
@@ -146,11 +148,11 @@ export function ledgerWriter(tx: Tx, ownerId: string, operationId: string) {
   return {
     sale: (saleId: string, data: DocumentEntryData) => entry({ saleId }, data),
     document: entry,
-    async credit(customerId: string, data: { kind: CreditKind; amount: bigint; saleId?: string | null; openingDebtId?: string | null; method?: PaymentMethod | null; methodNote?: string | null;
+    async credit(customerId: string, data: { kind: CreditKind; amount: bigint; saleId?: string | null; openingDebtId?: string | null; serviceOrderId?: string | null; method?: PaymentMethod | null; methodNote?: string | null;
       reference?: string | null; reversesEntryId?: string | null; reason?: string | null }) {
       creditPosition += 1;
       return tx.customerCreditEntry.create({ data: { ownerId, customerId, operationId, position: creditPosition, kind: data.kind, amount: data.amount, saleId: data.saleId ?? null,
-        openingDebtId: data.openingDebtId ?? null, method: data.method ?? null, methodNote: data.methodNote ?? null, reference: data.reference ?? null,
+        openingDebtId: data.openingDebtId ?? null, serviceOrderId: data.serviceOrderId ?? null, method: data.method ?? null, methodNote: data.methodNote ?? null, reference: data.reference ?? null,
         reversesEntryId: data.reversesEntryId ?? null, reason: data.reason ?? null } });
     },
   };
@@ -161,6 +163,19 @@ export async function customerCreditBalance(tx: Tx, ownerId: string, customerId:
   const entries = await tx.customerCreditEntry.findMany({ where: { ownerId, customerId }, select: { id: true, kind: true, amount: true, reversesEntryId: true } });
   return creditBalanceOf(entries);
 }
+/**
+ * F4-5: the advances of the open service orders are part of the credit balance, but each one is only for its order. `available` is what any
+ * other operation may use or give back. When the order ends nothing is reserved any more: what was not charged is plain credit.
+ */
+export async function customerCredit(tx: Tx, ownerId: string, customerId: string) {
+  const entries = await tx.customerCreditEntry.findMany({ where: { ownerId, customerId }, select: { id: true, kind: true, amount: true, reversesEntryId: true } });
+  if (!entries.length) return { balance: 0n, reserved: 0n, available: 0n };
+  const balance = creditBalanceOf(entries);
+  const [row] = await tx.$queryRaw<{ reserved: bigint }[]>`SELECT customer_credit_reserved(${customerId})::bigint AS reserved`;
+  const reserved = BigInt(row?.reserved ?? 0);
+  return { balance, reserved, available: balance - reserved };
+}
+export const customerCreditAvailable = async (tx: Tx, ownerId: string, customerId: string) => (await customerCredit(tx, ownerId, customerId)).available;
 
 type SaleForMoney = { id: string; userId: string; status: string; total: bigint; customerId: string | null; paymentMode: string;
   lines: SaleLineValue[]; returns: { lines: ReturnLineValue[] }[] };
@@ -185,7 +200,7 @@ export async function recordPayments(tx: Tx, w: LedgerWriter, ownerId: string, s
   if (incoming > figures.balance) fail("PAYMENT_EXCEEDS_BALANCE");
   if (credit > 0n) {
     if (!sale.customerId) fail("CUSTOMER_REQUIRED_FOR_CREDIT");
-    if (await customerCreditBalance(tx, ownerId, sale.customerId!) < credit) fail("CREDIT_INSUFFICIENT");
+    if (await customerCreditAvailable(tx, ownerId, sale.customerId!) < credit) fail("CREDIT_INSUFFICIENT");
     const used = await w.credit(sale.customerId!, { kind: "USED", amount: credit, saleId });
     await w.sale(saleId, { kind: "CREDIT_USE", amount: credit, creditEntryId: used.id });
   }
@@ -236,7 +251,7 @@ export async function settleSale(tx: Tx, w: LedgerWriter, ownerId: string, saleI
     await w.sale(saleId, { kind: "SALE_REFUND", amount: excess, method: options.refundNow.method, methodNote: options.refundNow.methodNote ?? null,
       reference: options.refundNow.reference ?? null, reason: options.reason ?? null });
   }
-  if (state.sale.customerId && await customerCreditBalance(tx, ownerId, state.sale.customerId) < 0n) fail("CREDIT_ALREADY_USED");
+  if (state.sale.customerId && await customerCreditAvailable(tx, ownerId, state.sale.customerId) < 0n) fail("CREDIT_ALREADY_USED");
 }
 
 /** Voids one PAYMENT, CREDIT_USE or SALE_REFUND of a sale with a reason, then settles it. */
@@ -289,7 +304,7 @@ export async function attachPayments<T extends SaleView>(tx: Tx, ownerId: string
   const tracked = sales.filter(sale => sale.paymentMode === "TRACKED");
   const entries = tracked.length ? await tx.salePaymentEntry.findMany({ where: { ownerId, saleId: { in: tracked.map(sale => sale.id) } }, orderBy: [{ createdAt: "asc" }, { position: "asc" }, { id: "asc" }] }) : [];
   const credit = new Map<string, bigint>();
-  if (detail) for (const customerId of new Set(sales.flatMap(sale => sale.customerId ? [sale.customerId] : []))) credit.set(customerId, await customerCreditBalance(tx, ownerId, customerId));
+  if (detail) for (const customerId of new Set(sales.flatMap(sale => sale.customerId ? [sale.customerId] : []))) credit.set(customerId, await customerCreditAvailable(tx, ownerId, customerId));
   return sales.map(sale => {
     const customerCredit = sale.customerId && credit.has(sale.customerId) ? credit.get(sale.customerId)! : null;
     if (sale.paymentMode !== "TRACKED") return { ...sale, payments: { mode: "LEGACY" as const, ...(detail ? { customerCredit } : {}) } };

@@ -38,6 +38,21 @@ const byItem = <T extends { inventoryItemId: string }>(lines: T[]) => [...lines]
 // I-5a: each line carries its units (IMEI and serial, never the unit's cost).
 export const saleResultInclude = { lines: { include: { units: saleLineUnitsInclude, warranties: saleLineWarrantiesInclude } }, returns: { include: { lines: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.SaleInclude;
 
+/**
+ * Fiado at delivery (F2-2). Without creditAmount a delivered TRACKED sale must be fully paid (SALE_BALANCE_DUE), as
+ * before: a client that does not know about fiado never creates a debt. With it, the balance left after the payments
+ * must be exactly creditAmount, the sale needs a customer, and the customer's limit is checked (409
+ * CREDIT_LIMIT_EXCEEDED unless confirmCreditLimit). The debt is born here, at delivery (decision 3).
+ */
+export async function settleDelivery(tx: any, userId: string, saleId: string, input: { creditAmount?: string; confirmCreditLimit?: boolean }) {
+  const { sale, figures } = await saleMoneyState(tx, userId, saleId);
+  if (input.creditAmount === undefined) { if (figures.balance > 0n) throw new Error("SALE_BALANCE_DUE"); return; }
+  if (!CREDIT_SALES_ENABLED) throw new Error("CREDIT_NOT_ENABLED");
+  if (!sale.customerId) throw new Error("CUSTOMER_REQUIRED_FOR_CREDIT");
+  if (figures.balance === 0n || BigInt(input.creditAmount) !== figures.balance) throw new PaymentError("CREDIT_AMOUNT_MISMATCH", { balance: figures.balance.toString() });
+  await checkCreditLimit(tx, userId, sale.customerId, figures.balance, input.confirmCreditLimit === true);
+}
+
 /** `today`: the Bogotá day of the prices; the tests move it to the day after an offer. */
 export function makeSaleService(database = prisma, today = () => bogotaToday()) {
   async function own(tx: any, userId: string, id: string) { const sale = await tx.sale.findFirst({ where: { id, userId }, include: saleCustomerInclude(userId) }); if (!sale) throw new Error("NOT_FOUND"); return sale; }
@@ -76,20 +91,6 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
   // ---- Payments (F2a-2b). A request with payments or customerCreditAmount makes the sale TRACKED; without them
   // the LEGACY flow, results and errors are exactly the previous ones.
   const tracks = (input: { payments?: unknown; customerCreditAmount?: unknown }) => input.payments !== undefined || input.customerCreditAmount !== undefined;
-  /**
-   * Fiado at delivery (F2-2). Without creditAmount a delivered TRACKED sale must be fully paid (SALE_BALANCE_DUE), as
-   * before: a client that does not know about fiado never creates a debt. With it, the balance left after the payments
-   * must be exactly creditAmount, the sale needs a customer, and the customer's limit is checked (409
-   * CREDIT_LIMIT_EXCEEDED unless confirmCreditLimit). The debt is born here, at delivery (decision 3).
-   */
-  async function settleDelivery(tx: any, userId: string, saleId: string, input: { creditAmount?: string; confirmCreditLimit?: boolean }) {
-    const { sale, figures } = await saleMoneyState(tx, userId, saleId);
-    if (input.creditAmount === undefined) { if (figures.balance > 0n) throw new Error("SALE_BALANCE_DUE"); return; }
-    if (!CREDIT_SALES_ENABLED) throw new Error("CREDIT_NOT_ENABLED");
-    if (!sale.customerId) throw new Error("CUSTOMER_REQUIRED_FOR_CREDIT");
-    if (figures.balance === 0n || BigInt(input.creditAmount) !== figures.balance) throw new PaymentError("CREDIT_AMOUNT_MISMATCH", { balance: figures.balance.toString() });
-    await checkCreditLimit(tx, userId, sale.customerId, figures.balance, input.confirmCreditLimit === true);
-  }
   async function trackedResult(tx: any, userId: string, saleId: string) {
     const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: saleResultInclude });
     return (await attachPayments(tx, userId, [sale], true))[0];
@@ -284,7 +285,7 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       const rows = input.lines.map(line => { const saleLine = sale.lines.find(l => l.id === line.saleLineId); if (!saleLine) throw new Error("RETURN_LINE_NOT_FOUND"); if ((returned.get(saleLine.id) ?? 0) + line.receivedQuantity > saleLine.quantity) throw new Error("RETURN_EXCEEDS_SOLD"); return { line, saleLine }; }).sort((a, b) => compare(a.saleLine.inventoryItemId, b.saleLine.inventoryItemId));
       const op = await operation(tx, userId, saleId, input, "RETURN");
       // I-4: the damaged quantity also moves stock (into the damaged bucket), so those items are locked too.
-      const items = await lockItems(tx, userId, rows.filter(row => row.line.resellableQuantity || row.line.damagedQuantity).map(row => row.saleLine.inventoryItemId));
+      const items = await lockItems(tx, userId, rows.filter(row => row.saleLine.inventoryItemId && (row.line.resellableQuantity || row.line.damagedQuantity)).map(row => row.saleLine.inventoryItemId));
       // I-5a: a UNIT line says per unit whether it is resellable or damaged; its units are locked after the items. A line sold
       // before its variant had units (no units recorded) cannot move a unit back: UNIT_RETURN_UNSUPPORTED.
       for (const { line, saleLine } of rows) {
@@ -296,8 +297,13 @@ export function makeSaleService(database = prisma, today = () => bogotaToday()) 
       const newUnits = rows.flatMap(row => (row.line.units ?? []).flatMap(unit => "newUnit" in unit ? [unit.newUnit] : []));
       if (newUnits.length) await newReturnUnitsFree(tx, userId, newUnits);
       const units = await lockUnits(tx, userId, rows.flatMap(row => (row.line.units ?? []).flatMap(unit => "unitId" in unit ? [unit.unitId] : [])));
+      // F4-5: the charge of a service order. Its row goes after the sale (Agents.md); the order is not opened again, its history says it.
+      const services = [...new Set(rows.flatMap(row => row.saleLine.serviceOrderId ? [row.saleLine.serviceOrderId] : []))].sort(compare);
+      if (services.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM service_orders WHERE "ownerId" = ${userId} AND id IN (${Prisma.join(services)}) ORDER BY id FOR UPDATE`);
       const ret = await tx.saleReturn.create({ data: { saleId, userId, operationId: input.operationId, reason: input.reason } });
-      for (const { line, saleLine } of rows) { await tx.saleReturnLine.create({ data: { returnId: ret.id, saleLineId: line.saleLineId, receivedQuantity: line.receivedQuantity, resellableQuantity: line.resellableQuantity, damagedQuantity: line.damagedQuantity } }); returned.set(saleLine.id, (returned.get(saleLine.id) ?? 0) + line.receivedQuantity);
+      for (const { line, saleLine } of rows) { await tx.saleReturnLine.create({ data: { returnId: ret.id, saleLineId: line.saleLineId, receivedQuantity: line.receivedQuantity, ...(saleLine.serviceOrderId ? { resellableQuantity: 0, damagedQuantity: line.receivedQuantity } : { resellableQuantity: line.resellableQuantity, damagedQuantity: line.damagedQuantity }) } }); returned.set(saleLine.id, (returned.get(saleLine.id) ?? 0) + line.receivedQuantity);
+        // Its parts were already used, so the cost stays (nothing is resellable) and no stock moves.
+        if (saleLine.serviceOrderId) { await tx.serviceOrderEvent.create({ data: { ownerId: userId, orderId: saleLine.serviceOrderId, action: "SALE_RETURNED", reason: input.reason, operationId: input.operationId, actorId: userId } }); continue; }
         if (items.get(saleLine.inventoryItemId)?.product?.kind === "SERVICE") continue; // I-7: a returned service moves no stock (its money is settled below)
         if (line.units?.length) { const item = items.get(saleLine.inventoryItemId); if (!item) throw new Error("ITEM_NOT_FOUND"); await returnLineUnits(tx, userId, { saleId, saleLineId: saleLine.id, returnId: ret.id, operationId: input.operationId, reason: input.reason, item, returned: line.units, units }); continue; }
         if (line.resellableQuantity) { const item = items.get(saleLine.inventoryItemId); if (!item) throw new Error("ITEM_NOT_FOUND"); await tx.inventoryItem.update({ where: { id: item.id }, data: { stock: { increment: line.resellableQuantity }, stockVersion: { increment: 1 } } }); await tx.inventoryMovement.create({ data: { itemId: item.id, saleId, saleLineId: saleLine.id, saleMovementRole: "SALE_RETURN_RESELLABLE", key: input.operationId, type: "IN", quantity: line.resellableQuantity, previousStock: item.stock, resultingStock: item.stock + line.resellableQuantity, delta: line.resellableQuantity, reason: input.reason, actorUserId: userId, origin: "SALE" } }); item.stock += line.resellableQuantity; }

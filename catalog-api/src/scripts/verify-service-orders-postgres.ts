@@ -131,7 +131,8 @@ async function main() {
       assert.deepEqual(order.history.map((row: { action: string; toStatus: string | null; repairPrice: string | null }) => `${row.toStatus ?? row.action} ${row.repairPrice ?? "-"}`), ["RECEIVED -", "UNLOCK_SAVED -", "DIAGNOSING -", "QUOTED 100000", "APPROVED 100000",
         "QUOTED 130000", "APPROVED 130000", "IN_REPAIR 130000", "PRICE_LOWERED 120000", "READY 120000", "PRICE_LOWERED 15000", "PRICE_LOWERED 15000"]);
       assert.ok(order.history.every((row: { actorId: string; actorName: string }) => row.actorId === owner && row.actorName === "Dueña"));
-      const message = await refused(`/service-orders/${first}/deliver`, {}, 409, "SERVICE_DELIVERY_NOT_AVAILABLE"); assert.match(message.message, /todavía no está disponible/);
+      // F4-5 (verify-service-charges-postgres.ts): it is delivered from READY, never from here.
+      await refused(`/service-orders/${first}/deliver`, { ...op(), expectedVersion: (await ok("GET", `/service-orders/${first}`)).order.version }, 409, "SERVICE_TRANSITION_INVALID");
       assert.equal((await db.serviceOrder.findUniqueOrThrow({ where: { id: first } })).status, "READY");
     });
     await check("Other ends: rejected and not repairable charge only the diagnosis; a quick service, its price, without customer", async () => {
@@ -139,7 +140,7 @@ async function main() {
       assert.deepEqual([(await step(rejected.id, "ready")).total], ["20000"]);
       const broken = await newOrder(); await step(broken.id, "not-repairable"); const end = await step(broken.id, "ready"); assert.deepEqual([end.total, end.outcome], ["0", "NOT_REPAIRED"]);
       const { order: quick } = await ok("POST", "/service-orders", { ...op(), type: "QUICK", workDescription: "Pasar música", price: "10000" });
-      assert.deepEqual([quick.customer, quick.repairPrice, quick.nextStatuses], [null, "10000", ["READY", "CANCELLED"]]);
+      assert.deepEqual([quick.customer, quick.repairPrice, quick.nextStatuses], [null, "10000", ["READY", "DELIVERED", "CANCELLED"]]);
       await refused(`/service-orders/${quick.id}/diagnose`, { ...op(), expectedVersion: 1 }, 409, "SERVICE_TRANSITION_INVALID");
       await step(quick.id, "price", { repairPrice: "12000" }); assert.equal((await step(quick.id, "ready")).total, "12000");
       const lower = await step(quick.id, "price", { repairPrice: "9000" }); assert.deepEqual([lower.total, lower.history.at(-1).action], ["9000", "PRICE_LOWERED"]);
@@ -284,7 +285,7 @@ async function main() {
       const before = await db.serviceOrder.findUniqueOrThrow({ where: { id: first } }), counts = () => Promise.all([db.serviceOrderEvent.count(), db.serviceOrderNote.count(), db.serviceOrderPhoto.count()]), was = await counts();
       const version = { ...op(), expectedVersion: before.version }, unlock = { kind: "PIN", value: "1234" }, photoId = (await db.serviceOrderPhoto.findFirstOrThrow()).id;
       for (const [method, path, body] of [["GET", ""], ["POST", "/diagnose", version], ["POST", "/quote", { ...version, repairPrice: "1" }], ["POST", "/approve", { ...version, method: "CALL" }], ["POST", "/reject", version], ["POST", "/start", version], ["POST", "/not-repairable", version],
-        ["POST", "/ready", version], ["POST", "/cancel", { ...version, reason: "Ajena" }], ["POST", "/price", { ...version, repairPrice: "1" }], ["POST", "/deliver", {}], ["POST", "/notes", { ...op(), visibility: "INTERNAL", body: "Ajena" }], ["PUT", "/unlock", { ...version, unlock }], ["POST", "/unlock/delete", version], ["POST", "/intake", { ...version, color: "Rojo" }],
+        ["POST", "/ready", version], ["POST", "/cancel", { ...version, reason: "Ajena" }], ["POST", "/price", { ...version, repairPrice: "1" }], ["POST", "/deliver", version], ["POST", "/device", { ...version, modelId: a36 }], ["POST", "/advances", { ...version, advance: { method: "CASH", amount: "1" } }], ["POST", `/advances/${randomUUID()}/void`, { ...version, reason: "Ajena" }], ["GET", "/delivery-receipt", undefined], ["POST", "/notes", { ...op(), visibility: "INTERNAL", body: "Ajena" }], ["PUT", "/unlock", { ...version, unlock }], ["POST", "/unlock/delete", version], ["POST", "/intake", { ...version, color: "Rojo" }],
         ["POST", "/unlock/view", {}], ["POST", `/photos/${photoId}/delete`, op()]] as [string, string, object?][]) {
         const answer = await call(method, `/service-orders/${first}${path}`, body && "operationId" in body ? { ...body, operationId: randomUUID() } : body, other);
         assert.deepEqual([answer.status, answer.body.error], [404, "SERVICE_ORDER_NOT_FOUND"], `${method} ${path}`);

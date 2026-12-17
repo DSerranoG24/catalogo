@@ -25,7 +25,7 @@ async function move(tx: Tx, order: ServiceOrder, cost: { id: string; itemId: str
   await tx.inventoryMovement.create({ data: { itemId: cost.itemId, key, type, quantity: cost.quantity, previousStock: previous, resultingStock: resulting, delta: resulting - previous, reason, actorUserId: order.ownerId, origin: "SERVICE_ORDER", serviceOrderId: order.id, serviceOrderCostId: cost.id } });
 }
 /** The version of the order also rises with its parts: what another tab read is no longer how it is. */
-const touch = (tx: Tx, id: string) => tx.serviceOrder.update({ where: { id }, data: { updatedAt: new Date() } });
+export const touch = (tx: Tx, id: string) => tx.serviceOrder.update({ where: { id }, data: { updatedAt: new Date() } });
 
 export async function usePart(tx: Tx, order: ServiceOrder, input: { operationId: string; itemId: string; quantity: number }) {
   if (order.status === "READY") fail("SERVICE_PART_READY");
@@ -59,23 +59,28 @@ export async function returnPart(tx: Tx, order: ServiceOrder, costId: string, re
 const usedParts = (tx: Tx, order: ServiceOrder) => tx.serviceOrderCost.findMany({ where: { orderId: order.id, ownerId: order.ownerId, kind: "PART", restockedAt: null }, include: { item: { select: { name: true, sku: true } } }, orderBy: [{ itemId: "asc" }, { id: "asc" }] });
 /**
  * An order that is not going to be repaired (rejected or cancelled): the owner says what happened to each part used. Without every answer nothing
- * changes, and the refusal has the list. An installed one stays as a cost of the order. In the order of the items, as every lock of them.
+ * changes, and the refusal has the list. An installed one stays as a cost of the order, and since F4-5 it keeps that answer: it is not asked again.
+ * In the order of the items, as every lock of them.
  */
-export async function settleParts(tx: Tx, order: ServiceOrder, decisions: PartDecision[], reason: string) {
-  const parts = await usedParts(tx, order), chosen = new Map(decisions.map(row => [row.costId, row.decision]));
+export async function settleParts(tx: Tx, order: ServiceOrder, operationId: string, decisions: PartDecision[], reason: string) {
+  const parts = (await usedParts(tx, order)).filter(part => !part.installedAt), chosen = new Map(decisions.map(row => [row.costId, row.decision]));
   if (decisions.some(row => !parts.some(part => part.id === row.costId))) fail("SERVICE_PARTS_CHANGED");
   const pending = parts.filter(part => !chosen.has(part.id));
   if (pending.length) fail("SERVICE_PARTS_PENDING", { parts: parts.map(part => ({ costId: part.id, itemId: part.itemId, name: part.item!.name, sku: part.item!.sku, quantity: part.quantity, amount: part.amount?.toString() ?? null })) });
-  for (const part of parts) if (chosen.get(part.id) === "RETURN") await restock(tx, order, part, reason);
+  for (const part of parts) {
+    if (chosen.get(part.id) === "RETURN") { await restock(tx, order, part, reason); continue; }
+    await tx.serviceOrderCost.update({ where: { id: part.id }, data: { installedAt: new Date() } });
+    await tx.serviceOrderEvent.create({ data: { ownerId: order.ownerId, orderId: order.id, action: "PART_INSTALLED", reason: `${part.quantity} × ${part.item!.name}`.slice(0, 300), operationId, actorId: order.ownerId } });
+  }
 }
 
 type CostRow = Prisma.ServiceOrderCostGetPayload<{ include: { item: { select: { name: true; sku: true } } } }>;
-/** What the order costs so far, and the provisional profit: what the customer pays less those costs. The final one comes with the charge (F4-5). */
+/** What the order costs so far, and the profit: what the customer pays less those costs. It is provisional until the order is delivered. */
 export function costsView(order: Parameters<typeof customerPays>[0], costs: CostRow[]) {
   const live = costs.filter(row => !row.restockedAt), pays = customerPays(order), total = live.reduce((sum, row) => sum + (row.amount ?? 0n), 0n);
   return {
     parts: costs.filter(row => row.kind === "PART").map(row => ({ id: row.id, itemId: row.itemId, name: row.item?.name ?? "", sku: row.item?.sku ?? "", quantity: row.quantity, unitCost: row.unitCost?.toString() ?? null, amount: row.amount?.toString() ?? null,
-      status: row.restockedAt ? "RETURNED" as const : "USED" as const, usedAt: row.createdAt.toISOString(), returnedAt: row.restockedAt?.toISOString() ?? null, returnReason: row.restockReason })),
+      status: row.restockedAt ? "RETURNED" as const : row.installedAt ? "INSTALLED" as const : "USED" as const, installedAt: row.installedAt?.toISOString() ?? null, usedAt: row.createdAt.toISOString(), returnedAt: row.restockedAt?.toISOString() ?? null, returnReason: row.restockReason })),
     /** `withoutCost`: uses whose part had no cost that day: the profit does not count them. */
     costs: { parts: live.filter(row => row.kind === "PART").reduce((sum, row) => sum + (row.amount ?? 0n), 0n).toString(), total: total.toString(), withoutCost: live.filter(row => row.amount === null).length },
     provisionalProfit: pays === null ? null : (pays - total).toString(),

@@ -141,10 +141,10 @@ function discountReasonOf(line: ReasonInput) {
 
 /**
  * V-1: a product line whose final price (unitPrice − unitDiscount) is below its reference cost is accepted; the answer says so
- * (BELOW_COST, with that cost) so Vender can show it. Service lines have no stock cost to compare.
+ * (BELOW_COST, with that cost) so Vender can show it. Service lines have no stock cost to compare, nor has the charge of a service order (F4-5).
  */
-export function priceWarnings(lines: { id: string; inventoryItemId: string; unitPrice: bigint; unitDiscount: bigint; unitCost: bigint | null; listPrice?: bigint | null }[]) {
-  return lines.filter(line => line.listPrice == null && line.unitCost !== null && line.unitPrice - line.unitDiscount < line.unitCost)
-    .map(line => ({ code: "BELOW_COST" as const, saleLineId: line.id, inventoryItemId: line.inventoryItemId, unitCost: line.unitCost!, finalUnitPrice: line.unitPrice - line.unitDiscount }));
+export function priceWarnings(lines: { id: string; inventoryItemId: string | null; unitPrice: bigint; unitDiscount: bigint; unitCost: bigint | null; listPrice?: bigint | null }[]) {
+  return lines.filter(line => line.listPrice == null && line.inventoryItemId !== null && line.unitCost !== null && line.unitPrice - line.unitDiscount < line.unitCost)
+    .map(line => ({ code: "BELOW_COST" as const, saleLineId: line.id, inventoryItemId: line.inventoryItemId!, unitCost: line.unitCost!, finalUnitPrice: line.unitPrice - line.unitDiscount }));
 }
 export const withPriceWarnings = <T extends { lines: Parameters<typeof priceWarnings>[0] }>(sale: T) => ({ ...sale, warnings: priceWarnings(sale.lines) });

@@ -28,7 +28,7 @@ export const updateDraftSaleSchema = z.object({ operationId: uuid, expectedVersi
 export const MAX_PAYMENT_AMOUNT = 1_000_000_000_000n;
 // Zod runs every refinement, so each one guards its own BigInt conversion.
 const isAmount = (v: unknown): v is string => typeof v === "string" && /^\d+$/.test(v) && BigInt(v) >= 1n && BigInt(v) <= MAX_PAYMENT_AMOUNT;
-const paymentAmount = money.refine(isAmount, "Monto entre 1 y 1.000.000.000.000");
+export const paymentAmount = money.refine(isAmount, "Monto entre 1 y 1.000.000.000.000");
 export const salePaymentMethodSchema = z.enum(["CASH", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CARD", "OTHER"]);
 const methodNote = z.string().trim().min(3).max(80);
 const reference = z.string().trim().min(1).max(100);
@@ -43,7 +43,7 @@ export const salePaymentInputSchema = z.object({ method: salePaymentMethodSchema
     if (v.cashReceived !== undefined && (v.method !== "CASH" || !isAmount(v.cashReceived) || !isAmount(v.amount) || BigInt(v.cashReceived) < BigInt(v.amount))) ctx.addIssue({ code: "custom", path: ["cashReceived"], message: "El efectivo recibido solo aplica a pagos en efectivo y no puede ser menor que el monto." });
   });
 export const refundInputSchema = z.object({ method: salePaymentMethodSchema, methodNote: methodNote.optional(), reference: reference.optional() }).strict().superRefine(noteRule);
-const paymentsField = z.array(salePaymentInputSchema).max(10);
+export const paymentsField = z.array(salePaymentInputSchema).max(10);
 /** Sending payments or customerCreditAmount (even payments: []) is what makes a confirmed sale TRACKED; omitting both keeps today's LEGACY flow. */
 const paymentFields = { payments: paymentsField.optional(), customerCreditAmount: paymentAmount.optional() };
 
@@ -51,7 +51,7 @@ const paymentFields = { payments: paymentsField.optional(), customerCreditAmount
  * Fiado (F2-2): creditAmount names the balance left on credit at delivery and must equal it; without it a delivery with
  * a balance is SALE_BALANCE_DUE. confirmCreditLimit goes ahead over the customer's limit (409 CREDIT_LIMIT_EXCEEDED).
  */
-const paymentTermDays = z.number().int().min(0).max(365);
+export const paymentTermDays = z.number().int().min(0).max(365);
 /**
  * I-5a (docs/inventory-v2-contract.md 1.2 #2 and 5.1): the units chosen for each UNIT line, by its inventory item (a sale has one line
  * per item). As many as the line's quantity; omitted when the sale has no UNIT line, so older bodies hash as before.

@@ -30,7 +30,9 @@ const fail = (code: string, details?: Record<string, unknown>): never => { throw
 
 /** Writes the warranties of a sale just delivered (inside its transaction). Units: one row per open unit of the line. */
 export async function writeDeliveryWarranties(tx: Tx, userId: string, saleId: string, deliveredAt: Date) {
-  const lines = await tx.saleLine.findMany({ where: { saleId }, select: { id: true, inventoryItemId: true, units: { where: { releasedAt: null }, select: { unitId: true } } } });
+  // The charge of a service order (F4-5) has no item: its warranty is the one of the order.
+  const lines = (await tx.saleLine.findMany({ where: { saleId }, select: { id: true, inventoryItemId: true, units: { where: { releasedAt: null }, select: { unitId: true } } } }))
+    .flatMap(line => line.inventoryItemId ? [{ ...line, inventoryItemId: line.inventoryItemId }] : []);
   if (!lines.length) return;
   const items = await tx.inventoryItem.findMany({ where: { userId, id: { in: lines.map(line => line.inventoryItemId) } }, select: { id: true, warrantyDays: true } });
   const days = new Map(items.map(item => [item.id, item.warrantyDays ?? 0]));
@@ -110,7 +112,8 @@ export function makeWarrantyService(database = prisma) {
         const sale = await lockSale(tx, ownerId, saleId);
         if (sale.status !== "DELIVERED") fail("CLAIM_SALE_NOT_DELIVERED");
         const line = sale.lines.find(row => row.id === input.saleLineId);
-        if (!line) return fail("CLAIM_LINE_NOT_FOUND");
+        // A repair is claimed with another service order (F4-6), not here.
+        if (!line?.inventoryItemId) return fail("CLAIM_LINE_NOT_FOUND");
         if (pending(line) <= 0) fail("CLAIM_LINE_RETURNED");
         const unitLine = line.units.length > 0;
         if (unitLine && !input.unitId) fail("CLAIM_UNIT_REQUIRED");
