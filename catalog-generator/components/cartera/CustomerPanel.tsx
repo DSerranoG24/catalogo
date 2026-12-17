@@ -180,7 +180,7 @@ export default function CustomerPanel({ customerId, signer, startReceipt, onClos
     <label className="flex min-h-11 items-center gap-2"><input type="radio" name={`${idPrefix}-target`} checked={target === "oldest"} onChange={() => { setTarget("oldest"); setExpectedDebt(null); }} />Aplicar a la más antigua</label>
     <label className="flex min-h-11 items-center gap-2"><input type="radio" name={`${idPrefix}-target`} checked={target !== "oldest"} onChange={() => { setTarget(docKey(data.documents[0]!)); setExpectedDebt(null); }} />Elegir venta o deuda</label>
     {target !== "oldest" && <select id={`${idPrefix}-document`} aria-label="Documento" value={target} onChange={event => { setTarget(event.target.value); setExpectedDebt(null); }} className={panelSelect}>
-      {data.documents.map(d => <option key={docKey(d)} value={docKey(d)}>{documentLabel(d.type, d.id, notes)} · {formatPesos(d.balance)} · vence {formatDay(d.dueDate)}</option>)}
+      {data.documents.map(d => <option key={docKey(d)} value={docKey(d)}>{documentLabel(d.type, d.id, notes, d.serviceCode)} · {formatPesos(d.balance)} · vence {formatDay(d.dueDate)}</option>)}
     </select>}
   </fieldset> : null;
   const form = (title: string, children: ReactNode) => <section aria-labelledby="cartera-form-title" data-cartera-form className="min-w-0 space-y-3 rounded-2xl border border-[var(--vy-border)] bg-[var(--vy-surface-soft)] p-3 sm:p-4">
@@ -304,13 +304,14 @@ export default function CustomerPanel({ customerId, signer, startReceipt, onClos
     </div>}
 
     {credit > ZERO && <p data-customer-credit className="rounded-2xl bg-[#F4F3FF] px-4 py-3 text-sm text-[#5925DC]">Saldo a favor: <strong>{formatPesos(credit)}</strong></p>}
+    {data.creditReserved !== "0" && <p data-credit-reserved className="rounded-2xl bg-[var(--vy-surface-soft)] px-4 py-3 text-sm text-[#4A5A7D]">Anticipos de órdenes de servicio abiertas: <strong>{formatPesos(data.creditReserved)}</strong>. Se descuentan al entregar cada equipo.</p>}
 
     <section aria-labelledby="open-documents-title" className="space-y-2">
       <h3 id="open-documents-title" className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Deudas abiertas</h3>
       {data.documents.length === 0 ? <p className="text-sm text-[var(--vy-text-muted)]">No tiene deudas abiertas.</p>
         : <ul className="space-y-2">{data.documents.map(d => <li key={docKey(d)} data-open-document={d.type} className="rounded-2xl border border-[var(--vy-border)] bg-white p-3 text-sm">
           <div className="flex items-start justify-between gap-3">
-            <span className="min-w-0 break-words font-semibold text-[var(--vy-text)]">{documentLabel(d.type, d.id, notes)}</span>
+            <span className="min-w-0 break-words font-semibold text-[var(--vy-text)]">{documentLabel(d.type, d.id, notes, d.serviceCode)}</span>
             <strong className="shrink-0 text-[var(--vy-text)]">{formatPesos(d.balance)}</strong>
           </div>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-[var(--vy-text-muted)]">Vence el {formatDay(d.dueDate)}

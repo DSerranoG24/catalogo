@@ -4,14 +4,14 @@ export type Summary = { asOf: string; debtTotal: string; debtCustomers: number; 
   creditCustomers: number; collectedThisMonth: string; receiptsThisMonth: number };
 export type ListRow = { id: string; fullName: string; phone: string; archivedAt: string | null; creditLimit: string | null; debt: string; overdue: string; pendingOrderBalance: string;
   credit: string; documents: number; oldestDueDate: string | null; nextDueDate: string | null; status: CustomerStatus; daysOverdue: number; daysToDue: number | null };
-export type OpenDocument = { type: "SALE" | "OPENING_DEBT"; id: string; dueDate: string; status: "OVERDUE" | "DUE_SOON" | "CURRENT"; daysOverdue: number; daysToDue: number; amount: string; balance: string; version: number; since: string };
-export type Movement = { at: string; kind: string; documentType: "SALE" | "OPENING_DEBT"; documentId: string; amount: string; balance: string; entryId: string | null; receiptId: string | null; voided: boolean };
+export type OpenDocument = { type: "SALE" | "OPENING_DEBT"; id: string; dueDate: string; status: "OVERDUE" | "DUE_SOON" | "CURRENT"; daysOverdue: number; daysToDue: number; amount: string; balance: string; version: number; since: string; serviceCode?: string | null };
+export type Movement = { at: string; kind: string; documentType: "SALE" | "OPENING_DEBT"; documentId: string; amount: string; balance: string; entryId: string | null; receiptId: string | null; voided: boolean; serviceCode?: string | null };
 export type OpeningDebt = { id: string; amount: string; dueDate: string; note: string | null; status: "ACTIVE" | "VOIDED"; voidReason: string | null; version: number; balance: string | null; createdAt: string };
 export type Receipt = { id: string; amount: string; method: string; methodNote: string | null; reference: string | null; cashReceived: string | null; receivedOn: string; saleId: string | null;
   openingDebtId: string | null; createdAt: string; voided: boolean; allocations: { type: "SALE" | "OPENING_DEBT"; id: string; amount: string }[] };
 export type Statement = { asOf: string; customer: { id: string; fullName: string; phone: string; archivedAt: string | null; creditLimit: string | null };
   debt: string; overdue: string; pendingOrderBalance: string; credit: string; exposure: string; creditLimit: string | null; creditLimitExceeded: boolean;
-  documents: OpenDocument[]; movements: Movement[]; openingDebts: OpeningDebt[]; receipts: Receipt[]; creditBalance: string };
+  documents: OpenDocument[]; movements: Movement[]; openingDebts: OpeningDebt[]; receipts: Receipt[]; creditBalance: string; /** Advances kept for open service orders: they cannot be crossed nor given back yet. */ creditReserved: string };
 export type StatementRow = { key: string; kind: string; label: string; detail: string | null; at: string; amount: bigint; adds: boolean; balance: string; voided: boolean; receiptId: string | null };
 
 export const FILTERS: { id: CarteraFilter; label: string }[];
@@ -31,7 +31,7 @@ export function limitUse(exposure: string, limit: string | null): { percent: num
 export function initials(name: string): string;
 export const RECEIPT_METHODS: string[];
 export function methodLabel(method: string, note?: string | null): string;
-export function documentLabel(type: "SALE" | "OPENING_DEBT", id: string, notes?: Map<string, string | null>): string;
+export function documentLabel(type: "SALE" | "OPENING_DEBT", id: string, notes?: Map<string, string | null>, serviceCode?: string | null): string;
 export function statementRows(statement: Statement): StatementRow[];
 export function whatsappNumber(phone: string | null | undefined, country?: string): string | null;
 export function whatsappLink(phone: string | null | undefined, message: string, country?: string): string | null;

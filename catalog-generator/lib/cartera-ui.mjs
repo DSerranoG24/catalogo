@@ -50,7 +50,8 @@ export function parseStatement(value) {
     && Array.isArray(r.receipts) && r.receipts.every(x => object(x) && typeof x.id === "string" && money(x.amount) && typeof x.method === "string" && day(x.receivedOn) && typeof x.voided === "boolean"
       && Array.isArray(x.allocations));
   if (!ok) fail("la cuenta del cliente");
-  return r;
+  // F4-5: advances of open service orders. An API before it does not send them.
+  return { ...r, creditReserved: money(r.creditReserved) ? r.creditReserved : "0" };
 }
 export function parseTermSettings(value) {
   const r = value?.result;
@@ -94,8 +95,9 @@ export const initials = name => name.trim().split(/\s+/).slice(0, 2).map(part =>
 const METHOD_LABELS = { CASH: "Efectivo", NEQUI: "Nequi", DAVIPLATA: "Daviplata", BANK_TRANSFER: "Transferencia bancaria", CARD: "Tarjeta", OTHER: "Otro" };
 export const RECEIPT_METHODS = Object.keys(METHOD_LABELS);
 export const methodLabel = (method, note) => method === "OTHER" && note ? `Otro: ${note}` : METHOD_LABELS[method] ?? "Pago";
-/** Document of the portfolio: «Venta 1a2b3c4d» or «Deuda inicial · cuaderno». */
-export function documentLabel(type, id, notes = new Map()) {
+/** Document of the portfolio: «Venta 1a2b3c4d», «Servicio OS-0012» (F4-5) or «Deuda inicial · cuaderno». */
+export function documentLabel(type, id, notes = new Map(), serviceCode = null) {
+  if (type === "SALE" && serviceCode) return `Servicio ${serviceCode}`;
   if (type === "SALE") return `Venta ${id.slice(0, 8)}`;
   const note = notes.get(id);
   return note ? `Deuda inicial · ${note}` : "Deuda inicial";
@@ -108,7 +110,7 @@ export function statementRows(statement) {
   const notes = new Map(statement.openingDebts.map(d => [d.id, d.note]));
   const receipts = new Map(statement.receipts.map(r => [r.id, r]));
   return statement.movements.map((m, index) => {
-    const doc = documentLabel(m.documentType, m.documentId, notes), receipt = m.receiptId ? receipts.get(m.receiptId) : null;
+    const doc = documentLabel(m.documentType, m.documentId, notes, m.serviceCode), receipt = m.receiptId ? receipts.get(m.receiptId) : null;
     const label = {
       SALE_ON_CREDIT: `${doc} · fiado`, OPENING_DEBT: doc, OPENING_DEBT_VOIDED: `${doc} · anulada`, RETURN: `Devolución · ${doc}`,
       RECEIPT: `Abono · ${receipt ? methodLabel(receipt.method, receipt.methodNote) : "registrado"}`, CREDIT_APPLIED: "Saldo a favor cruzado", PAYMENT: `Pago en la venta · ${doc}`,

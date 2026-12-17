@@ -170,7 +170,7 @@ async function main() {
       await refused(path, { ...op(), expectedVersion: version, reason: "Se arrepintió", parts: [{ costId: first.id, decision: "RETURN" }] }, 409, "SERVICE_PARTS_PENDING"); assert.equal(await stockOf(screenItem), before);
       await refused(path, { ...op(), expectedVersion: version, reason: "Se arrepintió", parts: [{ costId: randomUUID(), decision: "RETURN" }] }, 409, "SERVICE_PARTS_CHANGED");
       const ended = await step(order.id, "cancel", { reason: "Se arrepintió", parts: [{ costId: first.id, decision: "INSTALLED" }, { costId: second.id, decision: "RETURN" }] });
-      assert.deepEqual([ended.status, ended.parts.map((part: Json) => part.status), ended.costs.total, await stockOf(screenItem)], ["CANCELLED", ["USED", "RETURNED"], "120000", before + 2]);
+      assert.deepEqual([ended.status, ended.parts.map((part: Json) => part.status), ended.costs.total, await stockOf(screenItem)], ["CANCELLED", ["INSTALLED", "RETURNED"], "120000", before + 2]);
       const rejected = await newOrder({ diagnosticPrice: "20000" }); await step(rejected.id, "diagnose"); await step(rejected.id, "quote", { repairPrice: "300000" }); const withPart = await use(rejected.id, screenItem, 1);
       await refused(`/service-orders/${rejected.id}/reject`, { ...op(), expectedVersion: withPart.version }, 409, "SERVICE_PARTS_PENDING");
       const after = await step(rejected.id, "reject", { parts: [{ costId: withPart.parts[0].id, decision: "RETURN" }] }); assert.deepEqual([after.status, after.costs.total, after.provisionalProfit], ["REJECTED", "0", "20000"]); await ledger();

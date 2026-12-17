@@ -3,15 +3,18 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Check, ChevronRight, Clock, Plus, Search, Smartphone, Wrench, Zap } from "lucide-react";
+import { Check, ChevronRight, Clock, Plus, Search, TrendingUp, Smartphone, Wrench, Zap } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
 import { focus, Notice, primary, secondary } from "@/components/inventory-v2/shared";
+import { parseReceivableSettings } from "@/lib/fiado-ui.mjs";
+import { formatPesos } from "@/lib/pos-ui.mjs";
 import { parseBusiness } from "@/lib/business-profile-ui.mjs";
 import { isSaleId } from "@/lib/sale-detail-ui.mjs";
-import { deviceName, filterOf, FILTERS, maskPhone, orderDate, parseOrders, parseSettings, parseSummary, rowTotal, serviceFailure, shortName, statusView, type ServiceRow, type ServiceSummary, type Signer } from "@/lib/service-ui.mjs";
+import { deviceName, filterOf, FILTERS, maskPhone, orderDate, parseOrders, parseSettings, parseSummary, rowTotal, serviceFailure, shortName, statusView, type MonthProfit, type ServiceRow, type ServiceSummary, type Signer } from "@/lib/service-ui.mjs";
 import { StatusPill } from "./fields";
+import type { ChargeSetup } from "./Money";
 import OrderPanel from "./OrderPanel";
 import ReceiptSheet from "./ReceiptSheet";
 import { QuickSheet, ReceiveSheet, type Received } from "./ReceiveSheet";
@@ -19,13 +22,21 @@ import { QuickSheet, ReceiveSheet, type Received } from "./ReceiveSheet";
 const CARDS = {
   blue: ["border-[#D6E2FF] bg-[linear-gradient(135deg,#F3F7FF,#E6EEFF)]", "text-[var(--vy-blue-600)]", "text-[var(--vy-blue-700)]"],
   orange: ["border-[#F9DBAF] bg-[linear-gradient(135deg,#FFF9F2,#FFEEDD)]", "text-[#B93815]", "text-[#B93815]"],
+  violet: ["border-[#DDD6FE] bg-[linear-gradient(135deg,#FAF8FF,#EDE8FF)]", "text-[#5925DC]", "text-[#5925DC]"],
+  red: ["border-[#FECDCA] bg-[linear-gradient(135deg,#FFFAFA,#FEE9E7)]", "text-[#B42318]", "text-[#B42318]"],
   green: ["border-[#CDEBD8] bg-[linear-gradient(135deg,#F2FBF5,#E2F4E9)]", "text-[#15803D]", "text-[#067647]"],
 } as const;
-function Figure({ tint, icon, title, value, sub }: { tint: keyof typeof CARDS; icon: ReactNode; title: string; value: number; sub: string }) {
+function Figure({ tint, icon, title, value, sub }: { tint: keyof typeof CARDS; icon: ReactNode; title: string; value: number | string; sub: string }) {
   const [card, mark, text] = CARDS[tint];
   return <article data-service-figure={title} className={`flex min-w-0 flex-col gap-1 rounded-2xl border p-3 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] sm:gap-2 sm:p-4 ${card}`}>
     <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2.5"><span aria-hidden="true" className={`grid size-9 shrink-0 place-items-center rounded-full bg-white shadow-sm sm:size-10 ${mark}`}>{icon}</span><h3 className="min-w-0 text-sm font-medium leading-tight sm:text-base">{title}</h3></div>
-    <p className={`text-3xl font-bold tabular-nums ${text}`}>{value}</p><p className={`text-xs font-semibold leading-tight sm:text-sm ${text}`}>{sub}</p></article>;
+    <p className={`whitespace-nowrap font-bold tabular-nums ${typeof value === "string" ? "text-2xl leading-9" : "text-3xl"} ${text}`}>{value}</p><p className={`text-xs font-semibold leading-tight sm:text-sm ${text}`}>{sub}</p></article>;
+}
+/** What was charged since the 1st, less what was returned and the internal costs, also the ones of orders without a charge. The API calculates it. */
+function MonthFigure({ month }: { month: MonthProfit }) {
+  const costs = BigInt(month.costs) + BigInt(month.unchargedCosts);
+  return <Figure tint={month.profit.startsWith("-") ? "red" : "violet"} icon={<TrendingUp className="size-5" />} title="Ganancia del mes" value={formatPesos(month.profit)}
+    sub={`Cobrado ${formatPesos(BigInt(month.charged) - BigInt(month.returned))} · costos ${formatPesos(costs)}${month.withoutCost ? " · faltan costos" : ""}`} />;
 }
 const CHIP = { ink: "text-[var(--vy-text)]", orange: "text-[#B93815]", violet: "text-[#5925DC]", red: "text-[#B42318]" };
 const COLUMNS = "@xl:grid-cols-[4.9rem_minmax(0,1.35fr)_minmax(0,1fr)_9.3rem_7rem]";
@@ -45,12 +56,15 @@ export default function ServicePage() {
   const params = useSearchParams(), router = useRouter(), pathname = usePathname(), desktop = useMediaQuery("(min-width: 1180px)");
   const selected = isSaleId(params.get("orden")) ? params.get("orden")!.toLowerCase() : null, filter = filterOf(params.get("filtro"));
   const [revision, setRevision] = useState(0), [summary, setSummary] = useState<ServiceSummary | null>(null), [list, setList] = useState<{ key: string; rows: ServiceRow[]; page: number; hasMore: boolean } | null>(null), [failure, setFailure] = useState<{ title: string; detail: string } | null>(null), [more, setMore] = useState(false);
-  const [query, setQuery] = useState(""), [q, setQ] = useState(""), [signer, setSigner] = useState<Signer>({ name: "", country: "CO" }), [unlockAvailable, setUnlockAvailable] = useState(false), [form, setForm] = useState<"receive" | "quick" | null>(null), [received, setReceived] = useState<Received | null>(null);
+  const [query, setQuery] = useState(""), [q, setQ] = useState(""), [signer, setSigner] = useState<Signer>({ name: "", country: "CO" }), [unlockAvailable, setUnlockAvailable] = useState(false), [setup, setSetup] = useState<ChargeSetup>({ charges: false, allowCredit: false, termDays: null }), [form, setForm] = useState<"receive" | "quick" | null>(null), [received, setReceived] = useState<Received | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => { const timer = setTimeout(() => setQ(query.trim()), 300); return () => clearTimeout(timer); }, [query]);
   useEffect(() => {
     let live = true;
-    apiRequest<unknown>("/service-settings").then(parseSettings).then(value => { if (live) setUnlockAvailable(value.unlockAvailable); }, () => undefined);
+    apiRequest<unknown>("/service-settings").then(parseSettings).then(value => { if (!live) return;
+      setUnlockAvailable(value.unlockAvailable); setSetup({ charges: value.charges, allowCredit: value.allowCredit, termDays: null });
+      if (value.allowCredit) apiRequest<unknown>("/receivables/settings").then(parseReceivableSettings).then(({ defaultTermDays }) => { if (live) setSetup(current => ({ ...current, termDays: defaultTermDays })); }, () => undefined);
+    }, () => undefined);
     apiRequest<unknown>("/business-profile").then(parseBusiness).then(value => { if (live) setSigner({ name: value.profile.businessName, country: value.profile.country }); }, () => undefined);
     return () => { live = false; };
   }, []);
@@ -72,9 +86,9 @@ export default function ServicePage() {
     for (const [name, value] of Object.entries(patch)) { if (value === null) next.delete(name); else next.set(name, value); }
     router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
   };
-  const done = (value: Received) => { setForm(null); refresh(); navigate({ orden: value.order.id, filtro: null }); if (value.order.type === "REPAIR") setReceived(value); };
+  const done = (value: Received) => { setForm(null); refresh(); navigate({ orden: value.order.id, filtro: null }); if (value.order.type === "REPAIR" || value.kind === "delivered") setReceived(value); };
   const loading = !list || list.key !== key, rows = list?.rows ?? [], aside = Boolean(selected) && desktop;
-  const panel = selected ? <OrderPanel key={selected} id={selected} revision={received ? 1 : 0} signer={signer} inSheet={!desktop} unlockAvailable={unlockAvailable} onClose={() => navigate({ orden: null })} onChanged={refresh} onReceipt={order => setReceived({ order, warnings: [], failedPhotos: [] })} /> : null;
+  const panel = selected ? <OrderPanel key={selected} id={selected} revision={received ? 1 : 0} signer={signer} inSheet={!desktop} unlockAvailable={unlockAvailable} onClose={() => navigate({ orden: null })} onChanged={refresh} setup={setup} onReceipt={(order, kind) => setReceived({ order, warnings: [], failedPhotos: [], kind })} /> : null;
 
   return <main className={`vy-theme mx-auto grid w-full max-w-[90rem] gap-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4 ${aside ? "grid-cols-[minmax(0,1fr)_26rem] items-start" : ""}`}>
     <div className="min-w-0 space-y-5">
@@ -83,10 +97,11 @@ export default function ServicePage() {
         <div className={`flex w-full flex-wrap gap-2 sm:w-auto ${aside ? "shrink-0 min-[1400px]:flex-nowrap" : "sm:gap-3"}`}><button type="button" data-open-quick onClick={() => setForm("quick")} className={`${secondary} min-h-12 flex-1 whitespace-nowrap !px-2 text-sm sm:flex-none ${aside ? "sm:!px-3.5" : "sm:!px-5 sm:text-base"}`}><Zap aria-hidden="true" className="size-5" />Servicio rápido</button>
           <button type="button" data-open-receive onClick={() => setForm("receive")} className={`${primary} flex-1 whitespace-nowrap !px-2 text-sm sm:flex-none ${aside ? "sm:!px-3.5" : "sm:!px-5 sm:text-base"}`}><Plus aria-hidden="true" className="size-5" />Recibir equipo</button></div></div>
 
-      <section aria-labelledby="service-figures" className="grid grid-cols-3 gap-2 sm:gap-4"><h2 id="service-figures" className="sr-only">Cifras del taller</h2>{summary ? <>
+      <section aria-labelledby="service-figures" className={`grid gap-2 sm:gap-4 ${summary?.monthProfit ? `grid-cols-2 ${aside ? "min-[1700px]:grid-cols-4" : "xl:grid-cols-4"}` : "grid-cols-3"}`}><h2 id="service-figures" className="sr-only">Cifras del taller</h2>{summary ? <>
         <Figure tint="blue" icon={<Smartphone className="size-5" />} title="En taller" value={summary.inWorkshop} sub={summary.atColleague ? `${summary.atColleague} donde un colega` : "En diagnóstico o reparación"} />
         <Figure tint="orange" icon={<Clock className="size-5" />} title="Sin respuesta" value={summary.waitingApproval} sub="Presupuestos sin aprobar" />
         <Figure tint="green" icon={<Check className="size-5" />} title="Listos para entregar" value={summary.ready} sub={`${summary.toAbandon} para abandono`} />
+        {summary.monthProfit && <MonthFigure month={summary.monthProfit} />}
       </> : [0, 1, 2].map(item => <div key={item} aria-hidden="true" className="h-32 animate-pulse rounded-2xl bg-[#E6EEFF]" />)}</section>
 
       <div className="flex gap-2 sm:gap-3"><label htmlFor="service-search" className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl border border-[var(--vy-field-border)] bg-white px-3 focus-within:border-[var(--vy-blue-600)] focus-within:ring-4 focus-within:ring-[#0450E5]/25"><Search aria-hidden="true" className="size-5 shrink-0 text-[var(--vy-text-muted)]" /><span className="sr-only">Buscar por número, cliente, teléfono, modelo o IMEI</span>
@@ -105,8 +120,8 @@ export default function ServicePage() {
     {aside && <aside aria-label="Orden abierta" data-service-panel className="rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">{panel}</aside>}
     {/* The receipt takes its place on the phone: two windows at once would hide it. */}
     <Sheet open={Boolean(panel) && !desktop && !received} onOpenChange={open => { if (!open) navigate({ orden: null }); }} title="Orden de servicio" full>{!desktop && panel}</Sheet>
-    {form === "receive" && <ReceiveSheet unlockAvailable={unlockAvailable} onClose={() => setForm(null)} onDone={done} />}
-    {form === "quick" && <QuickSheet onClose={() => setForm(null)} onDone={done} />}
+    {form === "receive" && <ReceiveSheet unlockAvailable={unlockAvailable} charges={setup.charges} onClose={() => setForm(null)} onDone={done} />}
+    {form === "quick" && <QuickSheet setup={setup} onSaved={refresh} onClose={() => setForm(null)} onDone={done} />}
     {received && <ReceiptSheet received={received} signer={signer} onClose={() => setReceived(null)} onChange={value => { setReceived(value); refresh(); }} />}
   </main>;
 }

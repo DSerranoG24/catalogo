@@ -5795,7 +5795,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "{result:{open,inWorkshop,atColleague,toDiagnose,waitingApproval,inRepair,ready,toAbandon,delivered,abandoned,cancelled}}. open = inWorkshop + waitingApproval + ready. inWorkshop incluye atColleague; ready incluye las que se devuelven sin reparar y las de toAbandon (listas que cumplieron los días de abandono de su orden)."
+        "description": "{result:{open,inWorkshop,atColleague,toDiagnose,waitingApproval,inRepair,ready,toAbandon,delivered,abandoned,cancelled,monthProfit}}. monthProfit (F4-5) {charged,returned,costs,unchargedCosts,profit,withoutCost}: lo cobrado desde el día 1 (Bogotá) menos lo devuelto y los costos internos, también los de órdenes sin cobro. open = inWorkshop + waitingApproval + ready. inWorkshop incluye atColleague; ready incluye las que se devuelven sin reparar y las de toAbandon (listas que cumplieron los días de abandono de su orden)."
       }
     },
     "/api/service-orders/{id}": {
@@ -6238,13 +6238,25 @@
     },
     "/api/service-orders/{id}/deliver": {
       "post": {
-        "summary": "Entregar (todavía no disponible)",
+        "summary": "Entregar y cobrar (F4-5)",
         "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
           "404": {
-            "description": "SERVICE_ORDER_NOT_FOUND"
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
           },
           "409": {
-            "description": "SERVICE_DELIVERY_NOT_AVAILABLE o SERVICE_ORDER_FINAL"
+            "description": "SERVICE_VERSION_CONFLICT, SERVICE_TRANSITION_INVALID, SALE_BALANCE_DUE, PAYMENT_EXCEEDS_BALANCE, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED (confirmCreditLimit), CUSTOMER_REQUIRED_FOR_CREDIT, SERVICE_CREDIT_DISABLED, SERVICE_NOTHING_TO_CHARGE o SERVICE_WARRANTY_NOT_REPAIRED"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
           }
         },
         "security": [
@@ -6257,7 +6269,202 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "Hasta F4-5 responde siempre 409 y no cambia nada."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliverServiceOrder"
+              }
+            }
+          }
+        },
+        "description": "READY -> DELIVERED, y RECEIVED -> DELIVERED en un servicio rápido. El total lo calcula el servidor; con total mayor que 0 nace una venta entregada con una línea sin artículo. Primero se aplican los anticipos de la orden, después los pagos y customerCreditAmount. creditAmount, el saldo exacto que queda fiado, exige cliente y allowCredit en los ajustes. Con total 0 no hay venta ni pagos. Borra la contraseña. {result:{order,saleId,idempotent}}."
+      }
+    },
+    "/api/service-orders/{id}/delivery-receipt": {
+      "get": {
+        "summary": "Descargar el comprobante de entrega (PDF)",
+        "responses": {
+          "200": {
+            "description": "PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_DELIVERY_RECEIPT_UNAVAILABLE: la orden no está entregada"
+          },
+          "503": {
+            "description": "SERVICE_RECEIPT_BUSY"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "description": "Trabajo realizado, notas para el cliente, total, pagos, saldo y garantía. Sin contraseña, costos ni notas internas, y sin enlace público."
+      }
+    },
+    "/api/service-orders/{id}/device": {
+      "post": {
+        "summary": "Corregir la marca y el modelo",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectServiceOrderDevice"
+              }
+            }
+          }
+        },
+        "description": "modelId, o brandName y modelName. Orden abierta con equipo. Deja el evento DEVICE_CORRECTED con los valores de antes y de después."
+      }
+    },
+    "/api/service-orders/{id}/advances": {
+      "post": {
+        "summary": "Recibir un anticipo",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceOrderAdvance"
+              }
+            }
+          }
+        },
+        "description": "Saldo a favor del cliente reservado para la orden mientras esté abierta; al entregar se aplica solo y lo que sobra queda libre. {result:{order,entryId,idempotent}}. 409: SERVICE_ADVANCE_CUSTOMER."
+      }
+    },
+    "/api/service-orders/{id}/advances/{entryId}/void": {
+      "post": {
+        "summary": "Anular un anticipo mal escrito",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidServiceOrderAdvance"
+              }
+            }
+          }
+        },
+        "description": "Movimiento contrario con su motivo, una sola vez y con la orden abierta. 404 SERVICE_ADVANCE_NOT_FOUND, 409 SERVICE_ADVANCE_VOIDED."
       }
     },
     "/api/service-orders/{id}/receipt": {
@@ -11316,6 +11523,50 @@
                 "type": "null"
               }
             ]
+          },
+          "advance": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "CASH",
+                      "NEQUI",
+                      "DAVIPLATA",
+                      "BANK_TRANSFER",
+                      "CARD",
+                      "OTHER"
+                    ]
+                  },
+                  "amount": {
+                    "type": "string"
+                  },
+                  "methodNote": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 80
+                  },
+                  "reference": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "cashReceived": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "method",
+                  "amount"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -11970,6 +12221,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 3650
+          },
+          "allowCredit": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -11977,6 +12231,239 @@
           "expectedVersion",
           "reminderDays",
           "abandonDays"
+        ],
+        "additionalProperties": false
+      },
+      "DeliverServiceOrder": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "payments": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "CASH",
+                    "NEQUI",
+                    "DAVIPLATA",
+                    "BANK_TRANSFER",
+                    "CARD",
+                    "OTHER"
+                  ]
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "methodNote": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 80
+                },
+                "reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "cashReceived": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "amount"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "customerCreditAmount": {
+            "type": "string"
+          },
+          "creditAmount": {
+            "type": "string"
+          },
+          "confirmCreditLimit": {
+            "type": "boolean"
+          },
+          "paymentTermDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          },
+          "warrantyDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "warrantyNote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "CorrectServiceOrderDevice": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "modelId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "brandName": {
+            "type": "string",
+            "maxLength": 400,
+            "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+          },
+          "modelName": {
+            "type": "string",
+            "maxLength": 640,
+            "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceOrderAdvance": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "advance": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "CASH",
+                  "NEQUI",
+                  "DAVIPLATA",
+                  "BANK_TRANSFER",
+                  "CARD",
+                  "OTHER"
+                ]
+              },
+              "amount": {
+                "type": "string"
+              },
+              "methodNote": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 80
+              },
+              "reference": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "cashReceived": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "amount"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "advance"
+        ],
+        "additionalProperties": false
+      },
+      "VoidServiceOrderAdvance": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300,
+            "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "reason"
         ],
         "additionalProperties": false
       },

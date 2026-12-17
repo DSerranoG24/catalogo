@@ -14,12 +14,12 @@ export async function uploadServicePhotos(order: ServiceOrder, photos: PendingPh
   return { order: current, failed, error };
 }
 
-/** «Comprobante de recibido» as a file: with the session of the panel, never with a public link. */
-export async function downloadReceipt(order: Pick<ServiceOrder, "id" | "code">) {
+/** «Comprobante de recibido» or «de entrega» as a file: with the session of the panel, never with a public link. */
+export async function downloadReceipt(order: Pick<ServiceOrder, "id" | "code">, kind: "received" | "delivered" = "received") {
   let response: Response;
-  try { response = await fetch(`/api/backend/service-orders/${order.id}/receipt`, { credentials: "same-origin", cache: "no-store" }); } catch { throw new Error("OFFLINE"); }
+  try { response = await fetch(`/api/backend/service-orders/${order.id}/${kind === "delivered" ? "delivery-receipt" : "receipt"}`, { credentials: "same-origin", cache: "no-store" }); } catch { throw new Error("OFFLINE"); }
   if (!response.ok) { const reply = await response.json().catch(() => null); throw new ApiError("", response.status, typeof reply?.error === "string" ? reply.error : undefined, reply); }
   const url = URL.createObjectURL(await response.blob()), link = document.createElement("a");
-  link.href = url; link.download = `recibido-${order.code}.pdf`; link.click();
+  link.href = url; link.download = `${kind === "delivered" ? "entrega" : "recibido"}-${order.code}.pdf`; link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

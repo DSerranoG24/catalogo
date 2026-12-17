@@ -131,8 +131,8 @@ async function main() {
       assert.deepEqual(order.history.map((row: { action: string; toStatus: string | null; repairPrice: string | null }) => `${row.toStatus ?? row.action} ${row.repairPrice ?? "-"}`), ["RECEIVED -", "UNLOCK_SAVED -", "DIAGNOSING -", "QUOTED 100000", "APPROVED 100000",
         "QUOTED 130000", "APPROVED 130000", "IN_REPAIR 130000", "PRICE_LOWERED 120000", "READY 120000", "PRICE_LOWERED 15000", "PRICE_LOWERED 15000"]);
       assert.ok(order.history.every((row: { actorId: string; actorName: string }) => row.actorId === owner && row.actorName === "Dueña"));
-      // F4-5 (verify-service-charges-postgres.ts): it is delivered from READY, never from here.
-      await refused(`/service-orders/${first}/deliver`, { ...op(), expectedVersion: (await ok("GET", `/service-orders/${first}`)).order.version }, 409, "SERVICE_TRANSITION_INVALID");
+      // F4-5 (verify-service-charges-postgres.ts): it is delivered from here, but not without saying how its total is paid.
+      await refused(`/service-orders/${first}/deliver`, { ...op(), expectedVersion: (await ok("GET", `/service-orders/${first}`)).order.version }, 409, "SALE_BALANCE_DUE");
       assert.equal((await db.serviceOrder.findUniqueOrThrow({ where: { id: first } })).status, "READY");
     });
     await check("Other ends: rejected and not repairable charge only the diagnosis; a quick service, its price, without customer", async () => {
@@ -251,9 +251,9 @@ async function main() {
       assert.equal(new Set([...page1.orders, ...page2.orders, ...page3.orders].map(row => row.id)).size, 60);
     });
     await check("Settings: the defaults; a change is for the next orders; an old version answers 409", async () => {
-      const current = await ok("GET", "/service-settings"); assert.deepEqual(current, { printedTerms: null, reminderDays: 15, abandonDays: 90, version: 1, unlockAvailable: true });
+      const current = await ok("GET", "/service-settings"); assert.deepEqual(current, { printedTerms: null, reminderDays: 15, abandonDays: 90, allowCredit: false, version: 1, unlockAvailable: true });
       const body = { printedTerms: "A los 60 días\nel equipo queda para el local.", reminderDays: 10, abandonDays: 60 };
-      const { settings } = await ok("PUT", "/service-settings", { ...op(), ...body, expectedVersion: 1 }); assert.deepEqual(settings, { ...body, version: 2, unlockAvailable: true });
+      const { settings } = await ok("PUT", "/service-settings", { ...op(), ...body, expectedVersion: 1 }); assert.deepEqual(settings, { ...body, allowCredit: false, version: 2, unlockAvailable: true });
       await refused("/service-settings", { ...op(), ...body, expectedVersion: 1 }, 409, "SERVICE_SETTINGS_CHANGED", "PUT"); await refused("/service-settings", { ...op(), ...body, expectedVersion: 2, abandonDays: 0 }, 400, "INVALID_SERVICE_INPUT", "PUT");
       const { id, abandonDays } = await newOrder(); assert.deepEqual([abandonDays, (await db.serviceOrder.findUniqueOrThrow({ where: { id } })).termsSnapshot], [60, body.printedTerms]); assert.equal((await ok("GET", `/service-orders/${first}`)).order.abandonDays, 90);
       assert.equal((await call("GET", "/service-settings", undefined, other)).body.result.abandonDays, 90);

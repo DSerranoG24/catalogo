@@ -6,10 +6,11 @@ import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import { field, focus, ghost, Notice, primary, secondary } from "@/components/inventory-v2/shared";
 import { formatPesos } from "@/lib/pos-ui.mjs";
-import { accessoryNames, approvalLabel, checklistView, dateTime, deviceName, historyText, isOpen, maskImei, maskPhone, messageFor, parseOrder, PHOTO_LIMIT, priceRule, progressOf, serviceFailure, shortName, statusView, TYPE_LABELS, usedParts,
-  type ServiceOrder, type ServicePhoto, type ServiceStatus, type Signer } from "@/lib/service-ui.mjs";
+import { accessoryNames, approvalLabel, checklistView, dateTime, deviceName, historyText, isOpen, lastAdvance, maskImei, maskPhone, messageFor, parseOrder, PHOTO_LIMIT, priceRule, progressOf, serviceFailure, shortName, statusView, TYPE_LABELS,
+  type ServiceAdvance, type ServiceOrder, type ServicePhoto, type ServiceStatus, type Signer } from "@/lib/service-ui.mjs";
 import { hint, legend, PhotoButtons, preparePhotos, StatusPill, useServiceCommand } from "./fields";
 import { uploadServicePhotos } from "./files";
+import { MoneyForm, MoneySection, type ChargeSetup, type MoneyMode } from "./Money";
 import OrderForm, { type Mode } from "./OrderForms";
 import { MessageBox } from "./ReceiptSheet";
 
@@ -18,19 +19,21 @@ const Line = ({ name, value, strong, tone }: { name: ReactNode; value: string; s
 /** The step that moves the order forward, by the status it goes to. Which ones are allowed is said by the API. */
 const FORWARD: [ServiceStatus, Mode, string][] = [["DIAGNOSING", "diagnose", "Empezar diagnóstico"], ["QUOTED", "quote", "Presupuestar"], ["APPROVED", "approve", "Marcar aprobado"], ["IN_REPAIR", "start", "Empezar reparación"], ["READY", "ready", "Marcar listo"]];
 
-export default function OrderPanel({ id, revision, signer, inSheet, unlockAvailable, onClose, onChanged, onReceipt }: { id: string; revision: number; signer: Signer; inSheet: boolean; unlockAvailable: boolean; onClose: () => void; onChanged: () => void; onReceipt: (order: ServiceOrder) => void }) {
-  const [order, setOrder] = useState<ServiceOrder | null>(null), [failure, setFailure] = useState<{ title: string; detail: string } | null>(null), [attempt, setAttempt] = useState(0), [mode, setMode] = useState<Mode | null>(null), [sending, setSending] = useState(false), [notice, setNotice] = useState("");
+export default function OrderPanel({ id, revision, signer, inSheet, unlockAvailable, setup, onClose, onChanged, onReceipt }: { id: string; revision: number; signer: Signer; inSheet: boolean; unlockAvailable: boolean; setup: ChargeSetup; onClose: () => void; onChanged: () => void; onReceipt: (order: ServiceOrder, kind: "received" | "delivered") => void }) {
+  const [order, setOrder] = useState<ServiceOrder | null>(null), [failure, setFailure] = useState<{ title: string; detail: string } | null>(null), [attempt, setAttempt] = useState(0), [mode, setMode] = useState<Mode | null>(null), [money, setMoney] = useState<MoneyMode | null>(null), [advance, setAdvance] = useState<ServiceAdvance | null>(null), [sending, setSending] = useState(false), [notice, setNotice] = useState("");
   useEffect(() => {
     let live = true;
     apiRequest<unknown>(`/service-orders/${id}`).then(parseOrder).then(value => { if (live) { setOrder(value); setFailure(null); } }, cause => { if (live) setFailure(serviceFailure(cause)); });
     return () => { live = false; };
   }, [id, attempt, revision]);
-  const reload = useCallback(() => { setMode(null); setNotice(""); setAttempt(value => value + 1); onChanged(); }, [onChanged]);
-  const saved = (reply: unknown, text: string) => { setOrder(parseOrder(reply)); setMode(null); setNotice(text); onChanged(); };
+  const reload = useCallback(() => { setMode(null); setMoney(null); setNotice(""); setAttempt(value => value + 1); onChanged(); }, [onChanged]);
+  const saved = (reply: unknown, text: string) => { setOrder(parseOrder(reply)); setMode(null); setMoney(null); setNotice(text); onChanged(); };
   if (!order) return <div className="space-y-3">{failure ? <Notice title={failure.title} detail={failure.detail}><button type="button" onClick={reload} className={secondary}>Reintentar</button><button type="button" onClick={onClose} className={secondary}>Cerrar</button></Notice> : <p role="status" className={hint}>Cargando la orden…</p>}</div>;
 
   const open = isOpen(order.status), repair = order.type === "REPAIR", progress = progressOf(order), status = statusView(order), forward = FORWARD.find(([to]) => order.nextStatuses.includes(to)), message = messageFor(order), can = (to: ServiceStatus) => order.nextStatuses.includes(to);
-  const name = deviceName(order.device), used = usedParts(order), review = checklistView(order.checklist);
+  const name = deviceName(order.device), live = order.parts.filter(part => part.status !== "RETURNED"), review = checklistView(order.checklist);
+  // A charge that was returned is not profit; the parts already used still cost.
+  const profit = order.provisionalProfit === null ? null : (BigInt(order.provisionalProfit) - BigInt(order.charge?.returned ?? 0)).toString();
   const showPrice = open && (order.status !== "RECEIVED" || order.type === "QUICK" || order.diagnosticPrice !== null);
   return <div data-service-order={order.code} data-status={order.status} data-version={order.version} className="space-y-4 text-sm">
     <header className="space-y-1"><div className="flex items-start justify-between gap-3"><p className="pt-1 font-semibold text-[#5B6B8C]">{order.code} · {TYPE_LABELS[order.type]}</p><span className="flex items-center gap-2"><StatusPill tone={status.tone}>{status.label}</StatusPill>
@@ -63,27 +66,34 @@ export default function OrderPanel({ id, revision, signer, inSheet, unlockAvaila
       {repair && order.workDescription && <p className="break-words"><strong>Trabajo:</strong> {order.workDescription}</p>}
       {order.approval && <p className={hint}>Aprobado {approvalLabel(order.approval.method)} el {dateTime(order.approval.approvedAt)}{order.approval.note ? `. ${order.approval.note}` : ""}</p>}</section>
 
+    <MoneySection order={order} onMode={setMoney} onMessage={setAdvance} onReceipt={() => onReceipt(order, "delivered")} />
+
     {(open || order.parts.length > 0) && <section className={card} data-service-parts><div className="flex flex-wrap items-center justify-between gap-x-2"><h3 className={legend}>Repuestos y ganancia</h3><span className="rounded-md bg-[var(--vy-surface-soft)] px-2 py-0.5 text-xs font-semibold text-[#4A5A7D]">Solo lo ves tú</span></div>
-      {order.parts.length ? <ul className="space-y-2">{order.parts.map(part => <li key={part.id} data-order-part={part.status} className="flex items-start justify-between gap-3"><span className={`min-w-0 break-words ${part.status === "RETURNED" ? "text-[var(--vy-text-muted)]" : ""}`}><span className={part.status === "RETURNED" ? "line-through" : ""}>{part.quantity > 1 ? `${part.quantity} × ` : ""}{part.name}</span>{part.status === "RETURNED" && <span className="block text-xs">Volvió al stock{part.returnReason ? `: ${part.returnReason}` : ""}</span>}</span>
-        <span className="shrink-0 text-right">{part.status === "USED" ? part.amount === null ? <span className={hint}>Sin costo</span> : `− ${formatPesos(part.amount)}` : null}{part.status === "USED" && open && <button type="button" data-part-return={part.id} onClick={() => setMode({ returns: part })} className={`${ghost} ml-1 min-h-9`}>Devolver</button>}</span></li>)}</ul> : <p className={hint}>No se han usado repuestos.</p>}
+      {order.parts.length ? <ul className="space-y-2">{order.parts.map(part => <li key={part.id} data-order-part={part.status} className="flex items-start justify-between gap-3"><span className={`min-w-0 break-words ${part.status === "RETURNED" ? "text-[var(--vy-text-muted)]" : ""}`}><span className={part.status === "RETURNED" ? "line-through" : ""}>{part.quantity > 1 ? `${part.quantity} × ` : ""}{part.name}</span>{part.status === "RETURNED" && <span className="block text-xs">Volvió al stock{part.returnReason ? `: ${part.returnReason}` : ""}</span>}{part.status === "INSTALLED" && <span className="block text-xs font-semibold text-[#4A5A7D]">Quedó instalado</span>}</span>
+        <span className="shrink-0 text-right">{part.status !== "RETURNED" ? part.amount === null ? <span className={hint}>Sin costo</span> : `− ${formatPesos(part.amount)}` : null}{part.status !== "RETURNED" && open && <button type="button" data-part-return={part.id} onClick={() => setMode({ returns: part })} className={`${ghost} ml-1 min-h-9`}>Devolver</button>}</span></li>)}</ul> : <p className={hint}>No se han usado repuestos.</p>}
       {open && order.status !== "READY" && <button type="button" data-open-part onClick={() => setMode("part")} className={secondary}><Plus aria-hidden="true" className="size-5" />Agregar repuesto</button>}
-      {(used.length > 0 || order.provisionalProfit !== null) && <div className="space-y-1 border-t border-[var(--vy-border)] pt-3"><Line name="Costo total" value={formatPesos(order.costs.total)} />
-        {order.provisionalProfit !== null && <Line strong name="Ganancia provisional" value={formatPesos(order.provisionalProfit)} tone={order.provisionalProfit.startsWith("-") ? "text-[#B42318]" : "text-[#067647]"} />}
+      {(live.length > 0 || profit !== null) && <div className="space-y-1 border-t border-[var(--vy-border)] pt-3"><Line name="Costo total" value={formatPesos(order.costs.total)} />
+        {profit !== null && <Line strong name={order.status === "DELIVERED" ? "Ganancia" : "Ganancia provisional"} value={formatPesos(profit)} tone={profit.startsWith("-") ? "text-[#B42318]" : "text-[#067647]"} />}
         {order.costs.withoutCost > 0 && <p className="text-xs font-semibold text-[#B93815]">Hay {order.costs.withoutCost === 1 ? "1 repuesto" : `${order.costs.withoutCost} repuestos`} sin costo: la ganancia real es menor.</p>}</div>}</section>}
 
     <details className={card}><summary className={`cursor-pointer font-semibold ${focus}`}>Historial</summary><ol className="mt-3 space-y-2" data-order-history>{[...order.history].reverse().map(event => <li key={event.id}><span className="block font-medium">{historyText(event)}</span><span className="block break-words text-xs text-[var(--vy-text-muted)]">{dateTime(event.createdAt)}{event.actorName ? ` · ${event.actorName}` : ""}{event.reason ? ` · ${event.reason}` : ""}</span></li>)}</ol></details>
 
-    <div className="flex flex-wrap gap-x-1">{repair && order.customer && <button type="button" data-open-receipt onClick={() => onReceipt(order)} className={ghost}><FileText aria-hidden="true" className="size-4" />Comprobante de recibido</button>}
+    <div className="flex flex-wrap gap-x-1">{repair && order.customer && <button type="button" data-open-receipt onClick={() => onReceipt(order, "received")} className={ghost}><FileText aria-hidden="true" className="size-4" />Comprobante de recibido</button>}
       {can("NOT_REPAIRABLE") && <button type="button" data-open-not-repairable onClick={() => setMode("not-repairable")} className={ghost}>No tiene arreglo</button>}
       {can("CANCELLED") && <button type="button" data-open-cancel onClick={() => setMode("cancel")} className={`${ghost} !text-[#B42318]`}>Cancelar orden</button>}</div>
 
-    {(forward || message || order.status === "READY") && <div data-order-actions className={`sticky -bottom-5 z-10 -mx-5 -mb-5 space-y-2 border-t border-[var(--vy-border)] bg-white px-5 py-4 ${inSheet ? "sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7" : ""}`}>
+    {(forward || message || can("DELIVERED") || order.status === "READY") && <div data-order-actions className={`sticky -bottom-5 z-10 -mx-5 -mb-5 space-y-2 border-t border-[var(--vy-border)] bg-white px-5 py-4 ${inSheet ? "sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7" : ""}`}>
       {message && <button type="button" data-open-message onClick={() => setSending(true)} className={`${secondary} min-h-12 w-full`}><MessageCircle aria-hidden="true" className="size-5 text-[#067647]" />{message.label}</button>}
       <div className="flex flex-wrap gap-2">{can("REJECTED") && <button type="button" data-open-reject onClick={() => setMode("reject")} className={`${secondary} min-h-12 flex-1`}>Rechazado</button>}
-        {forward && <button type="button" data-open-step={forward[1] as string} onClick={() => setMode(forward[1])} className={`${primary} flex-1`}>{forward[2]}</button>}
-        {order.status === "READY" && <span className="flex flex-1 flex-col items-center gap-1"><button type="button" data-deliver disabled aria-describedby="deliver-soon" className={`${primary} w-full`}>Entregar</button><span id="deliver-soon" className="text-xs font-semibold text-[#5B6B8C]">Llega pronto</span></span>}</div></div>}
+        {forward && <button type="button" data-open-step={forward[1] as string} onClick={() => setMode(forward[1])} className={`${can("DELIVERED") ? `${secondary} min-h-12` : primary} flex-1`}>{forward[2]}</button>}
+        {can("DELIVERED") ? <button type="button" data-deliver onClick={() => setMoney("deliver")} className={`${primary} flex-1`}>{order.customerPays === null || order.customerPays === "0" ? "Entregar" : "Entregar y cobrar"}</button>
+          // The panel can arrive before its API during a deployment.
+          : order.status === "READY" && <p className={`${hint} flex-1 text-center`}>«Entregar» se está publicando. Vuelve en unos minutos.</p>}</div></div>}
 
     {mode && <OrderForm key={`${typeof mode === "string" ? mode : "item"}-${order.version}`} mode={mode} order={order} onClose={() => setMode(null)} onReload={reload} onSaved={saved} />}
+    {money && <MoneyForm key={`${typeof money === "string" ? money : "void"}-${order.version}`} mode={money} order={order} setup={setup} onClose={() => setMoney(null)} onReload={reload} onSaved={saved} onAdvance={value => setAdvance(lastAdvance(value))}
+      onDelivered={value => { setOrder(value); setMoney(null); setNotice("Orden entregada."); onChanged(); onReceipt(value, "delivered"); }} />}
+    {advance && order.customer && <Sheet open onOpenChange={value => { if (!value) setAdvance(null); }} title="Comprobante del anticipo" description="Se abre WhatsApp con este texto. Tú lo envías."><MessageBox kind="advance" order={order} entry={advance} signer={signer} action="Abrir WhatsApp" /></Sheet>}
     {sending && message && <Sheet open onOpenChange={setSending} title={message.kind === "quote" ? "Enviar el presupuesto" : "Avisar que está listo"} description="Se abre WhatsApp con este texto. Tú lo envías."><MessageBox kind={message.kind} order={order} signer={signer} action="Abrir WhatsApp" /></Sheet>}
   </div>;
 }
@@ -122,5 +132,5 @@ function Logbook({ order, onSaved, onReload, onAnnul }: { order: ServiceOrder; o
       {!note.annulledById && <button type="button" data-note-annul aria-label={`Corregir la nota «${note.body.slice(0, 40)}»`} onClick={() => onAnnul(note)} className={`grid size-9 shrink-0 place-items-center rounded-xl text-[var(--vy-text-muted)] hover:bg-[var(--vy-surface-soft)] ${focus}`}><Pencil aria-hidden="true" className="size-4" /></button>}</li>)}</ul> : <p className={hint}>Todavía no hay notas.</p>}
     <div className="space-y-2"><div role="group" aria-label="Para quién es la nota" className="inline-flex gap-0.5 rounded-xl bg-[#EDF2FB] p-0.5">{([["INTERNAL", "Interna"], ["CUSTOMER", "Para el cliente"]] as const).map(([kind, text]) => <button key={kind} type="button" data-note-kind={kind} aria-pressed={visibility === kind} onClick={() => setVisibility(kind)} className={`min-h-9 rounded-[0.6rem] px-3 text-xs font-semibold ${visibility === kind ? "bg-white shadow-sm" : "text-[#4A5A7D]"} ${focus}`}>{text}</button>)}</div>
       <div className="flex gap-2"><label htmlFor="order-log" className="sr-only">Nueva nota</label><input id="order-log" ref={input} value={body} maxLength={1000} autoComplete="off" placeholder="Escribe una nota" onChange={event => setBody(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(); } }} className={field} /><button type="button" data-note-add disabled={Boolean(command.busy)} onClick={add} className={secondary}>Agregar</button></div>
-      {visibility === "CUSTOMER" && <p className={hint}>Queda marcada para el cliente. Todavía no se le envía sola.</p>}{command.failureView}</div></section>;
+      {visibility === "CUSTOMER" && <p className={hint}>Sale en el comprobante de entrega.</p>}{command.failureView}</div></section>;
 }

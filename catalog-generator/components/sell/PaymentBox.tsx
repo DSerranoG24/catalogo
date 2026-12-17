@@ -62,10 +62,10 @@ export default function PaymentBox({ idPrefix, rows, status, credit, disabled, o
         </li>;
       })}
     </ul>}
-    {status && <p role="status" data-payment-status className={`flex items-center justify-between rounded-2xl px-4 py-3 font-semibold ${status.complete ? "bg-[#ECFDF3] text-[#067647]" : status.excess > ZERO ? "bg-[#FEF3F2] text-[#B42318]" : "bg-[#FFF6ED] text-[#B93815]"}`}>
+    {status && <p role="status" data-payment-status className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 font-semibold ${status.complete ? "bg-[#ECFDF3] text-[#067647]" : status.excess > ZERO ? "bg-[#FEF3F2] text-[#B42318]" : "bg-[#FFF6ED] text-[#B93815]"}`}>
       {status.complete ? <span className="flex items-center gap-2"><CircleCheck aria-hidden="true" className="size-5" />Completo</span>
         : status.excess > ZERO ? <span>Sobran {formatPesos(status.excess)}</span> : <span>Falta {formatPesos(status.remaining)}</span>}
-      <span className="text-sm font-medium">{status.fiado > ZERO ? `Pagado ${formatPesos(status.paid - status.fiado)} · Fiado ${formatPesos(status.fiado)}` : `Pagado ${formatPesos(status.paid)}`}</span>
+      <span className="text-right text-sm font-medium">{status.fiado > ZERO ? `Pagado ${formatPesos(status.paid - status.fiado)} · Fiado ${formatPesos(status.fiado)}` : `Pagado ${formatPesos(status.paid)}`}</span>
     </p>}
     {status && status.excess > ZERO && onPayTotal && <button type="button" data-pay-total onClick={onPayTotal}
       className={`min-h-11 w-full rounded-xl border border-[var(--vy-blue-600)] bg-white px-3 font-semibold text-[var(--vy-blue-700)] hover:bg-[#E8EFFE] ${focus}`}>Pagar el total · {formatPesos(status.total)}</button>}

@@ -4,25 +4,27 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { EyeOff, Package, Search } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet } from "@/components/expenses/Sheet";
-import { field, focus, label, Notice, primary, secondary } from "@/components/inventory-v2/shared";
+import { field, focus, ghost, label, Notice, primary, secondary } from "@/components/inventory-v2/shared";
 import { formatPesos } from "@/lib/pos-ui.mjs";
-import { amountField, amountInput, APPROVAL_METHODS, emptyUnlock, intakeBody, intakeOf, parsePartOptions, parseUnlock, serviceFailure, unlockInput, usedParts,
+import { amountField, amountInput, APPROVAL_METHODS, deviceName, emptyUnlock, intakeBody, intakeOf, parsePartOptions, parseUnlock, serviceFailure, unlockInput, usedParts,
   type Errors, type PartOption, type ServiceNote, type ServiceOrder, type ServicePart, type Unlock } from "@/lib/service-ui.mjs";
-import { AccessoriesField, ChecklistField, DeviceData, hint, PatternPad, patternText, Problem, UnlockField, useServiceCommand } from "./fields";
+import type { PickedModel } from "@/components/inventory-v2/compatibility";
+import { AccessoriesField, ChecklistField, DeviceData, DevicePicker, hint, PatternPad, patternText, Problem, UnlockField, useServiceCommand } from "./fields";
 
 // The windows of an order: each one writes one thing, with the version that is on screen.
 export type Mode = "diagnose" | "quote" | "approve" | "reject" | "start" | "not-repairable" | "ready" | "cancel" | "price" | "intake" | "part" | "unlock" | "unlock-view" | "unlock-delete" | { returns: ServicePart } | { annuls: ServiceNote };
-type Props = { order: ServiceOrder; onClose: () => void; onReload: () => void; onSaved: (reply: unknown, notice: string) => void };
-const choice = (on: boolean) => `min-h-11 rounded-xl border px-3 text-sm font-semibold ${on ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white hover:border-[var(--vy-blue-600)]"} ${focus}`;
+export type FormProps = { order: ServiceOrder; onClose: () => void; onReload: () => void; onSaved: (reply: unknown, notice: string) => void };
+type Props = FormProps;
+export const choice = (on: boolean) => `min-h-11 rounded-xl border px-3 text-sm font-semibold ${on ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white hover:border-[var(--vy-blue-600)]"} ${focus}`;
 
 /** One window with its form: the failure, «Cancelar» and the button that saves. */
-function FormSheet({ title, description, action, danger, command, disabled, onSubmit, onClose, children }: { title: string; description?: string; action: string; danger?: boolean; command: ReturnType<typeof useServiceCommand>; disabled?: boolean; onSubmit: () => void; onClose: () => void; children?: ReactNode }) {
+export function FormSheet({ title, description, action, danger, command, disabled, onSubmit, onClose, children }: { title: string; description?: string; action: string; danger?: boolean; command: ReturnType<typeof useServiceCommand>; disabled?: boolean; onSubmit: () => void; onClose: () => void; children?: ReactNode }) {
   const submit = (event: FormEvent) => { event.preventDefault(); if (!command.busy && !disabled) onSubmit(); };
   return <Sheet open onOpenChange={open => { if (!open && !command.busy) onClose(); }} title={title} description={description}><form data-order-form noValidate onSubmit={submit} className="space-y-4">{children}{command.failureView}
     <div className="flex flex-wrap justify-end gap-2"><button type="button" disabled={Boolean(command.busy)} onClick={onClose} className={`${secondary} min-h-12`}>Volver</button>
       <button type="submit" data-order-submit disabled={Boolean(command.busy) || disabled} className={danger ? `${primary} flex-1 !bg-[#B42318] shadow-none hover:!bg-[#912018] sm:flex-none` : `${primary} flex-1 sm:flex-none`}>{command.busy ?? action}</button></div></form></Sheet>;
 }
-const Reason = ({ value, text, error, onChange }: { value: string; text: string; error?: string; onChange: (value: string) => void }) => <label htmlFor="order-reason" className={label}>{text}
+export const Reason = ({ value, text, error, onChange }: { value: string; text: string; error?: string; onChange: (value: string) => void }) => <label htmlFor="order-reason" className={label}>{text}
   <input id="order-reason" maxLength={300} value={value} autoComplete="off" aria-invalid={error ? true : undefined} aria-describedby={error ? "order-reason-error" : undefined} onChange={event => onChange(event.target.value)} className={field} /><Problem id="order-reason-error" text={error} /></label>;
 
 const STEPS = {
@@ -48,7 +50,7 @@ export default function OrderForm({ mode, ...props }: Props & { mode: Mode }) {
   }
 }
 
-function useOrderCommand({ order, onReload, onSaved }: Props) {
+export function useOrderCommand({ order, onReload, onSaved }: Props) {
   const command = useServiceCommand(onReload);
   const save = (path: string, body: Record<string, unknown>, notice: string, method: "POST" | "PUT" = "POST", versioned = true) =>
     void command.send({ action: `service:${path}`, resourceId: order.id, path: `/service-orders/${order.id}/${path}`, method, body: { ...(versioned ? { expectedVersion: order.version } : {}), ...body }, label: "Guardando…" }, reply => onSaved(reply, notice));
@@ -108,11 +110,21 @@ function EndForm({ cancel, ...props }: Props & { cancel: boolean }) {
       {pending > 0 && <p className={hint}>{pending === 1 ? "Falta decidir 1 repuesto." : `Faltan ${pending} repuestos por decidir.`}</p>}</fieldset>}</FormSheet>;
 }
 
-/** «Corregir recepción»: only what changes is sent, and the history keeps the value before and after. */
+/** «Corregir recepción»: only what changes is sent, and the history keeps the value before and after. The brand and the model go apart (F4-5). */
 function IntakeForm(props: Props) {
+  const [device, setDevice] = useState(false);
+  return device ? <DeviceForm {...props} /> : <IntakeData {...props} onDevice={() => setDevice(true)} />;
+}
+function DeviceForm(props: Props) {
+  const { command, save } = useOrderCommand(props), [model, setModel] = useState<PickedModel | null>(null);
+  return <FormSheet title="Corregir marca y modelo" description={`Ahora dice ${deviceName(props.order.device)}. El cambio queda en el historial; el color, el IMEI y el serial no cambian.`} action="Guardar corrección" command={command} disabled={!model} onClose={props.onClose} onSubmit={() => { if (model) save("device", model.model, "Marca y modelo corregidos."); }}>
+    <DevicePicker id="order-device" value={model} disabled={Boolean(command.busy)} onChange={value => { command.clearFailure(); setModel(value); }} /></FormSheet>;
+}
+function IntakeData({ onDevice, ...props }: Props & { onDevice: () => void }) {
   const { order } = props, { command, save } = useOrderCommand(props), [form, setForm] = useState(() => intakeOf(order)), [errors, setErrors] = useState<Errors>({}), patch = (value: Partial<typeof form>) => setForm(current => ({ ...current, ...value }));
   const { errors: found, body } = intakeBody(order, form), busy = Boolean(command.busy), quick = order.type === "QUICK";
-  return <FormSheet title="Corregir recepción" description="Cada cambio queda en el historial. La marca, el modelo y el cliente todavía no se pueden cambiar aquí." action="Guardar corrección" command={command} disabled={!body} onClose={props.onClose} onSubmit={() => { setErrors(found); if (body && !Object.keys(found).length) save("intake", body, "Recepción corregida."); }}>
+  return <FormSheet title="Corregir recepción" description="Cada cambio queda en el historial. El cliente no se puede cambiar." action="Guardar corrección" command={command} disabled={!body} onClose={props.onClose} onSubmit={() => { setErrors(found); if (body && !Object.keys(found).length) save("intake", body, "Recepción corregida."); }}>
+    {order.device.modelId && order.advances && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--vy-surface-soft)] px-3 py-1"><span className="min-w-0 break-words font-semibold">{deviceName(order.device)}</span><button type="button" data-open-device disabled={busy || Boolean(body)} onClick={onDevice} className={ghost}>Cambiar marca y modelo</button>{body && <span className={`${hint} w-full pb-2`}>Guarda primero lo que cambiaste.</span>}</div>}
     {order.device.modelId && <DeviceData id="intake" form={form} errors={errors} disabled={busy} onChange={patch} />}
     {!quick && <><AccessoriesField id="intake" form={form} disabled={busy} onChange={patch} />
       <label htmlFor="intake-fault" className={label}>Falla que reporta el cliente<textarea id="intake-fault" rows={2} maxLength={1000} value={form.reportedFault} disabled={busy} onChange={event => patch({ reportedFault: event.target.value })} className={`${field} py-2.5`} /><Problem id="intake-fault-error" text={errors.reportedFault} /></label>

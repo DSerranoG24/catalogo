@@ -1,6 +1,6 @@
-// Servicio técnico F4-4 (docs/service-contract.md, 20): the pure rules of its screens, without a browser.
+// Servicio técnico F4-4 and F4-5 (docs/service-contract.md, 20 and 21): the pure rules of its screens, without a browser.
 import assert from "node:assert/strict";
-import { addPoint, ACCESSORIES, CHECKLIST, checklistView, emptyIntake, emptyUnlock, filterOf, FILTERS, historyText, intakeBody, intakeOf, maskImei, maskPhone, MESSAGES, messageFor, orderDate, parseOrder, parseOrders, parseSettings, parseSummary, parseUnlock,
+import { advanceInput, deliverBody, emptyWarranty, lastAdvance, moneyOf, warrantyInput, addPoint, ACCESSORIES, CHECKLIST, checklistView, emptyIntake, emptyUnlock, filterOf, FILTERS, historyText, intakeBody, intakeOf, maskImei, maskPhone, MESSAGES, messageFor, orderDate, parseOrder, parseOrders, parseSettings, parseSummary, parseUnlock,
   priceRule, progressOf, quickBody, repairBody, rowTotal, serviceFailure, serviceMessage, settingsBody, shortName, statusView, unlockInput } from "../lib/service-ui.mjs";
 
 const plain = text => text.replace(/[  ]/g, " "), now = new Date("2026-12-16T15:12:00Z");
@@ -70,4 +70,24 @@ assert.equal(historyText({ action: "INTAKE_EDITED", changes: { color: {}, checkl
 // Settings.
 assert.deepEqual(settingsBody({ printedTerms: " ", reminderDays: "15", abandonDays: "90" }).body, { printedTerms: null, reminderDays: 15, abandonDays: 90 });
 assert.deepEqual([Object.keys(settingsBody({ printedTerms: "", reminderDays: "0", abandonDays: "x" }).errors), Object.keys(settingsBody({ printedTerms: "", reminderDays: "90", abandonDays: "90" }).errors)], [["reminderDays", "abandonDays"], ["reminderDays"]]);
+
+// F4-5: the money. An API before it says nothing of it, and the screen does not either.
+assert.deepEqual([order.advances, order.charge, order.availableCredit, order.warranty], [null, null, null, { days: 0, note: null, endsOn: null }]);
+const entry = patch => ({ id: "a1", amount: "40000", method: "NEQUI", methodNote: null, reference: null, createdAt: "2026-12-16T03:00:00Z", voided: false, voidReason: null, ...patch });
+const advanced = parseOrder({ result: { order: { ...raw, advances: { total: "50000", entries: [entry(), entry({ id: "a2", amount: "10000", method: "CASH" }), entry({ id: "a3", amount: "5", voided: true })] }, availableCredit: "0", charge: null } } });
+assert.deepEqual([moneyOf(advanced), moneyOf({ ...advanced, customerPays: "30000" }), moneyOf(order).due, lastAdvance(advanced).id], [{ pays: "100000", applied: "50000", due: "50000", excess: "0" }, { pays: "30000", applied: "30000", due: "0", excess: "20000" }, "100000", "a2"]);
+assert.match(plain(MESSAGES.advance(advanced, "X", advanced.advances.entries[0])), /Recibimos tu abono de \$ 40\.000 por Nequi el 15\/12\/2026, para la orden OS-0142 \(Samsung A54\)\.\nEn total has abonado \$ 50\.000\.\nTotal: \$ 100\.000\. Te falta pagar \$ 50\.000\./, "the day is the one of Bogotá");
+assert.match(plain(MESSAGES.ready({ ...advanced, status: "READY" }, "X")), /Ya abonaste \$ 50\.000: te falta pagar \$ 50\.000/); assert.match(plain(MESSAGES.received(advanced, "X")), /Abono recibido: \$ 50\.000/);
+const given = { ...advanced, status: "DELIVERED", charge: { saleId: "s", status: "DELIVERED", total: "100000", paid: "70000", balance: "30000", returned: "0", dueDate: "2027-01-15", payments: [] }, warranty: { days: 90, note: `Cubre el flex ${SERIAL}`, endsOn: "2027-03-16" } }, bye = plain(MESSAGES.delivered(given, "X"));
+assert.match(bye, /Gracias por recoger tu Samsung A54 \(orden OS-0142\)\.\nTotal: \$ 100\.000\. Pagaste \$ 70\.000 y queda un saldo de \$ 30\.000, que vence el 15\/01\/2027\.\nTienes 90 días de garantía, hasta el 16\/03\/2027\. Cubre el flex \(número oculto\)\./);
+assert.ok(!/garantía|Total/.test(MESSAGES.delivered({ ...given, charge: null, warranty: order.warranty }, "X")));
+const cash = { key: "1", method: "CASH", amount: "20.000", received: "50.000" }, fiado = { key: "2", method: "FIADO", amount: "30.000", received: "" };
+assert.deepEqual(deliverBody({ due: "50000", rows: [cash, fiado], term: 15, warranty: { days: "90", note: " flex " } }), { payments: [{ method: "CASH", amount: "20000", cashReceived: "50000" }], creditAmount: "30000", paymentTermDays: 15, warrantyDays: 90, warrantyNote: "flex" });
+assert.deepEqual([deliverBody({ due: "0", rows: [cash], term: 15, warranty: emptyWarranty() }), deliverBody({ due: "50000", rows: [fiado], term: null, warranty: emptyWarranty(), confirmLimit: true })], [{}, { payments: [], creditAmount: "30000", confirmCreditLimit: true }]);
+assert.deepEqual([advanceInput({ method: "CARD", amount: "40.000" }).advance, Boolean(advanceInput({ method: "CARD", amount: "0" }).error), Boolean(warrantyInput({ days: "9999", note: "" }).error), repairBody({ ...form, advance: { method: "CASH", amount: "20.000" } }).body.advance], [{ method: "CARD", amount: "40000" }, true, true, { method: "CASH", amount: "20000" }]);
+const counts = { open: 1, inWorkshop: 1, toDiagnose: 0, waitingApproval: 0, inRepair: 0, ready: 0, toAbandon: 0 }, month = { charged: "160000", returned: "0", costs: "25000", unchargedCosts: "90000", profit: "45000", withoutCost: 0 };
+assert.deepEqual([parseSummary({ result: counts }).monthProfit, parseSummary({ result: { ...counts, monthProfit: month } }).monthProfit], [null, month]);
+const settings = { printedTerms: null, reminderDays: 15, abandonDays: 90, version: 1 }; assert.deepEqual([settings, { ...settings, allowCredit: false }].map(result => { const { charges, allowCredit } = parseSettings({ result }); return [charges, allowCredit]; }), [[false, false], [true, false]]); assert.equal(settingsBody({ printedTerms: "", reminderDays: "15", abandonDays: "90", allowCredit: true }).body.allowCredit, true);
+assert.equal(historyText({ action: "DEVICE_CORRECTED", changes: { brand: { from: "Samsung", to: "Samsung" }, model: { from: "A54", to: "A55" } } }), "Corrigió el equipo: de Samsung A54 a Samsung A55");
+assert.equal(shown({ status: 409, code: "SALE_BALANCE_DUE", details: { message: "Los pagos no completan lo que paga el cliente." } }).title, "Falta dinero para entregar");
 console.log("Servicio técnico (ayudas): OK");

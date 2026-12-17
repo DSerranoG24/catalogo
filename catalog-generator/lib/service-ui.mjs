@@ -1,7 +1,8 @@
 // Servicio técnico, F4-4 (docs/service-contract.md, 20): pure helpers of the screens. Every amount, status and allowed step comes from the API; nothing
 // here calculates what a customer pays. The password of a device never goes through this file except to be checked before it is sent.
 import { whatsappLink } from "./cartera-ui.mjs";
-import { amountText, formatPesos, parseAmountText } from "./pos-ui.mjs";
+import { formatDay } from "./fiado-ui.mjs";
+import { amountText, formatPesos, parseAmountText, paymentsBody } from "./pos-ui.mjs";
 import { describeFailure } from "./sales-ui.mjs";
 
 export const PHOTO_LIMIT = 8;
@@ -66,7 +67,9 @@ export function parseOrders(value) {
 export function parseSummary(value) {
   const result = value?.result;
   if (!object(result) || !["open", "inWorkshop", "toDiagnose", "waitingApproval", "inRepair", "ready", "toAbandon"].every(key => Number.isSafeInteger(result[key]))) invalid();
-  return result;
+  const month = result.monthProfit, figures = ["charged", "returned", "costs", "unchargedCosts", "profit"];
+  // An API before F4-5 has no profit of the month.
+  return { ...result, monthProfit: object(month) && figures.every(key => digits(month[key]) !== null) ? { ...Object.fromEntries(figures.map(key => [key, month[key]])), withoutCost: Number(month.withoutCost ?? 0) } : null };
 }
 const list = value => Array.isArray(value) ? value : [];
 export function parseOrder(value) {
@@ -76,13 +79,19 @@ export function parseOrder(value) {
     approval: object(raw.approval) ? raw.approval : null, cancelReason: text(raw.cancelReason), abandonDays: Number.isSafeInteger(raw.abandonDays) ? raw.abandonDays : 90, hasUnlockCode: raw.hasUnlockCode === true,
     // An API before F4-4 sends no receipt: its PDF is not there yet either.
     receipt: object(raw.receipt) ? { businessName: text(raw.receipt.businessName), businessAddress: text(raw.receipt.businessAddress), terms: text(raw.receipt.terms) } : null,
+    // F4-5. `null`: an API before it, which takes no money.
+    advances: object(raw.advances) && digits(raw.advances.total) !== null ? { total: raw.advances.total, entries: list(raw.advances.entries) } : null,
+    charge: object(raw.charge) && ["total", "paid", "balance", "returned"].every(key => digits(raw.charge[key]) !== null) ? { ...raw.charge, dueDate: text(raw.charge.dueDate), payments: list(raw.charge.payments) } : null,
+    availableCredit: digits(raw.availableCredit), warranty: { days: Number.isSafeInteger(raw.warranty?.days) ? raw.warranty.days : 0, note: text(raw.warranty?.note), endsOn: text(raw.warranty?.endsOn) },
     history: list(raw.history), notes: list(raw.notes), photos: list(raw.photos) };
 }
 export const parseWarnings = value => list(value?.result?.warnings).map(item => text(item?.message)).filter(Boolean);
 export function parseSettings(value) {
   const raw = object(value?.result?.settings) ? value.result.settings : value?.result;
   if (!object(raw) || ![raw.reminderDays, raw.abandonDays, raw.version].every(Number.isSafeInteger)) invalid();
-  return { printedTerms: text(raw.printedTerms), reminderDays: raw.reminderDays, abandonDays: raw.abandonDays, version: raw.version, unlockAvailable: raw.unlockAvailable === true };
+  return { printedTerms: text(raw.printedTerms), reminderDays: raw.reminderDays, abandonDays: raw.abandonDays, version: raw.version, unlockAvailable: raw.unlockAvailable === true,
+    // Without it, the API is one before F4-5: nothing is charged from this screen yet.
+    charges: typeof raw.allowCredit === "boolean", allowCredit: raw.allowCredit === true };
 }
 export function parsePartOptions(value) {
   if (!Array.isArray(value?.result?.parts)) invalid();
@@ -171,18 +180,19 @@ export const amountInput = value => value.trim() ? parseAmountText(value)?.toStr
 export const amountField = value => value === null || value === undefined ? "" : amountText(value);
 
 /** POST /service-orders of «Recibir equipo». */
-export function repairBody({ customer, model, intake, diagnostic, unlock }) {
-  const errors = {}, who = customerInput(customer, errors), price = amountInput(diagnostic), secret = unlockInput(unlock);
+export function repairBody({ customer, model, intake, diagnostic, unlock, advance = emptyAdvance() }) {
+  const errors = {}, who = customerInput(customer, errors), price = amountInput(diagnostic), secret = unlockInput(unlock), paid = advance.amount.trim() ? advanceInput(advance) : {};
   if (!customer) errors.customer = "Elige un cliente o crea uno nuevo.";
   if (!model) errors.model = "Busca el modelo del equipo, o créalo.";
   if (imeiError(intake.imei)) errors.imei = imeiError(intake.imei);
   if (faultError(intake.reportedFault)) errors.reportedFault = faultError(intake.reportedFault);
   if (price === undefined) errors.diagnostic = "Escribe el valor solo con números.";
   if (secret.error) errors.unlock = secret.error;
+  if (paid.error) errors.advance = paid.error;
   if (Object.keys(errors).length) return { errors, body: null };
   const { color, imei, serial, accessories, accessoriesNote, checklist, reportedFault, intakeNotes } = intake, optional = value => value.trim() || null;
   return { errors, body: { type: "REPAIR", ...who, device: { ...model, color: optional(color), imei: optional(imei), serial: optional(serial) }, reportedFault: reportedFault.trim(), intakeNotes: optional(intakeNotes), accessories, accessoriesNote: optional(accessoriesNote), checklist,
-    diagnosticPrice: price, ...(secret.unlock ? { unlock: secret.unlock } : {}) } };
+    diagnosticPrice: price, ...(secret.unlock ? { unlock: secret.unlock } : {}), ...(paid.advance ? { advance: paid.advance } : {}) } };
 }
 /** POST /service-orders of «Servicio rápido». */
 export function quickBody({ work, price, customer, model }) {
@@ -190,6 +200,32 @@ export function quickBody({ work, price, customer, model }) {
   if (work.trim().length < 3) errors.work = "Escribe qué servicio vas a hacer.";
   if (!amount) errors.price = "Escribe el precio del servicio.";
   return Object.keys(errors).length ? { errors, body: null } : { errors, body: { type: "QUICK", workDescription: work.trim(), price: amount, ...who, ...(model ? { device: model } : {}) } };
+}
+
+// ---- Money (F4-5) ----
+
+export const emptyAdvance = () => ({ method: "CASH", amount: "" });
+/** One advance: how much and how. The API says whether the order takes it. */
+export function advanceInput({ method, amount }) {
+  const value = amountInput(amount);
+  return value && value !== "0" ? { advance: { method, amount: value } } : { error: value === undefined ? "Escribe el abono solo con números." : "Escribe cuánto abona." };
+}
+/** What is left to pay at the delivery, only to show it: the API applies the advances and calculates again. */
+export function moneyOf(order) {
+  const pays = BigInt(order.customerPays ?? 0), advances = BigInt(order.advances?.total ?? 0), applied = advances < pays ? advances : pays;
+  return { pays: pays.toString(), applied: applied.toString(), due: (pays - applied).toString(), excess: (advances - applied).toString() };
+}
+export const emptyWarranty = () => ({ days: "", note: "" });
+export function warrantyInput({ days: value, note }) {
+  if (!value.trim()) return { body: {} };
+  const n = /^\d{1,4}$/.test(value.trim()) ? Number(value) : -1;
+  if (n < 0 || n > 3650) return { error: "Escribe los días de garantía, hasta 3650." };
+  return { body: { warrantyDays: n, ...(n && note.trim() ? { warrantyNote: note.trim() } : {}) } };
+}
+/** POST /service-orders/:id/deliver. With nothing left to pay, no payment goes. */
+export function deliverBody({ due, rows, term, warranty, confirmLimit = false }) {
+  const paid = BigInt(due) > 0n ? paymentsBody(rows) : {};
+  return { ...paid, ...(paid.creditAmount && term !== null ? { paymentTermDays: term } : {}), ...(paid.creditAmount && confirmLimit ? { confirmCreditLimit: true } : {}), ...(warrantyInput(warranty).body ?? {}) };
 }
 
 // ---- Password of the device ----
@@ -227,25 +263,37 @@ const hello = (order, business) => `Hola ${order.customer.name.trim().split(/\s+
 const named = order => deviceName(order.device) || "equipo";
 const pickup = order => `tienes ${days(order.abandonDays)} para recogerlo`;
 const charged = order => order.diagnosticPrice !== null && order.diagnosticPrice !== "0";
+const sum = order => order.advances !== null && order.advances.total !== "0" ? moneyOf(order) : null;
+const METHODS = { CASH: "en efectivo", NEQUI: "por Nequi", DAVIPLATA: "por Daviplata", BANK_TRANSFER: "por transferencia", CARD: "con tarjeta" };
+/** The last advance that was not voided: the one just received. */
+export const lastAdvance = order => order.advances?.entries.filter(entry => !entry.voided).at(-1) ?? null;
 /**
- * The three messages of the phase. Never the password, the IMEI nor an internal cost: they only name the order, the device, what the customer said,
+ * The messages to the customer. Never the password, the IMEI nor an internal cost: they only name the order, the device, what the customer said,
  * what they pay and the terms.
  */
 export const MESSAGES = {
   received: (order, business) => [`${hello(order, business)} Recibimos tu ${named(order)} con la orden ${order.code}.`, `Falla reportada: ${sentence(clip(clean(order.reportedFault, order), 300))}`,
-    order.diagnosticPrice !== null && `Diagnóstico estimado: ${formatPesos(order.diagnosticPrice)}.`, order.receipt?.terms && `Condiciones: ${sentence(clip(clean(order.receipt.terms, order), 280))}`,
+    order.diagnosticPrice !== null && `Diagnóstico estimado: ${formatPesos(order.diagnosticPrice)}.`, sum(order) && `Abono recibido: ${formatPesos(order.advances.total)}.`, order.receipt?.terms && `Condiciones: ${sentence(clip(clean(order.receipt.terms, order), 280))}`,
     `Cuando te avisemos que está listo, ${pickup(order)}.`, "Guarda este mensaje: con el número de orden te damos razón de tu equipo."].filter(Boolean).join("\n"),
   quote: (order, business) => [`${hello(order, business)} Ya revisamos tu ${named(order)} (orden ${order.code}).`, order.workDescription && `Diagnóstico y trabajo: ${sentence(clip(clean(order.workDescription, order), 400))}`,
     `Con la reparación pagas en total ${formatPesos(order.customerPays)}${charged(order) ? `; el diagnóstico (${formatPesos(order.diagnosticPrice)}) ya va incluido` : ""}.`,
     charged(order) && `Si prefieres no repararlo, solo pagas el diagnóstico: ${formatPesos(order.diagnosticPrice)}.`, "¿Nos confirmas si lo reparamos? Quedamos atentos."].filter(Boolean).join("\n"),
   ready: (order, business) => [`${hello(order, business)} Tu ${named(order)} (orden ${order.code}) ${order.outcome === "NOT_REPAIRED" ? "está para recoger. No se hizo la reparación" : order.type === "QUICK" ? "está listo" : "está reparado y listo para recoger"}.`,
-    order.customerPays !== null && `Total a pagar: ${formatPesos(order.customerPays)}.`, order.receipt?.businessAddress && `Te esperamos en ${sentence(order.receipt.businessAddress)}`, `Desde este aviso, ${pickup(order)}.`].filter(Boolean).join("\n"),
+    order.customerPays !== null && (sum(order) ? `Total: ${formatPesos(order.customerPays)}. Ya abonaste ${formatPesos(order.advances.total)}: ${sum(order).due === "0" ? "no te falta nada por pagar" : `te falta pagar ${formatPesos(sum(order).due)}`}.` : `Total a pagar: ${formatPesos(order.customerPays)}.`), order.receipt?.businessAddress && `Te esperamos en ${sentence(order.receipt.businessAddress)}`, `Desde este aviso, ${pickup(order)}.`].filter(Boolean).join("\n"),
+  /** The receipt of an advance is this text: it is not a sale yet. */
+  advance: (order, business, entry = lastAdvance(order)) => [`${hello(order, business)} Recibimos tu abono de ${formatPesos(entry.amount)}${METHODS[entry.method] ? ` ${METHODS[entry.method]}` : ""} el ${formatDay(dayOf(entry.createdAt))}, para la orden ${order.code}${deviceName(order.device) ? ` (${deviceName(order.device)})` : ""}.`,
+    order.advances.total !== entry.amount && `En total has abonado ${formatPesos(order.advances.total)}.`,
+    order.customerPays !== null && (sum(order).due === "0" ? "Con esto no te falta nada por pagar." : `Total: ${formatPesos(order.customerPays)}. Te falta pagar ${formatPesos(sum(order).due)}.`), "Guarda este mensaje como comprobante."].filter(Boolean).join("\n"),
+  delivered: (order, business) => [`${hello(order, business)} Gracias por ${order.type === "QUICK" ? "tu visita" : `recoger tu ${named(order)}`} (orden ${order.code}).`,
+    order.charge && order.charge.status !== "RETURNED" && (order.charge.balance === "0" ? `Total pagado: ${formatPesos(order.charge.total)}.` : `Total: ${formatPesos(order.charge.total)}. Pagaste ${formatPesos(order.charge.paid)} y queda un saldo de ${formatPesos(order.charge.balance)}${order.charge.dueDate ? `, que vence el ${formatDay(order.charge.dueDate)}` : ""}.`),
+    order.warranty.endsOn && `Tienes ${days(order.warranty.days)} de garantía, hasta el ${formatDay(order.warranty.endsOn)}.${order.warranty.note ? ` ${sentence(clip(clean(order.warranty.note, order), 300))}` : ""}`,
+    "Guarda este mensaje: con el número de orden te atendemos más rápido."].filter(Boolean).join("\n"),
 };
 /** What can be sent as the order is now. */
 export const messageFor = order => !order.customer ? null : order.status === "QUOTED" && order.customerPays !== null ? { kind: "quote", label: "Enviar presupuesto por WhatsApp" } : order.status === "READY" ? { kind: "ready", label: "Avisar que está listo" } : null;
 /** The wa.me link, or null when the phone cannot be one of WhatsApp. `signer`: name and country of Mi negocio. */
-export function serviceMessage(kind, order, signer) {
-  const message = MESSAGES[kind](order, order.receipt?.businessName || signer.name);
+export function serviceMessage(kind, order, signer, entry) {
+  const message = MESSAGES[kind](order, order.receipt?.businessName || signer.name, entry);
   return { message, link: whatsappLink(order.customer.phone, message, signer.country) };
 }
 
@@ -262,20 +310,25 @@ export function historyText(event) {
   if (event.action === "UNLOCK_VIEWED") return "Vio la contraseña del equipo";
   if (event.action === "UNLOCK_DELETED") return "Borró la contraseña del equipo";
   if (event.action === "PRICE_LOWERED") return `Bajó el precio${event.repairPrice ? ` a ${formatPesos(event.repairPrice)}` : ""}`;
+  if (event.action === "DEVICE_CORRECTED") { const side = key => [event.changes?.brand?.[key], event.changes?.model?.[key]].filter(Boolean).join(" "); return side("from") && side("to") ? `Corrigió el equipo: de ${side("from")} a ${side("to")}` : "Corrigió la marca y el modelo"; }
+  if (event.action === "PART_INSTALLED") return "Un repuesto quedó instalado";
+  if (event.action === "SALE_RETURNED") return "Se devolvió el cobro";
   if (event.action === "INTAKE_EDITED") return `Corrigió ${Object.keys(event.changes ?? {}).map(key => INTAKE_LABELS[key]).filter(Boolean).join(", ") || "la recepción"}`;
   return event.toStatus === "QUOTED" ? "Presupuestó la reparación" : event.fromStatus ? `Pasó a «${statusLabel(event.toStatus)}»` : "Recibió la orden";
 }
 
 const FIELDS = { customer: "el cliente", "customer.fullName": "el nombre del cliente", "customer.phone": "el teléfono del cliente", device: "el equipo", "device.modelId": "el modelo", "device.brandName": "la marca", "device.modelName": "el modelo", "device.imei": "el IMEI", "device.serial": "el serial", "device.color": "el color", imei: "el IMEI", serial: "el serial", color: "el color",
-  reportedFault: "la falla", intakeNotes: "las notas", accessoriesNote: "la nota de accesorios", diagnosticPrice: "el diagnóstico", repairPrice: "el precio", price: "el precio", workDescription: "la descripción", unlock: "la contraseña", reason: "el motivo", note: "la nota", body: "la nota", quantity: "la cantidad", printedTerms: "las condiciones", reminderDays: "los días de recordatorio", abandonDays: "los días de abandono" };
+  reportedFault: "la falla", intakeNotes: "las notas", accessoriesNote: "la nota de accesorios", diagnosticPrice: "el diagnóstico", repairPrice: "el precio", price: "el precio", workDescription: "la descripción", unlock: "la contraseña", reason: "el motivo", note: "la nota", body: "la nota", quantity: "la cantidad", printedTerms: "las condiciones", reminderDays: "los días de recordatorio", abandonDays: "los días de abandono", advance: "el abono", payments: "los pagos", paymentTermDays: "el plazo del fiado", warrantyDays: "los días de garantía", warrantyNote: "la nota de garantía", modelId: "el modelo", brandName: "la marca", modelName: "el modelo" };
 const TITLES = {
   INVALID_SERVICE_INPUT: "Revisa los datos", SERVICE_VERSION_CONFLICT: "La orden cambió en otra parte", SERVICE_ORDER_FINAL: "La orden ya terminó", SERVICE_PART_STOCK: "No alcanza el repuesto", SERVICE_PARTS_PENDING: "Falta decidir los repuestos", SERVICE_PARTS_CHANGED: "Los repuestos cambiaron", SERVICE_SETTINGS_CHANGED: "Los ajustes cambiaron en otra parte",
   SERVICE_SECRET_UNAVAILABLE: "La contraseña no se puede guardar ni leer", SERVICE_PHOTO_LIMIT: "Ya son 8 fotos", IMAGE_UPLOAD_FAILED: "No se pudo subir la foto", SERVICE_RECEIPT_BUSY: "El comprobante no está listo", SERVICE_INTAKE_UNCHANGED: "No hay nada que corregir", SERVICE_PRICE_UNCHANGED: "El precio es el mismo",
+  SALE_BALANCE_DUE: "Falta dinero para entregar", PAYMENT_EXCEEDS_BALANCE: "Los pagos superan lo que falta", CREDIT_INSUFFICIENT: "El saldo a favor no alcanza", CREDIT_AMOUNT_MISMATCH: "El fiado no coincide", CREDIT_LIMIT_EXCEEDED: "Supera su cupo de fiado", SERVICE_CREDIT_DISABLED: "El fiado está desactivado",
+  SERVICE_NOTHING_TO_CHARGE: "No hay nada que cobrar", SERVICE_ADVANCE_VOIDED: "Ese abono ya está anulado", SERVICE_DELIVERY_RECEIPT_UNAVAILABLE: "Todavía no hay comprobante de entrega",
 };
-const RELOAD = ["SERVICE_VERSION_CONFLICT", "SERVICE_ORDER_FINAL", "SERVICE_TRANSITION_INVALID", "SERVICE_PARTS_PENDING", "SERVICE_PARTS_CHANGED", "SERVICE_PART_RETURNED", "SERVICE_NOTE_ANNULLED", "SERVICE_SETTINGS_CHANGED", "SERVICE_SECRET_NOT_SAVED", "SERVICE_PHOTO_NOT_FOUND", "SERVICE_ORDER_REFUSED", "IDEMPOTENCY_CONFLICT"];
+const RELOAD = ["SERVICE_VERSION_CONFLICT", "SERVICE_ORDER_FINAL", "SERVICE_TRANSITION_INVALID", "SERVICE_PARTS_PENDING", "SERVICE_PARTS_CHANGED", "SERVICE_PART_RETURNED", "SERVICE_NOTE_ANNULLED", "SERVICE_SETTINGS_CHANGED", "SERVICE_SECRET_NOT_SAVED", "SERVICE_PHOTO_NOT_FOUND", "SERVICE_ORDER_REFUSED", "SERVICE_ADVANCE_NOT_FOUND", "SERVICE_ADVANCE_VOIDED", "SERVICE_NOTHING_TO_CHARGE", "IDEMPOTENCY_CONFLICT"];
 /** Shorter than the one of the API, which repeats the title. */
 const DETAILS = { SERVICE_VERSION_CONFLICT: "Recárgala para ver cómo está antes de continuar.", SERVICE_SETTINGS_CHANGED: "Recarga para ver los actuales." };
-const OWN = /^(SERVICE_|INVALID_SERVICE_|IMAGE_|CUSTOMER_|MODEL_NOT_FOUND|DEVICE_RETIRED|IDEMPOTENCY_CONFLICT)/;
+const OWN = /^(SERVICE_|INVALID_SERVICE_|IMAGE_|CUSTOMER_|MODEL_NOT_FOUND|DEVICE_RETIRED|IDEMPOTENCY_CONFLICT|SALE_BALANCE_DUE|PAYMENT_EXCEEDS_BALANCE|CREDIT_)/;
 /** Failure of a screen of Servicio técnico, never a raw code: the messages of this API are already in Spanish and carry no personal data. */
 export function serviceFailure(error) {
   if (error instanceof Error && error.message === "SERVICE_REPLY_INVALID") return { title: "No pudimos leer la respuesta", detail: "Recarga para ver cómo quedó.", action: "reload" };
@@ -291,9 +344,9 @@ export function serviceFailure(error) {
 }
 
 /** PUT /service-settings. */
-export function settingsBody({ printedTerms, reminderDays, abandonDays }) {
+export function settingsBody({ printedTerms, reminderDays, abandonDays, allowCredit }) {
   const errors = {}, number = (key, value) => { const n = /^\d{1,4}$/.test(value.trim()) ? Number(value) : 0; if (n < 1 || n > 3650) errors[key] = "Escribe un número de días, de 1 a 3650."; return n; };
-  const body = { printedTerms: printedTerms.trim() || null, reminderDays: number("reminderDays", reminderDays), abandonDays: number("abandonDays", abandonDays) };
+  const body = { printedTerms: printedTerms.trim() || null, reminderDays: number("reminderDays", reminderDays), abandonDays: number("abandonDays", abandonDays), ...(allowCredit === undefined ? {} : { allowCredit }) };
   if (printedTerms.trim().length > 4000) errors.printedTerms = "Son máximo 4000 letras.";
   if (!errors.reminderDays && !errors.abandonDays && body.reminderDays >= body.abandonDays) errors.reminderDays = "El recordatorio va antes del abandono.";
   return { errors, body: Object.keys(errors).length ? null : body };

@@ -40,7 +40,7 @@ const shortDay = (value: Date) => new Intl.DateTimeFormat("es-CO", { timeZone: "
 const money = (amount: bigint) => `$ ${amount.toLocaleString("es-CO")}`;
 const date = (value: Date) => new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", dateStyle: "long", timeStyle: "short" }).format(value);
 // The built-in print font covers Spanish text; what it has no glyph for is shown as «?», as in the quotations.
-const printable = (value: string) => value.normalize("NFC").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, "\"").replace(/[\u2013\u2014]/g, "-").replace(/[\u202f\u2009]/g, " ").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[^\u0020-\u00ff\n\t]/gu, "?");
+const printable = (value: string) => value.normalize("NFC").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, "\"").replace(/[\u2013\u2014\u2022]/g, "-").replace(/[\u202f\u2009]/g, " ").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[^\u0020-\u00ff\n\t]/gu, "?");
 /** How long the customer has, always printed: the terms of the owner may not say it (decision D8). */
 export const pickupText = (days: number) => `Cuando te avisemos que el equipo está listo, tienes ${days} ${days === 1 ? "día" : "días"} para recogerlo. Después de ese plazo, el negocio puede tratarlo como abandonado.`;
 
@@ -144,7 +144,7 @@ export const generateServiceDeliveryPdf = (data: ServiceDeliveryReceipt, logo?: 
     if (!data.repaired) write("El equipo se entrega sin reparar.", { fontSize: 10.5, bold: true });
     if (data.workDescription) write(data.repaired ? data.workDescription : `Diagnóstico: ${data.workDescription}`, { fontSize: 10.5 });
     else if (data.repaired) write("Reparación terminada.", { fontSize: 10.5 });
-    if (data.notes.length) { title("Notas"); for (const note of data.notes) write(`•  ${note}`, { fontSize: 10 }); }
+    if (data.notes.length) { title("Notas"); for (const note of data.notes) write(`-  ${note}`, { fontSize: 10 }); }
     title("Cobro");
     write(data.total > 0n ? `Total: ${money(data.total)}` : "Sin costo para el cliente.", { fontSize: 13, bold: true });
     if (data.payments.length) grid(data.payments.map(payment => [`${payment.label}  ·  ${shortDay(payment.at)}`, money(payment.amount)]), 3);

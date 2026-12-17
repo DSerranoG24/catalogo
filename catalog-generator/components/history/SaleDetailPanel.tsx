@@ -204,6 +204,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         : outcome.kind === "refund" ? (refund ? "Venta cancelada. Las unidades volvieron al inventario y el dinero quedó devuelto." : "Venta cancelada. Las unidades volvieron al inventario; el dinero queda por devolver.")
           : "Venta cancelada. Las unidades volvieron al inventario.");
   }
+  const workshop = sale.lines.some(line => line.serviceOrderId);
   function submitReturn() {
     // I-5b: lines with phones (marked one by one) and lines sold before the conversion (IMEI of each returned phone) build their own
     // part; the other lines keep their quantities.
@@ -216,6 +217,8 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
       return legacyReturnLine(lineId, list, parseAmountText);
     }).filter(Boolean);
     const quantityRows = Object.fromEntries(Object.entries(returnRows).filter(([lineId]) => !legacyRows[lineId] && !sale.lines.find(line => line.id === lineId)?.units?.length));
+    // F4-5: the charge of a service order goes back whole; the API keeps its cost and moves no stock.
+    for (const line of sale.lines) if (line.serviceOrderId) quantityRows[line.id] = { resellable: "0", damaged: String(balances.get(line.id)!.pending) };
     const built = buildReturn(sale, quantityRows, reason);
     const errors = [...built.errors.filter(error => !(error.startsWith("Indica al menos") && (unitLines.length || legacyLines.length))), ...legacyErrors];
     built.lines = [...built.lines, ...(unitLines as typeof built.lines), ...(legacyLines as typeof built.lines)];
@@ -223,7 +226,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     if (tracked && !sale.customerId && refundNow === "now") { const chosen = refundInput(); if (chosen.error) errors.push(chosen.error); else refund = chosen.value; }
     if (errors.length) { setFormError(errors); return; }
     void send({ ...base, action: "detailReturn", path: `/sales/${sale.id}/returns`, body: { expectedVersion: sale.version, reason: built.reason, lines: built.lines, ...(refund ? { refundNow: refund } : {}) }, label: "Registrando devolución…" },
-      "Devolución registrada. Lo revendible volvió al inventario.");
+      workshop ? "Devolución registrada." : "Devolución registrada. Lo revendible volvió al inventario.");
   }
   function submitRefund(kind: "refund" | "credit") {
     const value = parseAmountText(amount), limit = BigInt(kind === "refund" ? tracked?.refundDue ?? "0" : credit ?? "0"), errors: string[] = [];
@@ -304,10 +307,11 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
               <span className="col-span-2 text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(cut.finalPrice)}{line.sku ? ` · SKU ${line.sku}` : ""}</span>
               <span data-detail-cut className="col-span-2 text-xs font-semibold text-[var(--vy-text)]">{cutText(cut.listPrice, cut.finalPrice)}</span>
               <span data-detail-reason className="col-span-2 break-words text-xs text-[var(--vy-text-muted)]">{cut.reason ? `Motivo: ${cut.reason}` : "Sin motivo registrado"}</span>
-            </> : <span className="text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(line.unitPrice)}{line.unitDiscount !== "0" ? ` · desc. ${formatPesos(line.unitDiscount)} c/u` : ""}{line.sku ? ` · SKU ${line.sku}` : ""}</span>; })()}
+            </> : <span className="text-[var(--vy-text-muted)]">{line.quantity} × {formatPesos(line.unitPrice)}{line.unitDiscount !== "0" ? ` · desc. ${formatPesos(line.unitDiscount)} c/u` : ""}{line.sku && !line.serviceOrderId ? ` · SKU ${line.sku}` : ""}</span>; })()}
+          {line.serviceOrderId && <Link href={`/dashboard/servicio?orden=${line.serviceOrderId}`} data-line-service className={`col-span-2 justify-self-start text-xs font-semibold text-[var(--vy-blue-600)] underline underline-offset-2 ${focus}`}>Ver la orden de servicio</Link>}
           {b.returned > 0 && <span className="col-span-2 text-xs font-semibold text-[#B93815]">Devueltas {b.returned} de {b.sold}</span>}
           {/* I-6: the warranty of a delivered line by quantity (a phone shows its own below). */}
-          {["DELIVERED", "RETURNED"].includes(sale.status) && !(line.units ?? []).length && (() => { const label = warrantyLabel(warrantyOf(line));
+          {["DELIVERED", "RETURNED"].includes(sale.status) && !line.serviceOrderId && !(line.units ?? []).length && (() => { const label = warrantyLabel(warrantyOf(line));
             return <span data-line-warranty={label.tone} className={`col-span-2 text-xs font-semibold ${label.tone === "ok" ? "text-[#067647]" : label.tone === "out" ? "text-[#B42318]" : "text-[var(--vy-text-muted)]"}`}>{label.text}</span>; })()}
           {/* I-5b: the phones of the line (IMEI), and whether they came back. Never the unit's cost. */}
           {(line.units ?? []).length > 0 && <ul data-line-imeis className="col-span-2 mt-1 flex flex-wrap gap-1">{line.units!.map(unit => <li key={unit.unitId} data-line-imei={unit.imei1}
@@ -357,7 +361,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
       <ol className="space-y-2">{sale.returns.map((ret, index) => <li key={ret.id} className="rounded-2xl border border-[var(--vy-border)] bg-white p-3 text-sm">
         <p className="font-semibold">Devolución {index + 1}{ret.createdAt ? ` · ${formatDate(ret.createdAt)}` : ""}</p>
         <p className="break-words text-[var(--vy-text-muted)]">Motivo: {ret.reason}</p>
-        <ul className="mt-1 list-disc pl-5">{ret.lines.map(line => <li key={line.saleLineId}>{sale.lines.find(l => l.id === line.saleLineId)?.itemName ?? "Artículo"}: {line.resellableQuantity} revendible{line.resellableQuantity === 1 ? "" : "s"}, {line.damagedQuantity} dañada{line.damagedQuantity === 1 ? "" : "s"}</li>)}</ul>
+        <ul className="mt-1 list-disc pl-5">{ret.lines.map(line => <li key={line.saleLineId}>{sale.lines.find(l => l.id === line.saleLineId)?.itemName ?? "Artículo"}{sale.lines.find(l => l.id === line.saleLineId)?.serviceOrderId ? "" : <>: {line.resellableQuantity} revendible{line.resellableQuantity === 1 ? "" : "s"}, {line.damagedQuantity} dañada{line.damagedQuantity === 1 ? "" : "s"}</>}</li>)}</ul>
       </li>)}</ol>
     </section>}
 
@@ -425,8 +429,8 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     </>)}
 
     {mode === "return" && form("Registrar devolución", <>
-      <p className="text-sm text-[var(--vy-text-muted)]">Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado pasa a averiados.</p>
-      {sale.lines.filter(line => balances.get(line.id)!.pending > 0).map(line => {
+      <p className="text-sm text-[var(--vy-text-muted)]">{workshop ? "Se devuelve el cobro completo de la reparación. La orden no se abre otra vez y los repuestos usados no vuelven al inventario." : "Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado pasa a averiados."}</p>
+      {sale.lines.filter(line => !line.serviceOrderId && balances.get(line.id)!.pending > 0).map(line => {
         const row = returnRows[line.id] ?? { resellable: "0", damaged: "0" }, pending = balances.get(line.id)!.pending;
         const open = (line.units ?? []).filter(unit => unit.releasedAt === null);
         // I-5b: phone by phone, each «no vuelve», «revendible» or «dañado».

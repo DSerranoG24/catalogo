@@ -1,6 +1,6 @@
 export type RawSaleStatus = "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | "RETURNED";
 export type DisplayStatus = RawSaleStatus | "PARTIALLY_RETURNED";
-export type SaleLine = { id: string; /** null on a workshop line (F4-5): it has no product. */ inventoryItemId: string | null; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null;
+export type SaleLine = { id: string; /** null on a workshop line (F4-5): it has no product. */ inventoryItemId: string | null; serviceOrderId?: string | null; quantity: number; itemName: string; sku: string; unitPrice: string; unitDiscount: string; lineTotal: string; unitCost?: string | null;
   /** I-7: the list price of a service line (its unitPrice is the charged price); null or absent on products. */ listPrice?: string | null;
   /** C-3: the price was the offer of that day. Absent with an older API. */ offerApplied?: boolean;
   /** V-1: why a product line's price was cut (null without a cut, or on a discount saved before V-1) and the quick reason chosen. */
