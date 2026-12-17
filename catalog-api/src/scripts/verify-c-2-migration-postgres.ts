@@ -88,8 +88,8 @@ async function main() {
   passed("Sample data: 5,001 references (one archived), 5,000 priced variants, a sale with a cut and 3 orders, one at the limit of INTEGER");
 
   /** Every row of the tables the migration touches, as text, without the new columns. */
-  const added: Record<string, string[]> = { inventory_products: ["storeHidden", "featuredAt", "internalUse"], item_commercial_terms: ["offerPrice", "offerStartsOn", "offerEndsOn"], '"SaleLine"': ["offerApplied", "serviceOrderId"],
-    '"Sale"': [], inventory_items: [], catalogs: [], orders: [], order_items: ["inventoryItemId", "productRefId", "variantLabel", "offerApplied", "productId"] }; // productId: dropped by C-8b; internalUse: added by F4-1; serviceOrderId: added by F4-5; all applied after it
+  const added: Record<string, string[]> = { inventory_products: ["storeHidden", "featuredAt", "internalUse"], item_commercial_terms: ["offerPrice", "offerStartsOn", "offerEndsOn"], '"SaleLine"': ["offerApplied", "serviceOrderId", "serviceCostId"],
+    '"Sale"': [], inventory_items: [], catalogs: [], orders: [], order_items: ["inventoryItemId", "productRefId", "variantLabel", "offerApplied", "productId"] }; // productId: dropped by C-8b; internalUse: added by F4-1; serviceOrderId: added by F4-5; serviceCostId: added by F4-6; all applied after it
   const snapshot = async () => {
     const out: Record<string, string> = {};
     for (const [table, columns] of Object.entries(added)) {

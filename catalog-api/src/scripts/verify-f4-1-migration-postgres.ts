@@ -101,10 +101,12 @@ async function main() {
     const toApproved = (price: bigint): [string, Record<string, unknown>?][] => [["DIAGNOSING"], ["QUOTED", { repairPrice: price }], ["APPROVED", approval]];
     const inRepair = async (diagnosticPrice: bigint | null, price: bigint) => walk(await repair({ diagnosticPrice }), [...toApproved(price), ["IN_REPAIR"]]);
     const cancel: [string, Record<string, unknown>, string] = ["CANCELLED", { cancelReason: "Se arrepintió" }, "Se arrepintió"];
+    /** A repair of its own for each warranty: since F4-6 one of them has a single warranty open. */
+    const covered = async () => walk(await repair({ warrantyDays: 30 }), [...toApproved(0n), ["IN_REPAIR"], ["READY", { total: 0n }], ["DELIVERED"]]);
     /** A new order taken to a status through valid steps: diagnosis 20.000 and repair 100.000; quick service 5.000. */
     const orderAt = async (type: "REPAIR" | "QUICK" | "WARRANTY", status: string): Promise<string> => {
       const id = type === "REPAIR" ? await repair({ diagnosticPrice: 20000n }) : type === "QUICK" ? await w.create({ type, workDescription: "Pasar música", repairPrice: 5000n })
-        : await w.create({ type, ...about, originOrderId: V.service.repair });
+        : await w.create({ type, ...about, originOrderId: await covered() });
       const working = type === "WARRANTY" ? [["DIAGNOSING"], ["IN_REPAIR"]] : [...toApproved(100000n), ["IN_REPAIR"]];
       const ready = type === "QUICK" ? [["READY", { total: 5000n }]] : [["NOT_REPAIRABLE"], ["READY", { total: type === "REPAIR" ? 20000n : 0n }]];
       const steps: Record<string, unknown[]> = { RECEIVED: [], DIAGNOSING: [["DIAGNOSING"]], QUOTED: toApproved(100000n).slice(0, 2), APPROVED: toApproved(100000n), REJECTED: [...toApproved(100000n).slice(0, 2), ["REJECTED"]],
@@ -440,7 +442,7 @@ async function main() {
     const PERSONAL: Record<string, string[]> = {
       service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason",
         "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
-      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName"], inventory_movements: ["reason", "supplierName", "supplierNote"],
+      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"], inventory_movements: ["reason", "supplierName", "supplierNote"],
     };
     /** Every other column (amounts, dates, quantities, states, versions, ids) of the orders and movements of an account. */
     const figures = async (owner: string) => {

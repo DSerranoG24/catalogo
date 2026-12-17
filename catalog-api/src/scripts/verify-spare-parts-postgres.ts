@@ -136,7 +136,7 @@ async function main() {
       const order = await newOrder(), path = `/service-orders/${order.id}/parts`, body = { ...op(), expectedVersion: 1, itemId: screenItem, quantity: 2 };
       const used = (await ok("POST", path, body)).order; assert.equal(await stockOf(screenItem), 3);
       assert.ok(used.version > 1, "another tab has to read it again"); assert.deepEqual(used.parts.map((part: Json) => [part.name, part.quantity, part.unitCost, part.amount, part.status]), [["Pantalla · Samsung A36", 2, "100000", "200000", "USED"]]);
-      assert.deepEqual([used.costs, used.provisionalProfit], [{ parts: "200000", total: "200000", withoutCost: 0 }, null], "without a price there is no profit yet");
+      assert.deepEqual([used.costs, used.provisionalProfit], [{ parts: "200000", products: "0", colleague: "0", total: "200000", withoutCost: 0 }, null], "without a price there is no profit yet");
       const movement = await db.inventoryMovement.findFirstOrThrow({ where: { serviceOrderId: order.id } }); assert.deepEqual([movement.type, movement.delta, movement.origin, movement.serviceOrderCostId, movement.reason], ["OUT", -2, "SERVICE_ORDER", used.parts[0].id, `Repuesto usado en ${order.code}`]);
       const again = await ok("POST", path, { ...body, requestId: randomUUID() }); assert.ok(again.idempotent); assert.equal(await stockOf(screenItem), 3);
       await refused(path, { ...body, quantity: 1 }, 409, "IDEMPOTENCY_CONFLICT"); await refused(path, { ...body, ...op() }, 409, "SERVICE_VERSION_CONFLICT");

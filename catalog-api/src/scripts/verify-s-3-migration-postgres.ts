@@ -177,7 +177,7 @@ async function main() {
       item_compatibilities: ["note", "reviewReason", "evidenceReference"],
       service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription",
         "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
-      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName"],
+      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"],
       SaleReturnLine: [], sale_line_warranties: [], inventory_items: [], item_commercial_terms: [], customer_privacy_events: [],
     };
     /** Every other column of these tables, for every account: amounts, dates, quantities, states, versions and ids. */
