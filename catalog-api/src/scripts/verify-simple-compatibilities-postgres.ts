@@ -375,7 +375,8 @@ async function main() {
     const butterfly = await make("Forro Mariposa Samsung A36", ["Rosado", "Azul"], "Color"), glass56 = await make("Vidrio", ["A56", "Redmi A36"]);
     await make("Forros Silicona", ["A36"], "Modelo", {}, stranger);
     await call("POST", "/products/quick", { ...keys(), product: { name: "Samsung A36", kind: "UNIT" }, variants: [{ sku: "CEL-A36", attributes: [], price: "900000" }] }, shop);
-    await call("POST", "/products/quick", { ...keys(), product: { name: "Cambio de pantalla A36", kind: "SERVICE" }, variants: [{ sku: "SRV-A36", attributes: [], price: "200000" }] }, shop);
+    // A service from before F4-7: the API refuses new ones, so it is written as it was then.
+    await makeInventoryV2Repository(db).quickCreateProduct(shop, { ...keys(), product: { name: "Cambio de pantalla A36", kind: "SERVICE" }, variants: [{ sku: "SRV-A36", attributes: [], price: "200000" }] } as never);
     const quiet = await shopState();
     let seen = await candidates("brandName=Samsung&modelName=A36");
     assert.deepEqual(names(seen.variants), ["Forro Mariposa Samsung A36 · Azul", "Forro Mariposa Samsung A36 · Rosado", "Forros Silicona · A 36", "Forros Silicona · A36", "Forros Silicona · Galaxy A36", "Forros Silicona · samsung a36"]);

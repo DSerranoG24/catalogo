@@ -3725,7 +3725,7 @@
           }
         ],
         "summary": "Crear referencia con su primera variante",
-        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price. I-5a: kind UNIT (celulares por IMEI) o QUANTITY (omitido = QUANTITY); la garantía por defecto de una variante UNIT sale de su condición: nueva 180 días, usada o reacondicionada 30. I-7: kind SERVICE crea un servicio: sin existencias ni movimientos (SERVICE_NO_STOCK), nunca agotado; su precio es de lista y se puede cambiar al vender.",
+        "description": "Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Respuesta {result:{result, idempotent}}. Tipo QUANTITY. Garantía según el contrato (QUANTITY: 0) si no llega. price y cost en pesos como cadena; cost necesita price. I-5a: kind UNIT (celulares por IMEI) o QUANTITY (omitido = QUANTITY); la garantía por defecto de una variante UNIT sale de su condición: nueva 180 días, usada o reacondicionada 30. I-7: kind SERVICE crea un servicio: sin existencias ni movimientos (SERVICE_NO_STOCK), nunca agotado; su precio es de lista y se puede cambiar al vender. F4-7: kind SERVICE responde 409 SERVICE_KIND_RETIRED («Los servicios se registran en Servicio técnico.»).",
         "requestBody": {
           "required": true,
           "content": {
@@ -3962,7 +3962,7 @@
           }
         ],
         "summary": "Alta rápida de un producto con variantes",
-        "description": "I-8b. Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Todo o nada en una transacción (bloqueo de dinero de la cuenta primero). Cada fila trae sus valores ya copiados de los comunes. initialStock solo en QUANTITY: una entrada «Alta inicial» por variante; su costo es el costo de referencia de la variante y el recibo guarda cantidad y costo. UNIT y SERVICE sin stock inicial; SERVICE sin stock mínimo. La oferta no se toca. F4-3: product.internalUse: true crea un repuesto (solo QUANTITY); su precio se guarda en 0.",
+        "description": "I-8b. Escritura idempotente: operationId (uuid) y requestId opcional; el hash del recibo excluye requestId. Todo o nada en una transacción (bloqueo de dinero de la cuenta primero). Cada fila trae sus valores ya copiados de los comunes. initialStock solo en QUANTITY: una entrada «Alta inicial» por variante; su costo es el costo de referencia de la variante y el recibo guarda cantidad y costo. UNIT y SERVICE sin stock inicial; SERVICE sin stock mínimo. La oferta no se toca. F4-3: product.internalUse: true crea un repuesto (solo QUANTITY); su precio se guarda en 0. F4-7: kind SERVICE responde 409 SERVICE_KIND_RETIRED («Los servicios se registran en Servicio técnico.»); los servicios ya creados se siguen leyendo y archivando.",
         "requestBody": {
           "required": true,
           "content": {
@@ -6237,6 +6237,47 @@
           }
         },
         "description": "Después de aprobado: bajar no pide aprobación y queda en el historial; subir vuelve a QUOTED. En READY solo baja (SERVICE_PRICE_READY)."
+      }
+    },
+    "/api/service-orders/quick-sale": {
+      "post": {
+        "summary": "Servicio rápido de Vender (F4-7)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SALE_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_QUICK_DRAFT_CHANGED, SERVICE_QUICK_DRAFT_ORDER, SERVICE_QUICK_DRAFT_SERVICE, SERVICE_PRODUCT_UNIT, SERVICE_PRODUCT_PRICE_CHANGED, SALE_BALANCE_DUE, PAYMENT_EXCEEDS_BALANCE, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED, CUSTOMER_REQUIRED_FOR_CREDIT, SERVICE_CREDIT_DISABLED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickServiceSale"
+              }
+            }
+          }
+        },
+        "description": "Crea una orden QUICK y la entrega y cobra en la misma operación idempotente, con el cobro de F4-5. Con draft {saleId, expectedVersion}, el borrador del ticket de Vender se vuelve la venta de la orden: cada línea pasa a ser un producto «Cobrar» de la orden con su precio y su rebaja, y la venta queda con la línea del servicio y las de los productos. El borrador debe seguir en DRAFT, con esa versión y sin otro cliente (SERVICE_QUICK_DRAFT_CHANGED); no puede venir de un pedido (SERVICE_QUICK_DRAFT_ORDER) ni tener líneas de servicio de Inventario (SERVICE_QUICK_DRAFT_SERVICE) o celulares con IMEI (SERVICE_PRODUCT_UNIT). El fiado sigue allowCredit de los ajustes. {result:{order,saleId,warnings,idempotent}}."
       }
     },
     "/api/service-orders/{id}/deliver": {
@@ -12871,6 +12912,230 @@
         "required": [
           "operationId",
           "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "QuickServiceSale": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "customerId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "customer": {
+            "type": "object",
+            "properties": {
+              "fullName": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "phone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "^\\+?(?:[0-9]+|\\([0-9]+\\))(?:[ .-]?(?:[0-9]+|\\([0-9]+\\)))*$"
+              },
+              "email": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "address": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 300,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "fullName",
+              "phone"
+            ],
+            "additionalProperties": false
+          },
+          "workDescription": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1000,
+            "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          },
+          "price": {
+            "type": "string",
+            "pattern": "^\\d{1,13}$"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "modelId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "brandName": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+                  },
+                  "modelName": {
+                    "type": "string",
+                    "maxLength": 640,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+                  },
+                  "color": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "imei": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "serial": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[!-~]{1,64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft": {
+            "type": "object",
+            "properties": {
+              "saleId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "saleId",
+              "expectedVersion"
+            ],
+            "additionalProperties": false
+          },
+          "payments": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "CASH",
+                    "NEQUI",
+                    "DAVIPLATA",
+                    "BANK_TRANSFER",
+                    "CARD",
+                    "OTHER"
+                  ]
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "methodNote": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 80
+                },
+                "reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "cashReceived": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "amount"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "customerCreditAmount": {
+            "type": "string"
+          },
+          "creditAmount": {
+            "type": "string"
+          },
+          "confirmCreditLimit": {
+            "type": "boolean"
+          },
+          "paymentTermDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          }
+        },
+        "required": [
+          "operationId",
+          "workDescription",
+          "price"
         ],
         "additionalProperties": false
       },

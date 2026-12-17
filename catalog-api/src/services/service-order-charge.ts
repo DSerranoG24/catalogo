@@ -48,7 +48,7 @@ export async function voidAdvance(tx: Tx, order: ServiceOrder, entryId: string, 
  * F4-6: each product charged is a line of its own, with the price, the cut and the cost agreed the day it was added; its stock left with the order,
  * so the sale moves none. The line of the service does not carry that cost, and it is not there if the service is worth 0.
  */
-export async function chargeOrder(tx: Tx, order: ServiceOrder, input: z.infer<typeof deliverServiceOrderSchema>) {
+export async function chargeOrder(tx: Tx, order: ServiceOrder, input: Omit<z.infer<typeof deliverServiceOrderSchema>, "expectedVersion">, draftId?: string) {
   const { ownerId } = order, costs = await tx.serviceOrderCost.findMany({ where: { orderId: order.id, ownerId, restockedAt: null }, include: { item: { select: { name: true, sku: true } } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   const products = costs.filter(cost => cost.billing === "CHARGED"), service = order.total!, total = service + productsPay(products), payments = input.payments ?? [], extra = input.customerCreditAmount === undefined ? 0n : BigInt(input.customerCreditAmount);
   if (total === 0n && (payments.length || extra > 0n || input.creditAmount !== undefined)) fail("SERVICE_NOTHING_TO_CHARGE");
@@ -60,15 +60,18 @@ export async function chargeOrder(tx: Tx, order: ServiceOrder, input: z.infer<ty
   const customer = order.customerId ? await tx.customer.findFirstOrThrow({ where: { id: order.customerId, ownerId }, select: { fullName: true, phone: true, email: true } }) : null;
   const termDays = input.paymentTermDays ?? await defaultTermDays(tx, ownerId), deliveredAt = order.deliveredAt!, code = orderCode(order.number), device = deviceName(order);
   const cut = sum(products.map(row => row.unitDiscount * BigInt(row.quantity!)));
-  const sale = await tx.sale.create({ data: {
-    userId: ownerId, status: "DELIVERED", version: 1, subtotal: total + cut, discountTotal: cut, total, confirmedAt: deliveredAt, deliveredAt, paymentMode: "TRACKED", paymentTermDays: termDays, paymentDueDate: dateValue(dueDateFor(deliveredAt, termDays)),
-    ...(customer ? { customerId: order.customerId, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone, customerEmailSnapshot: customer.email, customerName: customer.fullName, customerPhone: customer.phone } : {}),
+  // F4-7: the draft of Vender becomes this sale (DRAFT → DELIVERED); its lines were taken out and are the ones of the order now.
+  const data = {
+    status: "DELIVERED" as const, subtotal: total + cut, discountTotal: cut, total, confirmedAt: deliveredAt, deliveredAt, paymentMode: "TRACKED" as const, paymentTermDays: termDays, paymentDueDate: dateValue(dueDateFor(deliveredAt, termDays)),
+    ...(customer ? { customerId: order.customerId, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone, customerEmailSnapshot: customer.email, customerName: customer.fullName, customerPhone: customer.phone }
+      : draftId ? { customerId: null, customerNameSnapshot: null, customerPhoneSnapshot: null, customerEmailSnapshot: null, customerName: null, customerPhone: null } : {}),
     lines: { create: [
       ...(service > 0n ? [{ serviceOrderId: order.id, quantity: 1, itemName: `Servicio técnico ${code}${device ? ` · ${device}` : ""}`, sku: code, unitPrice: service, unitCost: sum(costs.filter(cost => cost.billing !== "CHARGED").map(cost => cost.amount ?? 0n)), unitDiscount: 0n, lineTotal: service, commercialTermsVersion: 0 }] : []),
       ...products.map(row => ({ serviceCostId: row.id, inventoryItemId: row.itemId, quantity: row.quantity!, itemName: row.item!.name, sku: row.item!.sku, unitPrice: row.unitPrice!, unitCost: row.unitCost, unitDiscount: row.unitDiscount,
         lineTotal: (row.unitPrice! - row.unitDiscount) * BigInt(row.quantity!), commercialTermsVersion: row.termsVersion!, offerApplied: row.offerApplied, discountReason: row.discountReason, discountReasonCode: row.discountReasonCode })),
     ] },
-  } });
+  };
+  const sale = draftId ? await tx.sale.update({ where: { id: draftId }, data: { ...data, version: { increment: 1 } } }) : await tx.sale.create({ data: { ...data, userId: ownerId, version: 1 } });
   // The operation of the sale: Cartera tells with it what was paid at the delivery from what was paid later.
   await tx.saleOperation.create({ data: { id: input.operationId, saleId: sale.id, userId: ownerId, type: "DELIVER", requestId: input.requestId ?? input.operationId, expectedSaleVersion: null, requestHash: "0".repeat(64), status: "SUCCEEDED", completedAt: deliveredAt,
     responseSnapshot: receiptRef({ saleId: sale.id, status: sale.status, version: sale.version, payments: true }) as Prisma.InputJsonObject } });

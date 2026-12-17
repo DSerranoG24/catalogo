@@ -538,7 +538,8 @@ export function makeReceivablesService(database = prisma) {
         ]);
         const credit = await customerCredit(tx, ownerId, customerId);
         // F4-5: the sale that charged a service order is known by the number of the order.
-        const services = new Map(sales.flatMap(s => s.lines[0]?.serviceOrderId ? [[s.id, s.lines[0].sku] as const] : []));
+        // F4-7: by its line, not by the first one: the lines have no order, and a quick service can go with the products of Vender.
+        const services = new Map(sales.flatMap(s => { const line = s.lines.find(row => row.serviceOrderId); return line ? [[s.id, line.sku] as const] : []; }));
         const movements = statementMovements(
           sales.map(s => ({ id: s.id, total: s.total, deliveredAt: s.deliveredAt!, deliveryOperationIds: deliveries.filter(d => d.saleId === s.id).map(d => d.id), lines: s.lines,
             returns: s.returns, entries: saleEntries.filter(e => e.saleId === s.id) })),

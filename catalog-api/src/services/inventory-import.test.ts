@@ -84,7 +84,9 @@ test("what is repeated inside the file names the other row", () => {
   const repeated = plan(rows({ product: "A", sku: "X1", barcode: "1" }, { product: "B", sku: "x1", barcode: "1" }, { product: "C", variant: "uno" }, { product: "C", variant: "UNO" }, { product: "Forro", sku: "FOR-A36" }, { product: "Forro", variant: "Samsung A36" }, { product: "D" }, { product: "D" }));
   assert.deepEqual(repeated.map(codes), [["sku:REPEATED_IN_FILE", "barcode:REPEATED_IN_FILE"], ["sku:REPEATED_IN_FILE", "barcode:REPEATED_IN_FILE"], [], ["variant:REPEATED_IN_FILE"], [], ["variant:REPEATED_IN_FILE"], ["variant:VARIANT_REQUIRED"], ["variant:VARIANT_REQUIRED"]]);
   assert.match(repeated[3]!.errors[0]!.message, /fila 4/); assert.match(repeated[5]!.errors[0]!.message, /fila 6/);
-  assert.deepEqual(plan(rows({ product: "E", variant: "1", kind: "Servicio" }, { product: "E", variant: "2", kind: "Celular" })).map(codes), [[], ["kind:KIND_MISMATCH"]]);
+  assert.deepEqual(plan(rows({ product: "E", variant: "1", kind: "Por cantidad" }, { product: "E", variant: "2", kind: "Celular" })).map(codes), [[], ["kind:KIND_MISMATCH"]]);
+  const service = plan(rows({ product: "Mano de obra", kind: "Servicio", price: "20000" }))[0]!; // F4-7: services live in Servicio técnico.
+  assert.deepEqual(codes(service), ["kind:SERVICE_KIND_RETIRED"]); assert.match(service.errors[0]!.message, /Servicio técnico/);
 });
 
 test("warnings do not stop the row", () => {

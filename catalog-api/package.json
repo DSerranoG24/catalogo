@@ -58,6 +58,7 @@
     "test:f4-5-migration-postgres": "node dist/scripts/verify-f4-5-migration-postgres.js",
     "test:service-charges-postgres": "node dist/scripts/verify-service-charges-postgres.js",
     "test:service-extras-postgres": "node dist/scripts/verify-service-extras-postgres.js",
+    "test:quick-service-postgres": "node dist/scripts/verify-quick-service-postgres.js",
     "test:f4-6-migration-postgres": "node dist/scripts/verify-f4-6-migration-postgres.js",
     "test:service-orders-postgres": "node dist/scripts/verify-service-orders-postgres.js",
     "test:spare-parts-postgres": "node dist/scripts/verify-spare-parts-postgres.js",

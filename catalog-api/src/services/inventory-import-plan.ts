@@ -181,6 +181,8 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
     const product = active[0] ?? null, existing = product ? itemsOf.get(product.id) ?? [] : [];
     const leaderOfKind = group.find(row => row.kind), kind = product?.kind ?? leaderOfKind?.kind ?? "QUANTITY";
     kinds.set(key, kind); sections.set(key, product?.internalUse ?? written ?? false);
+    // F4-7 (D12): no new service in Inventario. One that exists is still read and archived.
+    if (!product && kind === "SERVICE") error(leaderOfKind!, "kind", "SERVICE_KIND_RETIRED", "los servicios se registran en Servicio técnico");
     if (!product && written && kind !== "QUANTITY") error(leaderOfSection!, "section", "PART_KIND", "un repuesto se maneja por cantidad: no puede ser un celular con IMEI ni un servicio");
     if (active.length > 1) { for (const row of rest) error(row, "product", "PRODUCT_AMBIGUOUS", `tienes ${active.length} productos llamados «${title}». Escribe el SKU de la variante, o cambia el nombre de uno en Inventario`); continue; }
     const first = (field: "category" | "brand" | "description" | "attribute") => group.find(row => row.text[field])?.text[field] ?? "";

@@ -74,7 +74,7 @@ async function main() {
     const models = ["Samsung A36", "Samsung A56", "iPhone 13", "iPhone 13 Pro", "Xiaomi Redmi Note 13"];
     const firstFile = sheet([...models.map((variant, index): Values => ({ product: "Forro silicona", category: "Forros", brand: "Genérico", ...(index ? {} : { description: "Suave\npor dentro", models: "Samsung A37, samsung a38" }), variant, sku: `for-${index}`, barcode: `077000${index}`, price: "25.000", cost: "9000", minimumStock: "2", entry: "5" })),
       { product: "Samsung Galaxy A36", kind: "Por unidad (IMEI)", category: "Celulares", attribute: "Color / Capacidad", variant: "Negro / 128 GB", sku: "GAL", price: "1250000", cost: "1020000", entry: "2" },
-      { product: "Cambio de pantalla", kind: "Servicio", sku: "SERV", price: "80000" }, { product: "Cable", category: "forros", price: "15000", models: "Samsung A37" }]);
+      { product: "Protector de cámara", sku: "SERV", price: "80000" }, { product: "Cable", category: "forros", price: "15000", models: "Samsung A37" }]);
     const first = await preview(firstFile);
     assert.equal(first.status, "READY"); assert.deepEqual(first.rows.map((row: { actions: string[] }) => row.actions[0]), ["CREATE_PRODUCT", "ADD_VARIANT", "ADD_VARIANT", "ADD_VARIANT", "ADD_VARIANT", "CREATE_PRODUCT", "CREATE_PRODUCT", "CREATE_PRODUCT"]);
     assert.deepEqual({ ...first.summary }, { rows: 8, withErrors: 0, withWarnings: 1, unchanged: 0, newProducts: 4, newVariants: 8, updates: 0, details: 0, moves: 0, entries: 5, units: 25, valueAtCost: "225000", compatibilities: 3, newModels: ["Samsung A37", "samsung a38"], newCategories: ["Forros", "Celulares"], repeatedEntries: 0 });
@@ -86,7 +86,7 @@ async function main() {
     assert.equal((await item("GAL")).stock, 0); assert.equal((await item("GAL")).warrantyDays, 180); assert.equal((await item("CAB")).product.categoryId, forro.product.categoryId, "«forros» is the same category");
     assert.deepEqual((await v2.getProduct(owner, forro.productId)).product.variants.map(variant => variant.name.split(" · ")[1]), models, "the order of the file");
     assert.equal(await db.itemCompatibility.count({ where: { ownerId: owner, status: "VERIFIED" } }), 3); assert.equal((await v2.search(owner, "a37", 10)).products.length, 2, "found by the model it also fits"); await ledger();
-    passed.push("A first file: 4 products, 8 variants, categories, terms, 25 units in 5 movements «Importación del dd/mm» and 3 compatibilities; the phone and the service without stock");
+    passed.push("A first file: 4 products, 8 variants, categories, terms, 25 units in 5 movements «Importación del dd/mm» and 3 compatibilities; the phone and a product without stock (F4-7: a service is refused, see test:quick-service-postgres)");
 
     // ---- The same part again, the same file again ----
     const before = await counts(), again = await apply(first, 1); assert.equal(again.status, 200); assert.ok(again.body.result.idempotent); assert.deepEqual(again.body.result.counts, applied.counts); assert.deepEqual(await counts(), before);

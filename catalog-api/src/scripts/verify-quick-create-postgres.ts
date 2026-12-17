@@ -177,12 +177,18 @@ async function main() {
     assert.equal(phones.status, 200, JSON.stringify(phones.body));
     assert.deepEqual(phones.body.result.result.product.variants.map((row: { stock: number; warrantyDays: number; units: unknown }) => [row.stock, row.warrantyDays, row.units !== null]), [[0, 180, true], [0, 30, true]]);
     assert.deepEqual([phones.body.result.result.entries, await db.inventoryMovement.count({ where: { item: { productId: phones.body.result.result.product.id } } })], [[], 0]);
-    const serviceRefused = await quick({ name: "Cambio de pantalla", kind: "SERVICE" }, [{ sku: "SERV-1", attributes: [], price: "80000", minimumStock: 1 }]);
-    assert.deepEqual([serviceRefused.status, serviceRefused.body.error], [400, "STOCK_NOT_ALLOWED"]);
-    const service = await quick({ name: "Cambio de pantalla", kind: "SERVICE" }, [{ sku: "SERV-1", attributes: [{ name: "Modelo", value: "iPhone 13" }], price: "80000" }, { sku: "SERV-2", attributes: [{ name: "Modelo", value: "iPhone 14" }], price: "95000" }]);
-    assert.equal(service.status, 200, JSON.stringify(service.body));
-    assert.deepEqual(service.body.result.result.product.variants.map((row: { stock: number; minimumStock: number }) => [row.stock, row.minimumStock]), [[0, 0], [0, 0]]);
-    passed.push("UNIT: created with stock 0 and the warranty of its condition, the IMEI come later; SERVICE: no stock nor minimum; initial stock for either is refused");
+    // F4-7 (D12): a new service is refused, with or without a minimum; nothing is created.
+    const before = await db.inventoryProduct.count();
+    for (const rows of [[{ sku: "SERV-1", attributes: [], price: "80000", minimumStock: 1 }], [{ sku: "SERV-1", attributes: [{ name: "Modelo", value: "iPhone 13" }], price: "80000" }]]) {
+      const refused = await quick({ name: "Cambio de pantalla", kind: "SERVICE" }, rows);
+      assert.deepEqual([refused.status, refused.body.error, refused.body.message], [409, "SERVICE_KIND_RETIRED", "Los servicios se registran en Servicio técnico."]);
+    }
+    assert.equal(await db.inventoryProduct.count(), before);
+    // One from before F4-7, written as it was then: it is still read and edited.
+    const { quickCreateSchema } = await import("../schemas/inventory-v2.schema.js");
+    const service = { body: { result: await makeInventoryV2Repository(db).quickCreateProduct(owner, quickCreateSchema.parse({ ...keys(), product: { name: "Cambio de pantalla", kind: "SERVICE" },
+      variants: [{ sku: "SERV-1", attributes: [{ name: "Modelo", value: "iPhone 13" }], price: "80000" }] })) } } as { body: { result: { result: { product: { variants: { id: string; termsVersion: number; dataVersion: number }[] } } } } };
+    passed.push("UNIT: created with stock 0 and the warranty of its condition, the IMEI come later; initial stock is refused. SERVICE (F4-7): refused with «Los servicios se registran en Servicio técnico.»");
 
     // ---- More variants for an existing reference ----
     const versionBefore = (await db.inventoryProduct.findUniqueOrThrow({ where: { id: forro.id } })).version;

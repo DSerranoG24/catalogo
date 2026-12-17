@@ -101,6 +101,15 @@ export const deliverServiceOrderSchema = z.object({ ...versioned, payments: paym
     z.object({ decision: z.literal("REJECT"), reason: text(3, 300) }).strict(),
     z.object({ decision: z.literal("LATER") }).strict(),
   ]).optional() }).strict();
+/**
+ * F4-7: «Servicio rápido» in Vender: a quick service created and delivered in one operation, with the payments of the sale. `draft`: the ticket of
+ * Vender with products; its lines become products charged in the order and the draft itself becomes the sale, so it is never left behind.
+ * The prices are the server's: the draft's, checked again against the price of today.
+ */
+export const quickSaleSchema = z.object({ ...keys, ...customer, workDescription: text(3, 1000), price: money, device: deviceSchema.nullable().optional(),
+  draft: z.object({ saleId: z.uuid(), expectedVersion: z.number().int().min(1) }).strict().optional(),
+  payments: paymentsField.optional(), customerCreditAmount: paymentAmount.optional(), creditAmount: paymentAmount.optional(), confirmCreditLimit: z.boolean().optional(), paymentTermDays: paymentTermDays.optional(),
+}).strict().refine(oneCustomer, { path: ["customer"] });
 export const advanceServiceOrderSchema = z.object({ ...versioned, advance }).strict();
 export const voidAdvanceSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
 export const deleteUnlockSchema = z.object(versioned).strict();

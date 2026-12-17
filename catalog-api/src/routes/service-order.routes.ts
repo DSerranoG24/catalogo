@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
-import { abandonSchema, addProductSchema, colleagueCostSchema, passToStockSchema, reminderSchema, returnColleagueSchema, sendColleagueSchema, stockOptionsSchema, advanceServiceOrderSchema, approveServiceOrderSchema, deliverServiceOrderSchema, deviceServiceOrderSchema, voidAdvanceSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
+import { abandonSchema, addProductSchema, colleagueCostSchema, passToStockSchema, reminderSchema, returnColleagueSchema, sendColleagueSchema, stockOptionsSchema, advanceServiceOrderSchema, approveServiceOrderSchema, deliverServiceOrderSchema, quickSaleSchema, deviceServiceOrderSchema, voidAdvanceSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
   serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { makeServiceOrderService, type ServiceOrderService } from "../services/service-order.service";
 import { orderCode, ServiceOrderError } from "../services/service-orders";
@@ -60,6 +60,11 @@ export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
   SERVICE_PART_NOT_FOUND: [404, "No encontramos ese repuesto."],
   SERVICE_PART_REQUIRED: [409, "Ese producto no es un repuesto. Pásalo a Repuestos para usarlo en una orden."],
   SERVICE_PART_ARCHIVED: [409, "Ese repuesto está archivado."],
+  // F4-7: «Servicio rápido» in Vender, with the ticket.
+  SERVICE_QUICK_DRAFT_CHANGED: [409, "El ticket cambió mientras se cobraba. Revisa el total y vuelve a cobrar."],
+  SERVICE_QUICK_DRAFT_ORDER: [409, "Este ticket viene de un pedido del catálogo: cóbralo en Vender y el servicio rápido aparte."],
+  SERVICE_QUICK_DRAFT_SERVICE: [409, "Este ticket tiene una línea que no es un producto del inventario. Quítala o cobra el servicio rápido aparte."],
+  SALE_NOT_FOUND: [404, "No encontramos el ticket. Vuelve a armarlo."],
   SERVICE_PART_STOCK: [409, "No hay suficientes existencias de ese repuesto."],
   SERVICE_PART_LIMIT: [409, "La cantidad o el costo superan el límite permitido."],
   SERVICE_PART_READY: [409, "La orden ya está lista: no se le agregan repuestos."],
@@ -205,6 +210,7 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.post("/service-orders/:id/cancel", authentication, route(async (owner, req) => answer(await service.cancel(owner, id(req), cancelServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/price", authentication, route(async (owner, req) => answer(await service.changePrice(owner, id(req), priceServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/intake", authentication, route(async (owner, req) => answer(await service.editIntake(owner, id(req), intakeServiceOrderSchema.parse(req.body)))));
+  router.post("/service-orders/quick-sale", authentication, route(async (owner, req) => answer(await service.quickSale(owner, quickSaleSchema.parse(req.body)))));
   router.post("/service-orders/:id/deliver", authentication, route(async (owner, req) => answer(await service.deliver(owner, id(req), deliverServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/device", authentication, route(async (owner, req) => answer(await service.correctDevice(owner, id(req), deviceServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/advances", authentication, route(async (owner, req) => answer(await service.addAdvance(owner, id(req), advanceServiceOrderSchema.parse(req.body)))));

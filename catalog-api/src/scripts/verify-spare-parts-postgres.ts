@@ -51,6 +51,8 @@ async function main() {
     });
     const a36 = await modelOf("Samsung", "A36"), a37 = await modelOf("Samsung", "A37");
     const quick = async (name: string, variants: object[], extra: object = {}, who = owner) => (await ok("POST", "/inventory/products/quick", { ...op(), product: { name, ...extra }, variants: variants.map(entry => ({ sku: `S-${randomUUID().slice(0, 8)}`, ...entry })) }, who)).product;
+    /** A service from before F4-7 (the API refuses new ones): written with the repository, as it was then. */
+    const oldService = async (name: string) => { const { makeInventoryV2Repository } = await import("../repositories/inventory-v2.repository.js"), { quickCreateSchema } = await import("../schemas/inventory-v2.schema.js"); const answer = await makeInventoryV2Repository(db).quickCreateProduct(owner.id, quickCreateSchema.parse({ ...op(), product: { name, kind: "SERVICE" }, variants: [{ sku: `S-${randomUUID().slice(0, 8)}`, attributes: [], price: "1000" }] })) as { result?: { product: { id: string } }; product?: { id: string } }; return db.inventoryProduct.findUniqueOrThrow({ where: { id: (answer.result?.product ?? answer.product)!.id } }); };
     const row = (value: string, data: object = {}) => ({ attributes: [{ name: "Modelo", value }], ...data });
     const stockOf = async (itemId: string) => (await db.inventoryItem.findUniqueOrThrow({ where: { id: itemId } })).stock;
     const ledger = async () => { const [wrong] = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM inventory_items i WHERE i.stock <> COALESCE((SELECT sum(m.delta) FROM inventory_movements m WHERE m."itemId" = i.id), 0)`; assert.equal(wrong!.n, 0); };
@@ -99,7 +101,10 @@ async function main() {
     await check("Inicio: a service is not out of stock, and neither is a part nor an archived product; an active product is", async () => {
       const outOf = async () => (await ok("GET", "/dashboard/summary?days=7")).attention.outOfStockCount as number;
       assert.equal(await outOf(), 0);
-      await quick("Cambio de pantalla", [{ price: "80000" }], { kind: "SERVICE" }); assert.equal(await outOf(), 0, "a service");
+      // A service from before F4-7 (the API refuses new ones): written as it was then.
+      const { makeInventoryV2Repository } = await import("../repositories/inventory-v2.repository.js"), { quickCreateSchema } = await import("../schemas/inventory-v2.schema.js");
+      await makeInventoryV2Repository(db).quickCreateProduct(owner.id, quickCreateSchema.parse({ ...op(), product: { name: "Cambio de pantalla", kind: "SERVICE" }, variants: [{ sku: "S-SERV", attributes: [], price: "80000" }] }));
+      assert.equal(await outOf(), 0, "a service");
       await quick("Flex", [row("A36")], { internalUse: true }); assert.equal(await outOf(), 0, "a part");
       await quick("Cable", [{ price: "15000" }]); assert.equal(await outOf(), 1, "a product");
       const old = await quick("Cable viejo", [{ price: "9000" }]); assert.equal(await outOf(), 2, "another product");
@@ -192,7 +197,7 @@ async function main() {
       await refused(path(forro.id), { ...op(), expectedVersion: moved.version, internalUse: true }, 409, "SECTION_SAME");
       await refused(path(forro.id), { ...op(), expectedVersion: moved.version, internalUse: false }, 409, "PRODUCT_MOVE_CONFIRM");
       assert.equal((await ok("POST", path(forro.id), { ...op(), expectedVersion: moved.version, internalUse: false, accept: true })).product.internalUse, false);
-      for (const [name, kind] of [["Equipo", "UNIT"], ["Formateo", "SERVICE"]] as const) { const entry = await quick(name, [{ price: "1000" }], { kind }); await refused(path(entry.id), { ...op(), expectedVersion: entry.version, internalUse: true }, 409, "PART_KIND"); }
+      for (const [name, kind] of [["Equipo", "UNIT"], ["Formateo", "SERVICE"]] as const) { const entry = kind === "UNIT" ? await quick(name, [{ price: "1000" }], { kind }) : await oldService(name); await refused(path(entry.id), { ...op(), expectedVersion: entry.version, internalUse: true }, 409, "PART_KIND"); }
       await refused(path(plain.id), { ...op(), expectedVersion: 2, internalUse: false }, 404, "PRODUCT_NOT_FOUND", other);
     });
 

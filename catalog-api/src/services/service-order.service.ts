@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
-import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type abandonSchema, type addProductSchema, type colleagueCostSchema, type passToStockSchema, type reminderSchema, type returnColleagueSchema, type sendColleagueSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type quickSaleSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type abandonSchema, type addProductSchema, type colleagueCostSchema, type passToStockSchema, type reminderSchema, type returnColleagueSchema, type sendColleagueSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
   type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
@@ -189,6 +189,33 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     if (model.retiredAt || model.brand.retiredAt || !label || !brand) return fail("DEVICE_RETIRED");
     return { deviceBrandId: model.brandId, deviceBrandLabel: brand, deviceModelId: model.id, deviceModelLabel: label, deviceColor: device.color ?? null, deviceImei: device.imei ?? null, deviceSerial: device.serial ?? null };
   }
+  /** A new order and its first event, inside the write that holds the locks. Shared by «Recibir» and by the quick service of Vender (F4-7). */
+  async function newOrder(tx: Tx, ownerId: string, input: CreateServiceOrder, unlock: { kind: string; value: string } | null, dictionary: EventDraft[], warnings: { code: string; message: string }[]) {
+    const { customer, repeated } = input.type === "WARRANTY" ? await warrantyCustomer(tx, ownerId, input) : await customerFor(tx, ownerId, input);
+    // F4-6: the device of a warranty is the one that was repaired or sold.
+    const source = input.type === "WARRANTY" ? await warrantySource(tx, ownerId, input) : null, device = input.type === "WARRANTY" ? source!.data : await deviceFor(tx, ownerId, input.device, dictionary);
+    const business = await datosDelNegocio(ownerId, tx), id = randomUUID();
+    // In the same transaction: if the order fails, its number goes back.
+    const [counter] = await tx.$queryRaw<{ number: number; abandonDays: number; printedTerms: string | null }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, CURRENT_TIMESTAMP)
+      ON CONFLICT ("ownerId") DO UPDATE SET "lastOrderNumber" = service_settings."lastOrderNumber" + 1 RETURNING "lastOrderNumber" AS number, "abandonDays", "printedTerms"`;
+    const order = await tx.serviceOrder.create({ data: {
+      id, ownerId, createdById: ownerId, number: counter!.number, type: input.type, ...device,
+      ...(customer ? { customerId: customer.id, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone } : {}),
+      ...(input.type !== "QUICK"
+        ? { reportedFault: input.reportedFault, intakeNotes: input.intakeNotes ?? null, accessories: input.accessories, accessoriesNote: input.accessoriesNote ?? null, intakeChecklist: input.checklist,
+          diagnosticPrice: input.type === "REPAIR" ? input.diagnosticPrice ?? null : null, unlockSecret: unlock ? sealed(ownerId, id, unlock) : null }
+        : { workDescription: input.workDescription, repairPrice: input.price }),
+      abandonDays: counter!.abandonDays, termsSnapshot: counter!.printedTerms,
+      sellerNameSnapshot: business.name.slice(0, 100) || null, sellerPhoneSnapshot: (business.phone ?? business.whatsappPhone)?.slice(0, 30) ?? null, sellerAddressSnapshot: business.address?.slice(0, 250) ?? null, sellerNitSnapshot: business.nit?.slice(0, 30) ?? null,
+    } });
+    await event(tx, ownerId, id, input.operationId, { action: "STATUS", statusVersion: 1, toStatus: "RECEIVED" });
+    if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
+    if (source?.claim) await claimToWorkshop(tx, order, source.claim, input.operationId);
+    if (input.type === "REPAIR" && input.advance) await recordAdvance(tx, order, input.operationId, input.advance);
+    if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
+    if (input.type !== "WARRANTY") warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
+    return order;
+  }
   const sealed = (ownerId: string, id: string, unlock: { kind: string; value: string }) => secret.encrypt(ownerId, id, JSON.stringify({ k: unlock.kind, v: unlock.value }));
 
   const settingsRow = (reader: Pick<Tx, "serviceSettings">, ownerId: string) => reader.serviceSettings.findUnique({ where: { ownerId }, select: { printedTerms: true, reminderDays: true, abandonDays: true, allowCredit: true, version: true } });
@@ -269,32 +296,8 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     async create(ownerId: string, input: CreateServiceOrder) {
       const unlock = input.type !== "QUICK" ? input.unlock ?? null : null, warnings: { code: string; message: string }[] = [];
       const hashed = { ...input, ...(input.type === "QUICK" ? {} : { unlock: unlock !== null }) } as Operation;
-      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_CREATE", ownerId, hashed, async (tx, dictionary) => {
-        const { customer, repeated } = input.type === "WARRANTY" ? await warrantyCustomer(tx, ownerId, input) : await customerFor(tx, ownerId, input);
-        // F4-6: the device of a warranty is the one that was repaired or sold.
-        const source = input.type === "WARRANTY" ? await warrantySource(tx, ownerId, input) : null, device = input.type === "WARRANTY" ? source!.data : await deviceFor(tx, ownerId, input.device, dictionary);
-        const business = await datosDelNegocio(ownerId, tx), id = randomUUID();
-        // In the same transaction: if the order fails, its number goes back.
-        const [counter] = await tx.$queryRaw<{ number: number; abandonDays: number; printedTerms: string | null }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, CURRENT_TIMESTAMP)
-          ON CONFLICT ("ownerId") DO UPDATE SET "lastOrderNumber" = service_settings."lastOrderNumber" + 1 RETURNING "lastOrderNumber" AS number, "abandonDays", "printedTerms"`;
-        const order = await tx.serviceOrder.create({ data: {
-          id, ownerId, createdById: ownerId, number: counter!.number, type: input.type, ...device,
-          ...(customer ? { customerId: customer.id, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone } : {}),
-          ...(input.type !== "QUICK"
-            ? { reportedFault: input.reportedFault, intakeNotes: input.intakeNotes ?? null, accessories: input.accessories, accessoriesNote: input.accessoriesNote ?? null, intakeChecklist: input.checklist,
-              diagnosticPrice: input.type === "REPAIR" ? input.diagnosticPrice ?? null : null, unlockSecret: unlock ? sealed(ownerId, id, unlock) : null }
-            : { workDescription: input.workDescription, repairPrice: input.price }),
-          abandonDays: counter!.abandonDays, termsSnapshot: counter!.printedTerms,
-          sellerNameSnapshot: business.name.slice(0, 100) || null, sellerPhoneSnapshot: (business.phone ?? business.whatsappPhone)?.slice(0, 30) ?? null, sellerAddressSnapshot: business.address?.slice(0, 250) ?? null, sellerNitSnapshot: business.nit?.slice(0, 30) ?? null,
-        } });
-        await event(tx, ownerId, id, input.operationId, { action: "STATUS", statusVersion: 1, toStatus: "RECEIVED" });
-        if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
-        if (source?.claim) await claimToWorkshop(tx, order, source.claim, input.operationId);
-        if (input.type === "REPAIR" && input.advance) await recordAdvance(tx, order, input.operationId, input.advance);
-        if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
-        if (input.type !== "WARRANTY") warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
-        return receipt(order);
-      }, input.type !== "WARRANTY" && input.device && !input.device.modelId ? "money-group" : "account");
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_CREATE", ownerId, hashed, async (tx, dictionary) => receipt(await newOrder(tx, ownerId, input, unlock, dictionary, warnings)),
+        input.type !== "WARRANTY" && input.device && !input.device.modelId ? "money-group" : "account");
       return { order: await detail(ownerId, refText(ref, "orderId")), warnings, idempotent };
     },
 
@@ -589,6 +592,38 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         return { ...receipt(after), saleId };
       });
       return { order: await detail(ownerId, id), saleId: typeof ref.saleId === "string" ? ref.saleId : null, idempotent };
+    },
+
+    /**
+     * F4-7: «Servicio rápido» of Vender, in one operation: the quick order, the products of the ticket charged in it, and its delivery with the payments.
+     * With a draft of Vender its lines are the products, with the price, the cut and the reason that the server saved, and the draft becomes the sale.
+     * A phone with IMEI is not a product of an order (F4-6): that ticket is charged in Vender and the service apart.
+     */
+    async quickSale(ownerId: string, input: z.infer<typeof quickSaleSchema>) {
+      const warnings: { code: string; message: string }[] = [];
+      const { ref, idempotent } = await write(ownerId, "SERVICE_QUICK_SALE", ownerId, input, async (tx, dictionary) => {
+        const { draft, payments, customerCreditAmount, creditAmount, confirmCreditLimit, paymentTermDays, ...rest } = input;
+        let order = await newOrder(tx, ownerId, { ...rest, type: "QUICK" }, null, dictionary, warnings);
+        // The draft is the sale: locked after the customer (Agents.md). The order is new, so nobody else can hold it.
+        if (draft) {
+          const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Sale" WHERE id = ${draft.saleId} AND "userId" = ${ownerId} FOR UPDATE`;
+          const sale = row && await tx.sale.findUniqueOrThrow({ where: { id: row.id }, include: { lines: { orderBy: { id: "asc" } } } });
+          if (!sale) return fail("SALE_NOT_FOUND");
+          if (sale.status !== "DRAFT" || sale.version !== draft.expectedVersion || (sale.customerId !== null && sale.customerId !== order.customerId)) fail("SERVICE_QUICK_DRAFT_CHANGED");
+          if (sale.sourceOrderId) fail("SERVICE_QUICK_DRAFT_ORDER");
+          for (const line of sale.lines) {
+            if (!line.inventoryItemId || line.listPrice !== null) fail("SERVICE_QUICK_DRAFT_SERVICE");
+            const cut = line.unitDiscount > 0n;
+            order = (await addProduct(tx, order, { operationId: input.operationId, expectedVersion: order.version, itemId: line.inventoryItemId!, quantity: line.quantity, billing: "CHARGED", expectedPrice: line.unitPrice,
+              ...(cut ? { finalUnitPrice: line.unitPrice - line.unitDiscount, discountReason: line.discountReason ?? undefined, discountReasonCode: (line.discountReasonCode ?? undefined) as never } : {}) })).after;
+          }
+          await tx.saleLine.deleteMany({ where: { saleId: sale.id } });
+        }
+        const after = await move(tx, order, "DELIVERED", input.operationId);
+        const saleId = await chargeOrder(tx, after, { operationId: input.operationId, requestId: input.requestId, payments, customerCreditAmount, creditAmount, confirmCreditLimit, paymentTermDays }, draft?.saleId);
+        return { ...receipt(after), saleId };
+      }, input.device && !input.device.modelId ? "money-group" : "account");
+      return { order: await detail(ownerId, refText(ref, "orderId")), saleId: typeof ref.saleId === "string" ? ref.saleId : null, warnings, idempotent };
     },
 
     getSettings,

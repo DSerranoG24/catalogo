@@ -22,6 +22,7 @@ import { detectImageMimeType } from "../utils/image-validation";
 export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   INVALID_INVENTORY_INPUT: [400, "Revisa los datos ingresados."],
   VARIANT_NAME_TOO_LONG: [400, "El nombre de la variante (referencia y atributos) supera 160 caracteres."],
+  SERVICE_KIND_RETIRED: [409, "Los servicios se registran en Servicio técnico."],
   CATEGORY_NOT_FOUND: [404, "No encontramos esa categoría."],
   PRODUCT_NOT_FOUND: [404, "No encontramos ese producto."],
   VARIANT_NOT_FOUND: [404, "No encontramos una de las variantes."],
@@ -158,7 +159,9 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.patch("/categories/:id", authentication, body, route((owner, req) => repository.updateCategory(owner, id(req), updateCategorySchema.parse(req.body))));
   router.post("/categories/:id/delete", authentication, body, route((owner, req) => repository.deleteCategory(owner, id(req), deleteCategorySchema.parse(req.body))));
   router.get("/products", authentication, route((owner, req) => repository.listProducts(owner, productListSchema.parse(req.query)), true));
-  router.post("/products", authentication, body, route((owner, req) => repository.createProduct(owner, createProductSchema.parse(req.body))));
+  // F4-7 (D12): a new service is a quick service of Servicio técnico, not a reference of Inventario. The ones that exist are still read and archived.
+  const noService = (kind: unknown) => { if (kind === "SERVICE") throw new InventoryV2Error("SERVICE_KIND_RETIRED"); };
+  router.post("/products", authentication, body, route((owner, req) => { noService(req.body?.kind); return repository.createProduct(owner, createProductSchema.parse(req.body)); }));
   // I-8b: more than QUICK_VARIANTS_MAX rows (100 since I-9) get their own message, before the body is read in detail.
   // I-10b: more than VARIANT_MODELS_MAX models in a row, or for all of them, too.
   const limit = (req: AuthenticatedRequest) => {
@@ -169,7 +172,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   };
   // 100 rows with VARIANT_MODELS_MAX models each, with long names, fit in 512 KB (256 KB before I-10b).
   const quickBody = express.json({ limit: "512kb" });
-  router.post("/products/quick", authentication, quickBody, route((owner, req) => { limit(req); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
+  router.post("/products/quick", authentication, quickBody, route((owner, req) => { limit(req); noService(req.body?.product?.kind); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
   router.post("/skus/suggest", authentication, body, route((owner, req) => repository.suggestSkus(owner, skuSuggestSchema.parse(req.body))));
   router.post("/products/store-visibility", authentication, body, route((owner, req) => repository.setStoreVisibility(owner, storeVisibilitySchema.parse(req.body))));
   router.get("/products/:id", authentication, route((owner, req) => repository.getProduct(owner, id(req))));
