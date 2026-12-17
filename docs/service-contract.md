@@ -451,7 +451,7 @@ En Servicio técnico: lo cobrado desde el día 1 (hora de Bogotá), menos lo dev
 
 ## 22. F4-6: productos en la orden, colega, garantías, recordatorios y abandono
 
-Rama `f4-6`, **sin publicar**, con la migración aditiva `20261218100000_service_products_colleague` ([runbook](despliegue-f4-6.md)). Aplica D4, D10, los puntos 4, 5 y 7 de la sección 16 y la decisión del dueño del 17/12/2026 sobre productos del inventario.
+Publicada en `main` (`d3f733c`, 17/12/2026), con la migración aditiva `20261218100000_service_products_colleague` aplicada en producción por el dueño ([runbook](despliegue-f4-6.md)). Aplica D4, D10, los puntos 4, 5 y 7 de la sección 16 y la decisión del dueño del 17/12/2026 sobre productos del inventario.
 
 ### 22.1 Productos del inventario en una orden
 

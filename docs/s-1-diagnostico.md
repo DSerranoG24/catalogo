@@ -405,7 +405,7 @@ Marca, modelo, color, estado físico, lista de revisión, importes, fechas y est
 
 ### 11.7 Servicio técnico (F4-6)
 
-Migración `20261218100000_service_products_colleague`, sin aplicar ([runbook](despliegue-f4-6.md)).
+Migración `20261218100000_service_products_colleague`, aplicada en producción por el dueño y publicada (`d3f733c`, 17/12/2026) ([runbook](despliegue-f4-6.md)). **Decisión del dueño (17/12/2026):** «Anonimizar cliente» conserva el IMEI y el serial de un equipo abandonado.
 
 | Dato | Al cerrar la cuenta | «Anonimizar cliente» |
 | --- | --- | --- |

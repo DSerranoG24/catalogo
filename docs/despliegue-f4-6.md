@@ -4,7 +4,7 @@ F4-6 añade a Servicio técnico productos del inventario, el envío a un colega,
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-6` | `20261218100000_service_products_colleague` | **Sin aplicar y sin publicar.** Espera la aprobación del dueño |
+| `f4-6` | `20261218100000_service_products_colleague` | **Aplicada en producción** por el dueño con este runbook (22 objetos, 9 reglas, misma huella) y publicada en `main` (`d3f733c`, 17/12/2026) |
 
 ## Runbook
 
