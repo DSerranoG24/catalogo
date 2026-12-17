@@ -114,3 +114,5 @@ No hay N+1. Todas las tablas propias se filtran por el dueño como parámetro (8
 - Cuenta sin ventas: **0,37 ms**, sin lectura secuencial de `"Sale"`. `hasSales` y `recent` filtran con `status IN (…)` para poder usar el índice `("userId", status, "createdAt")`.
 
 **Índice propuesto (no aplicado):** `CREATE INDEX CONCURRENTLY "Sale_userId_confirmedAt_idx" ON "Sale" ("userId", "confirmedAt")`. Convertiría en lecturas de rango la ventana de ventas y `recent` (`ORDER BY confirmedAt DESC LIMIT 5`), que hoy filtran por `userId` y ordenan en memoria. Con los volúmenes medidos no hace falta. Conviene revisarlo si una cuenta pasa de unas 100 000 ventas.
+
+**Desde F4-5 (rama `f4-5`):** el cobro de una orden de servicio es una venta entregada y cuenta como cualquier otra. Los costos internos de las órdenes **sin cobro** (canceladas, o entregadas por $ 0) restan de la utilidad el día en que la orden terminó, sin sumar al número de ventas. Si un repuesto de esas órdenes no tiene costo conocido, la orden cuenta en «ventas sin costo» ([contrato de Servicio técnico, 21.4](service-contract.md#214-órdenes-sin-cobro-con-repuestos-usados)).

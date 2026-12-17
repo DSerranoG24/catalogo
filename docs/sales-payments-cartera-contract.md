@@ -938,3 +938,12 @@ Por eso la interfaz deja una sola forma de cobrar una deuda: en una venta fiada,
 - «Debo» (F2c), los recordatorios programados (F3), exportar y la página de Ajustes, adonde irá el plazo del negocio.
 
 **F2-4c (02/12/2026, rama `f2-4c`, solo frontend, misma API):** una búsqueda sin resultados en Cartera (filtro «Todos») ofrece «Otros clientes» (`GET /customers?status=active&q=`) y, sin coincidencias, «Crear cliente» (`POST /customers`), para abrir su cuenta en $ 0 y definir el cupo o registrar una deuda inicial; «Registrar abono» sigue solo para clientes con deuda (con $ 0 avisa «no te debe nada»); la fila de la lista ya no monta el nombre sobre el monto con el panel abierto (consulta de contenedor, nombre en dos líneas como máximo), y Inicio gana la acción rápida «Registrar abono» (`/dashboard/cartera?abonar=elegir`, solo con Cartera en el menú y el bloque `receivables` del resumen).
+
+## 24. Servicio técnico en Ventas y Cartera (F4-5, rama `f4-5`)
+
+- Una venta puede tener una línea **sin artículo** que cobra una orden de servicio (`serviceOrderId`). Nace entregada y `TRACKED`, con los mismos pagos, fiado, cupo y devoluciones.
+- El anticipo de una orden es un movimiento `SERVICE_ADVANCE` del saldo a favor. Mientras la orden está abierta, `creditReserved` lo separa: no se cruza, no se usa en otra venta y no se devuelve.
+- La devolución de esa línea es siempre completa y no revendible: no mueve existencias y su costo se queda.
+- Bloqueos: cuenta → cliente → venta → orden de servicio, como en `Agents.md`.
+
+Detalle: [contrato de Servicio técnico, 21](service-contract.md#21-f4-5-entregar-y-cobrar).

@@ -192,7 +192,7 @@ Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 
 | `PUT /api/service-orders/:id/unlock` | Guardar o reemplazar la contraseña |
 | `POST /api/service-orders/:id/unlock/view` | «Ver contraseña» |
 | `POST /api/service-orders/:id/photos` y `.../photos/:photoId/delete` | Agregar y borrar una foto |
-| `POST /api/service-orders/:id/deliver` | 409 hasta F4-5: «Entregar y cobrar todavía no está disponible» |
+| `POST /api/service-orders/:id/deliver` | Entregar y cobrar, desde F4-5 ([21](#21-f4-5-entregar-y-cobrar)) |
 
 ### 17.2 Reglas
 
@@ -260,7 +260,7 @@ Migración `20261216200000_service_intake_changes` ([despliegue](despliegue-f4-2
   - `UNLOCK_DELETED` guarda solo quién y cuándo.
   - La base rechaza el cambio si su evento falta o no coincide con los valores reales.
 - **Privacidad.** `changes` puede llevar IMEI y textos del cliente. El cierre de cuenta y «Anonimizar cliente» dejan los nombres de los campos, sin valores.
-- **Fuera:** el cliente, la marca y el modelo no se pueden corregir. La marca y el modelo llegan con la migración de F4-5 (decisión del dueño).
+- **Fuera:** el cliente, la marca y el modelo no se pueden corregir. La marca y el modelo se corrigen desde F4-5 ([21.8](#218-pendientes-de-f4-2b-y-f4-3)).
 
 ## 19. F4-3: Repuestos y su uso en las órdenes
 
@@ -303,7 +303,7 @@ Sin migración: la marca `internalUse`, los costos internos y el enlace del movi
 - **Usar.** En una sola transacción descuenta las existencias con un movimiento enlazado a la orden y copia el costo de ese día. Sin existencias suficientes responde 409 y dice cuántas hay. Se puede con la orden abierta, menos en «Listo».
 - **Devolver.** Un movimiento contrario, una sola vez y por la cantidad completa. El uso queda en el historial como devuelto y su costo deja de sumar. Se puede en cualquier orden abierta.
 - **Cancelar o rechazar.** Cada repuesto usado necesita una respuesta: `RETURN` (vuelve) o `INSTALLED` (queda como costo). Si falta alguna, 409 `SERVICE_PARTS_PENDING` con la lista y no cambia nada.
-  - «Instalado» no se guarda aparte: si una orden rechazada se cancela después, se vuelve a preguntar. La migración de F4-5 guardará la decisión de cada repuesto (decisión del dueño, 16/12/2026).
+  - «Instalado» no se guarda aparte: si una orden rechazada se cancela después, se vuelve a preguntar. Desde F4-5 la decisión de cada repuesto queda guardada ([21.8](#218-pendientes-de-f4-2b-y-f4-3)).
   - «No reparable» no pregunta: lo que sobre se devuelve a mano.
 - **Detalle.** `parts` trae cada uso; `costs`, los totales; `provisionalProfit`, lo que paga el cliente menos los costos. `costs.withoutCost` cuenta los usos sin costo conocido, que la ganancia no descuenta. La ganancia definitiva llega con el cobro (F4-5).
 - Todas son idempotentes y siguen el orden de bloqueo: cuenta → recibo → orden → artículos. El recibo guarda ids y cantidades.
@@ -365,4 +365,86 @@ Textos para `wa.me`: recibido, presupuesto y listo para recoger. Se pueden revis
 ### 20.6 Límites
 
 - **Durante el despliegue.** Con la API anterior, el panel nuevo avisa que el PDF aún no está disponible. El panel anterior con la API nueva sigue igual.
-- Mientras no exista F4-5, un equipo «Listo» no se puede entregar ni cobrar desde la app.
+- Entregar y cobrar llega con F4-5 ([21](#21-f4-5-entregar-y-cobrar)).
+
+## 21. F4-5: entregar y cobrar
+
+Rama `f4-5`, con la migración aditiva `20261217100000_service_charges` ([runbook](despliegue-f4-5.md)). Aplica la sección 16, puntos 1, 2, 3 y 6.
+
+### 21.1 Cómo se mueve el dinero
+
+No hay una segunda contabilidad: todo usa los libros de Ventas y Cartera.
+
+- **Entregar** crea una **venta entregada** con una sola línea, sin artículo, enlazada a la orden. Su precio es el total de la orden y su costo, los costos internos no devueltos. La calcula el servidor; el panel solo dice cómo se paga.
+- **Orden de aplicación:** primero los anticipos de la orden, después los pagos y el saldo a favor libre que el dueño elija, y al final el fiado.
+- **Total 0** (garantía, o rechazada sin diagnóstico): se entrega sin venta y sin pagos.
+- **Servicio rápido:** se puede entregar desde «Recibido». La pantalla guarda y cobra con un solo botón; si solo falla el cobro, la orden queda guardada y se cobra después.
+- Una orden tiene como máximo una venta. La base lo impide con un índice único.
+- La venta cuenta en Ventas, utilidad y Cartera el día de la entrega.
+
+| Ejemplo | Anticipo | Al entregar | Resultado |
+|---|---|---|---|
+| Reparación de $ 100.000 con un flex de $ 25.000 | $ 40.000 por Nequi | $ 30.000 en efectivo y $ 30.000 con tarjeta | Venta de $ 100.000 pagada; ganancia $ 75.000 |
+| Reparación de $ 95.000 con fiado activado | — | $ 50.000 en efectivo y $ 45.000 fiados | Venta de $ 95.000; Cartera sube $ 45.000 |
+| No se repara y no había diagnóstico | $ 20.000 | Nada que cobrar | Sin venta; los $ 20.000 quedan como saldo a favor libre |
+
+### 21.2 Anticipos
+
+- Se reciben en la recepción o en el detalle, con un medio de pago, y exigen cliente.
+- Son saldo a favor **reservado** para la orden. Mientras está abierta no se pueden usar en otra venta, cruzar con una deuda ni devolver: lo impiden la API y la base.
+- Al entregar se aplican solos. Lo que sobra, o todo si la orden se cancela, queda como saldo a favor libre del cliente.
+- Un anticipo mal escrito se anula con motivo, con un movimiento contrario y mientras la orden esté abierta.
+- Un anticipo no es una venta: no cuenta en Ventas ni en la utilidad hasta la entrega.
+
+### 21.3 Fiado
+
+Desactivado por defecto. Se activa en **Ajustes → Servicio técnico → «Permitir fiado en reparaciones»**. Usa el plazo, el cupo y la confirmación de Ventas. Exige cliente.
+
+### 21.4 Órdenes sin cobro con repuestos usados
+
+Los costos de una orden cancelada, o entregada por $ 0, **restan de la utilidad el día en que terminó**, en Inicio y en «Ganancia del mes». No se crea una venta de $ 0:
+
+- Inflaría el número de ventas y bajaría el promedio por venta.
+- Ocuparía el Historial con ventas que no lo son.
+- Una venta de $ 0 no pasa las reglas de importes actuales.
+- Tampoco se registra un gasto: el repuesto ya se contó al comprarlo y aparecería en Gastos sin haber pagado nada.
+
+Un repuesto devuelto al stock no resta.
+
+### 21.5 Devoluciones
+
+Se hacen desde el Historial, con la venta completa. El dinero sigue las reglas de Ventas: queda como saldo a favor o se devuelve. Los repuestos no vuelven al stock y su costo se queda. La orden no se abre otra vez: guarda el evento `SALE_RETURNED`.
+
+### 21.6 Garantía y comprobante de entrega
+
+- Los días de garantía y lo que cubre se escriben al entregar, solo si se reparó. La fecha de fin la calcula el servidor. Los reclamos llegan en F4-6.
+- `GET /api/service-orders/:id/delivery-receipt` devuelve un PDF con el trabajo, las notas para el cliente, el total, los pagos, el saldo y la garantía. **Nunca** trae la contraseña, los costos, los repuestos ni las notas internas. No tiene enlace público.
+- Mensajes de WhatsApp nuevos: comprobante del anticipo y «Gracias por recoger…», con la garantía si la hay.
+
+### 21.7 «Ganancia del mes»
+
+En Servicio técnico: lo cobrado desde el día 1 (hora de Bogotá), menos lo devuelto y los costos internos, incluidos los de órdenes sin cobro. «Faltan costos» avisa que hay repuestos sin costo conocido, así que la ganancia real es menor.
+
+### 21.8 Pendientes de F4-2b y F4-3
+
+- **Marca y modelo** se corrigen mientras la orden esté abierta. El evento `DEVICE_CORRECTED` guarda el valor de antes y el de después, y el PDF de recibido dice «Datos corregidos el dd/mm».
+- **«Quedó instalado»** se guarda en cada repuesto, con su evento. No se vuelve a preguntar.
+
+### 21.9 Rutas
+
+| Ruta | Qué hace |
+|---|---|
+| `POST /api/service-orders/:id/deliver` | Entrega y cobra; responde `{order, saleId}` |
+| `POST /api/service-orders/:id/advances` | Recibe un anticipo. `POST /api/service-orders` también acepta `advance` |
+| `POST /api/service-orders/:id/advances/:entryId/void` | Anula un anticipo |
+| `POST /api/service-orders/:id/device` | Corrige la marca y el modelo |
+| `GET /api/service-orders/:id/delivery-receipt` | Comprobante de entrega en PDF |
+
+`GET /api/service-orders/summary` añade `monthProfit`, `service-settings` añade `allowCredit`, y la cuenta del cliente en Cartera añade `creditReserved` y `serviceCode`. `creditBalance` es ahora solo lo libre. Los recibos de idempotencia guardan identificadores y estados, sin datos personales.
+
+### 21.10 Límites
+
+- Una orden entregada no se abre otra vez. Un cobro equivocado se corrige en la venta (anular y reemplazar el pago, o devolver).
+- Si el dueño registra en **Gastos** la compra de un repuesto y ese repuesto tiene costo en Inventario, la utilidad lo descuenta dos veces. Ya pasa con cualquier producto.
+- El cliente de una orden no se puede cambiar.
+- Colega, reclamos de garantía, recordatorios y abandono: F4-6. «Servicio rápido» en Vender: F4-7. Arqueo: F5.
