@@ -94,7 +94,7 @@ Nombre visible de la variante: nombre de la referencia + atributos, p. ej. «For
 ### 3.4 Unidades con IMEI/serial (nuevo: `inventory_units`, tipo `UNIT`)
 - Cada unidad tiene IMEI 1, IMEI 2 (opcional), serial (opcional), condición, costo de compra propio (opcional) y nota.
 - El IMEI y el serial son únicos por dueño (IMEI: 15 dígitos con verificación Luhn, que avisa y no bloquea).
-- Estado de la unidad: `AVAILABLE`, `RESERVED` (apartada en una venta confirmada sin entregar), `SOLD`, `DAMAGED`, `IN_REPAIR`, `AT_SUPPLIER`, `WRITTEN_OFF`. Más adelante, `IN_SERVICE` para equipos del taller (F4).
+- Estado de la unidad: `AVAILABLE`, `RESERVED` (apartada en una venta confirmada sin entregar), `SOLD`, `DAMAGED`, `IN_REPAIR`, `AT_SUPPLIER`, `WRITTEN_OFF` e `IN_SERVICE` (desde F4-6): un equipo **vendido** que está en el taller por garantía. Sigue siendo del cliente y no cuenta en existencias ni en averiados. Vuelve a `SOLD` al terminar la orden, o pasa a `DAMAGED` si se cambia.
 - **Stock disponible de una variante `UNIT` = unidades `AVAILABLE`.** Se mantiene en `InventoryItem.stock` con movimientos, como hoy, y cada movimiento de una variante `UNIT` referencia su unidad.
 - Toda transición de unidad crea un evento inmutable (de, a, motivo, venta u operación, actor).
 
@@ -147,7 +147,7 @@ Reglas:
 - Se ve en el detalle de la venta y en el recibo (F5b), y se consulta buscando el IMEI o la venta: «En garantía hasta 30/05/2027» o «Garantía vencida».
 - **Reclamo de garantía** desde el detalle de la venta, por línea y dentro del plazo (fuera de plazo pide confirmación con motivo):
   - **Cambio**: el producto devuelto entra a averiado (o la unidad pasa a `DAMAGED`) y se entrega otro igual sin cobrar. Es un movimiento de cambio enlazado al reclamo, no una venta nueva. El nuevo IMEI hereda el fin de garantía original.
-  - **Enviar a servicio técnico**: cuando exista F4. Abre una orden marcada «garantía» (sin cobro de mano de obra).
+  - **Enviar a servicio técnico** (F4-6): abre una orden de garantía, sin cobro, y el reclamo se resuelve al terminarla ([contrato de Servicio técnico, 22.4](service-contract.md#224-garantía-de-un-producto-vendido)).
   - **Rechazar** (p. ej. daño por mal uso): queda registrado con motivo.
 - Tabla `warranty_claims` con estado (`OPEN`, `EXCHANGED`, `IN_SERVICE`, `REJECTED`, `CLOSED`), idempotente e inmutable en su historial.
 

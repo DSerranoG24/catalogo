@@ -139,7 +139,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | F4-3 | Repuestos: pantalla, uso en órdenes con movimientos | No |
 | F4-4 | Interfaz R4 y comprobantes (PDF y WhatsApp) | No |
 | F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller; corregir la marca y el modelo del equipo, con su evento de antes y después; guardar la decisión «quedó instalado» de cada repuesto | Sí |
-| F4-6 | Colega, garantía, recordatorios, abandono y «Pasar a inventario» | No |
+| F4-6 | Colega, garantía, recordatorios, abandono, «Pasar a inventario» y productos del inventario en la orden (decisión del dueño, 17/12/2026) | Sí |
 | F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender | No |
 | F4-8 | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3) | Posible |
 
@@ -221,7 +221,7 @@ Todas las rutas usan la cuenta de la sesión. Una orden de otra cuenta responde 
 |---|---|---|
 | `open` | Abiertas | Todas las no terminadas: `inWorkshop` + `waitingApproval` + `ready` |
 | `inWorkshop` | En taller | `toDiagnose` + `inRepair` + `atColleague` |
-| `atColleague` | «2 donde un colega» | `AT_COLLEAGUE` (llega con F4-6) |
+| `atColleague` | «2 donde un colega» | `AT_COLLEAGUE` (desde F4-6) |
 | `toDiagnose` | En diagnóstico | `RECEIVED`, `DIAGNOSING` |
 | `waitingApproval` | Sin respuesta, Esperando respuesta | `QUOTED` |
 | `inRepair` | En reparación | `APPROVED`, `IN_REPAIR` |
@@ -447,4 +447,111 @@ En Servicio técnico: lo cobrado desde el día 1 (hora de Bogotá), menos lo dev
 - Una orden entregada no se abre otra vez. Un cobro equivocado se corrige en la venta (anular y reemplazar el pago, o devolver).
 - Si el dueño registra en **Gastos** la compra de un repuesto y ese repuesto tiene costo en Inventario, la utilidad lo descuenta dos veces. Ya pasa con cualquier producto.
 - El cliente de una orden no se puede cambiar.
-- Colega, reclamos de garantía, recordatorios y abandono: F4-6. «Servicio rápido» en Vender: F4-7. Arqueo: F5.
+- Colega, reclamos de garantía, recordatorios y abandono: F4-6 ([22](#22-f4-6-productos-en-la-orden-colega-garantías-recordatorios-y-abandono)). «Servicio rápido» en Vender: F4-7. Arqueo: F5.
+
+## 22. F4-6: productos en la orden, colega, garantías, recordatorios y abandono
+
+Rama `f4-6`, **sin publicar**, con la migración aditiva `20261218100000_service_products_colleague` ([runbook](despliegue-f4-6.md)). Aplica D4, D10, los puntos 4, 5 y 7 de la sección 16 y la decisión del dueño del 17/12/2026 sobre productos del inventario.
+
+### 22.1 Productos del inventario en una orden
+
+«Agregar producto» busca en el inventario vendible. Los repuestos tienen su propio botón. El producto **sale del stock en ese momento**, con un movimiento enlazado a la orden.
+
+| | «Incluido» | «Cobrar» |
+|---|---|---|
+| Quién lo paga | Es un regalo del negocio | El cliente, al entregar |
+| Precio | Ninguno | El vigente, o uno menor con motivo (reglas V-1) |
+| Costo | Se suma a los costos de la orden | Igual |
+| Venta al entregar | No aparece | Una línea más, con su producto, su precio y su garantía |
+| Comprobante y WhatsApp | «Incluye vidrio templado», sin precio | «2 × Forro A54, $ 60.000» |
+
+- **«Paga el cliente»** = reparación según D2 + productos cobrados. Lo calcula el servidor (`charges`) y la pantalla lo muestra desglosado.
+- El precio, la oferta, la rebaja y el costo **quedan fijos al agregarlo**. Para cambiarlos se quita y se agrega otra vez.
+- Se puede agregar mientras la orden esté abierta, también en «Listo», pero no donde un colega. El mismo producto solo se cobra una vez por orden: para llevar más, se quita y se agrega con la cantidad total.
+- **No se pueden agregar** equipos con IMEI (se venden en Vender), repuestos ni servicios.
+- **Cancelar, rechazar o dejar sin arreglo:** se decide producto por producto si vuelve al stock o se queda con el equipo. Si se rechaza y un producto por cobrar se queda, se cobra al entregar junto con el diagnóstico. Si se cancela, no se cobra nada y queda como costo.
+
+**Ejemplo.** Reparación de $ 120.000 con un flex de $ 25.000, dos forros de $ 35.000 rebajados a $ 30.000 por «Cliente frecuente» (costo $ 12.000 cada uno) y un vidrio incluido (costo $ 6.000):
+
+| Línea de la venta | Valor | Costo |
+|---|---|---|
+| Servicio técnico OS-0001 | $ 120.000 | $ 31.000 (flex y vidrio) |
+| 2 × Forro A54 (de $ 35.000 a $ 30.000) | $ 60.000 | $ 24.000 |
+| **Total** | **$ 180.000** | **$ 55.000** → ganancia $ 125.000 |
+
+Si la orden solo cobra productos, la venta solo tiene esas líneas. **Devolución:** el dueño marca aparte el cobro de la reparación, que se devuelve completo, y las unidades de cada producto, que vuelven al stock como revendibles o dañadas.
+
+### 22.2 Donde un colega
+
+- Desde «En reparación»: «Enviar a un colega» pide nombre (texto libre), fecha y una nota opcional. La orden queda `AT_COLLEAGUE` y no avanza hasta registrar el regreso. El cliente no ve nada de esto.
+- **Al volver:** «Volvió reparado» (pasa a «Listo»), «Sigo yo con la reparación» o «No tiene arreglo». Lo que cobró es un costo interno. Si todavía no se sabe, se deja vacío: la ganancia avisa que falta y se anota después. Corregirlo exige motivo.
+- La tarjeta «En taller» dice «1 donde un colega» y hay un filtro.
+
+### 22.3 Garantía de una reparación
+
+Desde una orden entregada, «Recibir por garantía» abre otra orden, de tipo garantía, enlazada y con total $ 0. No lleva presupuesto: Recibido → Diagnóstico → Reparación → Listo → Entregado.
+
+- **Dentro del plazo**, sin más preguntas. **Fuera de plazo**, o si se entregó sin garantía, pide confirmación y motivo.
+- Los repuestos, los productos (solo «Incluido») y lo que cobre un colega son costo de la orden y restan de la utilidad el día en que termina ([21.4](#214-órdenes-sin-cobro-con-repuestos-usados)).
+- Solo puede haber una garantía abierta por reparación. La base lo impide.
+
+### 22.4 Garantía de un producto vendido
+
+En el Historial, un reclamo abierto ofrece «Enviar a servicio técnico». Abre una orden de garantía enlazada al reclamo. Si la venta no tenía cliente, lo pide. El celular pasa a `IN_SERVICE`: sigue siendo del cliente y no cuenta en ninguna existencia.
+
+| Cómo termina la orden | El reclamo queda | El celular queda |
+|---|---|---|
+| Entregada y reparada | Cerrado: «Reparado y devuelto (OS-0008)» | Vendido |
+| Entregada sin arreglo, con **cambio** | Cambiado por otro igual, sin cobrar | Averiado; el nuevo queda vendido y hereda la garantía |
+| Entregada sin arreglo, con **rechazo** y motivo | Rechazado | Vendido |
+| Entregada sin arreglo, «Decidir después» | Abierto | Vendido |
+| Cancelada | Abierto | Vendido |
+| Abandonada | Cerrado | Vendido, o disponible si pasa a inventario |
+
+Así, un reclamo en servicio técnico ya no se queda sin salida.
+
+### 22.5 Recordatorios
+
+- Una orden en «Listo» aparece en «Listos sin recoger» a los días del ajuste (15 por defecto) desde que quedó lista o desde el último recordatorio. Sale en Servicio técnico y en «Requiere tu atención» de Inicio. Una orden sin teléfono no se recuerda.
+- «Recordar» muestra el mensaje «Tu equipo te espera…», con los días que quedan antes del abandono. Al abrir WhatsApp se anota `REMINDER_SENT` y se vuelve a contar. **La app sugiere; el dueño envía.**
+- La app no sabe si el mensaje se envió de verdad: cuenta haber abierto WhatsApp. Si el teléfono no sirve para WhatsApp, se copia el texto y «Ya le avisé» lo anota.
+
+### 22.6 Abandono y «Pasar a inventario»
+
+- A los días del ajuste (90 por defecto) desde que quedó «Listo», la orden sale en «Para abandono», con un último recordatorio disponible. **Nada se abandona solo:** el dueño confirma. `ABANDONED` es final, borra la contraseña y conserva la orden en el historial.
+- No se cobra nada. Los costos restan de la utilidad ese día. Los anticipos quedan como saldo a favor libre del cliente.
+- **«Pasar a inventario»** es opcional y se hace una sola vez, enlazado a la orden:
+
+| Caso | Qué entra |
+|---|---|
+| El negocio ya vendió ese IMEI | El mismo equipo, con su historial, usado y disponible ([16.5](#16-decisiones-del-dueño)). La venta de antes no cambia |
+| IMEI nuevo | Un equipo usado con costo $ 0, en un producto nuevo o en uno que ya existe |
+| Sin IMEI | Una unidad por cantidad, o «para piezas» en Repuestos |
+
+- La utilidad de una variante con costo de referencia usa ese costo, no el $ 0 del equipo que entró. La pantalla lo avisa.
+
+### 22.7 Privacidad
+
+- **Abandonado:** al abandonarlo, el equipo pasa a ser del negocio. Por eso «Anonimizar cliente» **conserva su IMEI y su serial**, y borra nombre, teléfono, falla, notas, fotos y contraseña. El cierre de cuenta los borra todos.
+- **Colega:** su nombre se borra al cerrar la cuenta. La nota del envío y el motivo de una rebaja se borran también con «Anonimizar cliente».
+- Una orden abierta, también donde un colega, sigue bloqueando «Anonimizar cliente». Los recibos guardan identificadores y cantidades. Detalle: [diagnóstico S-1, 11.7](s-1-diagnostico.md#117-servicio-técnico-f4-6).
+
+### 22.8 Rutas
+
+| Ruta (`/api/service-orders`) | Qué hace |
+|---|---|
+| `GET /:id/product-options?q=` · `POST /:id/products` · `POST /:id/products/:costId/return` | Buscar, agregar y quitar productos |
+| `POST /:id/colleague` · `/:id/colleague/return` · `/:id/colleague/:costId/cost` | Enviar, registrar el regreso y anotar o corregir lo que cobró |
+| `POST /` con `type: "WARRANTY"` | Con `originOrderId` (reparación) o `claimId` (producto vendido) |
+| `POST /:id/reminders` | Anotar el recordatorio |
+| `POST /:id/abandon` · `GET /:id/stock-options` · `POST /:id/stock` | Abandonar y pasar a inventario |
+| `POST /:id/deliver` | Cobra también los productos y acepta `claim` con la decisión del reclamo |
+
+Todas llevan `operationId` y versión, y siguen el orden de bloqueo de `Agents.md`.
+
+### 22.9 Límites
+
+- El colega es un texto, no un proveedor: lo que se le debe no entra en ninguna cuenta (F2c).
+- Los recordatorios no se envían solos (F3).
+- Un producto agregado sale del stock aunque la orden tarde semanas en entregarse: es la decisión del dueño, no una reserva.
+- «Servicio rápido» en Vender y bloquear el tipo Servicio: F4-7. Arqueo: F5.

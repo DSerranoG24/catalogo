@@ -944,6 +944,7 @@ Por eso la interfaz deja una sola forma de cobrar una deuda: en una venta fiada,
 - Una venta puede tener una línea **sin artículo** que cobra una orden de servicio (`serviceOrderId`). Nace entregada y `TRACKED`, con los mismos pagos, fiado, cupo y devoluciones.
 - El anticipo de una orden es un movimiento `SERVICE_ADVANCE` del saldo a favor. Mientras la orden está abierta, `creditReserved` lo separa: no se cruza, no se usa en otra venta y no se devuelve.
 - La devolución de esa línea es siempre completa y no revendible: no mueve existencias y su costo se queda.
+- Desde F4-6, la venta puede llevar además líneas de los productos cobrados en la orden (`serviceCostId`). Son líneas normales, con su costo, rebaja y garantía, pero **no descuentan existencias al vender**: salieron al agregarse a la orden. Se devuelven por cantidad, aparte de la reparación.
 - Bloqueos: cuenta → cliente → venta → orden de servicio, como en `Agents.md`.
 
 Detalle: [contrato de Servicio técnico, 21](service-contract.md#21-f4-5-entregar-y-cobrar).

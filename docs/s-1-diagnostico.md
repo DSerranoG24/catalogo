@@ -402,3 +402,19 @@ Marca, modelo, color, estado físico, lista de revisión, importes, fechas y est
 - **Aviso, no bloqueo:** `activeServiceWarranties` lista las reparaciones entregadas que siguen en garantía, con su número y último día. La ficha dice que después no se podrá comprobar por IMEI.
 - **Alcance:** las órdenes del cliente y las de un reclamo de garantía sobre sus ventas.
 - **Textos (F4-4):** «Anonimizar cliente» y la pantalla de cierre explican qué se borra de las órdenes de servicio.
+
+### 11.7 Servicio técnico (F4-6)
+
+Migración `20261218100000_service_products_colleague`, sin aplicar ([runbook](despliegue-f4-6.md)).
+
+| Dato | Al cerrar la cuenta | «Anonimizar cliente» |
+| --- | --- | --- |
+| `service_order_costs.colleagueName` | `ANON-<id corto>` | Se conserva: es de un tercero |
+| `service_order_costs.colleagueNote` | `ANON-<id corto>` | Igual: puede describir el equipo del cliente |
+| `service_order_costs.discountReason` (motivo de una rebaja) | `ANON-<id corto>` | Igual |
+| `deviceImei` y `deviceSerial` de una orden **abandonada** | Código anónimo | **Se conservan** |
+| `deviceImei` y `deviceSerial` de las demás órdenes | Código anónimo | NULL, como en 11.6 |
+
+**Equipos abandonados.** Desde que el dueño confirma el abandono, el equipo es del negocio, pase o no a inventario. Su IMEI ya no identifica algo del cliente, así que se aplica la regla de los equipos propios (11.4). Nombre, teléfono, falla, notas, fotos y contraseña se borran igual. Si el equipo pasó a inventario, su unidad tampoco cambia con «Anonimizar cliente», y el cierre de cuenta la anonimiza como a las demás.
+
+`test:s-3-migration-postgres`, `test:f4-6-migration-postgres` y `test:service-extras-postgres` lo comprueban con datos sembrados.

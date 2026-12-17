@@ -4,7 +4,7 @@ F4-5 permite entregar y cobrar las órdenes de servicio, recibir anticipos y, si
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-5` | `20261217100000_service_charges` | **Sin aplicar y sin publicar.** Espera la aprobación del dueño |
+| `f4-5` | `20261217100000_service_charges` | **Aplicada en producción** por el dueño y publicada en `main` (`6025249`, 17/12/2026) |
 
 ## Runbook
 
