@@ -267,11 +267,11 @@ Marca, modelo, color, estado físico, importes, fechas y estados se conservan.
 | Riesgo | Cómo se controla |
 | --- | --- |
 | Error en dinero al cambiar el saldo a favor | F4-5 va sola, con sus pruebas de PostgreSQL y las 22 suites actuales |
-| Entregar sin poder cobrar | F4-4 no activa «Entregar y cobrar»: se activa con F4-5. Servicio técnico queda oculto en el menú hasta entonces |
+| Entregar sin poder cobrar | F4-4 no activa «Entregar y cobrar»: se activa con F4-5. El dueño pidió mostrar Servicio técnico desde F4-4 (16/12/2026), con «Entregar» desactivado |
 | Fotos en uso borradas como huérfanas | Los tres cambios de la sección 6 van en el mismo despliegue que las fotos |
 | Contraseñas en recibos o logs | Sección 5, con prueba de valor sembrado |
 | Vender o publicar un repuesto | La regla va en el servidor, con una prueba por cada lugar de 3.2 |
-| PDF por WhatsApp | `wa.me` no adjunta archivos. Un enlace público expondría nombre, teléfono e IMEI. Se propone texto por WhatsApp y compartir el PDF desde el teléfono. Un enlace como el de cotizaciones se decide en F4-4 |
+| PDF por WhatsApp | `wa.me` no adjunta archivos. Un enlace público expondría nombre, teléfono e IMEI. Se propone texto por WhatsApp y compartir el PDF desde el teléfono. F4-4 no crea ningún enlace público |
 | Abandono con anticipo | El contrato no lo regula. Se propone que el anticipo siga como saldo a favor hasta que el dueño decida |
 
 ## 11. Fases ajustadas

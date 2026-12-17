@@ -401,4 +401,4 @@ Marca, modelo, color, estado físico, lista de revisión, importes, fechas y est
 - **Bloqueo:** con órdenes sin terminar responde `CUSTOMER_HAS_OPEN_DOCUMENTS` (`openServiceOrders` en la vista previa).
 - **Aviso, no bloqueo:** `activeServiceWarranties` lista las reparaciones entregadas que siguen en garantía, con su número y último día. La ficha dice que después no se podrá comprobar por IMEI.
 - **Alcance:** las órdenes del cliente y las de un reclamo de garantía sobre sus ventas.
-- **Pendiente (F4-4):** la explicación general de «Anonimizar cliente» y la pantalla de cierre todavía no mencionan las órdenes de servicio. Nadie puede crearlas aún.
+- **Textos (F4-4):** «Anonimizar cliente» y la pantalla de cierre explican qué se borra de las órdenes de servicio.

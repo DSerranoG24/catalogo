@@ -318,3 +318,50 @@ Una columna **«Sección»** («Inventario» o «Repuestos») en la misma hoja. 
 - **Volver a la versión anterior.** La API anterior a F4-3 (`063ba0c`) no conoce la regla: con repuestos ya creados, los mostraría en Inventario y en Vender con precio 0. En la tienda no saldrían los creados aquí, porque no tienen precio; uno pasado desde Inventario sí volvería a salir.
 - **Durante el despliegue.** El panel nuevo con la API anterior dice «Repuestos estará disponible en unos minutos». El panel anterior con la API nueva sigue igual, sin repuestos a la vista.
 - Compras y proveedores van en F2c; el costo del colega, en F4-6.
+
+## 20. F4-4: pantallas y comprobante de recibido
+
+Sin migración. Menú **Servicio técnico** (en el celular, dentro de «Más»), en `/dashboard/servicio`, según la maqueta R4. No entrega ni cobra: eso llega en F4-5.
+
+### 20.1 Pantallas
+
+- **Lista.** Filtros con sus contadores, búsqueda por número, cliente o IMEI y la orden abierta al lado en computador. En el celular, la orden se abre encima.
+- **Recibir equipo.** Cliente, equipo y revisión en tarjetas. La contraseña es PIN, clave o patrón; sin `SERVICE_SECRET_KEYS` ese campo queda desactivado con su explicación. Al guardar se ofrecen las fotos, el PDF y el mensaje.
+- **Servicio rápido.** Trabajo y precio; el cliente y el equipo son opcionales.
+- **Detalle.** Todas las acciones de las secciones 17, 18 y 19: estados, presupuesto, aprobación, repuestos, notas, fotos, contraseña, corrección y cancelación. «Entregar» aparece desactivado con «Llega pronto».
+- **Costos y ganancia** van en una tarjeta aparte, «Solo lo ves tú». Todos los importes vienen de la API.
+- **Ajustes → Servicio técnico.** Condiciones del comprobante, y días del recordatorio y del abandono. El recordatorio se guarda, pero no actúa hasta F4-6.
+
+### 20.2 Comprobante de recibido
+
+`GET /api/service-orders/:id/receipt` devuelve un PDF A4 de una página, privado y sin guardarse en el servidor (`private, no-store`).
+
+- Trae los datos de la tienda, el cliente, el equipo con su IMEI, la revisión, los accesorios, la falla, el diagnóstico estimado, las condiciones copiadas al recibir y dos firmas.
+- **Nunca** trae la contraseña, las notas internas, los repuestos ni los costos.
+- Un servicio rápido responde 409 `SERVICE_RECEIPT_UNAVAILABLE`. Con dos PDF a la vez, el tercero responde 503 `SERVICE_RECEIPT_BUSY`.
+- Si se corrige la recepción, un PDF descargado después sale con los datos corregidos.
+- No hay enlace público: el PDF se descarga y el dueño lo adjunta si quiere enviarlo.
+
+### 20.3 Mensajes de WhatsApp
+
+Textos para `wa.me`: recibido, presupuesto y listo para recoger. Se pueden revisar antes de abrir WhatsApp. No llevan la contraseña, el IMEI completo ni costos internos. Un teléfono al que no se le puede armar el enlace ofrece «Copiar».
+
+### 20.4 Otros cambios
+
+- **Inicio:** «Stock bajo» ya no cuenta los productos archivados.
+- **Historial tolerante:** el panel lee una venta con una línea sin producto, que creará F4-5. Esa línea no ofrece reclamo de garantía. Esta versión debe estar publicada **antes** que F4-5 ([diagnóstico, riesgo 6](f4-diagnostico.md)).
+- «Anonimizar cliente» y el cierre de cuenta explican qué se borra de las órdenes de servicio.
+
+### 20.5 Diferencias con la maqueta
+
+| Maqueta | Pantalla | Motivo |
+|---|---|---|
+| «Presupuesto enviado» y «Reenviar» | «Esperando respuesta» y «Enviar» | La API no sabe si el mensaje se envió |
+| «Ganancia del mes» | No está | Depende del cobro (F4-5) |
+| «Patrón guardado» | «Contraseña guardada» | La API no dice el tipo sin mostrarla |
+| — | Filtro «Canceladas», fotos e historial | Hacían falta para consultar todo |
+
+### 20.6 Límites
+
+- **Durante el despliegue.** Con la API anterior, el panel nuevo avisa que el PDF aún no está disponible. El panel anterior con la API nueva sigue igual.
+- Mientras no exista F4-5, un equipo «Listo» no se puede entregar ni cobrar desde la app.
