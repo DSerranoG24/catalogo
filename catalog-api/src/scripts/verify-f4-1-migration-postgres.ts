@@ -413,7 +413,7 @@ async function main() {
     }));
     const texts = ["reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "warrantyNote"].map(column => `"${column}" = privacy_text(id)`);
     const cases: { table: string; where: string; personal: string[]; wrong: string; other: string }[] = [
-      { table: "service_orders", where: `type = 'REPAIR' AND status = 'DELIVERED'`, wrong: `"deviceImei" = '350000000000000'`, other: `"createdAt" = "createdAt" + INTERVAL '1 day'`,
+      { table: "service_orders", where: `type = 'REPAIR' AND status = 'DELIVERED' AND "approvedAt" IS NOT NULL`, wrong: `"deviceImei" = '350000000000000'`, other: `"createdAt" = "createdAt" + INTERVAL '1 day'`,
         personal: [`"customerNameSnapshot" = privacy_name()`, `"customerPhoneSnapshot" = NULL`, `"deviceImei" = privacy_imei(id, 1)`, `"deviceImei" = NULL`, `"deviceSerial" = privacy_serial(id)`, `"deviceSerial" = NULL`, ...texts,
           `"sellerNameSnapshot" = NULL, "sellerPhoneSnapshot" = NULL, "sellerAddressSnapshot" = NULL, "sellerNitSnapshot" = NULL, "termsSnapshot" = NULL`] },
       { table: "service_orders", where: `type = 'WARRANTY' AND status = 'CANCELLED'`, wrong: `"cancelReason" = 'Otro motivo'`, other: `version = version + 1`, personal: [`"cancelReason" = privacy_text(id)`, `"outOfWarrantyReason" = privacy_text(id)`] },

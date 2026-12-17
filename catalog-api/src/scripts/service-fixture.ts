@@ -90,6 +90,8 @@ export async function moveClaim(tx: Tx, ownerId: string, claimId: string, toStat
  * The service orders of seedPrivacyAccount, with marked values in every personal column. All end in a final status:
  *   repair (delivered with 30 days of warranty; parts used and put back, colleague, notes, photos), rejected follow-up in warranty (cancelled),
  *   quick service without customer, and a warranty order of a claim on the sold phone, without a customer of its own.
+ * F4-5, through the service: a rejected repair with an advance, another one voided, the model corrected and a part installed, charged with the
+ *   diagnosis; and a quick service whose sale is returned.
  */
 export async function seedServiceOrders(db: PrismaClient, owner: string, customer: string, item: string, device: { brand: string; model: string }, claimId: string, marked: Marked) {
   const w = serviceWriter(db, owner);
@@ -128,5 +130,24 @@ export async function seedServiceOrders(db: PrismaClient, owner: string, custome
   await w.move(claimOrder, "DIAGNOSING"); await w.move(claimOrder, "IN_REPAIR"); await w.move(claimOrder, "READY", { total: 0n });
   await db.$transaction(async tx => { await w.move(claimOrder, "DELIVERED", {}, undefined, tx); await moveClaim(tx, owner, claimId, "CLOSED", "CLOSED", marked.fault); });
   await db.serviceSettings.update({ where: { ownerId: owner }, data: { printedTerms: `Condiciones ${marked.ownerText}` } });
-  return { repair, followUp, quick, claimOrder };
+
+  const { makeServiceOrderService } = await import("../services/service-order.service.js");
+  const { makeSaleService } = await import("../services/sale.service.js");
+  const service = makeServiceOrderService(db, testSecret), op = () => ({ operationId: randomUUID(), requestId: randomUUID() });
+  const money = (amount: string) => ({ method: "OTHER" as const, methodNote: marked.methodNote, reference: marked.reference, amount });
+  const received = await service.create(owner, { ...op(), type: "REPAIR", customerId: customer, device: { modelId: device.model, imei: marked.serviceImei, serial: marked.serviceSerial }, reportedFault: marked.fault, accessories: [], checklist: {}, diagnosticPrice: 20000n, advance: money("5000") });
+  const charged = received.order.id; let version = received.order.version;
+  const then = async (work: Promise<{ order: { version: number } }>) => { version = (await work).order.version; };
+  const wrong = await service.addAdvance(owner, charged, { ...op(), expectedVersion: version, advance: money("3000") });
+  await then(service.voidAdvance(owner, charged, wrong.entryId, { ...op(), expectedVersion: wrong.order.version, reason: marked.reason }));
+  await then(service.correctDevice(owner, charged, { ...op(), expectedVersion: version, brandName: "Marca", modelName: "Modelo corregido" }));
+  await then(service.diagnose(owner, charged, { ...op(), expectedVersion: version })); await then(service.quote(owner, charged, { ...op(), expectedVersion: version, repairPrice: 90000n }));
+  const costId = await w.usePart(charged, item, 1, 1000n);
+  await then(service.reject(owner, charged, { ...op(), expectedVersion: version, reason: marked.fault, parts: [{ costId, decision: "INSTALLED" }] }));
+  await then(service.ready(owner, charged, { ...op(), expectedVersion: version })); await then(service.deliver(owner, charged, { ...op(), expectedVersion: version, payments: [money("15000")] }));
+  const fast = await service.create(owner, { ...op(), type: "QUICK", workDescription: `Vidrio ${marked.ownerText}`, price: 8000n });
+  const { saleId } = await service.deliver(owner, fast.order.id, { ...op(), expectedVersion: fast.order.version, payments: [{ method: "CASH", amount: "8000" }] });
+  const sale = await db.sale.findUniqueOrThrow({ where: { id: saleId! }, include: { lines: true } });
+  await makeSaleService(db).returnSale(owner, sale.id, { ...op(), expectedVersion: sale.version, reason: marked.ownerText, lines: [{ saleLineId: sale.lines[0]!.id, receivedQuantity: 1, resellableQuantity: 0, damagedQuantity: 1 }], refundNow: { method: "CASH" } } as never);
+  return { repair, followUp, quick, claimOrder, charged, returned: fast.order.id };
 }
