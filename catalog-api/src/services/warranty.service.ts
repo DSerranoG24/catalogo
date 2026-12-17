@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma, type WarrantyClaim } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
@@ -8,6 +8,7 @@ import { canonicalRequest } from "./inventory-v2";
 import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { bogotaToday } from "./receivables";
 import { dateValue } from "./receivables";
+import { orderCode } from "./service-orders";
 import { dayText, inWarranty, warrantyDates } from "./warranties";
 import type { closeClaimSchema, exchangeClaimSchema, openClaimSchema, rejectClaimSchema } from "../schemas/sales.schema";
 
@@ -47,7 +48,7 @@ export async function writeDeliveryWarranties(tx: Tx, userId: string, saleId: st
   if (rows.length) await tx.saleLineWarranty.createMany({ data: rows });
 }
 
-const claimInclude = { events: { orderBy: { claimVersion: "asc" as const } } } satisfies Prisma.WarrantyClaimInclude;
+const claimInclude = { events: { orderBy: { claimVersion: "asc" as const } }, serviceOrders: { orderBy: { number: "desc" as const }, take: 1, select: { id: true, number: true, status: true } } } satisfies Prisma.WarrantyClaimInclude;
 type ClaimRow = Prisma.WarrantyClaimGetPayload<{ include: typeof claimInclude }>;
 /** A claim as the panel reads it (dates as ISO; never a cost). */
 export function claimView(claim: ClaimRow) {
@@ -55,12 +56,77 @@ export function claimView(claim: ClaimRow) {
     id: claim.id, saleId: claim.saleId, saleLineId: claim.saleLineId, itemId: claim.itemId, unitId: claim.unitId, warrantyId: claim.warrantyId, customerReason: claim.customerReason,
     outOfWarranty: claim.outOfWarranty, outOfWarrantyReason: claim.outOfWarrantyReason, status: claim.status, resolutionReason: claim.resolutionReason, replacementUnitId: claim.replacementUnitId,
     version: claim.version, resolvedAt: claim.resolvedAt?.toISOString() ?? null, closedAt: claim.closedAt?.toISOString() ?? null, createdAt: claim.createdAt.toISOString(),
+    // F4-6: the last order of the workshop for this claim.
+    serviceOrder: claim.serviceOrders[0] ? { id: claim.serviceOrders[0].id, code: orderCode(claim.serviceOrders[0].number), status: claim.serviceOrders[0].status } : null,
     events: claim.events.map(event => ({ version: event.claimVersion, action: event.action, fromStatus: event.fromStatus, toStatus: event.toStatus, reason: event.reason, createdAt: event.createdAt.toISOString() })),
   };
 }
 /** The claims of a sale, oldest first, with their history (for the sale detail). */
 export async function claimsOfSale(tx: Tx, userId: string, saleId: string) {
   return (await tx.warrantyClaim.findMany({ where: { saleId, ownerId: userId }, include: claimInclude, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map(claimView);
+}
+
+/** The sale FOR UPDATE (after the money lock and the receipt), with its lines, their open units and returned quantities. */
+export async function lockSale(tx: Tx, ownerId: string, saleId: string) {
+  const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Sale" WHERE id = ${saleId} AND "userId" = ${ownerId} FOR UPDATE`;
+  if (!row) fail("NOT_FOUND");
+  const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: { lines: { include: { units: { where: { releasedAt: null }, select: { unitId: true } }, returns: { select: { receivedQuantity: true } } } } } });
+  return sale;
+}
+export async function lockClaim(tx: Tx, ownerId: string, saleId: string, claimId: string, expectedVersion?: number) {
+  const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM warranty_claims WHERE id = ${claimId} AND "ownerId" = ${ownerId} AND "saleId" = ${saleId} FOR UPDATE`;
+  if (!row) fail("CLAIM_NOT_FOUND");
+  const claim = await tx.warrantyClaim.findUniqueOrThrow({ where: { id: claimId } });
+  if (expectedVersion !== undefined && claim.version !== expectedVersion) fail("CLAIM_VERSION_CONFLICT", { version: claim.version });
+  return claim;
+}
+export async function claimEvent(tx: Tx, ownerId: string, claimId: string, version: number, action: string, fromStatus: string | null, toStatus: string, reason: string, operationId: string) {
+  await tx.warrantyClaimEvent.create({ data: { id: randomUUID(), ownerId, claimId, claimVersion: version, action, fromStatus: fromStatus as never, toStatus: toStatus as never, reason, operationId, actorId: ownerId } });
+}
+const pending = (line: { quantity: number; returns: { receivedQuantity: number }[] }) => line.quantity - line.returns.reduce((total, row) => total + row.receivedQuantity, 0);
+
+type LockedSale = Awaited<ReturnType<typeof lockSale>>;
+/** The exchange of an OPEN claim, already locked with its sale. Also the one of a claim that comes back from the workshop without repair (F4-6). */
+export async function exchangeClaim(tx: Tx, ownerId: string, sale: LockedSale, claim: WarrantyClaim, input: { operationId: string; replacementUnitId?: string; reason?: string }) {
+  const line = sale.lines.find(row => row.id === claim.saleLineId)!;
+  if (pending(line) <= 0) fail("CLAIM_LINE_RETURNED");
+  if (claim.unitId && !input.replacementUnitId) fail("REPLACEMENT_UNIT_REQUIRED");
+  if (!claim.unitId && input.replacementUnitId) fail("REPLACEMENT_UNIT_NOT_FOUND");
+  const [item] = await tx.$queryRaw<{ id: string; stock: number; damagedStock: number }[]>`SELECT id, stock, "damagedStock" FROM inventory_items WHERE id = ${claim.itemId} AND "userId" = ${ownerId} FOR UPDATE`;
+  let units = new Map<string, LockedUnit>();
+  if (claim.unitId) {
+    units = await lockUnits(tx, ownerId, [claim.unitId, input.replacementUnitId!]);
+    const given = units.get(input.replacementUnitId!);
+    if (!given || given.itemId !== claim.itemId) fail("REPLACEMENT_UNIT_NOT_FOUND");
+    if (given!.status !== "AVAILABLE") fail("REPLACEMENT_UNIT_NOT_AVAILABLE", { unitIds: [given!.id] });
+    if (units.get(claim.unitId)?.status !== "SOLD" || !line.units.some(unit => unit.unitId === claim.unitId)) fail("CLAIM_UNIT_CHANGED");
+  }
+  if (item!.stock < 1) fail("EXCHANGE_NO_STOCK", { stock: item!.stock });
+  const reason = input.reason ?? "Cambio por garantía";
+  const base = { itemId: claim.itemId, quantity: 1, reason, actorUserId: ownerId, origin: "WARRANTY", warrantyClaimId: claim.id } as const;
+  await tx.inventoryMovement.create({ data: { ...base, key: `${input.operationId}:in`, type: "IN", bucket: "DAMAGED", previousStock: item!.damagedStock, resultingStock: item!.damagedStock + 1, delta: 1, unitId: claim.unitId } });
+  await tx.inventoryMovement.create({ data: { ...base, key: `${input.operationId}:out`, type: "OUT", bucket: "AVAILABLE", previousStock: item!.stock, resultingStock: item!.stock - 1, delta: -1, unitId: input.replacementUnitId ?? null } });
+  await tx.inventoryItem.update({ where: { id: claim.itemId }, data: { stock: { decrement: 1 }, damagedStock: { increment: 1 } } });
+  if (claim.unitId) {
+    const unitEvent = { reason, operationId: input.operationId, saleId: sale.id, actorId: ownerId };
+    await moveUnit(tx, ownerId, units.get(claim.unitId)!, "DAMAGED", { ...unitEvent, action: "WARRANTY_RETURN" });
+    const given = units.get(input.replacementUnitId!)!;
+    await moveUnit(tx, ownerId, given, "SOLD", { ...unitEvent, action: "WARRANTY_EXCHANGE" });
+    await tx.saleLineUnit.updateMany({ where: { saleLineId: line.id, unitId: claim.unitId, releasedAt: null }, data: { releasedAt: new Date(), releaseKind: "WARRANTY_EXCHANGED" } });
+    await tx.saleLineUnit.create({ data: { ownerId, saleId: sale.id, saleLineId: line.id, itemId: claim.itemId, unitId: given.id, imei1: given.imei1, imei2: given.imei2, serial: given.serial, unitCost: given.purchaseCost } });
+    // The phone given inherits the original end of warranty (contract 5.2).
+    if (claim.warrantyId) {
+      const original = await tx.saleLineWarranty.findUniqueOrThrow({ where: { id: claim.warrantyId } });
+      await tx.saleLineWarranty.create({ data: { id: randomUUID(), ownerId, saleId: sale.id, saleLineId: line.id, itemId: claim.itemId, unitId: given.id, days: original.days, startsOn: original.startsOn,
+        endsOn: original.endsOn, claimId: claim.id, replacesWarrantyId: original.id } });
+    }
+  }
+  await tx.warrantyClaim.update({ where: { id: claim.id }, data: { status: "EXCHANGED", resolutionReason: input.reason ?? null, replacementUnitId: input.replacementUnitId ?? null, resolvedById: ownerId, resolvedAt: new Date() } });
+  await claimEvent(tx, ownerId, claim.id, claim.version + 1, "EXCHANGED", "OPEN", "EXCHANGED", reason, input.operationId);
+}
+export async function rejectClaim(tx: Tx, ownerId: string, claim: WarrantyClaim, input: { operationId: string; reason: string }) {
+  await tx.warrantyClaim.update({ where: { id: claim.id }, data: { status: "REJECTED", resolutionReason: input.reason, resolvedById: ownerId, resolvedAt: new Date() } });
+  await claimEvent(tx, ownerId, claim.id, claim.version + 1, "REJECTED", "OPEN", "REJECTED", input.reason, input.operationId);
 }
 
 export function makeWarrantyService(database = prisma) {
@@ -82,25 +148,7 @@ export function makeWarrantyService(database = prisma) {
       return { result: answer, idempotent: false };
     }, { timeout: 30000 });
   }
-  /** The sale FOR UPDATE (after the money lock and the receipt), with its lines, their open units and returned quantities. */
-  async function lockSale(tx: Tx, ownerId: string, saleId: string) {
-    const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Sale" WHERE id = ${saleId} AND "userId" = ${ownerId} FOR UPDATE`;
-    if (!row) fail("NOT_FOUND");
-    const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: { lines: { include: { units: { where: { releasedAt: null }, select: { unitId: true } }, returns: { select: { receivedQuantity: true } } } } } });
-    return sale;
-  }
-  async function lockClaim(tx: Tx, ownerId: string, saleId: string, claimId: string, expectedVersion: number) {
-    const [row] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM warranty_claims WHERE id = ${claimId} AND "ownerId" = ${ownerId} AND "saleId" = ${saleId} FOR UPDATE`;
-    if (!row) fail("CLAIM_NOT_FOUND");
-    const claim = await tx.warrantyClaim.findUniqueOrThrow({ where: { id: claimId } });
-    if (claim.version !== expectedVersion) fail("CLAIM_VERSION_CONFLICT", { version: claim.version });
-    return claim;
-  }
-  async function event(tx: Tx, ownerId: string, claimId: string, version: number, action: string, fromStatus: string | null, toStatus: string, reason: string, operationId: string) {
-    await tx.warrantyClaimEvent.create({ data: { id: randomUUID(), ownerId, claimId, claimVersion: version, action, fromStatus: fromStatus as never, toStatus: toStatus as never, reason, operationId, actorId: ownerId } });
-  }
   const result = async (tx: Tx, ownerId: string, claimId: string) => ({ claim: claimView(await tx.warrantyClaim.findUniqueOrThrow({ where: { id: claimId }, include: claimInclude })) });
-  const pending = (line: { quantity: number; returns: { receivedQuantity: number }[] }) => line.quantity - line.returns.reduce((total, row) => total + row.receivedQuantity, 0);
 
   return {
     /**
@@ -127,7 +175,7 @@ export function makeWarrantyService(database = prisma) {
         const id = randomUUID();
         await tx.warrantyClaim.create({ data: { id, ownerId, saleId, saleLineId: line.id, itemId: line.inventoryItemId, unitId: input.unitId ?? null, warrantyId: warranty?.id ?? null,
           customerReason: input.customerReason, outOfWarranty: !covered, outOfWarrantyReason: covered ? null : input.outOfWarrantyReason!, openedById: ownerId } });
-        await event(tx, ownerId, id, 1, "OPENED", null, "OPEN", input.customerReason, input.operationId);
+        await claimEvent(tx, ownerId, id, 1, "OPENED", null, "OPEN", input.customerReason, input.operationId);
         return result(tx, ownerId, id);
       });
     },
@@ -141,41 +189,7 @@ export function makeWarrantyService(database = prisma) {
         const sale = await lockSale(tx, ownerId, saleId);
         const claim = await lockClaim(tx, ownerId, saleId, claimId, input.expectedVersion);
         if (claim.status !== "OPEN") fail("CLAIM_NOT_OPEN");
-        const line = sale.lines.find(row => row.id === claim.saleLineId)!;
-        if (pending(line) <= 0) fail("CLAIM_LINE_RETURNED");
-        if (claim.unitId && !input.replacementUnitId) fail("REPLACEMENT_UNIT_REQUIRED");
-        if (!claim.unitId && input.replacementUnitId) fail("REPLACEMENT_UNIT_NOT_FOUND");
-        const [item] = await tx.$queryRaw<{ id: string; stock: number; damagedStock: number }[]>`SELECT id, stock, "damagedStock" FROM inventory_items WHERE id = ${claim.itemId} AND "userId" = ${ownerId} FOR UPDATE`;
-        let units = new Map<string, LockedUnit>();
-        if (claim.unitId) {
-          units = await lockUnits(tx, ownerId, [claim.unitId, input.replacementUnitId!]);
-          const given = units.get(input.replacementUnitId!);
-          if (!given || given.itemId !== claim.itemId) fail("REPLACEMENT_UNIT_NOT_FOUND");
-          if (given!.status !== "AVAILABLE") fail("REPLACEMENT_UNIT_NOT_AVAILABLE", { unitIds: [given!.id] });
-          if (units.get(claim.unitId)?.status !== "SOLD" || !line.units.some(unit => unit.unitId === claim.unitId)) fail("CLAIM_UNIT_CHANGED");
-        }
-        if (item!.stock < 1) fail("EXCHANGE_NO_STOCK", { stock: item!.stock });
-        const reason = input.reason ?? "Cambio por garantía";
-        const base = { itemId: claim.itemId, quantity: 1, reason, actorUserId: ownerId, origin: "WARRANTY", warrantyClaimId: claimId } as const;
-        await tx.inventoryMovement.create({ data: { ...base, key: `${input.operationId}:in`, type: "IN", bucket: "DAMAGED", previousStock: item!.damagedStock, resultingStock: item!.damagedStock + 1, delta: 1, unitId: claim.unitId } });
-        await tx.inventoryMovement.create({ data: { ...base, key: `${input.operationId}:out`, type: "OUT", bucket: "AVAILABLE", previousStock: item!.stock, resultingStock: item!.stock - 1, delta: -1, unitId: input.replacementUnitId ?? null } });
-        await tx.inventoryItem.update({ where: { id: claim.itemId }, data: { stock: { decrement: 1 }, damagedStock: { increment: 1 } } });
-        if (claim.unitId) {
-          const unitEvent = { reason, operationId: input.operationId, saleId, actorId: ownerId };
-          await moveUnit(tx, ownerId, units.get(claim.unitId)!, "DAMAGED", { ...unitEvent, action: "WARRANTY_RETURN" });
-          const given = units.get(input.replacementUnitId!)!;
-          await moveUnit(tx, ownerId, given, "SOLD", { ...unitEvent, action: "WARRANTY_EXCHANGE" });
-          await tx.saleLineUnit.updateMany({ where: { saleLineId: line.id, unitId: claim.unitId, releasedAt: null }, data: { releasedAt: new Date(), releaseKind: "WARRANTY_EXCHANGED" } });
-          await tx.saleLineUnit.create({ data: { ownerId, saleId, saleLineId: line.id, itemId: claim.itemId, unitId: given.id, imei1: given.imei1, imei2: given.imei2, serial: given.serial, unitCost: given.purchaseCost } });
-          // The phone given inherits the original end of warranty (contract 5.2).
-          if (claim.warrantyId) {
-            const original = await tx.saleLineWarranty.findUniqueOrThrow({ where: { id: claim.warrantyId } });
-            await tx.saleLineWarranty.create({ data: { id: randomUUID(), ownerId, saleId, saleLineId: line.id, itemId: claim.itemId, unitId: given.id, days: original.days, startsOn: original.startsOn,
-              endsOn: original.endsOn, claimId, replacesWarrantyId: original.id } });
-          }
-        }
-        await tx.warrantyClaim.update({ where: { id: claimId }, data: { status: "EXCHANGED", resolutionReason: input.reason ?? null, replacementUnitId: input.replacementUnitId ?? null, resolvedById: ownerId, resolvedAt: new Date() } });
-        await event(tx, ownerId, claimId, claim.version + 1, "EXCHANGED", "OPEN", "EXCHANGED", reason, input.operationId);
+        await exchangeClaim(tx, ownerId, sale, claim, input);
         return result(tx, ownerId, claimId);
       });
     },
@@ -185,8 +199,7 @@ export function makeWarrantyService(database = prisma) {
         await lockSale(tx, ownerId, saleId);
         const claim = await lockClaim(tx, ownerId, saleId, claimId, input.expectedVersion);
         if (claim.status !== "OPEN") fail("CLAIM_NOT_OPEN");
-        await tx.warrantyClaim.update({ where: { id: claimId }, data: { status: "REJECTED", resolutionReason: input.reason, resolvedById: ownerId, resolvedAt: new Date() } });
-        await event(tx, ownerId, claimId, claim.version + 1, "REJECTED", "OPEN", "REJECTED", input.reason, input.operationId);
+        await rejectClaim(tx, ownerId, claim, input);
         return result(tx, ownerId, claimId);
       });
     },
@@ -197,7 +210,7 @@ export function makeWarrantyService(database = prisma) {
         const claim = await lockClaim(tx, ownerId, saleId, claimId, input.expectedVersion);
         if (claim.status !== "EXCHANGED" && claim.status !== "REJECTED") fail("CLAIM_NOT_RESOLVED");
         await tx.warrantyClaim.update({ where: { id: claimId }, data: { status: "CLOSED", closedAt: new Date() } });
-        await event(tx, ownerId, claimId, claim.version + 1, "CLOSED", claim.status, "CLOSED", input.reason ?? "Reclamo cerrado", input.operationId);
+        await claimEvent(tx, ownerId, claimId, claim.version + 1, "CLOSED", claim.status, "CLOSED", input.reason ?? "Reclamo cerrado", input.operationId);
         return result(tx, ownerId, claimId);
       });
     },

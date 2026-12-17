@@ -29,8 +29,8 @@ test("the «Unidad» column of section 4 matches the buckets of I-4", () => {
     assert.ok(rule.from.every(status => bucketOf(status) === bucket.from), `${action}: from`);
     assert.equal(bucketOf(rule.to), bucket.to, `${action}: to`);
   }
-  assert.deepEqual(["RESERVED", "SOLD", "WRITTEN_OFF"].map(status => bucketOf(status as never)), [null, null, null], "reserved, sold and written off count in no bucket");
-  assert.deepEqual(unitCounts([{ status: "IN_REPAIR", count: 2 }, { status: "AVAILABLE", count: 1 }]), { available: 1, reserved: 0, sold: 0, damaged: 0, inRepair: 2, atSupplier: 0, writtenOff: 0 });
+  assert.deepEqual(["RESERVED", "SOLD", "WRITTEN_OFF", "IN_SERVICE"].map(status => bucketOf(status as never)), [null, null, null, null], "reserved, sold and written off count in no bucket");
+  assert.deepEqual(unitCounts([{ status: "IN_REPAIR", count: 2 }, { status: "AVAILABLE", count: 1 }]), { available: 1, reserved: 0, sold: 0, damaged: 0, inRepair: 2, atSupplier: 0, writtenOff: 0, inService: 0 });
 });
 
 test("UNIT warranty by condition: new 180, used or refurbished 30", () => {

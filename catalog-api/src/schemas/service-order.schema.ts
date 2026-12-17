@@ -2,7 +2,7 @@ import { z } from "zod";
 import { deviceText } from "./compatibility.schema";
 import { createCustomerSchema } from "./customer.schema";
 import { imeiSchema, serialSchema } from "./inventory-v2.schema";
-import { paymentAmount, paymentsField, paymentTermDays, salePaymentInputSchema } from "./sales.schema";
+import { DISCOUNT_REASON_CODES, paymentAmount, paymentsField, paymentTermDays, salePaymentInputSchema } from "./sales.schema";
 
 /** Servicio técnico, F4-2 (docs/service-contract.md). Amounts are whole COP as text; totals, numbers and statuses are never accepted from a client. */
 const keys = { operationId: z.uuid(), requestId: z.uuid().optional() };
@@ -39,10 +39,22 @@ export const createRepairOrderSchema = z.object({
 }).strict().refine(value => oneCustomer(value) && Boolean(value.customerId || value.customer), { path: ["customer"] });
 export const createQuickOrderSchema = z.object({ ...keys, type: z.literal("QUICK"), ...customer, workDescription: text(3, 1000), price: money, device: deviceSchema.nullable().optional() })
   .strict().refine(oneCustomer, { path: ["customer"] });
-export type CreateServiceOrder = z.infer<typeof createRepairOrderSchema> | z.infer<typeof createQuickOrderSchema>;
+/**
+ * F4-6: the device comes back for its warranty: of a repair delivered (`originOrderId`) or of a claim on a product sold (`claimId`, I-6). The customer and
+ * the device are the ones of where it comes from; only a claim of a sale without a customer may bring one. Outside its days, a repair needs a reason.
+ */
+export const createWarrantyOrderSchema = z.object({
+  ...keys, type: z.literal("WARRANTY"), originOrderId: z.uuid().optional(), claimId: z.uuid().optional(), expectedClaimVersion: z.number().int().min(1).optional(), ...customer, reportedFault: text(3, 1000), intakeNotes: optional(text(1, 2000)),
+  accessories: accessoriesSchema.default([]), accessoriesNote: optional(text(1, 300)), checklist: checklistSchema.default({}), unlock: unlockSchema.nullable().optional(),
+  confirmOutOfWarranty: z.boolean().optional(), outOfWarrantyReason: optional(text(3, 300)),
+}).strict().refine(value => Boolean(value.originOrderId) !== Boolean(value.claimId), { path: ["originOrderId"] })
+  .refine(value => oneCustomer(value) && (Boolean(value.claimId) || !(value.customerId || value.customer)), { path: ["customer"] });
+export type CreateServiceOrder = z.infer<typeof createRepairOrderSchema> | z.infer<typeof createQuickOrderSchema> | z.infer<typeof createWarrantyOrderSchema>;
 /** By its type, so that an error says the field and not «invalid union». */
-export const parseCreateServiceOrder = (body: unknown): CreateServiceOrder =>
-  (body as { type?: unknown } | null | undefined)?.type === "QUICK" ? createQuickOrderSchema.parse(body) : createRepairOrderSchema.parse(body);
+export const parseCreateServiceOrder = (body: unknown): CreateServiceOrder => {
+  const type = (body as { type?: unknown } | null | undefined)?.type;
+  return type === "QUICK" ? createQuickOrderSchema.parse(body) : type === "WARRANTY" ? createWarrantyOrderSchema.parse(body) : createRepairOrderSchema.parse(body);
+};
 
 export const stepServiceOrderSchema = z.object({ ...versioned, reason: optional(text(3, 300)) }).strict();
 export const quoteServiceOrderSchema = z.object({ ...versioned, repairPrice: money, diagnosticPrice: money.nullable().optional(), workDescription: optional(text(3, 1000)) }).strict();
@@ -54,6 +66,21 @@ export const rejectServiceOrderSchema = z.object({ ...versioned, reason: optiona
 export const cancelServiceOrderSchema = z.object({ ...versioned, reason: text(3, 300), parts: partDecisions }).strict();
 export const usePartSchema = z.object({ ...versioned, itemId: z.uuid(), quantity: z.number().int().min(1).max(9999) }).strict();
 export const returnPartSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
+/** F4-6: a product of the inventory. Its price is the one of today; the body may only lower it, with its reason (V-1), and say which one the owner was seeing. */
+export const addProductSchema = z.object({ ...versioned, itemId: z.uuid(), quantity: z.number().int().min(1).max(9999), billing: z.enum(["INCLUDED", "CHARGED"]), finalUnitPrice: money.optional(), expectedPrice: money.optional(),
+  discountReason: z.string().trim().min(3).max(200).optional(), discountReasonCode: z.enum(DISCOUNT_REASON_CODES).optional() }).strict()
+  .refine(value => value.billing === "CHARGED" || (value.finalUnitPrice === undefined && value.expectedPrice === undefined && !value.discountReason && !value.discountReasonCode), { path: ["finalUnitPrice"] });
+/** F4-6: to a colleague and back. `amount` null or absent: what they charged is not known yet. */
+export const sendColleagueSchema = z.object({ ...versioned, name: text(2, 120), note: optional(text(1, 300)), sentAt: z.iso.datetime({ offset: true }).optional() }).strict();
+export const returnColleagueSchema = z.object({ ...versioned, result: z.enum(["READY", "IN_REPAIR", "NOT_REPAIRABLE"]), amount: money.nullable().optional(), returnedAt: z.iso.datetime({ offset: true }).optional(), reason: optional(text(3, 300)) }).strict();
+export const colleagueCostSchema = z.object({ ...versioned, amount: money, reason: optional(text(3, 200)) }).strict();
+export const reminderSchema = z.object(versioned).strict();
+export const abandonSchema = z.object({ ...versioned, parts: partDecisions }).strict();
+const newProductSchema = z.object({ name: text(1, 160), price: money.nullable().optional(), internalUse: z.boolean().optional() }).strict();
+export const passToStockSchema = z.object({ ...versioned, mode: z.enum(["REENTRY", "UNIT", "QUANTITY"]), itemId: z.uuid().optional(), newProduct: newProductSchema.optional(), imei: optional(imeiSchema) }).strict()
+  .refine(value => value.mode === "REENTRY" ? !value.itemId && !value.newProduct : Boolean(value.itemId) !== Boolean(value.newProduct), { path: ["itemId"] })
+  .refine(value => value.mode === "QUANTITY" || !value.newProduct?.internalUse, { path: ["newProduct"] });
+export const stockOptionsSchema = z.object({ q: z.string().trim().max(160).default(""), kind: z.enum(["UNIT", "QUANTITY"]).default("UNIT"), imei: optional(imeiSchema) }).strict();
 export const partOptionsSchema = z.object({ q: z.string().trim().max(160).default("") }).strict();
 export const priceServiceOrderSchema = z.object({ ...versioned, repairPrice: money.optional(), diagnosticPrice: money.nullable().optional(), reason: optional(text(3, 300)) }).strict()
   .refine(value => value.repairPrice !== undefined || value.diagnosticPrice !== undefined, { path: ["repairPrice"] });
@@ -67,7 +94,13 @@ export const deviceServiceOrderSchema = z.object({ ...versioned, modelId: z.uuid
  * `customerCreditAmount`: other credit of the customer. `creditAmount`: the balance that stays as fiado, exact, as in Ventas.
  */
 export const deliverServiceOrderSchema = z.object({ ...versioned, payments: paymentsField.optional(), customerCreditAmount: paymentAmount.optional(), creditAmount: paymentAmount.optional(), confirmCreditLimit: z.boolean().optional(),
-  paymentTermDays: paymentTermDays.optional(), warrantyDays: z.number().int().min(0).max(3650).optional(), warrantyNote: optional(text(1, 300)) }).strict();
+  paymentTermDays: paymentTermDays.optional(), warrantyDays: z.number().int().min(0).max(3650).optional(), warrantyNote: optional(text(1, 300)),
+  /** F4-6: what happens with the claim of a product sold that could not be repaired. */
+  claim: z.discriminatedUnion("decision", [
+    z.object({ decision: z.literal("EXCHANGE"), replacementUnitId: z.uuid().optional(), reason: optional(text(3, 300)) }).strict(),
+    z.object({ decision: z.literal("REJECT"), reason: text(3, 300) }).strict(),
+    z.object({ decision: z.literal("LATER") }).strict(),
+  ]).optional() }).strict();
 export const advanceServiceOrderSchema = z.object({ ...versioned, advance }).strict();
 export const voidAdvanceSchema = z.object({ ...versioned, reason: text(3, 300) }).strict();
 export const deleteUnlockSchema = z.object(versioned).strict();
@@ -79,7 +112,7 @@ export const SERVICE_PAGE_SIZE = 25;
 export const serviceOrderListSchema = z.object({
   q: z.string().trim().max(160).transform(value => value.replace(/\s+/g, " ")).default(""),
   status: z.enum(["RECEIVED", "DIAGNOSING", "QUOTED", "APPROVED", "REJECTED", "IN_REPAIR", "AT_COLLEAGUE", "NOT_REPAIRABLE", "READY", "DELIVERED", "ABANDONED", "CANCELLED"]).optional(),
-  group: z.enum(["open", "inWorkshop", "toDiagnose", "waitingApproval", "inRepair", "ready", "toAbandon"]).optional(),
+  group: z.enum(["open", "inWorkshop", "toDiagnose", "waitingApproval", "inRepair", "atColleague", "ready", "toRemind", "toAbandon"]).optional(),
   type: z.enum(["REPAIR", "QUICK", "WARRANTY"]).optional(),
   page: z.string().regex(/^[1-9][0-9]{0,4}$/).transform(Number).pipe(z.number().max(10000)).default(1),
 }).strict().refine(value => !(value.status && value.group), { path: ["group"] });

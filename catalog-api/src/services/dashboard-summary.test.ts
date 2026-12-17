@@ -10,7 +10,7 @@ import { storeFilterWhere } from "./store-eligibility";
 const zero: RawSummary = {
   today: "2026-11-25", todaySales: "0", todayCount: 0, yesterdaySales: "0",
   month: { sales: "0", cost: "0", withoutCost: 0 }, previousMonth: { sales: "0", cost: "0" },
-  series: [], attention: { low: 0, out: 0, pending: 0, dueSoon: 0, overdue: 0 }, recent: [],
+  series: [], attention: { low: 0, out: 0, pending: 0, dueSoon: 0, overdue: 0, serviceRemind: 0, serviceAbandon: 0 }, recent: [],
   setup: { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false },
 };
 const at = new Date("2026-11-25T17:00:00.000Z");
@@ -29,7 +29,7 @@ test("new account: every figure in zero, setup false; expenses null only when no
   assert.deepEqual(summary.today, { date: "2026-11-25", salesTotal: "0", salesCount: 0, yesterdaySalesTotal: "0" });
   assert.deepEqual(summary.month, { salesTotal: "0", costOfSales: "0", salesWithoutCostCount: 0, expensesTotal: null, estimatedProfit: "0",
     previousMonth: { salesTotal: "0", expensesTotal: null, estimatedProfit: "0" } });
-  assert.deepEqual(summary.attention, { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0, scheduledDueSoonCount: 0, scheduledOverdueCount: 0 });
+  assert.deepEqual(summary.attention, { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0, scheduledDueSoonCount: 0, scheduledOverdueCount: 0, serviceRemindersCount: 0, serviceAbandonCount: 0 });
   assert.deepEqual(summary.salesSeries.map(p => p.total), Array(7).fill("0"));
   assert.deepEqual(summary.recent, []);
   assert.deepEqual(summary.setup, { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false });
@@ -76,7 +76,7 @@ test("raw rows are validated: money must be a decimal string, no extra keys, rec
 test("SQL: owner bound as a parameter in every owned table; fixed statements; expenses only with the module", async () => {
   const sql = dashboardSummarySql("owner-a", at, 30);
   assert.ok(!sql.sql.includes("owner-a"), "owner is never interpolated");
-  assert.equal(sql.values.filter(v => v === "owner-a").length, 10, "sales, returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2");
+  assert.equal(sql.values.filter(v => v === "owner-a").length, 12, "sales, returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2, devices not picked up ×2 (F4-6)");
   // C-8b: the step of the store is not in this SQL any more; readStoreSetup counts it with the rule of the store.
   assert.ok(!sql.sql.includes("'hasPublishedCatalog',") );
   // F4-3: a service has no stock to run out of, and the spare parts are counted in their own section.

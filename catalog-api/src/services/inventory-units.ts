@@ -2,8 +2,8 @@
 // sale service and the tests.
 import type { BucketAction, Bucket } from "./inventory-v2";
 
-export type UnitStatus = "AVAILABLE" | "RESERVED" | "SOLD" | "DAMAGED" | "IN_REPAIR" | "AT_SUPPLIER" | "WRITTEN_OFF";
-export const UNIT_STATUSES: UnitStatus[] = ["AVAILABLE", "RESERVED", "SOLD", "DAMAGED", "IN_REPAIR", "AT_SUPPLIER", "WRITTEN_OFF"];
+export type UnitStatus = "AVAILABLE" | "RESERVED" | "SOLD" | "DAMAGED" | "IN_REPAIR" | "AT_SUPPLIER" | "WRITTEN_OFF" | "IN_SERVICE";
+export const UNIT_STATUSES: UnitStatus[] = ["AVAILABLE", "RESERVED", "SOLD", "DAMAGED", "IN_REPAIR", "AT_SUPPLIER", "WRITTEN_OFF", "IN_SERVICE"];
 
 /** An IMEI as the database accepts it: 14 to 16 digits (15 = IMEI with its check digit, 16 = IMEISV, 14 = without the digit). */
 export const IMEI_PATTERN = /^[0-9]{14,16}$/;
@@ -37,7 +37,7 @@ export function repeatedIdentifier(units: { imei1: string; imei2?: string | null
   return null;
 }
 
-/** The bucket a unit counts in: AVAILABLE, DAMAGED (also IN_REPAIR) or AT_SUPPLIER; reserved, sold and written-off units count in none. */
+/** The bucket a unit counts in: AVAILABLE, DAMAGED (also IN_REPAIR) or AT_SUPPLIER; reserved, sold, in service (F4-6: sold, in the workshop for its warranty) and written-off units count in none. */
 export function bucketOf(status: UnitStatus): Bucket | null {
   if (status === "AVAILABLE") return "AVAILABLE";
   if (status === "DAMAGED" || status === "IN_REPAIR") return "DAMAGED";
@@ -63,5 +63,5 @@ export function unitCounts(rows: { status: UnitStatus; count: number }[]) {
   const counts = Object.fromEntries(UNIT_STATUSES.map(status => [status, 0])) as Record<UnitStatus, number>;
   for (const row of rows) counts[row.status] += row.count;
   return { available: counts.AVAILABLE, reserved: counts.RESERVED, sold: counts.SOLD, damaged: counts.DAMAGED, inRepair: counts.IN_REPAIR,
-    atSupplier: counts.AT_SUPPLIER, writtenOff: counts.WRITTEN_OFF };
+    atSupplier: counts.AT_SUPPLIER, writtenOff: counts.WRITTEN_OFF, inService: counts.IN_SERVICE };
 }

@@ -3,10 +3,12 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate } from "../middlewares/auth.middleware";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
-import { advanceServiceOrderSchema, approveServiceOrderSchema, deliverServiceOrderSchema, deviceServiceOrderSchema, voidAdvanceSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
+import { abandonSchema, addProductSchema, colleagueCostSchema, passToStockSchema, reminderSchema, returnColleagueSchema, sendColleagueSchema, stockOptionsSchema, advanceServiceOrderSchema, approveServiceOrderSchema, deliverServiceOrderSchema, deviceServiceOrderSchema, voidAdvanceSchema, cancelServiceOrderSchema, deleteUnlockSchema, intakeServiceOrderSchema, parseCreateServiceOrder, partOptionsSchema, priceServiceOrderSchema, rejectServiceOrderSchema, returnPartSchema, usePartSchema, quoteServiceOrderSchema, serviceNoteSchema, serviceOrderListSchema, servicePhotoSchema,
   serviceSettingsSchema, stepServiceOrderSchema, unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { makeServiceOrderService, type ServiceOrderService } from "../services/service-order.service";
 import { orderCode, ServiceOrderError } from "../services/service-orders";
+import { WARRANTY_ERRORS } from "../services/warranties";
+import { WarrantyError } from "../services/warranty.service";
 import { PaymentError } from "../services/sale-payment";
 import { generateServiceDeliveryPdf, generateServiceReceiptPdf } from "../services/service-receipt-pdf";
 import { loadCurrentQuotationLogo } from "../services/quotation-logo";
@@ -64,6 +66,41 @@ export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
   SERVICE_PART_RETURNED: [409, "Ese repuesto ya volvió a las existencias."],
   SERVICE_PARTS_PENDING: [409, "Se usaron repuestos en esta orden. Di de cada uno si vuelve a las existencias o si quedó instalado."],
   SERVICE_PARTS_CHANGED: [409, "Los repuestos de la orden cambiaron. Recárgala y vuelve a elegir."],
+  // F4-6: products of the inventory, colleague, warranties, reminders and abandoned devices.
+  SERVICE_PRODUCT_NOT_FOUND: [404, "No encontramos ese producto."],
+  SERVICE_PRODUCT_UNIT: [409, "Un equipo con IMEI no se agrega a una orden: véndelo en Vender, para que quede con su IMEI y su garantía."],
+  SERVICE_PRODUCT_SERVICE: [409, "Un servicio no se agrega como producto: su precio va en el de la reparación."],
+  SERVICE_PRODUCT_PART: [409, "Ese es un repuesto: agrégalo con «Agregar repuesto»."],
+  SERVICE_PRODUCT_ARCHIVED: [409, "Ese producto está archivado."],
+  SERVICE_PRODUCT_PRICE: [409, "Ese producto no tiene precio de venta. Ponle uno en Inventario, o agrégalo como incluido."],
+  SERVICE_PRODUCT_PRICE_CHANGED: [409, "El precio de ese producto cambió. Revisa el nuevo y vuelve a agregarlo."],
+  SERVICE_PRODUCT_REPEATED: [409, "Ese producto ya está en la orden para cobrar. Quítalo y agrégalo con la cantidad completa."],
+  SERVICE_PRODUCT_RETURNED: [409, "Ese producto ya volvió a las existencias."],
+  SERVICE_PRODUCT_WARRANTY: [409, "Una garantía no cobra nada: el producto solo puede ir incluido."],
+  PRICE_ABOVE_LIST: [409, "El precio final no puede superar el precio del producto."],
+  DISCOUNT_REASON_REQUIRED: [400, "Escribe o elige el motivo de la rebaja."],
+  SERVICE_COLLEAGUE_FIRST: [409, "El equipo está donde un colega. Registra su regreso antes de continuar."],
+  SERVICE_COLLEAGUE_NOT_FOUND: [409, "El equipo no está donde un colega. Recarga la orden."],
+  SERVICE_COLLEAGUE_DATE: [400, "Revisa la fecha: no puede ser futura ni anterior al paso previo de la orden."],
+  SERVICE_COLLEAGUE_COST_SAME: [409, "Ese ya es el valor que cobró el colega."],
+  SERVICE_COLLEAGUE_REASON: [400, "Escribe por qué cambias lo que cobró el colega."],
+  SERVICE_WARRANTY_ORIGIN: [409, "Solo una reparación entregada y terminada tiene garantía."],
+  SERVICE_WARRANTY_OPEN: [409, "Esa reparación ya tiene una garantía abierta."],
+  SERVICE_WARRANTY_CUSTOMER: [409, "La garantía es del mismo cliente de la reparación o de la venta: no se elige otro."],
+  SERVICE_OUT_OF_WARRANTY: [409, "La garantía de esa reparación ya venció o no tenía. Confirma que la recibes igual y escribe el motivo."],
+  SERVICE_CLAIM_DECISION: [409, "El equipo no se pudo reparar. Di qué pasa con el reclamo de garantía: cambio, rechazo o decidir después."],
+  SERVICE_CLAIM_REPAIRED: [409, "El equipo quedó reparado: el reclamo se cierra solo al entregarlo."],
+  SERVICE_CLAIM_NONE: [409, "Esta orden no viene de un reclamo de garantía."],
+  SERVICE_REMINDER_UNAVAILABLE: [409, "Solo se recuerda un equipo que está listo y cuyo cliente tiene teléfono."],
+  SERVICE_ABANDON_EARLY: [409, "Todavía no se cumplen los días para dejar el equipo como abandonado."],
+  SERVICE_STOCK_STATUS: [409, "Solo un equipo abandonado pasa a inventario."],
+  SERVICE_STOCK_DONE: [409, "Ese equipo ya pasó a inventario."],
+  SERVICE_STOCK_UNKNOWN: [409, "Ese equipo no está entre los que vendiste. Ingrésalo como equipo usado."],
+  SERVICE_STOCK_KNOWN: [409, "Ese equipo ya está en tu inventario. Elige «Volver a ingresarlo»."],
+  SERVICE_STOCK_UNIT_STATUS: [409, "Ese equipo no figura como vendido en tu inventario. Revísalo en Inventario antes de pasarlo."],
+  SERVICE_STOCK_IMEI: [400, "Escribe el IMEI del equipo, o pásalo por cantidad."],
+  SERVICE_STOCK_KIND: [409, "Ese producto se maneja de otra forma. Elige otro o crea uno nuevo."],
+  UNIT_IDENTIFIER_TAKEN: [409, "Ese IMEI o serial ya está en otro equipo de tu inventario."],
   SERVICE_NOTE_NOT_FOUND: [404, "No encontramos esa nota en la orden."],
   SERVICE_NOTE_ANNULLED: [409, "Esa nota ya está anulada. Recarga la orden para ver la que la reemplaza."],
   SERVICE_PHOTO_NOT_FOUND: [404, "No encontramos esa foto en la orden."],
@@ -120,12 +157,14 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
       if (error instanceof z.ZodError) return query ? send(res, "INVALID_SERVICE_QUERY") : send(res, "INVALID_SERVICE_INPUT", { fields: [...new Set(error.issues.map(issue => issue.path.filter(key => typeof key === "string").join(".")).filter(Boolean))] });
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
       if (error instanceof ServiceSecretError) return send(res, error.code);
+      // F4-6: the claim of a product sold, with the messages of Ventas.
+      if (error instanceof WarrantyError && WARRANTY_ERRORS[error.code]) return res.status(WARRANTY_ERRORS[error.code]![0]).json({ error: error.code, message: WARRANTY_ERRORS[error.code]![1], ...error.details });
       if (error instanceof ServiceOrderError && SERVICE_ORDER_ERRORS[error.code]) return send(res, error.code, error.details, error.text);
       // F4-5: the rules of the money (sale-payment.ts) are plain errors with their code; some carry figures.
       if (error instanceof Error && !error.message.startsWith("SERVICE_") && Object.hasOwn(SERVICE_ORDER_ERRORS, error.message)) return send(res, error.message, error instanceof PaymentError && error.details ? error.details : {});
       // A rule of the database that the ones above did not foresee: the owner reads a clear answer, and the log keeps the class and the code.
       const errorId = logServerError("service_order_error", error, req);
-      if (error instanceof Error && /\bSERVICE_(ORDER|SETTINGS|ADVANCE)_[A-Z]|\bCUSTOMER_CREDIT_[A-Z]|\bservice_\w+_check\b/.test(error.message)) return send(res, "SERVICE_ORDER_REFUSED", { errorId });
+      if (error instanceof Error && /\bSERVICE_(ORDER|SETTINGS|ADVANCE|COST)_[A-Z]|\bCUSTOMER_CREDIT_[A-Z]|\bservice_\w+_check\b/.test(error.message)) return send(res, "SERVICE_ORDER_REFUSED", { errorId });
       return res.status(500).json({ error: "SERVICE_UNAVAILABLE", message: "No se pudo completar la operación. Puedes reintentar.", errorId });
     }
   };
@@ -176,6 +215,18 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
   router.get("/service-orders/:id/part-options", authentication, route((owner, req) => service.partOptions(owner, id(req), partOptionsSchema.parse(req.query).q), true));
   router.post("/service-orders/:id/parts", authentication, route(async (owner, req) => answer(await service.usePart(owner, id(req), usePartSchema.parse(req.body)))));
   router.post("/service-orders/:id/parts/:costId/return", authentication, route(async (owner, req) => answer(await service.returnPart(owner, id(req), String(req.params.costId), returnPartSchema.parse(req.body)))));
+
+  // F4-6: products of the inventory, colleague, reminders and abandoned devices. A warranty is received as any other order (POST /service-orders).
+  router.get("/service-orders/:id/product-options", authentication, route((owner, req) => service.productOptions(owner, id(req), partOptionsSchema.parse(req.query).q), true));
+  router.post("/service-orders/:id/products", authentication, route(async (owner, req) => answer(await service.addProduct(owner, id(req), addProductSchema.parse(req.body)))));
+  router.post("/service-orders/:id/products/:costId/return", authentication, route(async (owner, req) => answer(await service.returnProduct(owner, id(req), String(req.params.costId), returnPartSchema.parse(req.body)))));
+  router.post("/service-orders/:id/colleague", authentication, route(async (owner, req) => answer(await service.sendColleague(owner, id(req), sendColleagueSchema.parse(req.body)))));
+  router.post("/service-orders/:id/colleague/return", authentication, route(async (owner, req) => answer(await service.returnColleague(owner, id(req), returnColleagueSchema.parse(req.body)))));
+  router.post("/service-orders/:id/colleague/:costId/cost", authentication, route(async (owner, req) => answer(await service.colleagueCost(owner, id(req), String(req.params.costId), colleagueCostSchema.parse(req.body)))));
+  router.post("/service-orders/:id/reminders", authentication, route(async (owner, req) => answer(await service.remind(owner, id(req), reminderSchema.parse(req.body)))));
+  router.post("/service-orders/:id/abandon", authentication, route(async (owner, req) => answer(await service.abandon(owner, id(req), abandonSchema.parse(req.body)))));
+  router.get("/service-orders/:id/stock-options", authentication, route((owner, req) => service.stockOptions(owner, id(req), stockOptionsSchema.parse(req.query)), true));
+  router.post("/service-orders/:id/stock", authentication, route(async (owner, req) => answer(await service.toStock(owner, id(req), passToStockSchema.parse(req.body)))));
 
   router.put("/service-orders/:id/unlock", authentication, route(async (owner, req) => answer(await service.saveUnlock(owner, id(req), unlockServiceOrderSchema.parse(req.body)))));
   router.post("/service-orders/:id/unlock/delete", authentication, route(async (owner, req) => answer(await service.deleteUnlock(owner, id(req), deleteUnlockSchema.parse(req.body)))));

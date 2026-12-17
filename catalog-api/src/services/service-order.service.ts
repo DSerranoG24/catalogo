@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
-import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type abandonSchema, type addProductSchema, type colleagueCostSchema, type passToStockSchema, type reminderSchema, type returnColleagueSchema, type sendColleagueSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
   type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
@@ -13,7 +13,12 @@ import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inventory-v2.repository";
 import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
-import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isFinal, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, productsPay, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { backFromColleague, correctColleagueCost, sendToColleague } from "./service-order-colleague";
+import { REMINDER_DAYS, toAbandonSql, toRemindSql, waitingView } from "./service-order-pending";
+import { addProduct, productOptions } from "./service-order-products";
+import { passToStock, stockOptions } from "./service-order-stock";
+import { type ClaimDecision, claimToWorkshop, endClaim, lockOrderClaim, warrantyInclude, warrantySource } from "./service-order-warranty";
 import { costsView, partOptions, returnPart, settleParts, touch, usePart, type PartDecision } from "./service-order-parts";
 import { chargeOrder, moneyView, monthProfit, recordAdvance, voidAdvance } from "./service-order-charge";
 import type { ServiceDeliveryReceipt, ServiceReceipt } from "./service-receipt-pdf";
@@ -34,7 +39,7 @@ const amount = (value: bigint | null) => value === null ? null : value.toString(
 const iso = (value: Date | null) => value?.toISOString() ?? null;
 const PHOTO_LIMIT = 8;
 /** Version 1 is an account that never saved its settings (it may have no row, or the one its first order created for the numbers). */
-const SETTINGS_DEFAULTS = { printedTerms: null as string | null, reminderDays: 15, abandonDays: 90, allowCredit: false, version: 1 };
+const SETTINGS_DEFAULTS = { printedTerms: null as string | null, reminderDays: REMINDER_DAYS, abandonDays: 90, allowCredit: false, version: 1 };
 
 type Step = z.infer<typeof stepServiceOrderSchema>;
 type Operation = { operationId: string; requestId?: string };
@@ -43,11 +48,11 @@ const imeiWarning = (imei: string | null | undefined, done: string) => imei && i
 
 export function makeServiceOrderService(database = prisma, secret: ReturnType<typeof makeServiceSecret> = serviceSecret) {
   /** One idempotent write. `input` is what the hash covers: never the password of a device (a PIN is guessed from its hash). */
-  async function write(ownerId: string, resourceKind: string, resourceId: string, input: Operation, work: (tx: Tx, dictionary: EventDraft[]) => Promise<Record<string, unknown>>, newModel = false) {
+  async function write(ownerId: string, resourceKind: string, resourceId: string, input: Operation, work: (tx: Tx, dictionary: EventDraft[]) => Promise<Record<string, unknown>>, locks: "account" | "money" | "money-group" = "account") {
     const requestHash = createHash("sha256").update(canonicalRequest({ resourceKind, resourceId, input: jsonSafe(input) })).digest("hex");
     return database.$transaction(async tx => {
-      // A brand or a model by name: also the locks of the dictionary, in the order of Inventario (Agents.md), before the receipt.
-      if (newModel) await lockInventoryWrite(tx, ownerId, "money-group"); else await lockAccountForMoney(tx, ownerId);
+      // A brand or a model by name: also the locks of the dictionary, in the order of Inventario (Agents.md), before the receipt. With an IMEI that enters: the one of the identities.
+      if (locks === "account") await lockAccountForMoney(tx, ownerId); else await lockInventoryWrite(tx, ownerId, locks);
       const prior = await tx.compatibilityOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
       if (prior) {
         if (prior.requestHash !== requestHash || prior.resourceKind !== resourceKind || prior.resourceId !== resourceId || !isReceiptRef(prior.responseSnapshot)) return fail("IDEMPOTENCY_CONFLICT");
@@ -73,6 +78,14 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     if (found.customerId) await tx.$queryRaw`SELECT id FROM customers WHERE id = ${found.customerId} AND "ownerId" = ${ownerId} FOR UPDATE`;
     return lockOrder(tx, ownerId, id, expectedVersion);
   }
+  /** The end of an order: also the sale and the claim of a warranty, between the customer and the order (Agents.md). */
+  async function lockToEnd(tx: Tx, ownerId: string, id: string, expectedVersion: number) {
+    const found = await tx.serviceOrder.findFirst({ where: { id, ownerId }, select: { customerId: true, warrantyClaimId: true } });
+    if (!found) return fail("SERVICE_ORDER_NOT_FOUND");
+    if (found.customerId) await tx.$queryRaw`SELECT id FROM customers WHERE id = ${found.customerId} AND "ownerId" = ${ownerId} FOR UPDATE`;
+    const claim = await lockOrderClaim(tx, ownerId, found.warrantyClaimId);
+    return { order: await lockOrder(tx, ownerId, id, expectedVersion), claim };
+  }
   const event = (tx: Tx, ownerId: string, orderId: string, operationId: string, data: Pick<Prisma.ServiceOrderEventUncheckedCreateInput, "action" | "statusVersion" | "fromStatus" | "toStatus" | "reason" | "changes">) =>
     tx.serviceOrderEvent.create({ data: { ...data, ownerId, orderId, operationId, actorId: ownerId } });
   const receipt = (order: Pick<ServiceOrder, "id" | "status" | "version">) => ({ orderId: order.id, status: order.status, version: order.version });
@@ -86,11 +99,13 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
   }
   async function step(ownerId: string, id: string, kind: string, to: ServiceOrderStatus, input: Step, data: (order: ServiceOrder) => Prisma.ServiceOrderUncheckedUpdateInput = () => ({}), settle?: { parts: PartDecision[]; reason: string }) {
     const { idempotent } = await write(ownerId, `SERVICE_ORDER_${kind}`, id, input, async tx => {
-      const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+      const { order, claim } = to === "CANCELLED" ? await lockToEnd(tx, ownerId, id, input.expectedVersion) : { order: await lockOrder(tx, ownerId, id, input.expectedVersion), claim: null };
       assertTransition(order, to);
       // F4-3: before the change of status: a cancelled order takes no more movements.
       if (settle) await settleParts(tx, order, input.operationId, settle.parts, settle.reason);
-      return receipt(await move(tx, order, to, input.operationId, data(order), input.reason ?? null));
+      const after = await move(tx, order, to, input.operationId, data(order), input.reason ?? null);
+      await endClaim(tx, after, claim, input.operationId);
+      return receipt(after);
     });
     return { order: await detail(ownerId, id), idempotent };
   }
@@ -103,19 +118,26 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { name: true } } } },
       photos: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
       costs: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { item: { select: { name: true, sku: true } } } },
+      ...warrantyInclude, stockItem: { select: { id: true, name: true, productId: true } }, followUps: { where: { type: "WARRANTY" }, orderBy: { number: "desc" }, select: { id: true, number: true, status: true } },
     } });
     if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
+    const reminderDays = (await settingsRow(tx, ownerId))?.reminderDays ?? SETTINGS_DEFAULTS.reminderDays, claim = order.warrantyClaim;
     return {
-      id: order.id, number: order.number, code: orderCode(order.number), type: order.type, status: order.status, version: order.version, nextStatuses: nextStatuses(order.type, order.status),
+      id: order.id, number: order.number, code: orderCode(order.number), type: order.type, status: order.status, version: order.version, nextStatuses: nextStatuses(order.type, order.status, isToAbandon(order)),
       customer: order.customerId ? { id: order.customerId, name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
       device: { brandId: order.deviceBrandId, brand: order.deviceBrandLabel, modelId: order.deviceModelId, model: order.deviceModelLabel, color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
       reportedFault: order.reportedFault, intakeNotes: order.intakeNotes, accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: order.intakeChecklist, workDescription: order.workDescription,
-      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(customerPays(order)), outcome: order.outcome,
+      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(customerPays(order, productsPay(order.costs))), outcome: order.outcome,
       // F4-3: the costs are only for the owner: nothing of this is for the customer's receipt.
       ...costsView(order, order.costs),
       // F4-5: the advances, what was charged (null without a charge) and the credit of the customer that is not reserved.
       ...await moneyView(tx, order),
       warranty: { days: order.warrantyDays, note: order.warrantyNote, endsOn: order.warrantyEndsOn?.toISOString().slice(0, 10) ?? null },
+      // F4-6: where a warranty comes from, the ones this repair had, how long the device has been waiting and the product it became.
+      origin: order.originOrder ? { orderId: order.originOrder.id, code: orderCode(order.originOrder.number), warrantyEndsOn: order.originOrder.warrantyEndsOn?.toISOString().slice(0, 10) ?? null } : null,
+      claim: claim ? { id: claim.id, saleId: claim.saleId, status: claim.status, version: claim.version, itemId: claim.itemId, unitId: claim.unitId, product: claim.saleLine.itemName } : null,
+      outOfWarranty: order.outOfWarranty, outOfWarrantyReason: order.outOfWarrantyReason, followUps: order.followUps.map(row => ({ id: row.id, code: orderCode(row.number), status: row.status, open: !isFinal(row.status) })),
+      waiting: waitingView(order, reminderDays), stock: order.stockItem ? { itemId: order.stockItem.id, productId: order.stockItem.productId, unitId: order.stockUnitId, name: order.stockItem.name } : null,
       approval: order.approvedAt ? { method: order.approvalMethod, approvedAt: iso(order.approvedAt), note: order.approvalNote } : null,
       cancelReason: order.cancelReason, abandonDays: order.abandonDays, toAbandon: isToAbandon(order), hasUnlockCode: order.unlockSecret !== null,
       // F4-4: what the receipt and the messages say of the business: the copy of the day of the reception.
@@ -130,7 +152,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
   }
 
   /** An existing customer of the account, or a new one in this same transaction. */
-  async function customerFor(tx: Tx, ownerId: string, input: CreateServiceOrder) {
+  async function customerFor(tx: Tx, ownerId: string, input: Pick<CreateServiceOrder, "customer" | "customerId">, kept = false) {
     if (input.customer) {
       const { fullName, phone, email, address, notes } = input.customer;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"customer-phone-v1:" + ownerId}), hashtext(${phone}))`;
@@ -142,11 +164,18 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     const customer = await tx.customer.findFirst({ where: { id: input.customerId, ownerId } });
     if (!customer) return fail("CUSTOMER_NOT_FOUND");
     if (customer.anonymizedAt) fail("CUSTOMER_ANONYMIZED");
-    if (customer.archivedAt) fail("CUSTOMER_ARCHIVED");
+    if (customer.archivedAt && !kept) fail("CUSTOMER_ARCHIVED");
     return { customer, repeated: false };
   }
+  /** F4-6: the customer of a warranty is the one of the repair or of the sale, also if it was archived since. */
+  async function warrantyCustomer(tx: Tx, ownerId: string, input: Extract<CreateServiceOrder, { type: "WARRANTY" }>) {
+    const from = input.originOrderId ? await tx.serviceOrder.findFirst({ where: { id: input.originOrderId, ownerId }, select: { customerId: true } })
+      : await tx.sale.findFirst({ where: { userId: ownerId, warrantyClaims: { some: { id: input.claimId!, ownerId } } }, select: { customerId: true } });
+    if (from?.customerId && (input.customerId || input.customer)) fail("SERVICE_WARRANTY_CUSTOMER");
+    return from?.customerId ? customerFor(tx, ownerId, { customerId: from.customerId }, true) : customerFor(tx, ownerId, input);
+  }
   /** The model of the dictionary, with a copy of its names: renaming it later does not change the order. */
-  async function deviceFor(tx: Tx, ownerId: string, device: CreateServiceOrder["device"], dictionary: EventDraft[]) {
+  async function deviceFor(tx: Tx, ownerId: string, device: Exclude<CreateServiceOrder, { type: "WARRANTY" }>["device"], dictionary: EventDraft[]) {
     if (!device) return {};
     let modelId = device.modelId;
     if (!modelId) {
@@ -171,7 +200,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     /** F4-4: the data of «Comprobante de recibido», one by one: the password, the notes and the costs are not even read. `logo`: the current one, as in the quotations. */
     async receiptData(ownerId: string, id: string): Promise<{ receipt: ServiceReceipt; logo: string | null }> {
       const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { type: true, number: true, createdAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true, termsSnapshot: true, abandonDays: true,
-        customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true,
+        customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true, ...warrantyInclude,
         events: { where: { action: { in: ["INTAKE_EDITED", "DEVICE_CORRECTED"] } }, orderBy: { createdAt: "desc" }, select: { createdAt: true, changes: true } } } });
       if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
       if (order.type === "QUICK") fail("SERVICE_RECEIPT_UNAVAILABLE");
@@ -180,14 +209,15 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       return { logo: (await datosDelNegocio(ownerId, database)).logoUrl, receipt: {
         number: order.number, receivedAt: order.createdAt, correctedAt: corrected?.createdAt ?? null, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
         terms: order.termsSnapshot, abandonDays: order.abandonDays, customer: { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot },
-        device: { name: [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" "), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
+        warrantyOf: warrantyOf(order), device: { name: deviceName(order), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
         accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: (order.intakeChecklist ?? {}) as Record<string, string>, reportedFault: order.reportedFault, diagnosticPrice: order.diagnosticPrice } };
     },
     /** F4-5: «Comprobante de entrega», one by one too: the payments and the balance as they are now. The internal notes are not even read. */
     async deliveryData(ownerId: string, id: string): Promise<{ receipt: ServiceDeliveryReceipt; logo: string | null }> {
       return database.$transaction(async tx => {
         const order = await tx.serviceOrder.findFirst({ where: { id, ownerId }, select: { id: true, ownerId: true, customerId: true, number: true, type: true, status: true, outcome: true, total: true, createdAt: true, deliveredAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true,
-          customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, reportedFault: true, workDescription: true, warrantyDays: true, warrantyNote: true, warrantyEndsOn: true,
+          customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, reportedFault: true, workDescription: true, warrantyDays: true, warrantyNote: true, warrantyEndsOn: true, ...warrantyInclude,
+          costs: { where: { kind: "PRODUCT", restockedAt: null }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { billing: true, quantity: true, unitPrice: true, unitDiscount: true, restockedAt: true, item: { select: { name: true } } } },
           notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, visibility: true } } } });
         if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
         if (order.status !== "DELIVERED") fail("SERVICE_DELIVERY_RECEIPT_UNAVAILABLE");
@@ -197,44 +227,52 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         return { logo: (await datosDelNegocio(ownerId, tx)).logoUrl, receipt: {
           number: order.number, receivedAt: order.createdAt, deliveredAt: order.deliveredAt!, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
           customer: order.customerId ? { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
-          device: order.deviceModelLabel ? { name: [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" "), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial } : null,
-          reportedFault: order.reportedFault, workDescription: order.workDescription, repaired: order.outcome === "REPAIRED", notes: notes.map(note => note.body), total: order.total ?? 0n,
+          warrantyOf: warrantyOf(order), device: deviceName(order) ? { name: deviceName(order), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial } : null,
+          reportedFault: order.reportedFault, workDescription: order.workDescription, repaired: order.outcome === "REPAIRED", notes: notes.map(note => note.body), service: order.total ?? 0n, total: (order.total ?? 0n) + productsPay(order.costs),
+          included: order.costs.filter(row => row.billing === "INCLUDED").map(row => ({ name: row.item!.name, quantity: row.quantity! })),
+          products: order.costs.filter(row => row.billing === "CHARGED").map(row => ({ name: row.item!.name, quantity: row.quantity!, total: productsPay([row]) })),
           payments: charge?.payments.map(row => ({ label: row.label, amount: BigInt(row.amount), at: new Date(row.createdAt) })) ?? [], balance: BigInt(charge?.balance ?? 0), dueDate: charge?.dueDate ?? null, returned: charge?.status === "RETURNED",
           warranty: order.warrantyEndsOn ? { days: order.warrantyDays, endsOn: order.warrantyEndsOn.toISOString().slice(0, 10), note: order.warrantyNote } : null } };
       }, { isolationLevel: "RepeatableRead", timeout: 15000 });
     },
     async list(ownerId: string, query: ServiceOrderListQuery) {
       // Each order has its own days, so the ones past them are asked first.
-      const late = query.group === "toAbandon" ? (await database.$queryRaw<{ id: string }[]>`SELECT id FROM service_orders WHERE "ownerId" = ${ownerId} AND status = 'READY'
-        AND "readyAt" + make_interval(days => "abandonDays") <= (now() AT TIME ZONE 'UTC')`).map(row => row.id) : null;
+      const waiting = query.group === "toAbandon" ? toAbandonSql : query.group === "toRemind" ? toRemindSql : null;
+      const late = waiting && (await database.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT o.id FROM service_orders o WHERE o."ownerId" = ${ownerId} AND ${waiting}`)).map(row => row.id);
+      const reminderDays = (await settingsRow(database, ownerId))?.reminderDays ?? SETTINGS_DEFAULTS.reminderDays;
       const rows = await database.serviceOrder.findMany({
         where: { ...serviceOrderWhere(ownerId, query), ...(late ? { id: { in: late } } : {}) }, orderBy: { number: "desc" }, skip: (query.page - 1) * SERVICE_PAGE_SIZE, take: SERVICE_PAGE_SIZE + 1,
         // Named one by one: the password is not even read for a list.
         select: { id: true, number: true, type: true, status: true, version: true, customerId: true, customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true,
-          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true, abandonDays: true },
+          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true, abandonDays: true, lastReminderAt: true, ...warrantyInclude,
+          costs: { where: { OR: [{ billing: "CHARGED", restockedAt: null }, { kind: "COLLEAGUE", returnedAt: null }] }, select: { billing: true, quantity: true, unitPrice: true, unitDiscount: true, restockedAt: true, colleagueName: true } } },
       });
       return {
         orders: rows.slice(0, SERVICE_PAGE_SIZE).map(row => ({ id: row.id, number: row.number, code: orderCode(row.number), type: row.type, status: row.status, version: row.version,
           customer: row.customerId ? { id: row.customerId, name: row.customerNameSnapshot, phone: row.customerPhoneSnapshot } : null, device: { brand: row.deviceBrandLabel, model: row.deviceModelLabel, color: row.deviceColor },
-          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), customerPays: amount(customerPays(row)), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt), toAbandon: isToAbandon(row) })),
+          // F4-6: the product of a claim, who has the device and how long it has been waiting.
+          product: row.warrantyClaim?.saleLine.itemName ?? null, colleague: row.status === "AT_COLLEAGUE" ? row.costs.find(cost => cost.colleagueName)?.colleagueName ?? null : null, waiting: waitingView(row, reminderDays),
+          reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), customerPays: amount(customerPays(row, productsPay(row.costs))), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt), toAbandon: isToAbandon(row) })),
         page: query.page, pageSize: SERVICE_PAGE_SIZE, hasMore: rows.length > SERVICE_PAGE_SIZE,
       };
     },
-    /** The cards and filters of the design. `toAbandon` is part of `ready`, and `atColleague` of `inWorkshop`. `monthProfit`: «Ganancia del mes», with the same rules as Inicio. */
+    /** The cards and filters of the design. `toAbandon` and `toRemind` are part of `ready`, and `atColleague` of `inWorkshop`. `monthProfit`: «Ganancia del mes», with the same rules as Inicio. */
     async summary(ownerId: string) {
-      const rows = await database.$queryRaw<{ status: ServiceOrderStatus; total: number; late: number }[]>`SELECT status::text AS status, count(*)::int AS total,
-        (count(*) FILTER (WHERE status = 'READY' AND "readyAt" + make_interval(days => "abandonDays") <= (now() AT TIME ZONE 'UTC')))::int AS late FROM service_orders WHERE "ownerId" = ${ownerId} GROUP BY status`;
+      const rows = await database.$queryRaw<{ status: ServiceOrderStatus; total: number; late: number; remind: number }[]>(Prisma.sql`SELECT o.status::text AS status, count(*)::int AS total,
+        (count(*) FILTER (WHERE ${toAbandonSql}))::int AS late, (count(*) FILTER (WHERE ${toRemindSql}))::int AS remind FROM service_orders o WHERE o."ownerId" = ${ownerId} GROUP BY o.status`);
       const of = (list: readonly ServiceOrderStatus[]) => rows.filter(row => list.includes(row.status)).reduce((total, row) => total + row.total, 0);
       const { toDiagnose, waitingApproval, inRepair, atColleague, ready } = STATUS_GROUPS;
       return { open: of(OPEN_STATUSES), inWorkshop: of(WORKSHOP_STATUSES), atColleague: of(atColleague), toDiagnose: of(toDiagnose), waitingApproval: of(waitingApproval), inRepair: of(inRepair),
-        ready: of(ready), toAbandon: rows.reduce((total, row) => total + row.late, 0), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]), monthProfit: await monthProfit(database, ownerId) };
+        ready: of(ready), toAbandon: rows.reduce((total, row) => total + row.late, 0), toRemind: rows.reduce((total, row) => total + row.remind, 0), delivered: of(["DELIVERED"]), abandoned: of(["ABANDONED"]), cancelled: of(["CANCELLED"]), monthProfit: await monthProfit(database, ownerId) };
     },
 
     async create(ownerId: string, input: CreateServiceOrder) {
-      const unlock = input.type === "REPAIR" ? input.unlock ?? null : null, warnings: { code: string; message: string }[] = [];
-      const hashed: Operation = input.type === "REPAIR" ? { ...input, unlock: unlock !== null } as Operation : input;
+      const unlock = input.type !== "QUICK" ? input.unlock ?? null : null, warnings: { code: string; message: string }[] = [];
+      const hashed = { ...input, ...(input.type === "QUICK" ? {} : { unlock: unlock !== null }) } as Operation;
       const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_CREATE", ownerId, hashed, async (tx, dictionary) => {
-        const { customer, repeated } = await customerFor(tx, ownerId, input), device = await deviceFor(tx, ownerId, input.device, dictionary);
+        const { customer, repeated } = input.type === "WARRANTY" ? await warrantyCustomer(tx, ownerId, input) : await customerFor(tx, ownerId, input);
+        // F4-6: the device of a warranty is the one that was repaired or sold.
+        const source = input.type === "WARRANTY" ? await warrantySource(tx, ownerId, input) : null, device = input.type === "WARRANTY" ? source!.data : await deviceFor(tx, ownerId, input.device, dictionary);
         const business = await datosDelNegocio(ownerId, tx), id = randomUUID();
         // In the same transaction: if the order fails, its number goes back.
         const [counter] = await tx.$queryRaw<{ number: number; abandonDays: number; printedTerms: string | null }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, CURRENT_TIMESTAMP)
@@ -242,20 +280,21 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         const order = await tx.serviceOrder.create({ data: {
           id, ownerId, createdById: ownerId, number: counter!.number, type: input.type, ...device,
           ...(customer ? { customerId: customer.id, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone } : {}),
-          ...(input.type === "REPAIR"
+          ...(input.type !== "QUICK"
             ? { reportedFault: input.reportedFault, intakeNotes: input.intakeNotes ?? null, accessories: input.accessories, accessoriesNote: input.accessoriesNote ?? null, intakeChecklist: input.checklist,
-              diagnosticPrice: input.diagnosticPrice ?? null, unlockSecret: unlock ? sealed(ownerId, id, unlock) : null }
+              diagnosticPrice: input.type === "REPAIR" ? input.diagnosticPrice ?? null : null, unlockSecret: unlock ? sealed(ownerId, id, unlock) : null }
             : { workDescription: input.workDescription, repairPrice: input.price }),
           abandonDays: counter!.abandonDays, termsSnapshot: counter!.printedTerms,
           sellerNameSnapshot: business.name.slice(0, 100) || null, sellerPhoneSnapshot: (business.phone ?? business.whatsappPhone)?.slice(0, 30) ?? null, sellerAddressSnapshot: business.address?.slice(0, 250) ?? null, sellerNitSnapshot: business.nit?.slice(0, 30) ?? null,
         } });
         await event(tx, ownerId, id, input.operationId, { action: "STATUS", statusVersion: 1, toStatus: "RECEIVED" });
         if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
+        if (source?.claim) await claimToWorkshop(tx, order, source.claim, input.operationId);
         if (input.type === "REPAIR" && input.advance) await recordAdvance(tx, order, input.operationId, input.advance);
         if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
-        warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
+        if (input.type !== "WARRANTY") warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
         return receipt(order);
-      }, Boolean(input.device && !input.device.modelId));
+      }, input.type !== "WARRANTY" && input.device && !input.device.modelId ? "money-group" : "account");
       return { order: await detail(ownerId, refText(ref, "orderId")), warnings, idempotent };
     },
 
@@ -311,7 +350,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         const after = await tx.serviceOrder.update({ where: { id }, data });
         await event(tx, ownerId, id, input.operationId, { action: "DEVICE_CORRECTED", changes: changes as Prisma.InputJsonObject });
         return receipt(after);
-      }, !input.modelId);
+      }, input.modelId ? "account" : "money-group");
       return { order: await detail(ownerId, id), idempotent };
     },
 
@@ -356,6 +395,99 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         assertOpen(order);
         return { ...receipt(await returnPart(tx, order, costId, input.reason)), costId };
       });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+
+    // ---- F4-6: products of the inventory (service-order-products.ts) ----
+    async productOptions(ownerId: string, id: string, q: string) {
+      return database.$transaction(async tx => productOptions(tx, await tx.serviceOrder.findFirst({ where: { id, ownerId } }) ?? fail("SERVICE_ORDER_NOT_FOUND"), q), { isolationLevel: "RepeatableRead" });
+    },
+    async addProduct(ownerId: string, id: string, input: z.infer<typeof addProductSchema>) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_PRODUCT", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        const { after, costId } = await addProduct(tx, order, input);
+        return { ...receipt(after), costId };
+      });
+      return { order: await detail(ownerId, id), costId: refText(ref, "costId"), idempotent };
+    },
+    async returnProduct(ownerId: string, id: string, costId: string, input: z.infer<typeof returnPartSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_PRODUCT_RETURN", costId, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        return { ...receipt(await returnPart(tx, order, costId, input.reason, "PRODUCT")), costId };
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+
+    // ---- F4-6: a colleague (service-order-colleague.ts) ----
+    async sendColleague(ownerId: string, id: string, input: z.infer<typeof sendColleagueSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_COLLEAGUE", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertTransition(order, "AT_COLLEAGUE");
+        await sendToColleague(tx, order, input);
+        return receipt(await move(tx, order, "AT_COLLEAGUE", input.operationId));
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+    /** It comes back ready, to go on with it here, or without repair; with what they charged, also if they could not repair it. */
+    async returnColleague(ownerId: string, id: string, input: z.infer<typeof returnColleagueSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_COLLEAGUE_RETURN", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        if (order.status !== "AT_COLLEAGUE") fail("SERVICE_COLLEAGUE_NOT_FOUND");
+        await backFromColleague(tx, order, input);
+        return receipt(await move(tx, order, input.result, input.operationId, {}, input.reason ?? null));
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+    async colleagueCost(ownerId: string, id: string, costId: string, input: z.infer<typeof colleagueCostSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_COLLEAGUE_COST", costId, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        const reason = await correctColleagueCost(tx, order, costId, input);
+        const after = await touch(tx, id);
+        await event(tx, ownerId, id, input.operationId, { action: "COLLEAGUE_COST", reason });
+        return { ...receipt(after), costId };
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+
+    // ---- F4-6: devices that nobody picks up ----
+    /** The owner sent the message from their WhatsApp: it stays in the history and the days of the next one count from now. */
+    async remind(ownerId: string, id: string, input: z.infer<typeof reminderSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_REMINDER", id, input, async tx => {
+        const order = await lockOrder(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        if (order.status !== "READY" || !order.customerPhoneSnapshot) fail("SERVICE_REMINDER_UNAVAILABLE");
+        const after = await tx.serviceOrder.update({ where: { id }, data: { lastReminderAt: new Date() } });
+        await event(tx, ownerId, id, input.operationId, { action: "REMINDER_SENT" });
+        return receipt(after);
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+    /** After the days of the order, and only because the owner says so. The database clears the password; an advance stays as credit of the customer. */
+    async abandon(ownerId: string, id: string, input: z.infer<typeof abandonSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_ABANDON", id, input, async tx => {
+        const { order, claim } = await lockToEnd(tx, ownerId, id, input.expectedVersion);
+        assertOpen(order);
+        if (!isToAbandon(order)) fail("SERVICE_ABANDON_EARLY", { abandonOn: waitingView(order, REMINDER_DAYS)?.abandonOn ?? null });
+        await settleParts(tx, order, input.operationId, input.parts ?? [], "Equipo abandonado", ["PRODUCT"]);
+        const after = await move(tx, order, "ABANDONED", input.operationId);
+        await endClaim(tx, after, claim, input.operationId);
+        return receipt(after);
+      });
+      return { order: await detail(ownerId, id), idempotent };
+    },
+    async stockOptions(ownerId: string, id: string, query: Parameters<typeof stockOptions>[2]) {
+      return database.$transaction(async tx => stockOptions(tx, await tx.serviceOrder.findFirst({ where: { id, ownerId } }) ?? fail("SERVICE_ORDER_NOT_FOUND"), query), { isolationLevel: "RepeatableRead" });
+    },
+    async toStock(ownerId: string, id: string, input: z.infer<typeof passToStockSchema>) {
+      const { idempotent } = await write(ownerId, "SERVICE_ORDER_STOCK", id, input, async tx => {
+        const { after, name } = await passToStock(tx, await lockOrder(tx, ownerId, id, input.expectedVersion), input);
+        await event(tx, ownerId, id, input.operationId, { action: "PASSED_TO_STOCK", reason: name.slice(0, 300) });
+        return receipt(after);
+      }, "money");
       return { order: await detail(ownerId, id), idempotent };
     },
 
@@ -446,11 +578,15 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
      */
     async deliver(ownerId: string, id: string, input: z.infer<typeof deliverServiceOrderSchema>) {
       const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_DELIVER", id, input, async tx => {
-        const order = await lockWithCustomer(tx, ownerId, id, input.expectedVersion);
+        const { order, claim } = await lockToEnd(tx, ownerId, id, input.expectedVersion);
         assertTransition(order, "DELIVERED");
+        if (input.claim && !claim) fail("SERVICE_CLAIM_NONE");
         if (input.warrantyDays && (order.outcome ?? outcomeFrom(order.status)) !== "REPAIRED") fail("SERVICE_WARRANTY_NOT_REPAIRED");
         const after = await move(tx, order, "DELIVERED", input.operationId, { ...(input.warrantyDays === undefined ? {} : { warrantyDays: input.warrantyDays }), ...(input.warrantyNote === undefined ? {} : { warrantyNote: input.warrantyDays ? input.warrantyNote : null }) });
-        return { ...receipt(after), saleId: await chargeOrder(tx, after, input) };
+        const saleId = await chargeOrder(tx, after, input);
+        // F4-6: the claim of a product sold never stays in the workshop without an open order.
+        await endClaim(tx, after, claim, input.operationId, input.claim as ClaimDecision | undefined);
+        return { ...receipt(after), saleId };
       });
       return { order: await detail(ownerId, id), saleId: typeof ref.saleId === "string" ? ref.saleId : null, idempotent };
     },
@@ -471,8 +607,13 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
 }
 export type ServiceOrderService = ReturnType<typeof makeServiceOrderService>;
 
+type Named = Pick<ServiceOrder, "deviceBrandLabel" | "deviceModelLabel"> & { originOrder: { number: number } | null; warrantyClaim: { saleLine: { itemName: string } } | null };
+/** The device of the order or, in the warranty of a product sold, that product. */
+const deviceName = (order: Named) => [order.deviceBrandLabel, order.deviceModelLabel].filter(Boolean).join(" ") || (order.warrantyClaim?.saleLine.itemName ?? "");
+const warrantyOf = (order: Named) => order.originOrder ? `la reparación ${orderCode(order.originOrder.number)}` : order.warrantyClaim ? `${order.warrantyClaim.saleLine.itemName}, comprado en este negocio` : null;
+
 const groupStatuses = (group: NonNullable<ServiceOrderListQuery["group"]>): ServiceOrderStatus[] =>
-  group === "open" ? OPEN_STATUSES : group === "inWorkshop" ? WORKSHOP_STATUSES : group === "toAbandon" ? ["READY"] : STATUS_GROUPS[group];
+  group === "open" ? OPEN_STATUSES : group === "inWorkshop" ? WORKSHOP_STATUSES : group === "toAbandon" || group === "toRemind" ? ["READY"] : STATUS_GROUPS[group];
 
 /**
  * Every word must be in the order: «samsung a36 ana». A whole number (12, OS-0012) is the number of an order; from 4 digits, also a part of the
@@ -486,7 +627,7 @@ export function serviceOrderWhere(ownerId: string, query: Pick<ServiceOrderListQ
       ...(number ? [{ number: Number(number) }] : []),
       ...(digits.length >= 4 ? [{ customerPhoneSnapshot: { contains: digits } }, { customer: { phone: { contains: digits } } }, { deviceImei: { contains: digits } }] : []),
       ...(digits && digits.length < 4 ? [] : [{ deviceSerial: text }]),
-      { customerNameSnapshot: text }, { customer: { fullName: text } }, { deviceModelLabel: text }, { deviceBrandLabel: text },
+      { customerNameSnapshot: text }, { customer: { fullName: text } }, { deviceModelLabel: text }, { deviceBrandLabel: text }, { warrantyClaim: { is: { saleLine: { is: { itemName: text } } } } },
     ] };
   };
   // A phone or an IMEI written with spaces («300 123 4567») is one word.

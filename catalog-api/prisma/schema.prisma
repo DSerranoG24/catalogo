@@ -497,6 +497,8 @@ enum InventoryUnitStatus {
   IN_REPAIR
   AT_SUPPLIER
   WRITTEN_OFF
+  /// F4-6: sold, and in the workshop for its warranty. It counts in no stock.
+  IN_SERVICE
 }
 
 /// One phone of a UNIT variant. IMEI (either slot) and serial unique per owner; identity never changes (trigger inventory_unit_guard).
@@ -656,6 +658,8 @@ model SaleLine {
   /// NULL only in the line that charges a service order (F4-5): exactly one of the two, CHECK "SaleLine_service_order_check".
   inventoryItemId String?
   serviceOrderId String? @unique
+  /// F4-6: the product of an order that this line charges. Its stock left with the order.
+  serviceCostId String? @unique
   quantity Int
   itemName String
   sku String
@@ -677,6 +681,7 @@ model SaleLine {
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   serviceOrder ServiceOrder? @relation(fields: [serviceOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  serviceCost ServiceOrderCost? @relation(fields: [serviceCostId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   movements InventoryMovement[]
   returns SaleReturnLine[]
   units SaleLineUnit[] @relation("SaleLineUnitLine")
@@ -1787,6 +1792,14 @@ enum ServiceNoteVisibility {
 enum ServiceCostKind {
   PART
   COLLEAGUE
+  /// F4-6: a product of the inventory that goes with the order.
+  PRODUCT
+}
+
+/// F4-6. INCLUDED: a gift, only a cost. CHARGED: a line of its own in the sale of the delivery.
+enum ServiceBilling {
+  INCLUDED
+  CHARGED
 }
 
 /// One per owner: the counter of order numbers (taken with UPDATE … RETURNING in the transaction that creates the order) and the settings.
@@ -1997,7 +2010,16 @@ model ServiceOrderCost {
   /// F4-5: «Quedó instalado», decided once: it is not asked again.
   installedAt DateTime?
   restockReason String? @db.VarChar(300)
+  /// F4-6, only PRODUCT: how it is billed and, if CHARGED, the price, the cut and its reason agreed that day (precioVigente, V-1).
+  billing ServiceBilling?
+  unitPrice BigInt?
+  unitDiscount BigInt @default(0)
+  discountReason String? @db.VarChar(200)
+  discountReasonCode String? @db.VarChar(30)
+  offerApplied Boolean @default(false)
+  termsVersion Int?
   colleagueName String? @db.VarChar(120)
+  colleagueNote String? @db.VarChar(300)
   sentAt DateTime?
   returnedAt DateTime?
   /// PART: quantity × unitCost. COLLEAGUE: what they charged. NULL = unknown yet.
@@ -2009,6 +2031,7 @@ model ServiceOrderCost {
   item InventoryItem? @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
   movements InventoryMovement[]
+  saleLine SaleLine?
 
   @@unique([id, orderId])
   @@index([orderId])

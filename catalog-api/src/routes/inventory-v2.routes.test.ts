@@ -201,7 +201,7 @@ test("summary repository: one read-only query scoped to the owner's active refer
   assert.deepEqual(await makeInventoryV2Repository(database).summary(owner),
     { products: 2, variants: 5, valueAtCost: "1840000000000", valueAtPrice: "27900000", withoutCost: 1, withoutPrice: 0, lowStock: 1, outOfStock: 2,
       damagedUnits: 4, damagedValueAtCost: "96000", atSupplierUnits: 1, lossesThisMonth: "96000", writeOffsThisMonth: 3, writeOffsWithoutCostThisMonth: 1,
-      units: { available: 3, reserved: 1, sold: 0, damaged: 0, inRepair: 2, atSupplier: 0, writtenOff: 0 } });
+      units: { available: 3, reserved: 1, sold: 0, damaged: 0, inRepair: 2, atSupplier: 0, writtenOff: 0, inService: 0 } });
   assert.equal(seen.length, 3, "figures, the month's write-offs and the units per status: three reads, no writes");
 });
 

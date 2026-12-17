@@ -32,22 +32,29 @@ export const orderCode = (number: number) => `OS-${String(number).padStart(4, "0
 
 // ---- Status ----
 
-/** The transitions of this phase. AT_COLLEAGUE, ABANDONED and WARRANTY orders arrive with F4-6. A quick service may be delivered as it is received. */
+/** A quick service may be delivered as it is received; a warranty is not quoted. Since F4-6 a repair may go to a colleague, and ABANDONED is asked apart (nextStatuses). */
 type Transitions = Partial<Record<ServiceOrderStatus, ServiceOrderStatus[]>>;
 const REPAIR: Transitions = {
   RECEIVED: ["DIAGNOSING", "NOT_REPAIRABLE", "CANCELLED"], DIAGNOSING: ["QUOTED", "NOT_REPAIRABLE", "CANCELLED"], QUOTED: ["APPROVED", "REJECTED", "NOT_REPAIRABLE", "CANCELLED"],
-  APPROVED: ["IN_REPAIR", "NOT_REPAIRABLE", "CANCELLED"], REJECTED: ["READY", "NOT_REPAIRABLE", "CANCELLED"], IN_REPAIR: ["READY", "NOT_REPAIRABLE", "CANCELLED"],
-  NOT_REPAIRABLE: ["READY", "CANCELLED"], READY: ["DELIVERED", "CANCELLED"],
+  APPROVED: ["IN_REPAIR", "NOT_REPAIRABLE", "CANCELLED"], REJECTED: ["READY", "NOT_REPAIRABLE", "CANCELLED"], IN_REPAIR: ["READY", "AT_COLLEAGUE", "NOT_REPAIRABLE", "CANCELLED"],
+  AT_COLLEAGUE: ["READY", "IN_REPAIR", "NOT_REPAIRABLE"], NOT_REPAIRABLE: ["READY", "CANCELLED"], READY: ["DELIVERED", "CANCELLED"],
 };
+const WARRANTY: Transitions = { ...REPAIR, DIAGNOSING: ["IN_REPAIR", "NOT_REPAIRABLE", "CANCELLED"], QUOTED: [], APPROVED: [], REJECTED: [] };
 const QUICK: Transitions = { RECEIVED: ["READY", "DELIVERED", "CANCELLED"], READY: ["DELIVERED", "CANCELLED"] };
-/** What the owner can do now with an order; the panel shows these buttons. Going back to QUOTED is not here: it comes from raising the price. */
-export const nextStatuses = (type: ServiceOrderType, status: ServiceOrderStatus): ServiceOrderStatus[] => (type === "REPAIR" ? REPAIR : type === "QUICK" ? QUICK : {})[status] ?? [];
+/**
+ * What the owner can do now with an order; the panel shows these buttons. Going back to QUOTED is not here: it comes from raising the price.
+ * `late`: the days of the order passed since it is ready (isToAbandon), so it can also be left as abandoned.
+ */
+export const nextStatuses = (type: ServiceOrderType, status: ServiceOrderStatus, late = false): ServiceOrderStatus[] =>
+  [...({ REPAIR, QUICK, WARRANTY }[type][status] ?? []), ...(late && status === "READY" ? ["ABANDONED" as const] : [])];
 
 export function assertOpen(order: { status: ServiceOrderStatus }) {
   if (isFinal(order.status)) fail("SERVICE_ORDER_FINAL", { status: order.status }, `La orden está en «${STATUS_LABELS[order.status]}» y ya no cambia.`);
 }
 export function assertTransition(order: { type: ServiceOrderType; status: ServiceOrderStatus }, to: ServiceOrderStatus) {
   assertOpen(order);
+  // Where the device is comes first: its return has what the colleague charged (service-order-colleague.ts).
+  if (order.status === "AT_COLLEAGUE") fail("SERVICE_COLLEAGUE_FIRST");
   const allowed = nextStatuses(order.type, order.status);
   if (!allowed.includes(to)) fail("SERVICE_TRANSITION_INVALID", { status: order.status, to, allowed }, `La orden está en «${STATUS_LABELS[order.status]}» y no puede pasar a «${STATUS_LABELS[to]}».`);
 }
@@ -70,13 +77,22 @@ export function serviceTotal(order: Prices & { type: ServiceOrderType; outcome: 
 }
 
 /**
- * «Paga el cliente» (docs/diseno/servicio.png): what the order would charge as it is now. READY and later, its total. A repair has none before its
- * quote, and a cancelled order charges nothing: null.
+ * What the customer pays for the service as the order is now. READY and later, its total. A repair has none before its quote, and an order that
+ * was cancelled or abandoned charges nothing: null.
  */
-export function customerPays(order: Prices & { type: ServiceOrderType; status: ServiceOrderStatus; total: bigint | null }): bigint | null {
+export function servicePays(order: Prices & { type: ServiceOrderType; status: ServiceOrderStatus; total: bigint | null }): bigint | null {
+  if (order.status === "CANCELLED" || order.status === "ABANDONED") return null;
   if (order.total !== null) return order.total;
-  if (order.status === "CANCELLED" || (order.type === "REPAIR" && order.status !== "NOT_REPAIRABLE" && order.repairPrice === null)) return null;
+  if ( (order.type === "REPAIR" && order.status !== "NOT_REPAIRABLE" && order.repairPrice === null)) return null;
   return serviceTotal({ ...order, outcome: outcomeFrom(order.status) });
+}
+type Charged = { billing: string | null; quantity: number | null; unitPrice: bigint | null; unitDiscount: bigint; restockedAt: Date | null };
+/** F4-6: the products of the order that the customer pays, at the price agreed the day they were added. */
+export const productsPay = (costs: Charged[]) => costs.filter(row => row.billing === "CHARGED" && !row.restockedAt).reduce((sum, row) => sum + (row.unitPrice! - row.unitDiscount) * BigInt(row.quantity!), 0n);
+/** «Paga el cliente» (docs/diseno/servicio.png): the service plus the products charged. Without a quote there is no figure yet. */
+export function customerPays(order: Parameters<typeof servicePays>[0], products = 0n): bigint | null {
+  const service = servicePays(order);
+  return service === null ? null : service + products;
 }
 
 /** EDIT: nobody has answered yet, it just changes. LOWER: it goes down with its event and without a new approval. REQUOTE: it goes up, so it has to be approved again. */
@@ -94,6 +110,7 @@ export function planPriceChange(order: Prices & { type: ServiceOrderType; status
   if (was.diagnosis === is.diagnosis && was.repair === is.repair) fail("SERVICE_PRICE_UNCHANGED");
   if (beforeQuote || status === "QUOTED") return { kind: "EDIT", ...next };
   if (is.diagnosis > was.diagnosis || is.repair > was.repair) {
+    if (status === "AT_COLLEAGUE") fail("SERVICE_COLLEAGUE_FIRST");
     if (status === "READY") fail("SERVICE_PRICE_READY", { status });
     if (status === "REJECTED" || status === "NOT_REPAIRABLE") fail("SERVICE_PRICE_LOCKED", { status });
     return { kind: "REQUOTE", ...next };

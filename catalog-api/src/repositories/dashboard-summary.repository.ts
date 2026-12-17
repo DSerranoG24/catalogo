@@ -5,6 +5,7 @@ import { readReceivablesSummary } from "../services/receivables.service";
 import { bogotaToday } from "../services/receivables";
 import { storeFilterWhere } from "../services/store-eligibility";
 import { unchargedCostsSql, withoutCostSql } from "../services/service-order-charge";
+import { toAbandonSql, toRemindSql } from "../services/service-order-pending";
 import { sectionSql } from "../services/spare-parts";
 
 // Definitions: src/services/dashboard-summary.ts. DateTime columns are timestamp(3) holding UTC wall time, so the
@@ -102,7 +103,10 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
         -- F1b: PENDING scheduled payments due within 7 days (today included) and overdue ones. Read only, never generated here.
         'dueSoon', (SELECT count(*) FROM scheduled_expense_payments sp CROSS JOIN bounds bd WHERE sp."ownerId" = ${ownerId} AND sp.status = 'PENDING'
           AND sp."dueDate" >= bd.today AND sp."dueDate" <= bd.today + 7),
-        'overdue', (SELECT count(*) FROM scheduled_expense_payments sp CROSS JOIN bounds bd WHERE sp."ownerId" = ${ownerId} AND sp.status = 'PENDING' AND sp."dueDate" < bd.today))
+        'overdue', (SELECT count(*) FROM scheduled_expense_payments sp CROSS JOIN bounds bd WHERE sp."ownerId" = ${ownerId} AND sp.status = 'PENDING' AND sp."dueDate" < bd.today),
+        -- F4-6: devices ready that nobody picked up, with the rule of Servicio técnico (service-order-pending.ts).
+        'serviceRemind', (SELECT count(*) FROM service_orders o WHERE o."ownerId" = ${ownerId} AND ${toRemindSql}),
+        'serviceAbandon', (SELECT count(*) FROM service_orders o WHERE o."ownerId" = ${ownerId} AND ${toAbandonSql}))
         FROM stock st),
       'recent', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'status', r.status, 'total', r.total, 'at', r.at, 'customerName', r.customer_name)
         ORDER BY r.at DESC, r.id DESC), '[]'::jsonb) FROM recent r),

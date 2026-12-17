@@ -38,7 +38,8 @@ const ordersOf = (ownerId: string, customerId: string) => Prisma.sql`x."ownerId"
  *
  * Servicio técnico (F4-1): de sus órdenes borra nombre, teléfono, textos, contraseña, fotos (con su archivo) y también el IMEI y el serial
  * de los equipos que trajo (decisión del dueño del 15/12/2026). Si alguna reparación entregada sigue en garantía, la vista previa lo dice
- * (activeServiceWarranties): después ya no se podrá comprobar por IMEI. Avisa, no bloquea.
+ * (activeServiceWarranties): después ya no se podrá comprobar por IMEI. Avisa, no bloquea. Un equipo abandonado (F4-6) ya es del negocio, entre o no a
+ * Inventario: su IMEI y su serial identifican un bien propio y se conservan, como los de un equipo vendido.
  */
 export function makeCustomerPrivacyService(database = prisma) {
   async function preview(tx: Tx, ownerId: string, customerId: string) {
@@ -129,14 +130,15 @@ export function makeCustomerPrivacyService(database = prisma) {
           await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'WARRANTY' AND "warrantyClaimId" IN (${Prisma.join(claims)})`;
         }
 
-        // Servicio técnico: IMEI and serial too. The colleague (a third party) and the copy of the business stay.
+        // Servicio técnico: IMEI and serial too, except the ones of an abandoned device: it is of the business since then (F4-6). The colleague (a third
+        // party) and the copy of the business stay; the note of what was sent to them goes, it may name the customer.
         if (serviceOrders.length) {
           const ids = Prisma.join(serviceOrders);
           await tx.$executeRaw`UPDATE service_orders SET "customerNameSnapshot" = CASE WHEN "customerNameSnapshot" IS NULL THEN NULL ELSE privacy_name() END, "customerPhoneSnapshot" = NULL,
-            "unlockSecret" = NULL, "deviceImei" = NULL, "deviceSerial" = NULL, ${Prisma.join(SERVICE_ORDER_TEXTS.map(anon))} WHERE id IN (${ids})`;
+            "unlockSecret" = NULL, "deviceImei" = CASE WHEN status = 'ABANDONED' THEN "deviceImei" END, "deviceSerial" = CASE WHEN status = 'ABANDONED' THEN "deviceSerial" END, ${Prisma.join(SERVICE_ORDER_TEXTS.map(anon))} WHERE id IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_events SET ${anon("reason")}, changes = privacy_service_changes(changes) WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_notes SET ${anon("body")} WHERE "orderId" IN (${ids})`;
-          await tx.$executeRaw`UPDATE service_order_costs SET ${anon("restockReason")} WHERE "orderId" IN (${ids})`;
+          await tx.$executeRaw`UPDATE service_order_costs SET ${anon("restockReason")}, ${anon("colleagueNote")}, ${anon("discountReason")} WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'SERVICE_ORDER' AND "serviceOrderId" IN (${ids})`;
           // The rows go now; their files, through the cleanup queue.
           const photos = await tx.serviceOrderPhoto.findMany({ where: { orderId: { in: serviceOrders } }, select: { storagePath: true } });

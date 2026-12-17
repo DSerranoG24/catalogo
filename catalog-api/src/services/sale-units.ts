@@ -148,6 +148,7 @@ export async function returnLineUnits(tx: Tx, userId: string, input: { saleId: s
   }
   for (const entry of [...existing, ...created]) {
     const unit = input.units.get(entry.unitId);
+    if (unit?.status === "IN_SERVICE") throw new UnitOperationError("UNIT_IN_SERVICE", { unitIds: [entry.unitId] });
     if (!unit || unit.status !== "SOLD") throw new UnitOperationError("UNIT_NOT_AVAILABLE", { unitIds: [entry.unitId] });
     const fresh = (unit as LockedUnit & { fresh?: boolean }).fresh === true;
     if (fresh) unit.status = "AVAILABLE";
@@ -180,6 +181,7 @@ export const SALE_UNIT_ERRORS: Record<string, [number, string]> = {
   UNIT_NOT_FOUND: [404, "No encontramos uno de los equipos elegidos en ese producto."],
   UNIT_NOT_AVAILABLE: [409, "Ese equipo ya no está disponible: otra venta lo tomó o cambió de estado. Elige otro."],
   RETURN_UNITS_MISMATCH: [400, "Indica por cada equipo devuelto si se puede revender o está dañado; deben coincidir con las cantidades de la devolución."],
+  UNIT_IN_SERVICE: [409, "Ese equipo está en Servicio técnico por un reclamo de garantía. Termina su orden antes de devolverlo."],
   UNIT_RETURN_UNSUPPORTED: [409, "Esta línea se vendió antes de registrar los equipos por IMEI: indica el IMEI de cada equipo devuelto."],
   IMEI_TAKEN: [409, "Ese IMEI ya está registrado en tu inventario."],
   SERIAL_TAKEN: [409, "Ese serial ya está registrado en tu inventario."],

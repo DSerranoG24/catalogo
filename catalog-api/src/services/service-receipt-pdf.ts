@@ -15,6 +15,8 @@ export type ServiceReceipt = {
   terms: string | null; abandonDays: number;
   customer: { name: string | null; phone: string | null } | null;
   device: { name: string; color: string | null; imei: string | null; serial: string | null };
+  /** F4-6: what the warranty is of («la reparación OS-0012»). Null in any other order. */
+  warrantyOf?: string | null;
   accessories: string[]; accessoriesNote: string | null; checklist: Record<string, string>; reportedFault: string | null; diagnosticPrice: bigint | null;
 };
 
@@ -24,7 +26,9 @@ export type ServiceReceipt = {
  */
 export type ServiceDeliveryReceipt = {
   number: number; receivedAt: Date; deliveredAt: Date; seller: ServiceReceipt["seller"]; customer: ServiceReceipt["customer"]; device: ServiceReceipt["device"] | null;
-  reportedFault: string | null; workDescription: string | null; repaired: boolean; notes: string[];
+  warrantyOf?: string | null; reportedFault: string | null; workDescription: string | null; repaired: boolean; notes: string[];
+  /** F4-6: the products. The ones included have no price, so that nobody asks for a discount instead. */
+  included?: { name: string; quantity: number }[]; products?: { name: string; quantity: number; total: bigint }[]; service?: bigint;
   /** The payments that are in force and the balance, as they are when the PDF is made. `returned`: its sale was given back. */
   total: bigint; payments: { label: string; amount: bigint; at: Date }[]; balance: bigint; dueDate: string | null; returned: boolean;
   warranty: { days: number; endsOn: string; note: string | null } | null;
@@ -127,6 +131,7 @@ export const generateServiceReceiptPdf = (data: ServiceReceipt, logo?: Buffer) =
     grid(Object.entries(CHECKLIST_LABELS).map(([key, name]) => [name, reviewed(key, data.checklist[key])]), 5);
     title("Falla reportada por el cliente");
     write(data.reportedFault || "-", { fontSize: 10.5 });
+    if (data.warrantyOf) { title("Garantía"); write(`Se recibe por garantía de ${data.warrantyOf}.`, { fontSize: 10.5, bold: true }); }
     if (data.diagnosticPrice !== null) { title("Diagnóstico estimado"); write(money(data.diagnosticPrice), { fontSize: 13, bold: true }); }
     title("Condiciones");
     if (data.terms) write(data.terms, { fontSize: 9.5 });
@@ -140,12 +145,16 @@ export const generateServiceDeliveryPdf = (data: ServiceDeliveryReceipt, logo?: 
     if (data.customer) { title("Cliente"); grid([["Nombre", data.customer.name || "-"], ["Teléfono", data.customer.phone || "-"]]); }
     if (data.device) { title("Equipo"); grid([["Marca y modelo", data.device.name || "-"], ["Color", data.device.color || "-"], ["IMEI", data.device.imei || "Sin registrar"], ["Serial", data.device.serial || "Sin registrar"]]); }
     if (data.reportedFault) { title("Falla reportada por el cliente"); write(data.reportedFault, { fontSize: 10.5 }); }
+    if (data.warrantyOf) { title("Motivo"); write(`Garantía de ${data.warrantyOf}.`, { fontSize: 10.5 }); }
     title("Trabajo realizado");
     if (!data.repaired) write("El equipo se entrega sin reparar.", { fontSize: 10.5, bold: true });
     if (data.workDescription) write(data.repaired ? data.workDescription : `Diagnóstico: ${data.workDescription}`, { fontSize: 10.5 });
     else if (data.repaired) write("Reparación terminada.", { fontSize: 10.5 });
     if (data.notes.length) { title("Notas"); for (const note of data.notes) write(`-  ${note}`, { fontSize: 10 }); }
+    const units = (row: { name: string; quantity: number }) => row.quantity > 1 ? `${row.quantity} × ${row.name}` : row.name;
+    if (data.included?.length) { title("Incluye"); for (const row of data.included) write(`Incluye ${units(row)}`, { fontSize: 10.5 }); }
     title("Cobro");
+    if (data.products?.length) grid([...(data.service ? [[data.repaired ? "Reparación" : "Diagnóstico", money(data.service)] as [string, string]] : []), ...data.products.map(row => [units(row), money(row.total)] as [string, string])], 2);
     write(data.total > 0n ? `Total: ${money(data.total)}` : "Sin costo para el cliente.", { fontSize: 13, bold: true });
     if (data.payments.length) grid(data.payments.map(payment => [`${payment.label}  ·  ${shortDay(payment.at)}`, money(payment.amount)]), 3);
     if (data.returned) write("Este servicio tuvo una devolución.", { bold: true });

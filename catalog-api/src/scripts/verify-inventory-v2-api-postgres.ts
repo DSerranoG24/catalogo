@@ -291,7 +291,7 @@ async function main() {
   assert.ok(BigInt(expected.valueAtCost) > 0n && expected.outOfStock > 0, "a meaningful sample");
   assert.deepEqual(await v2.summary(randomUUID()), { products: 0, variants: 0, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0,
     damagedUnits: 0, damagedValueAtCost: "0", atSupplierUnits: 0, lossesThisMonth: "0", writeOffsThisMonth: 0, writeOffsWithoutCostThisMonth: 0,
-    units: { available: 0, reserved: 0, sold: 0, damaged: 0, inRepair: 0, atSupplier: 0, writtenOff: 0 } }, "an unknown owner sees zeros (I-5a: units too)");
+    units: { available: 0, reserved: 0, sold: 0, damaged: 0, inRepair: 0, atSupplier: 0, writtenOff: 0, inService: 0 } }, "an unknown owner sees zeros (I-5a: units too)");
   observations.summary = expected;
   passed("GET /inventory/summary: the figures match the active references and variants of the list (archived ones out); another owner sees zeros");
 

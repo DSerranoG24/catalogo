@@ -211,7 +211,7 @@ export const convertProductSchema = z.object({
   variants: z.array(z.object({ itemId: z.uuid(), expectedStockVersion: version, units: z.array(unitInputSchema).max(500) }).strict()).min(1).max(50),
 }).strict().refine(value => new Set(value.variants.map(variant => variant.itemId)).size === value.variants.length, "Variantes repetidas")
   .refine(value => value.variants.reduce((total, variant) => total + variant.units.length, 0) <= 500, "Hasta 500 equipos por conversión");
-export const unitStatusSchema = z.enum(["AVAILABLE", "RESERVED", "SOLD", "DAMAGED", "IN_REPAIR", "AT_SUPPLIER", "WRITTEN_OFF"]);
+export const unitStatusSchema = z.enum(["AVAILABLE", "RESERVED", "SOLD", "DAMAGED", "IN_REPAIR", "AT_SUPPLIER", "WRITTEN_OFF", "IN_SERVICE"]);
 export const unitListSchema = z.object({ status: unitStatusSchema.optional(), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
 /** Exact IMEI (spaces and hyphens ignored) or serial (as typed, trimmed). */
 export const unitLookupSchema = z.object({ q: z.string().trim().min(1).max(80) }).strict();

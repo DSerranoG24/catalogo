@@ -132,7 +132,8 @@ export async function updateInternalSaleDraft(userId: string, saleId: string, ra
 }
 
 type ReasonInput = { discountReason?: string; discountReasonCode?: (typeof DISCOUNT_REASON_CODES)[number] };
-function discountReasonOf(line: ReasonInput) {
+/** V-1: the reason of a cut; a quick one without text takes its label. Also for the products of a service order (F4-6). */
+export function discountReasonOf(line: ReasonInput) {
   const code = line.discountReasonCode ?? null;
   const text = line.discountReason ?? (code && code !== "OTHER" ? DISCOUNT_REASON_LABELS[code] : undefined);
   if (!text) throw new Error("DISCOUNT_REASON_REQUIRED");

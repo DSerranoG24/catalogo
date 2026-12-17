@@ -34,6 +34,7 @@ import { z } from "zod";
 
 /** Modules available in this build. expenses: F1a (migration 20261125000000_operating_expenses and /api/expenses). */
 export const DASHBOARD_MODULES: Readonly<{ expenses: boolean }> = { expenses: true };
+/** F4-6: serviceRemindersCount and serviceAbandonCount: devices ready that nobody picked up (service-order-pending.ts). */
 /** F1b scheduled payments (migration 20261126000000_scheduled_expense_payments): attention counts are read from it. */
 export const SCHEDULED_EXPENSES_MODULE = true;
 /** F2-3: Cartera figures (receivables block) from the F2-2 summary. */
@@ -60,7 +61,7 @@ export const rawSummarySchema = z.object({
   month: z.object({ sales: money, cost: money, withoutCost: count }).strict(),
   previousMonth: z.object({ sales: money, cost: money }).strict(),
   series: z.array(z.object({ date: isoDay, total: money }).strict()).max(90),
-  attention: z.object({ low: count, out: count, pending: count, dueSoon: count, overdue: count }).strict(),
+  attention: z.object({ low: count, out: count, pending: count, dueSoon: count, overdue: count, serviceRemind: count, serviceAbandon: count }).strict(),
   recent: z.array(z.object({ id: z.string(), status: z.enum(["CONFIRMED", "DELIVERED", "CANCELLED", "RETURNED"]), total: money, at: z.iso.datetime(), customerName: z.string().nullable() }).strict()).max(5),
   setup: z.object({ hasInventoryItems: z.boolean(), hasPublishedCatalog: z.boolean(), hasSales: z.boolean() }).strict(),
 }).strict();
@@ -100,7 +101,8 @@ export function presentSummary(rawData: unknown, rawExpenses: unknown | null, ge
       previousMonth: { salesTotal: raw.previousMonth.sales, expensesTotal: expenses?.previousMonth ?? null, estimatedProfit: profit(raw.previousMonth.sales, raw.previousMonth.cost, expenses?.previousMonth ?? null) },
     },
     attention: { lowStockCount: raw.attention.low, outOfStockCount: raw.attention.out, pendingOrdersCount: raw.attention.pending,
-      scheduledDueSoonCount: raw.attention.dueSoon, scheduledOverdueCount: raw.attention.overdue },
+      scheduledDueSoonCount: raw.attention.dueSoon, scheduledOverdueCount: raw.attention.overdue,
+      serviceRemindersCount: raw.attention.serviceRemind, serviceAbandonCount: raw.attention.serviceAbandon },
     salesSeries: fillSeries(raw.today, days, raw.series),
     recent: raw.recent.map(sale => ({ kind: "SALE" as const, ...sale })),
     setup: raw.setup,

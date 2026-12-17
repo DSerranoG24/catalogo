@@ -6,7 +6,7 @@ import test from "node:test";
 import express, { type NextFunction, type Response } from "express";
 import type { ServiceOrderStatus } from "@prisma/client";
 import { makeServiceOrderRouter, SERVICE_ORDER_ERRORS, type ServicePhotoFiles } from "../routes/service-order.routes";
-import { intakeServiceOrderSchema, parseCreateServiceOrder, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
+import { addProductSchema, type CreateServiceOrder, intakeServiceOrderSchema, parseCreateServiceOrder, passToStockSchema, priceServiceOrderSchema, serviceOrderListSchema, unlockSchema } from "../schemas/service-order.schema";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { serviceOrderWhere, type ServiceOrderService } from "./service-order.service";
 import { annullingNoteId, assertTransition, customerPays, intakeChangesView, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
@@ -35,7 +35,9 @@ test("«Paga el cliente»: desde el presupuesto, lo mismo que será el total; an
 
 test("precio después de aprobado: bajar no pide aprobación, subir vuelve a presupuesto y en «Listo» no sube", () => {
   const order = (status: ServiceOrderStatus, approved = true) => ({ ...repair, status, diagnosticPrice: 20000n, repairPrice: 100000n, approvedAt: approved ? new Date() : null });
-  for (const status of ["APPROVED", "IN_REPAIR", "AT_COLLEAGUE"] as const) {
+  // F4-6: at a colleague it only goes down: raising it sends the order back to QUOTED, and the device is not here.
+  assert.equal(planPriceChange(order("AT_COLLEAGUE"), { repairPrice: 90000n }).kind, "LOWER"); assert.equal(code(() => planPriceChange(order("AT_COLLEAGUE"), { repairPrice: 100001n })), "SERVICE_COLLEAGUE_FIRST");
+  for (const status of ["APPROVED", "IN_REPAIR"] as const) {
     assert.deepEqual(planPriceChange(order(status), { repairPrice: 90000n }), { kind: "LOWER", diagnosticPrice: 20000n, repairPrice: 90000n }, status);
     assert.equal(planPriceChange(order(status), { repairPrice: 100001n }).kind, "REQUOTE", status);
     assert.equal(planPriceChange(order(status), { repairPrice: 90000n, diagnosticPrice: 30000n }).kind, "REQUOTE", "one of the two goes up");
@@ -58,8 +60,14 @@ test("precio después de aprobado: bajar no pide aprobación, subir vuelve a pre
 });
 
 test("transiciones: las de esta fase y ninguna más; el mensaje dice los dos estados en español", () => {
-  for (const status of OPEN_STATUSES) for (const type of ["REPAIR", "QUICK", "WARRANTY"] as const)
-    for (const later of ["ABANDONED", "AT_COLLEAGUE"] as const) assert.ok(!nextStatuses(type, status).includes(later), `${type} ${status} ${later}`);
+  // F4-6: to a colleague only from the repair; as abandoned only when it is ready and its days passed.
+  for (const status of OPEN_STATUSES) for (const type of ["REPAIR", "QUICK", "WARRANTY"] as const) {
+    assert.equal(nextStatuses(type, status).includes("AT_COLLEAGUE"), type !== "QUICK" && status === "IN_REPAIR", `${type} ${status}`);
+    assert.ok(!nextStatuses(type, status).includes("ABANDONED"), `${type} ${status}`); assert.equal(nextStatuses(type, status, true).includes("ABANDONED"), status === "READY", `${type} ${status}`);
+  }
+  assert.equal(code(() => assertTransition({ ...repair, status: "AT_COLLEAGUE" }, "READY")), "SERVICE_COLLEAGUE_FIRST");
+  // A warranty is not quoted.
+  assert.deepEqual([...nextStatuses("WARRANTY", "DIAGNOSING")].sort(), ["CANCELLED", "IN_REPAIR", "NOT_REPAIRABLE"]); assert.ok(!nextStatuses("WARRANTY", "IN_REPAIR").includes("QUOTED"));
   // F4-5: from «Listo»; a quick service, also as it is received.
   for (const status of OPEN_STATUSES) assert.deepEqual((["REPAIR", "QUICK"] as const).map(type => nextStatuses(type, status).includes("DELIVERED")), [status === "READY", status === "READY" || status === "RECEIVED"], status);
   assert.equal(code(() => assertTransition({ ...repair, status: "RECEIVED" }, "QUOTED")), "SERVICE_TRANSITION_INVALID");
@@ -115,11 +123,20 @@ test("datos de entrada: ni total, ni número, ni estado; importes enteros; el cl
   for (const extra of [{ total: "1" }, { number: 9 }, { status: "READY" }, { ownerId: randomUUID() }, { diagnosticPrice: 20000 }, { diagnosticPrice: "-1" }, { diagnosticPrice: "1.5" }, { diagnosticPrice: "1000000000001" },
     { accessories: ["CHARGER", "CHARGER"] }, { checklist: { powersOn: "SÍ" } }, { checklist: { otra: "OK" } }, { customerId: undefined }, { customer: { fullName: "Ana", phone: "3001234567" } }, { device: undefined },
     { device: {} }, { device: { brandName: "Samsung" } }, { device: { modelName: "A36" } }, { device: { modelId: randomUUID(), brandName: "Samsung", modelName: "A36" } }, { device: { brandName: "Samsung", modelName: " " } }]) assert.ok(!valid({ ...base, ...extra }), JSON.stringify(extra));
-  const parsed = parseCreateServiceOrder({ ...base, customerId: undefined, customer: { fullName: " Ana  Ruiz ", phone: "300 123 4567" }, device: { modelId: randomUUID(), imei: "35-693803 564380 9", serial: "" }, diagnosticPrice: "20000" });
+  const parsed = parseCreateServiceOrder({ ...base, customerId: undefined, customer: { fullName: " Ana  Ruiz ", phone: "300 123 4567" }, device: { modelId: randomUUID(), imei: "35-693803 564380 9", serial: "" }, diagnosticPrice: "20000" }) as Exclude<CreateServiceOrder, { type: "WARRANTY" }>;
   assert.deepEqual([parsed.customer?.phone, parsed.device?.imei, parsed.device?.serial, (parsed as { diagnosticPrice: bigint }).diagnosticPrice], ["3001234567", "356938035643809", null, 20000n]);
   assert.ok(valid({ operationId: randomUUID(), type: "QUICK", workDescription: "Pasar música", price: "10000" }), "a quick service without customer");
   assert.ok(!valid({ operationId: randomUUID(), type: "QUICK", workDescription: "Pasar música" }));
   assert.ok(!valid({ ...base, type: "WARRANTY" }));
+  // F4-6: a warranty says where it comes from, one and only one; the device and a price never come in it.
+  const warranty = { operationId: randomUUID(), type: "WARRANTY", reportedFault: "Volvió a fallar" }, originOrderId = randomUUID(), claimId = randomUUID();
+  assert.ok(valid({ ...warranty, originOrderId })); assert.ok(valid({ ...warranty, claimId })); assert.ok(valid({ ...warranty, claimId, customerId: randomUUID() }));
+  for (const bad of [{}, { originOrderId, claimId }, { originOrderId, customerId: randomUUID() }, { originOrderId, device: { modelId: randomUUID() } }, { originOrderId, diagnosticPrice: "1" }, { originOrderId, advance: {} }]) assert.ok(!valid({ ...warranty, ...bad }), JSON.stringify(bad));
+  const keys = { operationId: randomUUID(), expectedVersion: 1 }, itemId = randomUUID();
+  for (const [body, ok] of [[{ itemId, quantity: 1, billing: "INCLUDED" }, true], [{ itemId, quantity: 1, billing: "INCLUDED", finalUnitPrice: "1" }, false], [{ itemId, quantity: 2, billing: "CHARGED", finalUnitPrice: "15000", discountReasonCode: "OTHER", discountReason: "Amigo" }, true],
+    [{ itemId, quantity: 1, billing: "CHARGED", unitPrice: "1" }, false], [{ itemId, quantity: 0, billing: "CHARGED" }, false], [{ itemId, quantity: 1 }, false]] as const) assert.equal(addProductSchema.safeParse({ ...keys, ...body }).success, ok, JSON.stringify(body));
+  for (const [body, ok] of [[{ mode: "REENTRY" }, true], [{ mode: "REENTRY", itemId }, false], [{ mode: "UNIT" }, false], [{ mode: "UNIT", itemId, imei: "356938035643809" }, true], [{ mode: "UNIT", newProduct: { name: "A36 usado", internalUse: true } }, false], [{ mode: "QUANTITY", newProduct: { name: "A36 para piezas", internalUse: true } }, true],
+    [{ mode: "QUANTITY", itemId, newProduct: { name: "A36" } }, false]] as const) assert.equal(passToStockSchema.safeParse({ ...keys, ...body }).success, ok, JSON.stringify(body));
   for (const [unlock, ok] of [[{ kind: "PIN", value: "0000" }, true], [{ kind: "PIN", value: "12a4" }, false], [{ kind: "PATTERN", value: "1258" }, true], [{ kind: "PATTERN", value: "1251" }, false], [{ kind: "PATTERN", value: "125" }, false],
     [{ kind: "PASSWORD", value: " con espacio " }, true], [{ kind: "PASSWORD", value: "x".repeat(81) }, false]] as const) assert.equal(unlockSchema.safeParse(unlock).success, ok, JSON.stringify(unlock));
   // The longest password, with characters that JSON writes twice, fits in what the cipher accepts.
