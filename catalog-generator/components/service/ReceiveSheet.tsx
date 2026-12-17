@@ -10,10 +10,10 @@ import { uploadServicePhotos } from "./files";
 import { AdvanceField, useCharge, useDelivery, WarrantyField, type ChargeSetup } from "./Money";
 
 export type Received = { order: ServiceOrder; warnings: string[]; failedPhotos: PendingPhoto[]; /** Which receipt: without it, the one of the reception. */ kind?: "received" | "delivered" };
-const Block = ({ title, children }: { title: string; children: ReactNode }) => <section className="space-y-3 border-t border-[var(--vy-border)] pt-4 first:border-0 first:pt-0"><h3 className={legend}>{title}</h3>{children}</section>;
+export const Block = ({ title, children }: { title: string; children: ReactNode }) => <section className="space-y-3 border-t border-[var(--vy-border)] pt-4 first:border-0 first:pt-0"><h3 className={legend}>{title}</h3>{children}</section>;
 
 /** Closing with something written asks first: a reception is long, and the password is kept nowhere. */
-function useLeave(dirty: boolean, busy: boolean, close: () => void) {
+export function useLeave(dirty: boolean, busy: boolean, close: () => void) {
   const [asking, setAsking] = useState(false);
   const onOpenChange = (open: boolean) => { if (open || busy) return; if (dirty) setAsking(true); else close(); };
   const question = asking ? <div role="alertdialog" aria-label="Salir sin guardar" data-leave className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#FFF6ED] p-3 text-sm"><p className="font-semibold text-[#8A3A0C]">¿Salir sin guardar? Se pierde lo que escribiste.</p>
@@ -21,8 +21,8 @@ function useLeave(dirty: boolean, busy: boolean, close: () => void) {
   return { onOpenChange, question };
 }
 /** The first wrong field takes the focus. */
-const focusError = () => requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-service-form] [aria-invalid=true], [data-service-form] [role=alert]")?.scrollIntoView({ block: "center" }));
-const footer = "sticky -bottom-5 -mx-5 space-y-3 border-t border-[var(--vy-border)] bg-white px-5 py-4 sm:-bottom-7 sm:-mx-7 sm:px-7";
+export const focusError = () => requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-service-form] [aria-invalid=true], [data-service-form] [role=alert]")?.scrollIntoView({ block: "center" }));
+export const footer = "sticky -bottom-5 -mx-5 space-y-3 border-t border-[var(--vy-border)] bg-white px-5 py-4 sm:-bottom-7 sm:-mx-7 sm:px-7";
 
 /** «Recibir equipo» (docs/service-contract.md, 20): the customer, the device and how it arrives, in one go. */
 export function ReceiveSheet({ unlockAvailable, charges, onClose, onDone }: { unlockAvailable: boolean; charges: boolean; onClose: () => void; onDone: (received: Received) => void }) {

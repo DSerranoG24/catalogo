@@ -12,7 +12,8 @@ import { parseReceivableSettings } from "@/lib/fiado-ui.mjs";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { parseBusiness } from "@/lib/business-profile-ui.mjs";
 import { isSaleId } from "@/lib/sale-detail-ui.mjs";
-import { deviceName, filterOf, FILTERS, maskPhone, orderDate, parseOrders, parseSettings, parseSummary, rowTotal, serviceFailure, shortName, statusView, type MonthProfit, type ServiceRow, type ServiceSummary, type Signer } from "@/lib/service-ui.mjs";
+import { filterOf, maskPhone, orderDate, orderName, parseOrders, parseSettings, parseSummary, rowTotal, serviceFailure, shortName, shownFilters, statusView, type MonthProfit, type ServiceRow, type ServiceSummary, type Signer } from "@/lib/service-ui.mjs";
+import { RemindersCard } from "./Extras";
 import { StatusPill } from "./fields";
 import type { ChargeSetup } from "./Money";
 import OrderPanel from "./OrderPanel";
@@ -42,12 +43,12 @@ const CHIP = { ink: "text-[var(--vy-text)]", orange: "text-[#B93815]", violet: "
 const COLUMNS = "@xl:grid-cols-[4.9rem_minmax(0,1.35fr)_minmax(0,1fr)_9.3rem_7rem]";
 
 function Row({ order, active, onOpen }: { order: ServiceRow; active: boolean; onOpen: () => void }) {
-  const status = statusView(order), name = deviceName(order.device), fault = order.reportedFault ?? order.workDescription ?? "";
+  const status = statusView(order), name = orderName(order), fault = order.reportedFault ?? order.workDescription ?? "";
   return <li><button type="button" data-service-row={order.code} aria-current={active ? "true" : undefined} onClick={onOpen} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 rounded-2xl px-3 py-3 text-left text-[0.95rem] @xl:min-h-[4.5rem] ${COLUMNS} ${active ? "bg-[#EEF4FF] shadow-[inset_0_0_0_2px_var(--vy-blue-600)]" : "hover:bg-[var(--vy-surface-soft)]"} ${focus}`}>
-    <span className="order-1 flex items-baseline gap-2 @xl:order-none @xl:block"><strong className="whitespace-nowrap">{order.code}</strong><span className="whitespace-nowrap text-sm text-[var(--vy-text-muted)] @xl:block">{order.type === "QUICK" ? "Rápido" : orderDate(order.createdAt)}</span></span>
+    <span className="order-1 flex items-baseline gap-2 @xl:order-none @xl:block"><strong className="whitespace-nowrap">{order.code}</strong><span className="whitespace-nowrap text-sm text-[var(--vy-text-muted)] @xl:block">{order.type === "QUICK" ? "Rápido" : order.type === "WARRANTY" ? "Garantía" : orderDate(order.createdAt)}</span></span>
     <span className="order-3 min-w-0 @xl:order-none"><strong className="block truncate">{name || "Sin equipo"}</strong><span className="block truncate text-[0.8rem] text-[var(--vy-text-muted)]">{order.customer ? [shortName(order.customer.name), order.customer.phone && maskPhone(order.customer.phone)].filter(Boolean).join(" · ") : "Mostrador"}</span></span>
     <span className="order-5 col-span-2 line-clamp-2 min-w-0 break-words text-sm @xl:order-none @xl:col-span-1">{fault}</span>
-    <span className="order-2 justify-self-end @xl:order-none @xl:justify-self-start"><StatusPill small tone={status.tone}>{status.label}</StatusPill></span>
+    <span className="order-2 justify-self-end @xl:order-none @xl:justify-self-start"><StatusPill small tone={status.tone}>{status.label}</StatusPill>{order.colleagueName && <span data-row-colleague className="mt-0.5 block max-w-36 truncate text-right text-xs text-[var(--vy-text-muted)] @xl:text-left">{order.colleagueName}</span>}</span>
     <strong data-row-total className="order-4 justify-self-end whitespace-nowrap text-right @xl:order-none">{rowTotal(order)}</strong></button></li>;
 }
 
@@ -86,9 +87,9 @@ export default function ServicePage() {
     for (const [name, value] of Object.entries(patch)) { if (value === null) next.delete(name); else next.set(name, value); }
     router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
   };
-  const done = (value: Received) => { setForm(null); refresh(); navigate({ orden: value.order.id, filtro: null }); if (value.order.type === "REPAIR" || value.kind === "delivered") setReceived(value); };
+  const done = (value: Received) => { setForm(null); refresh(); navigate({ orden: value.order.id, filtro: null }); if (value.order.type !== "QUICK" || value.kind === "delivered") setReceived(value); };
   const loading = !list || list.key !== key, rows = list?.rows ?? [], aside = Boolean(selected) && desktop;
-  const panel = selected ? <OrderPanel key={selected} id={selected} revision={received ? 1 : 0} signer={signer} inSheet={!desktop} unlockAvailable={unlockAvailable} onClose={() => navigate({ orden: null })} onChanged={refresh} setup={setup} onReceipt={(order, kind) => setReceived({ order, warnings: [], failedPhotos: [], kind })} /> : null;
+  const panel = selected ? <OrderPanel key={selected} id={selected} revision={received ? 1 : 0} signer={signer} inSheet={!desktop} unlockAvailable={unlockAvailable} onClose={() => navigate({ orden: null })} onChanged={refresh} setup={setup} onReceipt={(order, kind) => setReceived({ order, warnings: [], failedPhotos: [], kind })} onReceived={done} /> : null;
 
   return <main className={`vy-theme mx-auto grid w-full max-w-[90rem] gap-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4 ${aside ? "grid-cols-[minmax(0,1fr)_26rem] items-start" : ""}`}>
     <div className="min-w-0 space-y-5">
@@ -104,10 +105,11 @@ export default function ServicePage() {
         {summary.monthProfit && <MonthFigure month={summary.monthProfit} />}
       </> : [0, 1, 2].map(item => <div key={item} aria-hidden="true" className="h-32 animate-pulse rounded-2xl bg-[#E6EEFF]" />)}</section>
 
+      {summary?.toRemind !== undefined && ["abiertas", "listas", "recordar"].includes(filter.id) && <RemindersCard count={summary.toRemind} revision={revision} signer={signer} onOpen={id => navigate({ orden: id })} onChanged={refresh} />}
       <div className="flex gap-2 sm:gap-3"><label htmlFor="service-search" className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl border border-[var(--vy-field-border)] bg-white px-3 focus-within:border-[var(--vy-blue-600)] focus-within:ring-4 focus-within:ring-[#0450E5]/25"><Search aria-hidden="true" className="size-5 shrink-0 text-[var(--vy-text-muted)]" /><span className="sr-only">Buscar por número, cliente, teléfono, modelo o IMEI</span>
         <input id="service-search" value={query} maxLength={160} autoComplete="off" placeholder="Busca por número, cliente, teléfono, modelo o IMEI" onChange={event => setQuery(event.target.value)} className="min-h-11 w-full min-w-0 bg-transparent outline-none placeholder:text-[var(--vy-text-subtle)]" /></label>
         <Link href="/dashboard/inventario/repuestos" prefetch={false} data-open-parts className={`${secondary} min-h-12`}>Repuestos<ChevronRight aria-hidden="true" className="size-4" /></Link></div>
-      <div role="group" aria-label="Filtrar órdenes" className="flex flex-wrap gap-2">{FILTERS.map(item => { const active = item.id === filter.id; return <button key={item.id} type="button" data-filter={item.id} aria-pressed={active} onClick={() => navigate({ filtro: item.id === "abiertas" ? null : item.id })} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${active ? "border-[var(--vy-blue-600)] bg-[var(--vy-blue-600)] text-white" : `border-[var(--vy-border)] bg-white hover:border-[var(--vy-blue-600)] ${CHIP[item.tone]}`} ${focus}`}>{item.label}{item.count && summary ? ` · ${summary[item.count]}` : ""}</button>; })}</div>
+      <div role="group" aria-label="Filtrar órdenes" className="flex flex-wrap gap-2">{shownFilters(summary, filter.id).map(item => { const active = item.id === filter.id; return <button key={item.id} type="button" data-filter={item.id} aria-pressed={active} onClick={() => navigate({ filtro: item.id === "abiertas" ? null : item.id })} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${active ? "border-[var(--vy-blue-600)] bg-[var(--vy-blue-600)] text-white" : `border-[var(--vy-border)] bg-white hover:border-[var(--vy-blue-600)] ${CHIP[item.tone]}`} ${focus}`}>{item.label}{item.count && summary ? ` · ${summary[item.count]}` : ""}</button>; })}</div>
 
       <section aria-labelledby="service-list" className="@container min-w-0 rounded-3xl bg-white p-2 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] sm:p-3"><h2 id="service-list" className="sr-only">Órdenes</h2>
         {rows.length > 0 && <div aria-hidden="true" className={`hidden gap-x-2.5 border-b border-[var(--vy-border)] px-3 pb-2 text-xs font-bold tracking-wide text-[#5B6B8C] @xl:grid ${COLUMNS}`}><span>ORDEN</span><span>EQUIPO Y CLIENTE</span><span>FALLA</span><span>ESTADO</span><span className="text-right">TOTAL</span></div>}

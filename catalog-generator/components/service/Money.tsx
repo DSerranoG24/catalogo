@@ -7,9 +7,10 @@ import { AmountInput } from "@/components/expenses/Sheet";
 import { field, focus, ghost, label, secondary } from "@/components/inventory-v2/shared";
 import { CreditLimitNotice, FiadoNeedsCustomer, FiadoTerm } from "@/components/sell/FiadoParts";
 import PaymentBox from "@/components/sell/PaymentBox";
+import UnitPicker from "@/components/sell/UnitPicker";
 import { dueDateFor, formatDay, parseTerm } from "@/lib/fiado-ui.mjs";
 import { addPaymentRow, formatPesos, METHOD_LABELS, payExactly, TRANSFER_METHODS, validatePayments, type PaymentMethod, type PaymentRow } from "@/lib/pos-ui.mjs";
-import { advanceInput, dateTime, deliverBody, emptyAdvance, emptyWarranty, isOpen, moneyOf, parseOrder, warrantyInput, type AdvanceForm, type ServiceAdvance, type ServiceOrder, type WarrantyForm } from "@/lib/service-ui.mjs";
+import { advanceInput, dateTime, deliverBody, emptyAdvance, emptyWarranty, isOpen, moneyOf, needsClaimDecision, parseOrder, warrantyInput, type AdvanceForm, type ClaimDecision, type ServiceAdvance, type ServiceOrder, type WarrantyForm } from "@/lib/service-ui.mjs";
 import { hint, legend, Problem, useServiceCommand } from "./fields";
 import { choice, FormSheet, Reason, useOrderCommand, type FormProps } from "./OrderForms";
 
@@ -69,14 +70,34 @@ export function useDelivery(onReload: () => void, onDelivered: (order: ServiceOr
 
 const Amount = ({ name, value, strong, data }: { name: string; value: string; strong?: boolean; data?: string }) => <div data-money={data} className={`flex items-baseline justify-between gap-3 ${strong ? "border-t border-[var(--vy-border)] pt-2 text-lg font-bold" : ""}`}><dt>{name}</dt><dd className="shrink-0">{value}</dd></div>;
 
+type ClaimForm = { decision: ClaimDecision["decision"] | null; unit: { id: string; imei1: string } | null; reason: string };
+/** F4-6: the warranty of something sold that could not be repaired. The claim does not stay in the workshop: it is exchanged, refused or decided later. */
+function ClaimField({ order, form, error, disabled, onChange }: { order: ServiceOrder; form: ClaimForm; error?: string; disabled: boolean; onChange: (form: ClaimForm) => void }) {
+  const [picking, setPicking] = useState(0), claim = order.claim!;
+  return <fieldset data-claim-decision className="min-w-0 space-y-3"><legend className="text-sm font-medium">No se pudo reparar. ¿Qué pasa con el reclamo de {claim.product}?</legend>
+    <div className="grid gap-2 sm:grid-cols-3">{([["EXCHANGE", "Cambiar por otro"], ["REJECT", "Rechazar"], ["LATER", "Decidir después"]] as const).map(([decision, text]) => <button key={decision} type="button" data-claim-choice={decision} aria-pressed={form.decision === decision} disabled={disabled} onClick={() => onChange({ ...form, decision })} className={choice(form.decision === decision)}>{text}</button>)}</div>
+    {form.decision === "EXCHANGE" && (claim.unitId ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--vy-surface-soft)] p-3 text-sm"><span data-claim-unit className="min-w-0 break-words">{form.unit ? <>Le entregas el equipo <strong className="font-mono">{form.unit.imei1}</strong></> : "Elige el equipo que le entregas."}</span><button type="button" data-claim-pick disabled={disabled} onClick={() => setPicking(value => value + 1)} className={secondary}>{form.unit ? "Cambiar" : "Elegir equipo"}</button></div>
+      : <p className={hint}>Sale uno igual del inventario y el que tenía queda en averiados. No se cobra nada.</p>)}
+    {form.decision === "REJECT" && <label htmlFor="claim-decision-reason" className={label}>Motivo del rechazo<input id="claim-decision-reason" maxLength={300} value={form.reason} autoComplete="off" disabled={disabled} placeholder="Ej.: daño por humedad" onChange={event => onChange({ ...form, reason: event.target.value })} className={field} /></label>}
+    {form.decision === "LATER" && <p className={hint}>El reclamo queda abierto en la venta, para cambiarlo o rechazarlo desde allí.</p>}
+    <Problem id="claim-decision-error" text={error} />
+    {picking > 0 && <UnitPicker key={picking} needs={[{ itemId: claim.itemId, quantity: 1, name: claim.product }]} onClose={() => setPicking(0)} onConfirm={picks => { const unit = picks.get(claim.itemId)?.[0]; setPicking(0); if (unit) onChange({ ...form, unit: { id: unit.id, imei1: unit.imei1 } }); }} />}</fieldset>;
+}
+const claimInput = ({ decision, unit, reason }: ClaimForm, byUnit: boolean): { claim?: ClaimDecision; error?: string } => !decision ? { error: "Elige qué pasa con el reclamo." }
+  : decision === "REJECT" ? reason.trim().length < 3 ? { error: "Escribe el motivo del rechazo." } : { claim: { decision, reason: reason.trim() } }
+    : decision === "EXCHANGE" ? byUnit && !unit ? { error: "Elige el equipo que le entregas." } : { claim: { decision, ...(unit ? { replacementUnitId: unit.id } : {}) } } : { claim: { decision } };
+
 /** «Entregar»: what the customer pays, less the advances, and how the rest is paid. */
 function DeliverForm({ order, setup, onClose, onReload, onDelivered }: FormProps & { setup: ChargeSetup; onDelivered: (order: ServiceOrder) => void }) {
-  const money = moneyOf(order), [warranty, setWarranty] = useState(emptyWarranty), [tried, setTried] = useState(false), problem = warrantyInput(warranty).error, repaired = order.outcome !== "NOT_REPAIRED";
+  const money = moneyOf(order), [warranty, setWarranty] = useState(emptyWarranty), [tried, setTried] = useState(false), problem = warrantyInput(warranty).error, repaired = order.outcome !== "NOT_REPAIRED", asks = needsClaimDecision(order);
+  const [decided, setDecided] = useState<ClaimForm>({ decision: null, unit: null, reason: "" }), answer = asks ? claimInput(decided, Boolean(order.claim!.unitId)) : {}, charges = order.charges;
   const charge = useCharge({ due: money.due, credit: order.availableCredit, setup, hasCustomer: Boolean(order.customer) }), { command, deliver, limited } = useDelivery(onReload, onDelivered), busy = Boolean(command.busy), touch = () => command.clearFailure();
   return <FormSheet title={`Entregar ${order.code}`} description={order.hasUnlockCode ? "Al entregar, la contraseña guardada se borra." : undefined} action={charge.action} command={command} disabled={!charge.ready || limited} onClose={onClose}
-    onSubmit={() => { setTried(true); if (!problem) void deliver(order, { due: money.due, rows: charge.rows, term: charge.term, warranty }); }}>
-    <dl data-deliver-summary className="space-y-2 rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm"><Amount name="Paga el cliente" value={formatPesos(money.pays)} data="pays" />
+    onSubmit={() => { setTried(true); if (!problem && !answer.error) void deliver(order, { due: money.due, rows: charge.rows, term: charge.term, warranty, claim: answer.claim ?? null }); }}>
+    <dl data-deliver-summary className="space-y-2 rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm">{charges && charges.products !== "0" && <><Amount name={repaired ? "Reparación" : "Diagnóstico"} value={formatPesos(charges.service ?? "0")} data="service" /><Amount name="Productos" value={formatPesos(charges.products)} data="products" /></>}<Amount name="Paga el cliente" value={formatPesos(money.pays)} data="pays" />
       {money.applied !== "0" && <Amount name="Anticipos" value={`− ${formatPesos(money.applied)}`} data="advances" />}<Amount strong name="Falta por pagar" value={formatPesos(money.due)} data="due" /></dl>
+    {asks && <ClaimField order={order} form={decided} error={tried ? answer.error : undefined} disabled={busy} onChange={value => { touch(); setDecided(value); }} />}
+    {order.claim && repaired && <p className="rounded-2xl bg-[#E2F6EA] p-3 text-sm text-[#067647]">Al entregar, el reclamo de {order.claim.product} se cierra como «reparado y devuelto».</p>}
     {money.pays === "0" && <p className={hint}>No hay nada que cobrar: la orden se cierra sin venta.</p>}
     {money.excess !== "0" && <p data-advance-excess className="rounded-2xl bg-[#F4F3FF] p-3 text-sm text-[#5925DC]">Abonó {formatPesos(money.excess)} de más: quedan como saldo a favor de {order.customer?.name ?? "el cliente"}. Lo devuelves o lo cruzas desde Cartera.</p>}
     {charge.view("deliver", busy, touch)}
@@ -105,13 +126,13 @@ const Line = ({ name, value, strong, tone = "" }: { name: string; value: string;
 /** The advances of an open order, and what was charged of a delivered one. */
 export function MoneySection({ order, onMode, onMessage, onReceipt }: { order: ServiceOrder; onMode: (mode: MoneyMode) => void; onMessage: (entry: ServiceAdvance) => void; onReceipt: () => void }) {
   if (!order.advances) return null;
-  const open = isOpen(order.status), { advances, charge, warranty } = order, money = moneyOf(order), kept = order.status === "CANCELLED" && advances.total !== "0";
+  const open = isOpen(order.status), { advances, charge, warranty } = order, money = moneyOf(order), kept = ["CANCELLED", "ABANDONED"].includes(order.status) && advances.total !== "0";
   return <>{(advances.entries.length > 0 || (open && order.customer)) && <section className={card} data-service-advances={advances.total}><div className="flex flex-wrap items-center justify-between gap-x-2"><h3 className={legend}>Anticipos</h3>{open && order.customer && <button type="button" data-open-advance onClick={() => onMode("advance")} className={ghost}><Plus aria-hidden="true" className="size-4" />Recibir anticipo</button>}</div>
     {advances.entries.length ? <ul className="space-y-2">{advances.entries.map(entry => <li key={entry.id} data-advance={entry.voided ? "voided" : "live"}><div className="flex items-start justify-between gap-3"><span className={`min-w-0 ${entry.voided ? "text-[var(--vy-text-muted)] line-through" : ""}`}>{methodName(entry.method)}</span><span className={`shrink-0 font-semibold ${entry.voided ? "text-[var(--vy-text-muted)] line-through" : ""}`}>{formatPesos(entry.amount)}</span></div>
       <p className="break-words text-xs text-[var(--vy-text-muted)]">{dateTime(entry.createdAt)}{entry.voided ? ` · Anulado${entry.voidReason ? `: ${entry.voidReason}` : ""}` : ""}</p>
       {!entry.voided && open && <div className="-ml-2 flex flex-wrap">{order.customer && <button type="button" data-advance-message onClick={() => onMessage(entry)} className={`${ghost} min-h-10 text-sm`}><MessageCircle aria-hidden="true" className="size-4" />Comprobante</button>}<button type="button" data-advance-void onClick={() => onMode({ voids: entry })} className={`${ghost} min-h-10 text-sm !text-[#B42318]`}>Anular</button></div>}</li>)}</ul> : <p className={hint}>No ha abonado nada.</p>}
     {advances.entries.length > 0 && <div className="space-y-1 border-t border-[var(--vy-border)] pt-3"><Line strong name="Total abonado" value={formatPesos(advances.total)} />{open && order.customerPays !== null && <Line name="Falta por pagar" value={formatPesos(money.due)} />}</div>}
-    {kept && <p className={hint}>Al cancelar, lo abonado quedó como saldo a favor del cliente. <Link href={`/dashboard/cartera?cliente=${order.customer?.id}`} className={`font-semibold text-[var(--vy-blue-600)] underline underline-offset-2 ${focus}`}>Ver en Cartera</Link></p>}</section>}
+    {kept && <p className={hint}>{order.status === "ABANDONED" ? "Al dejarlo como abandonado" : "Al cancelar"}, lo abonado quedó como saldo a favor del cliente. <Link href={`/dashboard/cartera?cliente=${order.customer?.id}`} className={`font-semibold text-[var(--vy-blue-600)] underline underline-offset-2 ${focus}`}>Ver en Cartera</Link></p>}</section>}
     {order.status === "DELIVERED" && <section className={card} data-service-charge={charge?.status ?? "NONE"}><div className="flex flex-wrap items-center justify-between gap-x-2"><h3 className={legend}>Cobro y garantía</h3>{charge && <Link href={`/dashboard/ventas/historial?venta=${charge.saleId}`} data-open-sale className={`${ghost} text-sm`}><ExternalLink aria-hidden="true" className="size-4" />Ver la venta</Link>}</div>
       {charge ? <>{charge.payments.map((payment, index) => <Line key={index} name={payment.label} value={formatPesos(payment.amount)} />)}
         <div className="space-y-1 border-t border-[var(--vy-border)] pt-3">{charge.returned !== "0" && <Line name="Devuelto" value={`− ${formatPesos(charge.returned)}`} tone="text-[#B42318]" />}<Line strong name="Pagado" value={formatPesos(charge.paid)} />{charge.balance !== "0" && <Line strong name={`Fiado${charge.dueDate ? ` · vence el ${formatDay(charge.dueDate)}` : ""}`} value={formatPesos(charge.balance)} tone="text-[#B93815]" />}</div></> : <p className={hint}>No se cobró nada.</p>}

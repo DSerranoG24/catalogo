@@ -32,7 +32,7 @@ assert.equal(list.units[0].purchaseCost, "1900000");
 assert.throws(() => parseUnitList({ result: { variant: {}, counts: {}, units: [{ id: "u", status: "LOST" }], hasMore: false } }), /No se pudo validar/);
 assert.equal(parseLookup({ result: { unit: null } }), null);
 assert.equal(parseLookup({ result: { unit: { ...list.units[0], matchedBy: "IMEI", variant: { id: "v", name: "iPhone 13", sku: "IP13" }, product: { id: "p", name: "iPhone 13", kind: "UNIT" } } } }).variant.sku, "IP13");
-assert.deepEqual(Object.keys(UNIT_STATUS).map(status => UNIT_STATUS[status].label), ["Disponible", "Apartado", "Vendido", "Averiado", "En reparación", "En proveedor", "Dado de baja"]);
+assert.deepEqual(Object.keys(UNIT_STATUS).map(status => UNIT_STATUS[status].label), ["Disponible", "Apartado", "Vendido", "Averiado", "En reparación", "En proveedor", "Dado de baja", "En servicio técnico"]);
 assert.deepEqual(UNIT_ACTION_FROM.WRITE_OFF, ["DAMAGED", "IN_REPAIR"]);
 assert.equal(inBusiness({ available: 4, reserved: 1, sold: 3, damaged: 1, inRepair: 0, atSupplier: 1, writtenOff: 2 }), 7);
 const page = parseProductPage({ result: { page: 1, hasMore: false, products: [{ id: "p", name: "iPhone 13", kind: "UNIT", status: "ACTIVE", version: 1, brand: null, description: null, category: null, primaryImage: null,

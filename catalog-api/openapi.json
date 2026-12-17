@@ -794,7 +794,7 @@
         "summary": "Cifras de Inicio calculadas en el servidor para el propietario autenticado",
         "responses": {
           "200": {
-            "description": "{success:true,generatedAt,today:{date,salesTotal,salesCount,yesterdaySalesTotal},month:{salesTotal,costOfSales,salesWithoutCostCount,expensesTotal|null,estimatedProfit,previousMonth:{salesTotal,expensesTotal|null,estimatedProfit}},attention:{lowStockCount,outOfStockCount,pendingOrdersCount},salesSeries:[{date,total}],recent:[{kind:'SALE',id,status,total,at,customerName|null}],setup:{hasInventoryItems,hasPublishedCatalog,hasSales},modules:{expenses}}"
+            "description": "{success:true,generatedAt,today:{date,salesTotal,salesCount,yesterdaySalesTotal},month:{salesTotal,costOfSales,salesWithoutCostCount,expensesTotal|null,estimatedProfit,previousMonth:{salesTotal,expensesTotal|null,estimatedProfit}},attention:{lowStockCount,outOfStockCount,pendingOrdersCount,serviceRemindersCount,serviceAbandonCount},salesSeries:[{date,total}],recent:[{kind:'SALE',id,status,total,at,customerName|null}],setup:{hasInventoryItems,hasPublishedCatalog,hasSales},modules:{expenses}}"
           },
           "400": {
             "description": "INVALID_DASHBOARD_QUERY: days distinto de 7, 30 o 90, o parámetros desconocidos o repetidos"
@@ -811,7 +811,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Solo lectura; el propietario sale de la sesión. Días en America/Bogota. Importes BigInt como strings decimales (pueden ser negativos). Ventas: CONFIRMED, DELIVERED o RETURNED por día de confirmedAt con el total histórico; CANCELLED y DRAFT no cuentan; cada devolución resta (unitPrice − unitDiscount) × receivedQuantity el día en que se registra. costOfSales: unitCost × quantity de las líneas vendidas menos unitCost × resellableQuantity devuelto; las líneas sin costo no suman y su venta cuenta en salesWithoutCostCount. expensesTotal es null mientras el módulo de gastos no exista (modules.expenses=false). estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). Definiciones completas en docs/dashboard-summary.md. Cache-Control private,no-store. F2-3: bloque opcional receivables {debtTotal, debtCustomers, overdueTotal, overdueCount, pendingOrderBalance, creditTotal} (importes como cadenas) y modules.receivables. Son las cifras de GET /receivables/summary (misma consulta) en el día de Bogotá del reloj de la base. Un cliente debe funcionar sin el bloque.",
+        "description": "Solo lectura; el propietario sale de la sesión. Días en America/Bogota. Importes BigInt como strings decimales (pueden ser negativos). Ventas: CONFIRMED, DELIVERED o RETURNED por día de confirmedAt con el total histórico; CANCELLED y DRAFT no cuentan; cada devolución resta (unitPrice − unitDiscount) × receivedQuantity el día en que se registra. costOfSales: unitCost × quantity de las líneas vendidas menos unitCost × resellableQuantity devuelto; las líneas sin costo no suman y su venta cuenta en salesWithoutCostCount. expensesTotal es null mientras el módulo de gastos no exista (modules.expenses=false). estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). Definiciones completas en docs/dashboard-summary.md. Cache-Control private,no-store.",
         "parameters": [
           {
             "name": "days",
@@ -5770,13 +5770,16 @@
                   },
                   {
                     "$ref": "#/components/schemas/CreateQuickOrder"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateWarrantyOrder"
                   }
                 ]
               }
             }
           }
         },
-        "description": "REPAIR exige un cliente (customerId o customer, no los dos), un modelo (modelId, o brandName y modelName: se reutilizan si existen y se crean con la orden si no) y la falla. QUICK, la descripción y el precio. El número (OS-0001) lo pone el servidor. {result:{order,idempotent,warnings}}; warnings: CUSTOMER_PHONE_MATCH, IMEI_CHECK_DIGIT."
+        "description": "REPAIR exige un cliente (customerId o customer, no los dos), un modelo (modelId, o brandName y modelName: se reutilizan si existen y se crean con la orden si no) y la falla. QUICK, la descripción y el precio. F4-6: WARRANTY, la falla y de dónde viene: originOrderId (una reparación entregada; fuera de plazo, confirmOutOfWarranty y outOfWarrantyReason, o 409 SERVICE_OUT_OF_WARRANTY con endsOn) o claimId (un reclamo abierto de una venta, que pasa a IN_SERVICE con su unidad); no cobra nada. El número (OS-0001) lo pone el servidor. {result:{order,idempotent,warnings}}; warnings: CUSTOMER_PHONE_MATCH, IMEI_CHECK_DIGIT."
       }
     },
     "/api/service-orders/summary": {
@@ -5795,7 +5798,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "{result:{open,inWorkshop,atColleague,toDiagnose,waitingApproval,inRepair,ready,toAbandon,delivered,abandoned,cancelled,monthProfit}}. monthProfit (F4-5) {charged,returned,costs,unchargedCosts,profit,withoutCost}: lo cobrado desde el día 1 (Bogotá) menos lo devuelto y los costos internos, también los de órdenes sin cobro. open = inWorkshop + waitingApproval + ready. inWorkshop incluye atColleague; ready incluye las que se devuelven sin reparar y las de toAbandon (listas que cumplieron los días de abandono de su orden)."
+        "description": "{result:{open,inWorkshop,atColleague,toDiagnose,waitingApproval,inRepair,ready,toRemind,toAbandon,delivered,abandoned,cancelled,monthProfit}}. monthProfit (F4-5) {charged,returned,costs,unchargedCosts,profit,withoutCost}: lo cobrado desde el día 1 (Bogotá) menos lo devuelto y los costos internos, también los de órdenes sin cobro. open = inWorkshop + waitingApproval + ready. inWorkshop incluye atColleague; ready incluye las que se devuelven sin reparar y las de toAbandon (listas que cumplieron los días de abandono de su orden). toRemind (F4-6): listas a las que toca recordar."
       }
     },
     "/api/service-orders/{id}": {
@@ -5819,7 +5822,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "F4-4: receipt {businessName,businessAddress,terms}, la copia del día en que se recibió. F4-3: parts ({id,itemId,name,sku,quantity,unitCost,amount,status USED o RETURNED,usedAt,returnedAt,returnReason}), costs {parts,total,withoutCost} y provisionalProfit (customerPays menos costs.total; null mientras customerPays lo sea). Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
+        "description": "F4-6: charges {service,products,total}, products, colleague, origin, claim, outOfWarranty, outOfWarrantyReason, followUps, waiting {daysReady,daysLeft,abandonOn,lastReminderAt,toRemind} y stock; costs suma products y colleague. F4-4: receipt {businessName,businessAddress,terms}, la copia del día en que se recibió. F4-3: parts ({id,itemId,name,sku,quantity,unitCost,amount,status USED o RETURNED,usedAt,returnedAt,returnReason}), costs {parts,total,withoutCost} y provisionalProfit (customerPays menos costs.total; null mientras customerPays lo sea). Las fotos llevan URL firmadas de 10 minutos. customerPays es lo que paga el cliente según el estado actual (null antes del presupuesto y en una cancelada). hasUnlockCode dice si hay contraseña, nunca cuál."
       }
     },
     "/api/service-orders/{id}/diagnose": {
@@ -6279,7 +6282,7 @@
             }
           }
         },
-        "description": "READY -> DELIVERED, y RECEIVED -> DELIVERED en un servicio rápido. El total lo calcula el servidor; con total mayor que 0 nace una venta entregada con una línea sin artículo. Primero se aplican los anticipos de la orden, después los pagos y customerCreditAmount. creditAmount, el saldo exacto que queda fiado, exige cliente y allowCredit en los ajustes. Con total 0 no hay venta ni pagos. Borra la contraseña. {result:{order,saleId,idempotent}}."
+        "description": "READY -> DELIVERED, y RECEIVED -> DELIVERED en un servicio rápido. El total lo calcula el servidor; con total mayor que 0 nace una venta entregada con una línea sin artículo y, desde F4-6, una por cada producto por cobrar. claim (F4-6) dice qué pasa con el reclamo de un producto que no se pudo reparar: EXCHANGE, REJECT o LATER; sin él, 409 SERVICE_CLAIM_DECISION. Primero se aplican los anticipos de la orden, después los pagos y customerCreditAmount. creditAmount, el saldo exacto que queda fiado, exige cliente y allowCredit en los ajustes. Con total 0 no hay venta ni pagos. Borra la contraseña. {result:{order,saleId,idempotent}}."
       }
     },
     "/api/service-orders/{id}/delivery-receipt": {
@@ -6946,6 +6949,475 @@
           }
         },
         "description": "Movimiento contrario, una sola vez y por la cantidad completa. El costo queda en el historial como devuelto y deja de sumar. Cualquier estado abierto."
+      }
+    },
+    "/api/service-orders/{id}/product-options": {
+      "get": {
+        "summary": "Productos del inventario para agregar a una orden (F4-6)",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          }
+        ],
+        "description": "Sin q, los que sirven para el equipo; con q, los que coinciden, sin repuestos ni servicios. Los UNIT salen para explicar que se venden en Vender. Máximo 30. {result:{products:[{itemId,name,sku,kind,stock,listPrice,currentPrice,offerApplied,offer,unitCost,fitsDevice}],hasMore}}."
+      }
+    },
+    "/api/service-orders/{id}/products": {
+      "post": {
+        "summary": "Agregar un producto a la orden (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND o SERVICE_PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_PART_STOCK (con available), SERVICE_PRODUCT_UNIT, SERVICE_PRODUCT_SERVICE, SERVICE_PRODUCT_PART, SERVICE_PRODUCT_ARCHIVED, SERVICE_PRODUCT_PRICE, SERVICE_PRODUCT_PRICE_CHANGED (con currentPrice), SERVICE_PRODUCT_REPEATED, SERVICE_PRODUCT_WARRANTY, SERVICE_PRODUCT_RETURNED, SERVICE_VERSION_CONFLICT, SERVICE_ORDER_FINAL o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddServiceProduct"
+              }
+            }
+          }
+        },
+        "description": "Descuenta existencias con un movimiento SERVICE_ORDER enlazado. INCLUDED: un regalo, solo costo. CHARGED: al precio vigente de ese día, que el dueño solo puede bajar con su motivo (V-1), y una línea de la venta al entregar. Cualquier estado abierto."
+      }
+    },
+    "/api/service-orders/{id}/products/{costId}/return": {
+      "post": {
+        "summary": "Quitar un producto y devolverlo a las existencias (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND o SERVICE_PRODUCT_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_PART_STOCK (con available), SERVICE_PRODUCT_UNIT, SERVICE_PRODUCT_SERVICE, SERVICE_PRODUCT_PART, SERVICE_PRODUCT_ARCHIVED, SERVICE_PRODUCT_PRICE, SERVICE_PRODUCT_PRICE_CHANGED (con currentPrice), SERVICE_PRODUCT_REPEATED, SERVICE_PRODUCT_WARRANTY, SERVICE_PRODUCT_RETURNED, SERVICE_VERSION_CONFLICT, SERVICE_ORDER_FINAL o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "costId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnServicePart"
+              }
+            }
+          }
+        },
+        "description": "Como un repuesto: una sola vez y por la cantidad completa."
+      }
+    },
+    "/api/service-orders/{id}/colleague": {
+      "post": {
+        "summary": "Enviar el equipo a un colega (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendServiceOrderToColleague"
+              }
+            }
+          }
+        },
+        "description": "IN_REPAIR -> AT_COLLEAGUE. La orden no avanza hasta registrar su regreso (409 SERVICE_COLLEAGUE_FIRST)."
+      }
+    },
+    "/api/service-orders/{id}/colleague/return": {
+      "post": {
+        "summary": "Registrar el regreso del equipo (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnServiceOrderFromColleague"
+              }
+            }
+          }
+        },
+        "description": "AT_COLLEAGUE -> READY, IN_REPAIR o NOT_REPAIRABLE. amount, lo que cobró, es un costo interno; null si todavía no se sabe."
+      }
+    },
+    "/api/service-orders/{id}/colleague/{costId}/cost": {
+      "post": {
+        "summary": "Anotar o corregir lo que cobró el colega (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "costId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceColleagueCost"
+              }
+            }
+          }
+        },
+        "description": "Con el equipo de vuelta y la orden abierta. Corregir un valor exige motivo."
+      }
+    },
+    "/api/service-orders/{id}/reminders": {
+      "post": {
+        "summary": "Anotar que se le recordó al cliente (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceOrderReminder"
+              }
+            }
+          }
+        },
+        "description": "La app no envía nada: el dueño lo hace por WhatsApp. Queda en el historial y los días del ajuste vuelven a contar."
+      }
+    },
+    "/api/service-orders/{id}/abandon": {
+      "post": {
+        "summary": "Dejar el equipo como abandonado (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbandonServiceOrder"
+              }
+            }
+          }
+        },
+        "description": "READY -> ABANDONED, final, desde que se cumplen los días de la orden (409 SERVICE_ABANDON_EARLY). parts decide los productos. Borra la contraseña; los anticipos quedan como saldo a favor."
+      }
+    },
+    "/api/service-orders/{id}/stock-options": {
+      "get": {
+        "summary": "Dónde puede entrar un equipo abandonado (F4-6)",
+        "responses": {
+          "200": {
+            "description": "Respuesta de la API"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "imei",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "ServiceStockOptionsQuery. {result:{known,items}}: known, el equipo si la cuenta ya lo tenía."
+      }
+    },
+    "/api/service-orders/{id}/stock": {
+      "post": {
+        "summary": "Pasar a inventario un equipo abandonado (F4-6)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_STOCK_STATUS, SERVICE_STOCK_DONE, SERVICE_STOCK_KNOWN, SERVICE_STOCK_UNKNOWN, SERVICE_STOCK_UNIT_STATUS, SERVICE_STOCK_KIND o SERVICE_VERSION_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassServiceOrderToStock"
+              }
+            }
+          }
+        },
+        "description": "Una sola vez. REENTRY: la unidad que la cuenta vendió vuelve a AVAILABLE. UNIT: una unidad usada con costo 0. QUANTITY: una más por cantidad, o un repuesto."
       }
     },
     "/api/inventory/products/{id}/internal-use": {
@@ -11763,7 +12235,9 @@
               "toDiagnose",
               "waitingApproval",
               "inRepair",
+              "atColleague",
               "ready",
+              "toRemind",
               "toAbandon"
             ]
           },
@@ -12324,12 +12798,795 @@
                 "type": "null"
               }
             ]
+          },
+          "claim": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "const": "EXCHANGE"
+                  },
+                  "replacementUnitId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 300,
+                        "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "const": "REJECT"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 300,
+                    "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+                  }
+                },
+                "required": [
+                  "decision",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "const": "LATER"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": [
           "operationId",
           "expectedVersion"
         ],
+        "additionalProperties": false
+      },
+      "CreateWarrantyOrder": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "type": {
+            "type": "string",
+            "const": "WARRANTY"
+          },
+          "originOrderId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedClaimVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "customerId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "customer": {
+            "type": "object",
+            "properties": {
+              "fullName": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "phone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "^\\+?(?:[0-9]+|\\([0-9]+\\))(?:[ .-]?(?:[0-9]+|\\([0-9]+\\)))*$"
+              },
+              "email": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "address": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 300,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "fullName",
+              "phone"
+            ],
+            "additionalProperties": false
+          },
+          "reportedFault": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1000,
+            "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          },
+          "intakeNotes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessories": {
+            "default": [],
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CHARGER",
+                "CASE",
+                "SIM",
+                "MEMORY_CARD",
+                "OTHER"
+              ]
+            }
+          },
+          "accessoriesNote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checklist": {
+            "default": {},
+            "type": "object",
+            "properties": {
+              "powersOn": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "screen": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "touch": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "cameras": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "buttons": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "charging": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "audio": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "signal": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "scratches": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              },
+              "moisture": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "FAIL",
+                  "NOT_TESTED"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "unlock": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "PIN"
+                      },
+                      "value": {
+                        "type": "string",
+                        "pattern": "^\\d{1,20}$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "PATTERN"
+                      },
+                      "value": {
+                        "type": "string",
+                        "pattern": "^[1-9]{4,9}$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "PASSWORD"
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmOutOfWarranty": {
+            "type": "boolean"
+          },
+          "outOfWarrantyReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "type",
+          "reportedFault"
+        ],
+        "additionalProperties": false
+      },
+      "AddServiceProduct": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "itemId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          },
+          "billing": {
+            "type": "string",
+            "enum": [
+              "INCLUDED",
+              "CHARGED"
+            ]
+          },
+          "finalUnitPrice": {
+            "type": "string",
+            "pattern": "^\\d{1,13}$"
+          },
+          "expectedPrice": {
+            "type": "string",
+            "pattern": "^\\d{1,13}$"
+          },
+          "discountReason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "discountReasonCode": {
+            "type": "string",
+            "enum": [
+              "NEGOTIATION",
+              "FREQUENT_CUSTOMER",
+              "PRODUCT_DETAIL",
+              "OTHER"
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "itemId",
+          "quantity",
+          "billing"
+        ],
+        "additionalProperties": false
+      },
+      "SendServiceOrderToColleague": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120,
+            "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "ReturnServiceOrderFromColleague": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "READY",
+              "IN_REPAIR",
+              "NOT_REPAIRABLE"
+            ]
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{1,13}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returnedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceColleagueCost": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,13}$"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 200,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "amount"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceOrderReminder": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "AbandonServiceOrder": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "parts": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "costId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "RETURN",
+                    "INSTALLED"
+                  ]
+                }
+              },
+              "required": [
+                "costId",
+                "decision"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "PassServiceOrderToStock": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "REENTRY",
+              "UNIT",
+              "QUANTITY"
+            ]
+          },
+          "itemId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "newProduct": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d{1,13}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "internalUse": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "imei": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceStockOptionsQuery": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "default": "",
+            "type": "string",
+            "maxLength": 160
+          },
+          "kind": {
+            "default": "UNIT",
+            "type": "string",
+            "enum": [
+              "UNIT",
+              "QUANTITY"
+            ]
+          },
+          "imei": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "additionalProperties": false
       },
       "CorrectServiceOrderDevice": {

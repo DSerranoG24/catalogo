@@ -6,7 +6,7 @@ import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet } from "@/components/expenses/Sheet";
 import { field, focus, ghost, label, Notice, primary, secondary } from "@/components/inventory-v2/shared";
 import { formatPesos } from "@/lib/pos-ui.mjs";
-import { amountField, amountInput, APPROVAL_METHODS, deviceName, emptyUnlock, intakeBody, intakeOf, parsePartOptions, parseUnlock, serviceFailure, unlockInput, usedParts,
+import { amountField, amountInput, APPROVAL_METHODS, deviceName, emptyUnlock, intakeBody, intakeOf, parsePartOptions, parseUnlock, serviceFailure, toDecide, unlockInput,
   type Errors, type PartOption, type ServiceNote, type ServiceOrder, type ServicePart, type Unlock } from "@/lib/service-ui.mjs";
 import type { PickedModel } from "@/components/inventory-v2/compatibility";
 import { AccessoriesField, ChecklistField, DeviceData, DevicePicker, hint, PatternPad, patternText, Problem, UnlockField, useServiceCommand } from "./fields";
@@ -94,20 +94,31 @@ function ApproveForm(props: Props) {
     <label htmlFor="order-note" className={label}>Nota (opcional)<input id="order-note" maxLength={300} value={note} autoComplete="off" onChange={event => setNote(event.target.value)} className={field} /></label></FormSheet>;
 }
 
+export type Chosen = Record<string, "RETURN" | "INSTALLED">;
+/** What happens with each part and product (F4-6) of an order that ends without the repair. Nothing is chosen beforehand. */
+export function Decisions({ rows, chosen, text = "¿Qué pasó con cada uno?", onChange }: { rows: ReturnType<typeof toDecide>; chosen: Chosen; text?: string; onChange: (chosen: Chosen) => void }) {
+  if (!rows.length) return null;
+  const pending = rows.filter(row => !chosen[row.id]).length, products = rows.some(row => row.product);
+  const pick = (id: string, decision: "RETURN" | "INSTALLED") => onChange({ ...chosen, [id]: decision });
+  return <fieldset data-parts-decision className="space-y-3"><legend className="text-sm font-medium">{products ? text : "¿Qué pasó con cada repuesto?"}</legend>{rows.map(row => <div key={row.id} data-part-decision={row.id} role="group" aria-label={row.name} className="space-y-2 rounded-2xl border border-[var(--vy-border)] p-3"><p className="break-words text-sm font-semibold">{row.quantity > 1 ? `${row.quantity} × ` : ""}{row.name}{products && <span className="font-normal text-[var(--vy-text-muted)]"> · {row.product ? row.charged ? "producto por cobrar" : "producto incluido" : "repuesto"}</span>}</p>
+    <div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={chosen[row.id] === "RETURN"} data-decision="RETURN" onClick={() => pick(row.id, "RETURN")} className={choice(chosen[row.id] === "RETURN")}>Vuelve al stock</button>
+      <button type="button" aria-pressed={chosen[row.id] === "INSTALLED"} data-decision="INSTALLED" onClick={() => pick(row.id, "INSTALLED")} className={choice(chosen[row.id] === "INSTALLED")}>{row.product ? "Se queda con el equipo" : "Quedó instalado"}</button></div></div>)}
+    {pending > 0 && <p className={hint}>{pending === 1 ? `Falta decidir 1 ${products ? "cosa" : "repuesto"}.` : `Faltan ${pending} ${products ? "cosas" : "repuestos"} por decidir.`}</p>}</fieldset>;
+}
+export const decisionsBody = (rows: ReturnType<typeof toDecide>, chosen: Chosen) => rows.length ? { parts: rows.map(row => ({ costId: row.id, decision: chosen[row.id] })) } : {};
+
 /** «Rechazado» and «Cancelar»: with parts already used, each one is decided. */
 function EndForm({ cancel, ...props }: Props & { cancel: boolean }) {
-  const { command, save } = useOrderCommand(props), parts = usedParts(props.order), [reason, setReason] = useState(""), [chosen, setChosen] = useState<Record<string, "RETURN" | "INSTALLED">>({}), [error, setError] = useState("");
-  const pending = parts.filter(part => !chosen[part.id]).length;
+  const { command, save } = useOrderCommand(props), parts = toDecide(props.order), [reason, setReason] = useState(""), [chosen, setChosen] = useState<Chosen>({}), [error, setError] = useState("");
+  const pending = parts.filter(part => !chosen[part.id]).length, stays = parts.filter(part => part.charged && chosen[part.id] === "INSTALLED").length > 0;
   function submit() {
     if (cancel ? reason.trim().length < 3 : reason.trim().length > 0 && reason.trim().length < 3) { setError(cancel ? "Escribe por qué se cancela." : "Escribe un poco más, o déjalo vacío."); return; }
-    setError(""); save(cancel ? "cancel" : "reject", { ...(reason.trim() ? { reason: reason.trim() } : {}), ...(parts.length ? { parts: parts.map(part => ({ costId: part.id, decision: chosen[part.id] })) } : {}) }, cancel ? "Orden cancelada." : "Quedó como rechazado: solo se cobra el diagnóstico.");
+    setError(""); save(cancel ? "cancel" : "reject", { ...(reason.trim() ? { reason: reason.trim() } : {}), ...decisionsBody(parts, chosen) }, cancel ? "Orden cancelada." : "Quedó como rechazado: solo se cobra el diagnóstico.");
   }
   return <FormSheet title={cancel ? "Cancelar la orden" : "El cliente no aceptó"} description={cancel ? `No se cobra nada y la orden no se puede volver a abrir.${props.order.hasUnlockCode ? " La contraseña guardada se borra." : ""}` : "Solo se cobra el diagnóstico. Después márcala como lista para devolver el equipo."} action={cancel ? "Cancelar la orden" : "Guardar rechazo"} danger={cancel} disabled={pending > 0} command={command} onClose={props.onClose} onSubmit={submit}>
     <Reason value={reason} error={error} onChange={setReason} text={cancel ? "Motivo" : "Motivo (opcional)"} />
-    {parts.length > 0 && <fieldset data-parts-decision className="space-y-3"><legend className="text-sm font-medium">¿Qué pasó con cada repuesto?</legend>{parts.map(part => <div key={part.id} data-part-decision={part.id} role="group" aria-label={part.name} className="space-y-2 rounded-2xl border border-[var(--vy-border)] p-3"><p className="break-words text-sm font-semibold">{part.quantity > 1 ? `${part.quantity} × ` : ""}{part.name}</p>
-      <div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={chosen[part.id] === "RETURN"} data-decision="RETURN" onClick={() => setChosen(current => ({ ...current, [part.id]: "RETURN" }))} className={choice(chosen[part.id] === "RETURN")}>Vuelve al stock</button>
-        <button type="button" aria-pressed={chosen[part.id] === "INSTALLED"} data-decision="INSTALLED" onClick={() => setChosen(current => ({ ...current, [part.id]: "INSTALLED" }))} className={choice(chosen[part.id] === "INSTALLED")}>Quedó instalado</button></div></div>)}
-      {pending > 0 && <p className={hint}>{pending === 1 ? "Falta decidir 1 repuesto." : `Faltan ${pending} repuestos por decidir.`}</p>}</fieldset>}</FormSheet>;
+    <Decisions rows={parts} chosen={chosen} onChange={setChosen} />
+    {stays && <p className={hint}>{cancel ? "Lo que se queda no se cobra: su costo queda en la orden." : "Lo que se queda se cobra al entregar, con el diagnóstico."}</p>}</FormSheet>;
 }
 
 /** «Corregir recepción»: only what changes is sent, and the history keeps the value before and after. The brand and the model go apart (F4-5). */

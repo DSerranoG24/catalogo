@@ -7,7 +7,7 @@ export type DashboardSummary = {
   today: { date: string; salesTotal: string; salesCount: number; yesterdaySalesTotal: string };
   month: { salesTotal: string; costOfSales: string; salesWithoutCostCount: number; expensesTotal: string | null; estimatedProfit: string;
     previousMonth: { salesTotal: string; expensesTotal: string | null; estimatedProfit: string } };
-  attention: { lowStockCount: number; outOfStockCount: number; pendingOrdersCount: number; scheduledDueSoonCount?: number; scheduledOverdueCount?: number };
+  attention: { lowStockCount: number; outOfStockCount: number; pendingOrdersCount: number; scheduledDueSoonCount?: number; scheduledOverdueCount?: number; /** F4-6. */ serviceRemindersCount?: number; serviceAbandonCount?: number };
   salesSeries: { date: string; total: string }[];
   recent: RecentSale[];
   setup: { hasInventoryItems: boolean; hasPublishedCatalog: boolean; hasSales: boolean };

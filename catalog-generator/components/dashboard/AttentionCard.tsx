@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { AlertOctagon, AlertTriangle, Bell, CalendarClock, CalendarX2, CheckCircle2, PackageX, PlusCircle } from "lucide-react";
+import { AlertOctagon, AlertTriangle, Bell, CalendarClock, CalendarX2, CheckCircle2, PackageX, PlusCircle, Wrench } from "lucide-react";
 import { plural, type DashboardReceivables, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
 import { isEnabled } from "@/lib/panel-navigation";
 
@@ -18,6 +18,8 @@ export default function AttentionCard({ attention, ordersHref, scheduled = false
       ...(isEnabled("cartera") ? { href: "/dashboard/cartera?filtro=vencidos", action: "Cobrar" } : {}) },
     overdue > 0 && { key: "overdue", icon: <AlertOctagon className="size-6 text-[#B42318]" />, text: plural(overdue, "pago vencido", "pagos vencidos"), href: "/dashboard/gastos", action: "Ver" },
     dueSoon > 0 && { key: "due", icon: <CalendarClock className="size-6 text-[#C2410C]" />, text: dueSoon === 1 ? "1 pago vence esta semana" : `${dueSoon} pagos vencen esta semana`, href: "/dashboard/gastos", action: "Ver" },
+    isEnabled("servicio") && (attention.serviceRemindersCount ?? 0) > 0 && { key: "service", icon: <Wrench className="size-6 text-[#C2410C]" />, text: plural(attention.serviceRemindersCount!, "equipo listo sin recoger", "equipos listos sin recoger"), href: "/dashboard/servicio?filtro=recordar", action: "Recordar" },
+    isEnabled("servicio") && (attention.serviceAbandonCount ?? 0) > 0 && { key: "abandon", icon: <Wrench className="size-6 text-[#B42318]" />, text: plural(attention.serviceAbandonCount!, "equipo para abandono", "equipos para abandono"), href: "/dashboard/servicio?filtro=abandono", action: "Ver" },
     isEnabled("inventario") && attention.lowStockCount > 0 && { key: "low", icon: <AlertTriangle className="size-6 text-[#B45309]" />, text: plural(attention.lowStockCount, "producto con stock bajo", "productos con stock bajo"), href: "/dashboard/inventario", action: "Ver" },
     isEnabled("inventario") && attention.outOfStockCount > 0 && { key: "out", icon: <PackageX className="size-6 text-[#B42318]" />, text: plural(attention.outOfStockCount, "producto agotado", "productos agotados"), href: "/dashboard/inventario", action: "Ver" },
     isEnabled("catalogo") && attention.pendingOrdersCount > 0 && { key: "orders", icon: <PlusCircle className="size-6 text-[#15803D]" />, text: plural(attention.pendingOrdersCount, "pedido nuevo", "pedidos nuevos"), href: ordersHref, action: "Revisar" },

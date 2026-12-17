@@ -17,7 +17,7 @@ export const CONDITIONS = { NEW: "Nuevo", USED: "Usado", REFURBISHED: "Reacondic
 export const KINDS = { QUANTITY: "Por cantidad", UNIT: "Por unidad · IMEI", SERVICE: "Servicio" };
 const UNIT_COUNT_KEYS = ["available", "reserved", "sold", "damaged", "inRepair", "atSupplier", "writtenOff"];
 /** I-5b: units per status of a UNIT variant; null for other kinds or an API before I-5a. */
-const parseUnitCounts = raw => object(raw) && UNIT_COUNT_KEYS.every(key => int(raw[key])) ? Object.fromEntries(UNIT_COUNT_KEYS.map(key => [key, raw[key]])) : null;
+const parseUnitCounts = raw => object(raw) && UNIT_COUNT_KEYS.every(key => int(raw[key])) ? { ...Object.fromEntries(UNIT_COUNT_KEYS.map(key => [key, raw[key]])), ...(int(raw.inService) ? { inService: raw.inService } : {}) } : null;
 
 const STORE_REASONS = ["ARCHIVED", "HIDDEN", "SERVICE", "INTERNAL_USE", "CATEGORY_HIDDEN", "NO_PRICE", "NO_PHOTO"];
 const OFFER_STATUSES = ["ACTIVE", "SCHEDULED", "EXPIRED", "PAUSED"];

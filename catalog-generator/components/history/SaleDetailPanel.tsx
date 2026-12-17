@@ -57,7 +57,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   const [refundNow, setRefundNow] = useState<"now" | "later">("later");
   const [method, setMethod] = useState("CASH"), [methodNote, setMethodNote] = useState("");
   const [amount, setAmount] = useState("");
-  const [returnRows, setReturnRows] = useState<ReturnRows>({});
+  const [returnRows, setReturnRows] = useState<ReturnRows>({}), [returnRepair, setReturnRepair] = useState(false);
   // I-5b: a UNIT line returns phone by phone (resellable or damaged); a line sold before the conversion asks the returned phone's IMEI.
   const [unitMarks, setUnitMarks] = useState<Record<string, Record<string, string>>>({});
   type LegacyRow = UnitRow & { disposition: "RESELLABLE" | "DAMAGED" };
@@ -94,7 +94,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
   useEffect(() => { if (modeState) formHeading.current?.focus(); }, [modeState]);
 
   function setMode(next: Mode) {
-    setModeState(next); setRows([]); setReason(""); setRefundNow("later"); setMethod("CASH"); setMethodNote(""); setFormError([]); setReturnRows({}); setUnitMarks({}); setLegacyRows({}); command.clearFailure(); setMessage("");
+    setModeState(next); setRows([]); setReason(""); setRefundNow("later"); setMethod("CASH"); setMethodNote(""); setFormError([]); setReturnRows({}); setReturnRepair(false); setUnitMarks({}); setLegacyRows({}); command.clearFailure(); setMessage("");
     setLinkCustomer(null);
     setDueDate(next === "dueDate" && loaded ? dayOf(loaded.sale.paymentDueDate) ?? "" : "");
     setTermText(next === "terms" && loaded ? String(loaded.sale.paymentTermDays ?? defaultTerm ?? "") : "");
@@ -204,7 +204,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
         : outcome.kind === "refund" ? (refund ? "Venta cancelada. Las unidades volvieron al inventario y el dinero quedó devuelto." : "Venta cancelada. Las unidades volvieron al inventario; el dinero queda por devolver.")
           : "Venta cancelada. Las unidades volvieron al inventario.");
   }
-  const workshop = sale.lines.some(line => line.serviceOrderId);
+  const workshop = sale.lines.some(line => line.serviceOrderId), withProducts = workshop && sale.lines.some(line => !line.serviceOrderId);
   function submitReturn() {
     // I-5b: lines with phones (marked one by one) and lines sold before the conversion (IMEI of each returned phone) build their own
     // part; the other lines keep their quantities.
@@ -218,7 +218,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     }).filter(Boolean);
     const quantityRows = Object.fromEntries(Object.entries(returnRows).filter(([lineId]) => !legacyRows[lineId] && !sale.lines.find(line => line.id === lineId)?.units?.length));
     // F4-5: the charge of a service order goes back whole; the API keeps its cost and moves no stock.
-    for (const line of sale.lines) if (line.serviceOrderId) quantityRows[line.id] = { resellable: "0", damaged: String(balances.get(line.id)!.pending) };
+    for (const line of sale.lines) if (line.serviceOrderId && (!withProducts || returnRepair)) quantityRows[line.id] = { resellable: "0", damaged: String(balances.get(line.id)!.pending) };
     const built = buildReturn(sale, quantityRows, reason);
     const errors = [...built.errors.filter(error => !(error.startsWith("Indica al menos") && (unitLines.length || legacyLines.length))), ...legacyErrors];
     built.lines = [...built.lines, ...(unitLines as typeof built.lines), ...(legacyLines as typeof built.lines)];
@@ -317,7 +317,7 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
           {(line.units ?? []).length > 0 && <ul data-line-imeis className="col-span-2 mt-1 flex flex-wrap gap-1">{line.units!.map(unit => <li key={unit.unitId} data-line-imei={unit.imei1}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold ${unit.releaseKind ? "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]" : "bg-[#E8EFFE] text-[var(--vy-blue-700)]"}`}>
             <Smartphone aria-hidden="true" className="size-3.5" /><span className="font-mono">IMEI {unit.imei1}</span>{unit.serial ? ` · ${unit.serial}` : ""}
-            {unit.releaseKind && ` · ${({ CANCELLED: "venta cancelada", RETURNED_RESELLABLE: "devuelto revendible", RETURNED_DAMAGED: "devuelto dañado", WARRANTY_EXCHANGED: "cambiado por garantía" } as Record<string, string>)[unit.releaseKind] ?? ""}`}
+            {unit.releaseKind && ` · ${({ CANCELLED: "venta cancelada", RETURNED_RESELLABLE: "devuelto revendible", RETURNED_DAMAGED: "devuelto dañado", WARRANTY_EXCHANGED: "cambiado por garantía", SERVICE_REENTRY: "abandonado en el taller: volvió a tu inventario" } as Record<string, string>)[unit.releaseKind] ?? ""}`}
             {!unit.releaseKind && ["DELIVERED", "RETURNED"].includes(sale.status) && <span data-unit-warranty> · {warrantyLabel(warrantyOf(line, unit.unitId)).text}</span>}</li>)}</ul>}
         </li>; })}
       </ul>
@@ -429,7 +429,8 @@ export default function SaleDetailPanel({ saleId, onClose, onChanged, inSheet = 
     </>)}
 
     {mode === "return" && form("Registrar devolución", <>
-      <p className="text-sm text-[var(--vy-text-muted)]">{workshop ? "Se devuelve el cobro completo de la reparación. La orden no se abre otra vez y los repuestos usados no vuelven al inventario." : "Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado pasa a averiados."}</p>
+      <p className="text-sm text-[var(--vy-text-muted)]">{withProducts ? "Esta venta cobró una reparación y productos: indica lo que vuelve. El cobro de la reparación se devuelve completo, y la orden no se abre otra vez." : workshop ? "Se devuelve el cobro completo de la reparación. La orden no se abre otra vez y los repuestos usados no vuelven al inventario." : "Indica lo recibido por línea, como máximo lo pendiente. Lo revendible vuelve al inventario; lo dañado pasa a averiados."}</p>
+      {withProducts && sale.lines.some(line => line.serviceOrderId && balances.get(line.id)!.pending > 0) && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold"><input type="checkbox" data-return-repair checked={returnRepair} onChange={event => { setReturnRepair(event.target.checked); setFormError([]); }} className="size-5" />Devolver el cobro de la reparación</label>}
       {sale.lines.filter(line => !line.serviceOrderId && balances.get(line.id)!.pending > 0).map(line => {
         const row = returnRows[line.id] ?? { resellable: "0", damaged: "0" }, pending = balances.get(line.id)!.pending;
         const open = (line.units ?? []).filter(unit => unit.releasedAt === null);

@@ -12,9 +12,10 @@ const invalid = what => { throw new Error(`No se pudo validar ${what}.`); };
 export const UNIT_STATUS = {
   AVAILABLE: { label: "Disponible", tone: "ok" }, RESERVED: { label: "Apartado", tone: "low" }, SOLD: { label: "Vendido", tone: "muted" },
   DAMAGED: { label: "Averiado", tone: "out" }, IN_REPAIR: { label: "En reparación", tone: "out" }, AT_SUPPLIER: { label: "En proveedor", tone: "low" }, WRITTEN_OFF: { label: "Dado de baja", tone: "muted" },
+  IN_SERVICE: { label: "En servicio técnico", tone: "low" },
 };
 /** The status filter of the «Equipos» tab (IN_REPAIR joins «Averiado»: no action of this phase sets it). */
-export const UNIT_FILTERS = [["", "Todos"], ["AVAILABLE", "Disponibles"], ["RESERVED", "Apartados"], ["SOLD", "Vendidos"], ["DAMAGED", "Averiados"], ["AT_SUPPLIER", "En proveedor"], ["WRITTEN_OFF", "Dados de baja"]];
+export const UNIT_FILTERS = [["", "Todos"], ["AVAILABLE", "Disponibles"], ["RESERVED", "Apartados"], ["SOLD", "Vendidos"], ["DAMAGED", "Averiados"], ["IN_SERVICE", "En servicio técnico"], ["AT_SUPPLIER", "En proveedor"], ["WRITTEN_OFF", "Dados de baja"]];
 
 /** What each event of a unit's history says (inventory_unit_events.action). */
 export const UNIT_EVENTS = {
@@ -23,6 +24,7 @@ export const UNIT_EVENTS = {
   SALE_RETURN_RESELLABLE: "Devuelto, revendible", SALE_RETURN_DAMAGED: "Devuelto dañado", DAMAGE: "Marcado como averiado", REPAIR: "Reparado",
   SEND_TO_SUPPLIER: "Enviado al proveedor", RETURN_FROM_SUPPLIER: "Volvió del proveedor", SUPPLIER_WRITE_OFF: "Baja (proveedor no respondió)", WRITE_OFF: "Dado de baja",
   REPLACED_BY_SUPPLIER: "Reemplazado por el proveedor",
+  SEND_TO_SERVICE: "Entró a servicio técnico por garantía", RETURN_FROM_SERVICE: "Salió de servicio técnico", SERVICE_REENTRY: "Volvió a ingresar: lo abandonaron en el taller",
 };
 
 /** From which statuses each action of section 4 takes a unit (the «Unidad» column). */

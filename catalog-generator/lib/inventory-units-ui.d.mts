@@ -1,6 +1,6 @@
 import type { Tone } from "./inventory-v2-ui.mjs";
-export type UnitStatus = "AVAILABLE" | "RESERVED" | "SOLD" | "DAMAGED" | "IN_REPAIR" | "AT_SUPPLIER" | "WRITTEN_OFF";
-export type UnitCounts = { available: number; reserved: number; sold: number; damaged: number; inRepair: number; atSupplier: number; writtenOff: number };
+export type UnitStatus = "AVAILABLE" | "RESERVED" | "SOLD" | "DAMAGED" | "IN_REPAIR" | "AT_SUPPLIER" | "WRITTEN_OFF" | "IN_SERVICE";
+export type UnitCounts = { available: number; reserved: number; sold: number; damaged: number; inRepair: number; atSupplier: number; writtenOff: number; /** F4-6: sold phones that are in the workshop. */ inService?: number };
 export type Unit = { id: string; imei1: string; imei2: string | null; serial: string | null; condition: string; purchaseCost: string | null; note: string | null; status: UnitStatus; version: number; createdAt: string | null; saleId: string | null };
 export type UnitEvent = { version: number; action: string; fromStatus: UnitStatus | null; toStatus: UnitStatus; reason: string; saleId: string | null; createdAt: string };
 export type UnitDetail = Unit & { variant: { id: string; name: string; sku: string }; product: { id: string; name: string; kind: string }; events: UnitEvent[] };

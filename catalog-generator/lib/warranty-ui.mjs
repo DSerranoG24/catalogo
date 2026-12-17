@@ -17,7 +17,8 @@ export const CLAIM_STATUS = {
   OPEN: { label: "Abierto", tone: "low" }, EXCHANGED: { label: "Cambiado", tone: "ok" }, REJECTED: { label: "Rechazado", tone: "out" },
   CLOSED: { label: "Cerrado", tone: "muted" }, IN_SERVICE: { label: "En servicio técnico", tone: "low" },
 };
-export const CLAIM_EVENTS = { OPENED: "Reclamo abierto", EXCHANGED: "Cambio por otro igual", REJECTED: "Reclamo rechazado", CLOSED: "Reclamo cerrado" };
+export const CLAIM_EVENTS = { OPENED: "Reclamo abierto", EXCHANGED: "Cambio por otro igual", REJECTED: "Reclamo rechazado", CLOSED: "Reclamo cerrado",
+  SENT_TO_SERVICE: "Enviado a servicio técnico", RETURNED_FROM_SERVICE: "Volvió de servicio técnico" };
 
 /**
  * What can be claimed in a sale: each line still out (not fully returned) of a delivered sale; a phone line, each open unit. With the

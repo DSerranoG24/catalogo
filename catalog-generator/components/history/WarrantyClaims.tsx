@@ -1,9 +1,12 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Ban, CheckCheck, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Ban, CheckCheck, RefreshCw, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 import { useSafeCommand } from "@/components/common/useSafeCommand";
 import { panelSelect } from "@/components/expenses/Sheet";
+import WarrantySheet from "@/components/service/WarrantySheet";
 import UnitPicker from "@/components/sell/UnitPicker";
 import { focus } from "@/components/sell/CustomerField";
 import { describeFailure, formatDate, type Sale } from "@/lib/sales-ui.mjs";
@@ -18,13 +21,14 @@ const secondary = `inline-flex min-h-11 items-center justify-center gap-2 rounde
  * «Garantía y reclamos» of a delivered sale (I-6, contract 5.2): «Reclamo de garantía» on a line or phone (out of warranty only with an
  * explicit confirmation and its reason), and each claim with its history and its resolution: «Cambiar por otro igual» (a phone: choose
  * the new one, which keeps the original end of warranty), «Rechazar» with a reason, and «Cerrar reclamo» once resolved. A claim never
- * charges nor creates a sale. «Enviar a servicio técnico» stays hidden until F4. Every write goes through useSafeCommand.
+ * charges nor creates a sale. Since F4-6 «Enviar a servicio técnico» opens an order of warranty, and the claim is solved when that order
+ * ends. Every write goes through useSafeCommand.
  */
 export default function WarrantyClaims({ sale, onChanged }: { sale: Sale; onChanged: (message: string) => void }) {
   const claims = useMemo(() => sale.warrantyClaims ?? [], [sale.warrantyClaims]);
   const targets = useMemo(() => claimTargets(sale, claims), [sale, claims]);
   const command = useSafeCommand(describeFailure);
-  const [form, setForm] = useState<null | { kind: "open" } | { kind: "reject"; claim: Claim } | { kind: "pick"; claim: Claim; nonce: number }>(null);
+  const [form, setForm] = useState<null | { kind: "open" } | { kind: "reject"; claim: Claim } | { kind: "pick"; claim: Claim; nonce: number } | { kind: "service"; claim: Claim }>(null), router = useRouter();
   const [targetKey, setTargetKey] = useState(""), [reason, setReason] = useState(""), [confirmOut, setConfirmOut] = useState(false), [outReason, setOutReason] = useState(""), [errors, setErrors] = useState<string[]>([]);
   const target = targets.find(row => row.key === targetKey) ?? null;
   const pickSeq = useRef(0);
@@ -80,11 +84,13 @@ export default function WarrantyClaims({ sale, onChanged }: { sale: Sale; onChan
       </div>
       <p className="text-[var(--vy-text-muted)]">«{claim.customerReason}»{claim.outOfWarranty ? ` · fuera de plazo: ${claim.outOfWarrantyReason}` : ""}</p>
       <ol data-claim-history className="space-y-1 border-l-2 border-[#D6E2FF] pl-3">{claim.events.map(event => <li key={event.version} className="text-xs">
-        <span className="font-semibold">{CLAIM_EVENTS[event.action] ?? event.action}</span>{event.reason && event.action !== "OPENED" ? ` · ${event.reason}` : ""} · <span className="text-[var(--vy-text-muted)]">{formatDate(event.createdAt)}</span></li>)}</ol>
+        {event.reason?.startsWith(CLAIM_EVENTS[event.action] ?? event.action) ? <span className="font-semibold">{event.reason}</span> : <><span className="font-semibold">{CLAIM_EVENTS[event.action] ?? event.action}</span>{event.reason && event.action !== "OPENED" ? ` · ${event.reason}` : ""}</>} · <span className="text-[var(--vy-text-muted)]">{formatDate(event.createdAt)}</span></li>)}</ol>
       {claim.status === "OPEN" && form?.kind !== "reject" && <div className="flex flex-wrap gap-2">
         <button type="button" data-claim-exchange disabled={Boolean(command.busy)} onClick={() => claim.unitId ? setForm({ kind: "pick", claim, nonce: ++pickSeq.current }) : exchange(claim)} className={primary}><RefreshCw aria-hidden="true" className="size-4" />Cambiar por otro igual</button>
         <button type="button" data-claim-reject disabled={Boolean(command.busy)} onClick={() => { setErrors([]); setReason(""); setForm({ kind: "reject", claim }); }} className={`${secondary} text-[#B42318]`}><Ban aria-hidden="true" className="size-4" />Rechazar</button>
+        {claim.serviceOrder !== undefined && <button type="button" data-claim-service disabled={Boolean(command.busy)} onClick={() => setForm({ kind: "service", claim })} className={secondary}><Wrench aria-hidden="true" className="size-4" />Enviar a servicio técnico</button>}
       </div>}
+      {claim.serviceOrder && <p data-claim-order className="text-xs text-[var(--vy-text-muted)]">{claim.status === "IN_SERVICE" ? "Se resuelve al entregar la orden. " : ""}<Link href={`/dashboard/servicio?orden=${claim.serviceOrder.id}`} className={`font-semibold text-[var(--vy-blue-600)] underline underline-offset-2 ${focus}`}>Ver la orden {claim.serviceOrder.code}</Link></p>}
       {form?.kind === "reject" && form.claim.id === claim.id && <form data-reject-form onSubmit={event => { event.preventDefault();
         if (reason.trim().length < 3) { setErrors(["Escribe el motivo del rechazo (3 a 300 caracteres)."]); return; }
         send(`claimReject:${claim.id}`, `/sales/${sale.id}/claims/${claim.id}/reject`, { expectedVersion: claim.version, reason: reason.trim() }, "Rechazando…", "Reclamo rechazado."); }} className="space-y-2">
@@ -96,6 +102,8 @@ export default function WarrantyClaims({ sale, onChanged }: { sale: Sale; onChan
         onClick={() => send(`claimClose:${claim.id}`, `/sales/${sale.id}/claims/${claim.id}/close`, { expectedVersion: claim.version }, "Cerrando…", "Reclamo cerrado.")} className={secondary}><CheckCheck aria-hidden="true" className="size-4" />Cerrar reclamo</button>}
       {claim.status === "EXCHANGED" && claim.unitId && <p className="flex items-center gap-1.5 text-xs text-[#067647]"><ShieldCheck aria-hidden="true" className="size-4" />El equipo nuevo conserva el fin de garantía original.</p>}
     </li>)}</ol>}
+    {form?.kind === "service" && <WarrantySheet source={{ claimId: form.claim.id, expectedClaimVersion: form.claim.version }} title="Enviar a servicio técnico" description={`${lineName(form.claim)}. Se abre una orden de garantía que no cobra nada.`} fault={form.claim.customerReason} customerName={sale.customerNameSnapshot ?? null} needsCustomer={!sale.customerId}
+      onClose={reset} onDone={({ order }) => { reset(); onChanged(`Orden de garantía ${order.code} abierta.`); router.push(`/dashboard/servicio?orden=${order.id}`); }} />}
     {form?.kind === "pick" && <UnitPicker key={form.nonce} needs={[{ itemId: form.claim.itemId, quantity: 1, name: lineName(form.claim).split(" · IMEI")[0] }]}
       onClose={() => setForm(null)} onConfirm={picks => { const claim = form.claim; const chosen = picks.get(claim.itemId)?.[0]; setForm(null); if (chosen) exchange(claim, chosen.id); }} />}
   </section>;
