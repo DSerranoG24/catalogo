@@ -9,6 +9,6 @@ export function groupPrice(group: SellGroup): string | null;
 export function groupServesFor(group: SellGroup): string[];
 export function chipText(variant: SellVariant): string;
 export function variantsOf(groups: SellGroup[]): SellVariant[];
-export function applySoldGroups(groups: SellGroup[], lines: { inventoryItemId: string; quantity: number }[]): SellGroup[];
+export function applySoldGroups(groups: SellGroup[], lines: { inventoryItemId: string | null; quantity: number }[]): SellGroup[];
 export function parseSellCategories(value: unknown): { id: string; name: string; icon: string | null }[];
 export function servicePrice(input: string): { price: string; error?: undefined } | { error: string; price?: undefined };

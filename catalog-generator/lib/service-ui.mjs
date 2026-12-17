@@ -1,0 +1,300 @@
+// Servicio técnico, F4-4 (docs/service-contract.md, 20): pure helpers of the screens. Every amount, status and allowed step comes from the API; nothing
+// here calculates what a customer pays. The password of a device never goes through this file except to be checked before it is sent.
+import { whatsappLink } from "./cartera-ui.mjs";
+import { amountText, formatPesos, parseAmountText } from "./pos-ui.mjs";
+import { describeFailure } from "./sales-ui.mjs";
+
+export const PHOTO_LIMIT = 8;
+const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const text = value => typeof value === "string" ? value : null;
+const digits = value => typeof value === "string" && /^-?\d+$/.test(value) ? value : null;
+const days = n => `${n} ${n === 1 ? "día" : "días"}`;
+const DAY = 86_400_000;
+
+// ---- Status ----
+
+/** Labels and tones of the design (docs/diseno/servicio.png). */
+const STATUS = {
+  RECEIVED: ["Recibido", "blue"], DIAGNOSING: ["En diagnóstico", "blue"], QUOTED: ["Esperando respuesta", "amber"], APPROVED: ["Aprobado", "violet"], REJECTED: ["Presupuesto rechazado", "red"], IN_REPAIR: ["En reparación", "violet"],
+  AT_COLLEAGUE: ["Donde un colega", "orange"], NOT_REPAIRABLE: ["Sin arreglo", "red"], READY: ["Listo", "green"], DELIVERED: ["Entregado", "gray"], ABANDONED: ["Abandonado", "gray"], CANCELLED: ["Cancelado", "gray"],
+};
+export const statusLabel = status => STATUS[status]?.[0] ?? "Otro estado";
+const daysSince = (value, now) => value ? Math.max(0, Math.floor((now.getTime() - new Date(value).getTime()) / DAY)) : 0;
+/** «Listo · 6 días», «Para abandono · 91 días» or the name of the status. Whether it is for «abandono» is said by the API. */
+export function statusView(order, now = new Date()) {
+  if (order.status !== "READY") return { label: statusLabel(order.status), tone: STATUS[order.status]?.[1] ?? "gray" };
+  const waiting = daysSince(order.readyAt, now);
+  return order.toAbandon ? { label: `Para abandono · ${days(waiting)}`, tone: "red" } : { label: waiting ? `Listo · ${days(waiting)}` : "Listo", tone: "green" };
+}
+export const isOpen = status => !["DELIVERED", "ABANDONED", "CANCELLED"].includes(status);
+
+export const FILTERS = [
+  { id: "abiertas", label: "Abiertas", query: "group=open", count: "open", tone: "ink" },
+  { id: "diagnostico", label: "En diagnóstico", query: "group=toDiagnose", count: "toDiagnose", tone: "ink" },
+  { id: "respuesta", label: "Esperando respuesta", query: "group=waitingApproval", count: "waitingApproval", tone: "orange" },
+  { id: "reparacion", label: "En reparación", query: "group=inRepair", count: "inRepair", tone: "violet" },
+  { id: "listas", label: "Listas", query: "group=ready", count: "ready", tone: "ink" },
+  { id: "abandono", label: "Para abandono", query: "group=toAbandon", count: "toAbandon", tone: "red" },
+  { id: "entregadas", label: "Entregadas", query: "status=DELIVERED", count: null, tone: "ink" },
+  { id: "canceladas", label: "Canceladas", query: "status=CANCELLED", count: null, tone: "ink" },
+];
+export const filterOf = param => FILTERS.find(item => item.id === param) ?? FILTERS[0];
+
+const PROGRESS = { RECEIVED: 1, DIAGNOSING: 2, QUOTED: 3, REJECTED: 3, NOT_REPAIRABLE: 3, APPROVED: 3, IN_REPAIR: 4, AT_COLLEAGUE: 4, READY: 5, ABANDONED: 5, DELIVERED: 6 };
+/** The bar of the design. A quick service has no diagnosis nor quote, and a cancelled order has no bar. */
+export function progressOf(order) {
+  if (order.status === "CANCELLED") return null;
+  if (order.type === "QUICK") return { labels: ["Recibido", "Listo", "Entregado"], done: order.status === "DELIVERED" ? 3 : order.status === "READY" || order.status === "ABANDONED" ? 2 : 1 };
+  return { labels: ["Recibido", "Diagnóstico", "Presupuesto", "Reparación", "Listo", "Entregado"], done: PROGRESS[order.status] ?? 1 };
+}
+
+// ---- Replies ----
+
+const invalid = () => { throw new Error("SERVICE_REPLY_INVALID"); };
+const customerOf = value => object(value) && typeof value.id === "string" ? { id: value.id, name: text(value.name) ?? "Cliente", phone: text(value.phone) } : null;
+const deviceOf = value => ({ modelId: text(value?.modelId), brand: text(value?.brand), model: text(value?.model), color: text(value?.color), imei: text(value?.imei), serial: text(value?.serial) });
+function common(value) {
+  if (!object(value) || ![value.id, value.code, value.type, value.status, value.createdAt].every(item => typeof item === "string") || !Number.isSafeInteger(value.version)) invalid();
+  return { id: value.id, code: value.code, type: value.type, status: value.status, version: value.version, customer: customerOf(value.customer), device: deviceOf(value.device), reportedFault: text(value.reportedFault), workDescription: text(value.workDescription),
+    diagnosticPrice: digits(value.diagnosticPrice), repairPrice: digits(value.repairPrice), total: digits(value.total), customerPays: digits(value.customerPays), createdAt: value.createdAt, readyAt: text(value.readyAt), toAbandon: value.toAbandon === true };
+}
+export function parseOrders(value) {
+  const result = value?.result;
+  if (!object(result) || !Array.isArray(result.orders)) invalid();
+  return { orders: result.orders.map(common), hasMore: result.hasMore === true };
+}
+export function parseSummary(value) {
+  const result = value?.result;
+  if (!object(result) || !["open", "inWorkshop", "toDiagnose", "waitingApproval", "inRepair", "ready", "toAbandon"].every(key => Number.isSafeInteger(result[key]))) invalid();
+  return result;
+}
+const list = value => Array.isArray(value) ? value : [];
+export function parseOrder(value) {
+  const raw = value?.result?.order, order = common(raw);
+  return { ...order, nextStatuses: list(raw.nextStatuses), intakeNotes: text(raw.intakeNotes), accessories: list(raw.accessories), accessoriesNote: text(raw.accessoriesNote), checklist: object(raw.checklist) ? raw.checklist : {},
+    outcome: text(raw.outcome), parts: list(raw.parts), costs: { total: digits(raw.costs?.total) ?? "0", withoutCost: Number(raw.costs?.withoutCost ?? 0) }, provisionalProfit: digits(raw.provisionalProfit),
+    approval: object(raw.approval) ? raw.approval : null, cancelReason: text(raw.cancelReason), abandonDays: Number.isSafeInteger(raw.abandonDays) ? raw.abandonDays : 90, hasUnlockCode: raw.hasUnlockCode === true,
+    // An API before F4-4 sends no receipt: its PDF is not there yet either.
+    receipt: object(raw.receipt) ? { businessName: text(raw.receipt.businessName), businessAddress: text(raw.receipt.businessAddress), terms: text(raw.receipt.terms) } : null,
+    history: list(raw.history), notes: list(raw.notes), photos: list(raw.photos) };
+}
+export const parseWarnings = value => list(value?.result?.warnings).map(item => text(item?.message)).filter(Boolean);
+export function parseSettings(value) {
+  const raw = object(value?.result?.settings) ? value.result.settings : value?.result;
+  if (!object(raw) || ![raw.reminderDays, raw.abandonDays, raw.version].every(Number.isSafeInteger)) invalid();
+  return { printedTerms: text(raw.printedTerms), reminderDays: raw.reminderDays, abandonDays: raw.abandonDays, version: raw.version, unlockAvailable: raw.unlockAvailable === true };
+}
+export function parsePartOptions(value) {
+  if (!Array.isArray(value?.result?.parts)) invalid();
+  return { parts: value.result.parts, hasMore: value.result.hasMore === true };
+}
+export function parseUnlock(value) {
+  const unlock = value?.result?.unlock;
+  if (!object(unlock) || !["PIN", "PATTERN", "PASSWORD"].includes(unlock.kind) || typeof unlock.value !== "string") invalid();
+  return { kind: unlock.kind, value: unlock.value };
+}
+
+// ---- Texts of an order ----
+
+export const TYPE_LABELS = { REPAIR: "Reparación", QUICK: "Servicio rápido", WARRANTY: "Garantía" };
+export const deviceName = device => [device.brand, device.model].filter(Boolean).join(" ");
+/** «Laura Martínez» → «Laura M.» */
+export function shortName(name) {
+  const [first = "", ...rest] = name.trim().split(/\s+/);
+  return rest.length ? `${first} ${rest[0][0].toUpperCase()}.` : first;
+}
+/** «300 ··· 4521»: enough to recognise it, with other customers in front of the screen. */
+export const maskPhone = phone => { const only = String(phone ?? "").replace(/\D/g, "").replace(/^57(?=3\d{9}$)/, ""); return only.length < 7 ? only : `${only.slice(0, 3)} ··· ${only.slice(-4)}`; };
+export const maskImei = value => value ? `···${value.slice(-4)}` : "";
+const bogota = (value, options) => new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", ...options }).format(new Date(value));
+const dayOf = value => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date(value));
+/** «Hoy 10:12», «Ayer», «12 dic» and, in another year, «12 dic 2025». */
+export function orderDate(value, now = new Date()) {
+  const day = dayOf(value);
+  if (day === dayOf(now)) return `Hoy ${bogota(value, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+  if (day === dayOf(now.getTime() - DAY)) return "Ayer";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", year: "numeric" }).formatToParts(new Date(value)).map(part => [part.type, part.value]));
+  return `${parts.day} ${parts.month.replace(".", "")}${day.slice(0, 4) === dayOf(now).slice(0, 4) ? "" : ` ${parts.year}`}`;
+}
+export const dateTime = value => bogota(value, { dateStyle: "medium", timeStyle: "short" });
+/** The column «Total»: what the customer pays, or the diagnosis while there is no quote. */
+export const rowTotal = order => order.customerPays !== null ? formatPesos(order.customerPays) : order.status !== "CANCELLED" && order.diagnosticPrice !== null ? `Diag. ${formatPesos(order.diagnosticPrice)}` : "—";
+/** The rule of the price in a line (contract, D2). */
+export function priceRule(order) {
+  if (order.status === "CANCELLED") return "Cancelada: no se cobra nada.";
+  if (order.type === "QUICK") return "Es el precio del servicio.";
+  if (order.outcome === "NOT_REPAIRED" || order.status === "REJECTED" || order.status === "NOT_REPAIRABLE") return "No se repara: solo paga el diagnóstico.";
+  if (order.customerPays === null) return order.diagnosticPrice === null ? "Falta el presupuesto." : "Si se repara, el diagnóstico se descuenta; si no, se cobra.";
+  return order.diagnosticPrice === null ? "Es el precio de la reparación." : "El diagnóstico se descuenta: paga el mayor de los dos.";
+}
+
+// ---- Reception ----
+
+/** The PDF uses the same names. */
+export const CHECKLIST = [
+  ["powersOn", "Enciende", "Enciende", "No enciende"], ["screen", "Pantalla", "Pantalla bien", "Pantalla con daño"], ["touch", "Táctil", "Táctil bien", "Táctil con daño"], ["cameras", "Cámaras", "Cámaras bien", "Cámaras con daño"], ["buttons", "Botones", "Botones bien", "Botones con daño"],
+  ["charging", "Carga", "Carga", "No carga"], ["audio", "Audio", "Audio bien", "Audio con daño"], ["signal", "Señal", "Señal bien", "Sin señal"], ["scratches", "Rayones o golpes", "Sin rayones ni golpes", "Rayones o golpes"], ["moisture", "Humedad", "Sin humedad", "Con humedad"],
+].map(([key, label, ok, bad]) => ({ key, label, ok, fail: bad }));
+export const ACCESSORIES = [["CHARGER", "Cargador"], ["CASE", "Forro"], ["SIM", "SIM"], ["MEMORY_CARD", "Memoria"], ["OTHER", "Otro"]].map(([id, label]) => ({ id, label }));
+export const accessoryNames = keys => keys.map(key => ACCESSORIES.find(item => item.id === key)?.label ?? key);
+/** The chips of «Recibido con»: green and red for what was checked; the rest, together in a line. */
+export function checklistView(checklist) {
+  const chips = CHECKLIST.filter(item => checklist[item.key] === "OK" || checklist[item.key] === "FAIL").map(item => ({ key: item.key, ok: checklist[item.key] === "OK", label: checklist[item.key] === "OK" ? item.ok : item.fail }));
+  return { chips, untested: CHECKLIST.filter(item => !chips.some(chip => chip.key === item.key)).map(item => item.label) };
+}
+
+export const emptyIntake = () => ({ color: "", imei: "", serial: "", accessories: [], accessoriesNote: "", checklist: {}, reportedFault: "", intakeNotes: "" });
+export const intakeOf = order => ({ color: order.device.color ?? "", imei: order.device.imei ?? "", serial: order.device.serial ?? "", accessories: [...order.accessories], accessoriesNote: order.accessoriesNote ?? "", checklist: { ...order.checklist }, reportedFault: order.reportedFault ?? "", intakeNotes: order.intakeNotes ?? "" });
+const imeiError = value => { const only = value.replace(/[\s-]/g, ""); return only && !/^\d{14,16}$/.test(only) ? "El IMEI tiene 15 dígitos. Márcalo con *#06# o déjalo vacío." : ""; };
+const faultError = value => value.trim().length < 3 ? "Escribe qué le pasa al equipo." : "";
+const comparable = value => JSON.stringify(Array.isArray(value) ? [...value].sort() : object(value) ? Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1) : String(value).trim());
+/** Only what changes goes to the API («Corregir recepción»); an emptied field is cleared. A quick service only has the data of its device. */
+export function intakeBody(order, form) {
+  const was = intakeOf(order), errors = {}, body = {}, quick = order.type === "QUICK";
+  if (imeiError(form.imei)) errors.imei = imeiError(form.imei);
+  if (!quick && faultError(form.reportedFault)) errors.reportedFault = faultError(form.reportedFault);
+  for (const key of quick ? ["color", "imei", "serial"] : Object.keys(was)) if (comparable(was[key]) !== comparable(form[key])) body[key] = typeof form[key] === "string" ? form[key].trim() || null : form[key];
+  return { errors, body: Object.keys(body).length ? body : null };
+}
+
+/** `null`: none. The new one is created together with the order, so a failed order leaves no customer. */
+function customerInput(customer, errors) {
+  if (!customer) return {};
+  if (customer.id) return { customerId: customer.id };
+  const fullName = customer.fullName.trim(), phone = customer.phone.trim();
+  if (!fullName) errors.customerName = "Escribe el nombre del cliente.";
+  if (!/^\d{7,15}$/.test(phone.replace(/[\s()+.-]/g, ""))) errors.customerPhone = "Escribe el teléfono, de 7 a 15 dígitos.";
+  return { customer: { fullName, phone } };
+}
+/** What is written in an amount field: null when empty, undefined when it is not an amount. */
+export const amountInput = value => value.trim() ? parseAmountText(value)?.toString() : null;
+export const amountField = value => value === null || value === undefined ? "" : amountText(value);
+
+/** POST /service-orders of «Recibir equipo». */
+export function repairBody({ customer, model, intake, diagnostic, unlock }) {
+  const errors = {}, who = customerInput(customer, errors), price = amountInput(diagnostic), secret = unlockInput(unlock);
+  if (!customer) errors.customer = "Elige un cliente o crea uno nuevo.";
+  if (!model) errors.model = "Busca el modelo del equipo, o créalo.";
+  if (imeiError(intake.imei)) errors.imei = imeiError(intake.imei);
+  if (faultError(intake.reportedFault)) errors.reportedFault = faultError(intake.reportedFault);
+  if (price === undefined) errors.diagnostic = "Escribe el valor solo con números.";
+  if (secret.error) errors.unlock = secret.error;
+  if (Object.keys(errors).length) return { errors, body: null };
+  const { color, imei, serial, accessories, accessoriesNote, checklist, reportedFault, intakeNotes } = intake, optional = value => value.trim() || null;
+  return { errors, body: { type: "REPAIR", ...who, device: { ...model, color: optional(color), imei: optional(imei), serial: optional(serial) }, reportedFault: reportedFault.trim(), intakeNotes: optional(intakeNotes), accessories, accessoriesNote: optional(accessoriesNote), checklist,
+    diagnosticPrice: price, ...(secret.unlock ? { unlock: secret.unlock } : {}) } };
+}
+/** POST /service-orders of «Servicio rápido». */
+export function quickBody({ work, price, customer, model }) {
+  const errors = {}, who = customerInput(customer, errors), amount = amountInput(price);
+  if (work.trim().length < 3) errors.work = "Escribe qué servicio vas a hacer.";
+  if (!amount) errors.price = "Escribe el precio del servicio.";
+  return Object.keys(errors).length ? { errors, body: null } : { errors, body: { type: "QUICK", workDescription: work.trim(), price: amount, ...who, ...(model ? { device: model } : {}) } };
+}
+
+// ---- Password of the device ----
+
+export const emptyUnlock = () => ({ kind: "NONE", text: "", pattern: "" });
+/** Only digits is a PIN; the rest, a password, with its spaces as they are. */
+export function unlockInput(unlock) {
+  if (unlock.kind === "PATTERN") return !unlock.pattern ? { error: "Dibuja el patrón o elige «Sin contraseña»." } : unlock.pattern.length < 4 ? { error: "El patrón une al menos 4 puntos." } : { unlock: { kind: "PATTERN", value: unlock.pattern } };
+  if (unlock.kind !== "TEXT") return {};
+  if (!unlock.text) return { error: "Escribe la contraseña o elige «Sin contraseña»." };
+  return { unlock: { kind: /^\d{1,20}$/.test(unlock.text) ? "PIN" : "PASSWORD", value: unlock.text } };
+}
+/** Adds a point of the 3 × 3 grid (1 to 9). As in Android, a straight jump over a free point takes it too. */
+export function addPoint(pattern, point) {
+  if (pattern.includes(String(point))) return pattern;
+  const last = Number(pattern.at(-1) ?? 0), at = n => [Math.floor((n - 1) / 3), (n - 1) % 3];
+  if (last) {
+    const [a, b] = [at(last), at(point)], row = (a[0] + b[0]) / 2, column = (a[1] + b[1]) / 2, middle = row * 3 + column + 1;
+    if (Number.isInteger(row) && Number.isInteger(column) && !pattern.includes(String(middle))) return `${pattern}${middle}${point}`;
+  }
+  return `${pattern}${point}`;
+}
+
+// ---- WhatsApp ----
+
+/** What somebody wrote in a free text must not carry an IMEI nor the serial of the device into a message. */
+function clean(value, order) {
+  let result = String(value ?? "").replace(/\d(?:[ .-]?\d){13,15}/g, "(número oculto)");
+  for (const secret of [order.device.imei, order.device.serial]) if (secret) result = result.replaceAll(secret, "(número oculto)");
+  return result.replace(/\s+/g, " ").trim();
+}
+const clip = (value, size) => value.length <= size ? value : `${value.slice(0, size).replace(/\s+\S*$/, "")}…`;
+const sentence = value => /[.!?…]$/.test(value) ? value : `${value}.`;
+const hello = (order, business) => `Hola ${order.customer.name.trim().split(/\s+/)[0]}, te escribe ${business || "el servicio técnico"}.`;
+const named = order => deviceName(order.device) || "equipo";
+const pickup = order => `tienes ${days(order.abandonDays)} para recogerlo`;
+const charged = order => order.diagnosticPrice !== null && order.diagnosticPrice !== "0";
+/**
+ * The three messages of the phase. Never the password, the IMEI nor an internal cost: they only name the order, the device, what the customer said,
+ * what they pay and the terms.
+ */
+export const MESSAGES = {
+  received: (order, business) => [`${hello(order, business)} Recibimos tu ${named(order)} con la orden ${order.code}.`, `Falla reportada: ${sentence(clip(clean(order.reportedFault, order), 300))}`,
+    order.diagnosticPrice !== null && `Diagnóstico estimado: ${formatPesos(order.diagnosticPrice)}.`, order.receipt?.terms && `Condiciones: ${sentence(clip(clean(order.receipt.terms, order), 280))}`,
+    `Cuando te avisemos que está listo, ${pickup(order)}.`, "Guarda este mensaje: con el número de orden te damos razón de tu equipo."].filter(Boolean).join("\n"),
+  quote: (order, business) => [`${hello(order, business)} Ya revisamos tu ${named(order)} (orden ${order.code}).`, order.workDescription && `Diagnóstico y trabajo: ${sentence(clip(clean(order.workDescription, order), 400))}`,
+    `Con la reparación pagas en total ${formatPesos(order.customerPays)}${charged(order) ? `; el diagnóstico (${formatPesos(order.diagnosticPrice)}) ya va incluido` : ""}.`,
+    charged(order) && `Si prefieres no repararlo, solo pagas el diagnóstico: ${formatPesos(order.diagnosticPrice)}.`, "¿Nos confirmas si lo reparamos? Quedamos atentos."].filter(Boolean).join("\n"),
+  ready: (order, business) => [`${hello(order, business)} Tu ${named(order)} (orden ${order.code}) ${order.outcome === "NOT_REPAIRED" ? "está para recoger. No se hizo la reparación" : order.type === "QUICK" ? "está listo" : "está reparado y listo para recoger"}.`,
+    order.customerPays !== null && `Total a pagar: ${formatPesos(order.customerPays)}.`, order.receipt?.businessAddress && `Te esperamos en ${sentence(order.receipt.businessAddress)}`, `Desde este aviso, ${pickup(order)}.`].filter(Boolean).join("\n"),
+};
+/** What can be sent as the order is now. */
+export const messageFor = order => !order.customer ? null : order.status === "QUOTED" && order.customerPays !== null ? { kind: "quote", label: "Enviar presupuesto por WhatsApp" } : order.status === "READY" ? { kind: "ready", label: "Avisar que está listo" } : null;
+/** The wa.me link, or null when the phone cannot be one of WhatsApp. `signer`: name and country of Mi negocio. */
+export function serviceMessage(kind, order, signer) {
+  const message = MESSAGES[kind](order, order.receipt?.businessName || signer.name);
+  return { message, link: whatsappLink(order.customer.phone, message, signer.country) };
+}
+
+// ---- Steps, history and failures ----
+
+export const APPROVAL_METHODS = [["IN_PERSON", "En persona"], ["WHATSAPP", "WhatsApp"], ["CALL", "Llamada"]].map(([id, label]) => ({ id, label }));
+export const approvalLabel = method => ({ IN_PERSON: "en persona", WHATSAPP: "por WhatsApp", CALL: "por llamada" })[method] ?? "";
+/** The parts that have to be decided one by one when the repair is not going on. */
+export const usedParts = order => order.parts.filter(part => part.status === "USED");
+
+const INTAKE_LABELS = { color: "el color", imei: "el IMEI", serial: "el serial", accessories: "los accesorios", accessoriesNote: "la nota de accesorios", reportedFault: "la falla", intakeNotes: "las notas internas", checklist: "el estado físico" };
+export function historyText(event) {
+  if (event.action === "UNLOCK_SAVED") return "Guardó la contraseña del equipo";
+  if (event.action === "UNLOCK_VIEWED") return "Vio la contraseña del equipo";
+  if (event.action === "UNLOCK_DELETED") return "Borró la contraseña del equipo";
+  if (event.action === "PRICE_LOWERED") return `Bajó el precio${event.repairPrice ? ` a ${formatPesos(event.repairPrice)}` : ""}`;
+  if (event.action === "INTAKE_EDITED") return `Corrigió ${Object.keys(event.changes ?? {}).map(key => INTAKE_LABELS[key]).filter(Boolean).join(", ") || "la recepción"}`;
+  return event.toStatus === "QUOTED" ? "Presupuestó la reparación" : event.fromStatus ? `Pasó a «${statusLabel(event.toStatus)}»` : "Recibió la orden";
+}
+
+const FIELDS = { customer: "el cliente", "customer.fullName": "el nombre del cliente", "customer.phone": "el teléfono del cliente", device: "el equipo", "device.modelId": "el modelo", "device.brandName": "la marca", "device.modelName": "el modelo", "device.imei": "el IMEI", "device.serial": "el serial", "device.color": "el color", imei: "el IMEI", serial: "el serial", color: "el color",
+  reportedFault: "la falla", intakeNotes: "las notas", accessoriesNote: "la nota de accesorios", diagnosticPrice: "el diagnóstico", repairPrice: "el precio", price: "el precio", workDescription: "la descripción", unlock: "la contraseña", reason: "el motivo", note: "la nota", body: "la nota", quantity: "la cantidad", printedTerms: "las condiciones", reminderDays: "los días de recordatorio", abandonDays: "los días de abandono" };
+const TITLES = {
+  INVALID_SERVICE_INPUT: "Revisa los datos", SERVICE_VERSION_CONFLICT: "La orden cambió en otra parte", SERVICE_ORDER_FINAL: "La orden ya terminó", SERVICE_PART_STOCK: "No alcanza el repuesto", SERVICE_PARTS_PENDING: "Falta decidir los repuestos", SERVICE_PARTS_CHANGED: "Los repuestos cambiaron", SERVICE_SETTINGS_CHANGED: "Los ajustes cambiaron en otra parte",
+  SERVICE_SECRET_UNAVAILABLE: "La contraseña no se puede guardar ni leer", SERVICE_PHOTO_LIMIT: "Ya son 8 fotos", IMAGE_UPLOAD_FAILED: "No se pudo subir la foto", SERVICE_RECEIPT_BUSY: "El comprobante no está listo", SERVICE_INTAKE_UNCHANGED: "No hay nada que corregir", SERVICE_PRICE_UNCHANGED: "El precio es el mismo",
+};
+const RELOAD = ["SERVICE_VERSION_CONFLICT", "SERVICE_ORDER_FINAL", "SERVICE_TRANSITION_INVALID", "SERVICE_PARTS_PENDING", "SERVICE_PARTS_CHANGED", "SERVICE_PART_RETURNED", "SERVICE_NOTE_ANNULLED", "SERVICE_SETTINGS_CHANGED", "SERVICE_SECRET_NOT_SAVED", "SERVICE_PHOTO_NOT_FOUND", "SERVICE_ORDER_REFUSED", "IDEMPOTENCY_CONFLICT"];
+/** Shorter than the one of the API, which repeats the title. */
+const DETAILS = { SERVICE_VERSION_CONFLICT: "Recárgala para ver cómo está antes de continuar.", SERVICE_SETTINGS_CHANGED: "Recarga para ver los actuales." };
+const OWN = /^(SERVICE_|INVALID_SERVICE_|IMAGE_|CUSTOMER_|MODEL_NOT_FOUND|DEVICE_RETIRED|IDEMPOTENCY_CONFLICT)/;
+/** Failure of a screen of Servicio técnico, never a raw code: the messages of this API are already in Spanish and carry no personal data. */
+export function serviceFailure(error) {
+  if (error instanceof Error && error.message === "SERVICE_REPLY_INVALID") return { title: "No pudimos leer la respuesta", detail: "Recarga para ver cómo quedó.", action: "reload" };
+  const { status, code, details } = error ?? {};
+  // This screen can arrive before its API during a deployment.
+  if (code === "ROUTE_NOT_FOUND") return { title: "Esto se está publicando", detail: "Inténtalo de nuevo en unos minutos.", action: "reload" };
+  if (status === 429) return { title: "Van muchas acciones seguidas", detail: "Espera un momento y reintenta.", action: "retry" };
+  if (typeof status !== "number" || status === 401 || typeof code !== "string" || !OWN.test(code)) return describeFailure(error);
+  const message = typeof details?.message === "string" && / /.test(details.message) && !/[A-Z]_[A-Z]/.test(details.message) ? details.message : "Revisa los datos e intenta de nuevo.";
+  const fields = code === "INVALID_SERVICE_INPUT" ? [...new Set(list(details?.fields).map(name => FIELDS[name] ?? FIELDS[String(name).split(".")[0]]).filter(Boolean))] : [];
+  return { title: TITLES[code] ?? "No se pudo completar la acción", detail: fields.length ? `Corrige ${fields.join(", ")} y vuelve a intentarlo.` : DETAILS[code] ?? message,
+    action: RELOAD.includes(code) ? "reload" : status >= 500 && !code.startsWith("SERVICE_SECRET_") ? "retry" : null };
+}
+
+/** PUT /service-settings. */
+export function settingsBody({ printedTerms, reminderDays, abandonDays }) {
+  const errors = {}, number = (key, value) => { const n = /^\d{1,4}$/.test(value.trim()) ? Number(value) : 0; if (n < 1 || n > 3650) errors[key] = "Escribe un número de días, de 1 a 3650."; return n; };
+  const body = { printedTerms: printedTerms.trim() || null, reminderDays: number("reminderDays", reminderDays), abandonDays: number("abandonDays", abandonDays) };
+  if (printedTerms.trim().length > 4000) errors.printedTerms = "Son máximo 4000 letras.";
+  if (!errors.reminderDays && !errors.abandonDays && body.reminderDays >= body.abandonDays) errors.reminderDays = "El recordatorio va antes del abandono.";
+  return { errors, body: Object.keys(errors).length ? null : body };
+}

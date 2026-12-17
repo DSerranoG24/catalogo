@@ -80,11 +80,12 @@ export function useSellDraft() {
     if (!id) return;
     apiRequest<unknown>(`/sales/${encodeURIComponent(id)}`).then(reply).then(found => {
       if (!active) return;
-      if (found.status !== "DRAFT") { localStorage.removeItem(STORAGE_KEY); return; }
+      const products = found.lines.flatMap(line => line.inventoryItemId ? [{ ...line, inventoryItemId: line.inventoryItemId }] : []);
+      if (found.status !== "DRAFT" || products.length !== found.lines.length) { localStorage.removeItem(STORAGE_KEY); return; }
       adopt(found);
       // A line with a list price is a service (I-7): its list price stays as the reference and the saved price is the charged one.
       // V-1: a product line's cut comes back with its reason; one saved before V-1 (no reason) keeps its discount until it is edited.
-      setLines(found.lines.map(line => { const cut = lineCut(line);
+      setLines(products.map(line => { const cut = lineCut(line);
         return { itemId: line.inventoryItemId, name: line.itemName, sku: line.sku, quantity: line.quantity, offerApplied: line.offerApplied ?? false,
           ...(line.listPrice != null ? { kind: "SERVICE", price: line.listPrice, chargedPrice: line.unitPrice, unitDiscount: line.unitDiscount }
             : cut?.reason ? { price: line.unitPrice, unitDiscount: "0", cut: { finalPrice: cut.finalPrice, reason: cut.reason, reasonCode: (cut.reasonCode ?? "OTHER") as DiscountReasonCode } }

@@ -20,6 +20,7 @@ const targets = claimTargets(sale, [{ status: "OPEN", saleLineId: "l1", unitId: 
 assert.deepEqual(targets.map(t => [t.key, t.label, t.warranty.active, t.busy]), [["l1:u1", "iPhone 13 · IMEI 111", true, true], ["l1:u3", "iPhone 13 · IMEI 333", true, false], ["l2:", "Cargador", false, false]]);
 assert.deepEqual(claimTargets({ ...sale, status: "CONFIRMED" }), [], "only a delivered sale");
 assert.deepEqual(claimTargets({ ...sale, returns: [{ lines: [{ saleLineId: "l2", receivedQuantity: 1 }] }] }, [], today).map(t => t.key), ["l1:u1", "l1:u3"], "a line returned in full has no claim");
+assert.deepEqual(claimTargets({ ...sale, lines: [{ ...quantity, inventoryItemId: null }] }, [], today), [], "a repair line has no product to claim");
 console.log("PASS claim targets: each open phone or line still out, with its warranty and whether a claim is in progress");
 
 assert.deepEqual(claimBody(targets[1], "No carga", false, "").body, { saleLineId: "l1", unitId: "u3", customerReason: "No carga" });

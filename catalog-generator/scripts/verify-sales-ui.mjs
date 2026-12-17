@@ -36,6 +36,13 @@ const balances = lineBalances(partial);
 assert.deepEqual(balances.get(id(101)), { sold: 3, returned: 1, pending: 2 });
 assert.deepEqual(balances.get(id(102)), { sold: 1, returned: 0, pending: 1 });
 
+// F4-4: a workshop line has no product; the history reads it and one bad line still fails.
+const repair = { ...line(9), inventoryItemId: null, itemName: "Reparación OS-0001" };
+assert.deepEqual(parseSaleList({ result: [sale("DELIVERED", { lines: [{ ...repair, sku: null }, line(1)] })] })[0].lines.map(l => [l.inventoryItemId, l.sku]), [[null, ""], [id(201), "SKU-1"]]);
+assert.deepEqual(insufficientItems([{ ...repair, sku: "" }], [{ id: id(201), stock: 0 }]), []);
+assert.throws(() => parseSale(sale("DELIVERED", { lines: [{ ...line(1), inventoryItemId: "x" }] })));
+assert.throws(() => parseSale(sale("DELIVERED", { lines: [{ ...line(1), sku: null }] })), "a product line keeps its SKU");
+
 // Action permissions per state.
 const actions = status => Object.entries(allowedActions(status)).filter(([, v]) => v).map(([k]) => k);
 assert.deepEqual(actions(sale("DRAFT")), ["editDraft", "confirm", "confirmAndDeliver"]);

@@ -8,7 +8,7 @@ const fixture: ServiceReceipt = {
   seller: { name: "Celulares Prueba", phone: "6011234567", address: "Calle 1 # 2-3", nit: "900123456-1" },
   terms: "Revisa tu equipo al recibirlo.", abandonDays: 60, customer: { name: "Ana Ruiz", phone: "3001234567" },
   device: { name: "Samsung Galaxy A54", color: "Negro", imei: "356938035643809", serial: null },
-  accessories: ["CASE", "SIM"], accessoriesNote: "Forro azul", checklist: { powersOn: "FAIL", screen: "OK", scratches: "FAIL", moisture: "OK" },
+  accessories: ["CASE", "SIM"], accessoriesNote: "Forro azul", checklist: { powersOn: "OK", screen: "FAIL", scratches: "FAIL", moisture: "OK" },
   reportedFault: "No enciende desde ayer", diagnosticPrice: 20000n,
 };
 

@@ -76,19 +76,19 @@ try {
     await evaluate(`localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'fixture',email:'fixture@example.invalid',name:'Daniel Serrano'}}));window.dispatchEvent(new Event('catalogo-session-change'))`);
     await poll(() => evaluate(`document.querySelector('h1')?.textContent==='Hola, Daniel'`));
     const labels = await evaluate(`[...${visibleNav}.querySelectorAll('a')].map(a=>a.textContent.trim())`);
-    assert.deepEqual(labels, ["Inicio", "Vender", "Inventario", "Catálogo", "Gastos", "Cartera", "Ajustes"]);
+    assert.deepEqual(labels, ["Inicio", "Vender", "Inventario", "Catálogo", "Gastos", "Cartera", "Servicio técnico", "Ajustes"]);
     const sidebar = await evaluate(`${visibleNav}.closest('aside').innerText`);
-    for (const absent of ["Servicio técnico", "Reportes"]) assert.ok(!sidebar.includes(absent), `${absent} must not be shown`);
+    for (const absent of ["Reportes"]) assert.ok(!sidebar.includes(absent), `${absent} must not be shown`);
     for (const group of ["Día a día", "Productos", "Dinero", "Análisis"]) assert.ok(sidebar.includes(group), group);
     assert.ok(sidebar.includes("Hagamos crecer tu negocio") && sidebar.includes("Con Vitrinaya, es más fácil"));
-    assert.equal(await evaluate(`${visibleNav}.closest('aside').querySelectorAll('a,button,[tabindex]').length`), 8, "decorative card is not focusable (logo + 7 entries, Cartera since F2-4b)");
+    assert.equal(await evaluate(`${visibleNav}.closest('aside').querySelectorAll('a,button,[tabindex]').length`), 9, "decorative card is not focusable (logo + 8 entries, Servicio técnico since F4-4)");
     assert.equal(await evaluate(`[...document.querySelectorAll('header a')].filter(a=>a.textContent.includes('Nueva venta')&&a.getClientRects().length).length`), 0, "Inicio has its own «Nueva venta»");
     assert.equal(await evaluate(`[...document.querySelectorAll('main a')].find(a=>a.textContent.includes('Nueva venta'))?.getAttribute('href')`), "/dashboard/ventas");
     const quick = await evaluate(`[...document.querySelectorAll('section[aria-labelledby="quick-actions"] a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`);
     assert.deepEqual(quick, [["Registrar gasto", "/dashboard/gastos"], ["Agregar producto", "/dashboard/inventario"]], "«Registrar gasto» with the Gastos module");
     await waitText("Ventas hoy"); await waitText("Primeros pasos");
     await shot("panel-1440");
-    checks.push(`Inicio: «Hola, Daniel», «${expectedDate}», Nueva venta, quick actions and the summary; menu Inicio/Vender/Inventario/Catálogo/Gastos/Cartera/Ajustes in four groups (Cartera in Dinero, F2-4b), no Servicio técnico/Reportes`);
+    checks.push(`Inicio: «Hola, Daniel», «${expectedDate}», Nueva venta, quick actions and the summary; menu Inicio/Vender/Inventario/Catálogo/Gastos/Cartera/Ajustes in four groups (Cartera and Servicio técnico in Dinero), no Reportes`);
 
     // Contrast on the navy menu.
     const contrast = await evaluate(`(()=>{
@@ -162,7 +162,7 @@ try {
     await evaluate(`[...${visibleNav}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Más').focus()`);
     await key("Enter", "Enter", 13);
     await poll(() => evaluate(`Boolean(document.querySelector('[role="dialog"]'))`));
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role="dialog"] li')].map(li=>li.textContent.trim())`), ["Catálogo", "Gastos", "Ajustes", "Cerrar sesión"]);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role="dialog"] li')].map(li=>li.textContent.trim())`), ["Catálogo", "Gastos", "Servicio técnico", "Ajustes", "Cerrar sesión"]);
     await shot("panel-375-mas");
     await key("Escape", "Escape", 27);
     await poll(() => evaluate(`!document.querySelector('[role="dialog"]')&&document.activeElement?.textContent.trim()==='Más'`));

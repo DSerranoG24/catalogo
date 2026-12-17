@@ -62,8 +62,8 @@ export async function phonePhoto(hue = 210, { width = 4000, height = 3000, quali
   return sharp(scene).composite([{ input: noise, blend: "soft-light" }]).jpeg({ quality }).toBuffer();
 }
 
-/** Starts everything, calls `run` and removes what it created: its schema, its folder and its processes. */
-export async function lightPhotosStack(run, { r2 = false } = {}) {
+/** `apiEnv`: more variables for the API, only test values (F4-4: the key of the passwords). Starts everything, calls `run` and removes what it created: its schema, its folder and its processes. */
+export async function lightPhotosStack(run, { r2 = false, apiEnv = {} } = {}) {
   let folder, schema, db, backend, app, ui, chrome, socket, storage, cloud, serial = 0;
   const pending = new Map(), errors = [];
   async function poll(work, timeout = 60000, label = "") {
@@ -94,7 +94,7 @@ export async function lightPhotosStack(run, { r2 = false } = {}) {
     storage = await photoStorage();
     // P-2: the simulated R2 of the API, with the variables the owner writes in Render.
     if (r2) cloud = await requireApi("./dist/scripts/local-r2-double.js").r2Double();
-    const backendEnv = { ...env, NODE_ENV: "development", JWT_SECRET: randomBytes(48).toString("hex"), MAIL_MODE: "log", APP_PUBLIC_URL: base, SUPABASE_URL: storage.url, SUPABASE_SECRET_KEY: "e2e-unused-placeholder", CORS_ORIGINS: base, ...cloud?.env };
+    const backendEnv = { ...env, NODE_ENV: "development", JWT_SECRET: randomBytes(48).toString("hex"), MAIL_MODE: "log", APP_PUBLIC_URL: base, SUPABASE_URL: storage.url, SUPABASE_SECRET_KEY: "e2e-unused-placeholder", CORS_ORIGINS: base, ...cloud?.env, ...apiEnv };
     /** A new process: its own request budget, and nothing remembered (the signed URLs either). */
     const restartApi = async () => {
       if (backend && backend.exitCode === null) { backend.kill(); await once(backend, "exit"); }

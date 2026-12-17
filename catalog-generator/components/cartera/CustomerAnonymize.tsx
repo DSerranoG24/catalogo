@@ -72,7 +72,7 @@ export default function CustomerAnonymize({ customerId, revision, disabled, onDo
 
   return <section aria-labelledby="anonymize-title" data-customer-anonymize={preview.canAnonymize ? "ready" : "blocked"} className="space-y-3 rounded-2xl border border-[#F4C7C2] bg-white p-4 text-sm">
     <h3 id="anonymize-title" className="font-bold text-[var(--vy-text)]">Anonimizar cliente</h3>
-    <p className="text-[var(--vy-text-muted)]">Borra para siempre su nombre, teléfono, correo, dirección y notas, también en sus ventas, pedidos, abonos y garantías. Se conservan importes, fechas, cantidades y estados. No se puede deshacer ni editar después; si vuelve a comprar, será un cliente nuevo.</p>
+    <p className="text-[var(--vy-text-muted)]">Borra para siempre su nombre, teléfono, correo, dirección y notas, también en sus ventas, pedidos, abonos, garantías y órdenes de servicio: de los equipos que trajo a reparar se borran también las fotos, la contraseña, la falla, el diagnóstico, las notas, el IMEI y el serial. Se conservan importes, fechas, cantidades y estados. No se puede deshacer ni editar después; si vuelve a comprar, será un cliente nuevo.</p>
     {!preview.canAnonymize && <div role="status" data-anonymize-blocked className="space-y-2 rounded-xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-[#7A2E0E]">
       {hasBalance && <><p className="font-semibold">No se puede anonimizar: tiene saldo en Cartera. Déjalo en cero (cobrado, devuelto o anulado) primero.</p>
         <dl className="space-y-1">{balanceRows.map(([label, value]) => <div key={label} data-anonymize-balance={label} className="flex flex-wrap justify-between gap-x-4"><dt>{label}</dt><dd className="font-semibold">{formatPesos(value)}</dd></div>)}</dl></>}

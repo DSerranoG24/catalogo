@@ -19,7 +19,7 @@ export type ServiceReceipt = {
 const ACCESSORY_LABELS: Record<(typeof ACCESSORIES)[number], string> = { CHARGER: "Cargador", CASE: "Forro", SIM: "SIM", MEMORY_CARD: "Memoria", OTHER: "Otro" };
 /** Same words as the panel (catalog-generator/lib/service-ui.mjs). */
 export const CHECKLIST_LABELS: Record<string, string> = { powersOn: "Enciende", screen: "Pantalla", touch: "Táctil", cameras: "Cámaras", buttons: "Botones", charging: "Carga", audio: "Audio", signal: "Señal", scratches: "Rayones o golpes", moisture: "Humedad" };
-const SEEN: Record<string, [string, string]> = { scratches: ["No tiene", "Sí tiene"], moisture: ["No tiene", "Sí tiene"] };
+const SEEN: Record<string, [string, string]> = { powersOn: ["Sí", "No"], charging: ["Sí", "No"], scratches: ["No tiene", "Sí tiene"], moisture: ["No tiene", "Sí tiene"] };
 const reviewed = (key: string, value: string | undefined) => value === "OK" ? SEEN[key]?.[0] ?? "Bien" : value === "FAIL" ? SEEN[key]?.[1] ?? "Con daño" : "No se probó";
 
 const money = (amount: bigint) => `$ ${amount.toLocaleString("es-CO")}`;

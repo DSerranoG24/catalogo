@@ -47,9 +47,10 @@ export function parseQuantityInput(raw) {
   return quantity <= MAX_INT ? quantity : null;
 }
 
+// F4-4: a workshop line (F4-5) has no product, so no item id and maybe no SKU; this panel must already read it (f4-diagnostico 5, 6).
 function validLine(l) {
-  return object(l) && uuid(l.id) && uuid(l.inventoryItemId) && Number.isSafeInteger(l.quantity) && l.quantity > 0
-    && typeof l.itemName === "string" && typeof l.sku === "string"
+  return object(l) && uuid(l.id) && (l.inventoryItemId === null || l.inventoryItemId === undefined || uuid(l.inventoryItemId)) && Number.isSafeInteger(l.quantity) && l.quantity > 0
+    && typeof l.itemName === "string" && (typeof l.sku === "string" || ((l.sku === null || l.sku === undefined) && !l.inventoryItemId))
     && moneyText(l.unitPrice) && moneyText(l.unitDiscount) && moneyText(l.lineTotal) && (l.unitCost === null || l.unitCost === undefined || moneyText(l.unitCost)) && (l.listPrice === null || l.listPrice === undefined || moneyText(l.listPrice))
     && (l.discountReason === null || l.discountReason === undefined || typeof l.discountReason === "string") && (l.discountReasonCode === null || l.discountReasonCode === undefined || typeof l.discountReasonCode === "string");
 }
@@ -67,7 +68,7 @@ export function parseSale(value) {
     && text(value.customerNameSnapshot) && text(value.customerName) && Array.isArray(value.lines) && value.lines.every(validLine)
     && (value.returns === undefined || (Array.isArray(value.returns) && value.returns.every(validReturn)));
   if (!ok) throw new Error("La respuesta de ventas no es válida. Recarga antes de continuar.");
-  return { ...value, returns: value.returns ?? [] };
+  return { ...value, returns: value.returns ?? [], lines: value.lines.map(line => line.inventoryItemId ? line : { ...line, inventoryItemId: null, sku: line.sku ?? "" }) };
 }
 export function parseSaleList(value) {
   if (!object(value) || !Array.isArray(value.result)) throw new Error("La lista de ventas no es válida. Recarga antes de continuar.");

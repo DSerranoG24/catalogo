@@ -21,14 +21,14 @@ export const CLAIM_EVENTS = { OPENED: "Reclamo abierto", EXCHANGED: "Cambio por 
 
 /**
  * What can be claimed in a sale: each line still out (not fully returned) of a delivered sale; a phone line, each open unit. With the
- * warranty label and whether a claim is already in progress for it.
+ * warranty label and whether a claim is already in progress for it. A line without a product (a repair) is not claimed here.
  */
 export function claimTargets(sale, claims = [], today = bogotaToday()) {
   if (sale.status !== "DELIVERED") return [];
   const returned = new Map();
   for (const ret of sale.returns ?? []) for (const line of ret.lines) returned.set(line.saleLineId, (returned.get(line.saleLineId) ?? 0) + line.receivedQuantity);
   const busy = new Set(claims.filter(claim => claim.status === "OPEN" || claim.status === "IN_SERVICE").map(claim => `${claim.saleLineId}:${claim.unitId ?? ""}`));
-  return sale.lines.filter(line => line.quantity - (returned.get(line.id) ?? 0) > 0).flatMap(line => {
+  return sale.lines.filter(line => line.inventoryItemId && line.quantity - (returned.get(line.id) ?? 0) > 0).flatMap(line => {
     const open = (line.units ?? []).filter(unit => unit.releasedAt === null);
     const targets = open.length ? open.map(unit => ({ key: `${line.id}:${unit.unitId}`, saleLineId: line.id, unitId: unit.unitId, itemId: line.inventoryItemId, label: `${line.itemName} · IMEI ${unit.imei1}` }))
       : [{ key: `${line.id}:`, saleLineId: line.id, unitId: null, itemId: line.inventoryItemId, label: line.itemName }];

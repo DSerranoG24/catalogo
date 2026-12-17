@@ -25,4 +25,4 @@ export function availability(stock: number, minimumStock?: number): Availability
 export function parsePosItems(value: unknown): PosItem[];
 export function parseCreditBalance(value: unknown): string;
 export function payExactly(rows: PaymentRow[], total: string | bigint): PaymentRow[];
-export function applySoldLines(items: PosItem[], lines: { inventoryItemId: string; quantity: number }[]): PosItem[];
+export function applySoldLines(items: PosItem[], lines: { inventoryItemId: string | null; quantity: number }[]): PosItem[];
