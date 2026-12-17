@@ -519,7 +519,7 @@ Así, un reclamo en servicio técnico ya no se queda sin salida.
 ### 22.6 Abandono y «Pasar a inventario»
 
 - A los días del ajuste (90 por defecto) desde que quedó «Listo», la orden sale en «Para abandono», con un último recordatorio disponible. **Nada se abandona solo:** el dueño confirma. `ABANDONED` es final, borra la contraseña y conserva la orden en el historial.
-- No se cobra nada. Los costos restan de la utilidad ese día. Los anticipos quedan como saldo a favor libre del cliente.
+- No se cobra nada. Los costos restan de la utilidad ese día. Los anticipos quedan como saldo a favor libre del cliente. **Decisión del dueño (17/12/2026, opción a):** así se queda; si el cliente lo pide, se le devuelve con «Devolver saldo a favor» de Cartera (`POST /customers/:id/credit/refunds`), igual que cualquier otro saldo. Lo comprueba `test:service-extras-postgres` («Decision 2»): el anticipo queda reservado mientras la orden está abierta, se libera al abandonarla, no se devuelve más de lo que hay, la devolución es idempotente y el saldo queda en 0.
 - **«Pasar a inventario»** es opcional y se hace una sola vez, enlazado a la orden:
 
 | Caso | Qué entra |
