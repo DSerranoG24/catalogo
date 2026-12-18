@@ -64,6 +64,7 @@
     "test:service-orders-postgres": "node dist/scripts/verify-service-orders-postgres.js",
     "test:spare-parts-postgres": "node dist/scripts/verify-spare-parts-postgres.js",
     "test:variant-removal-postgres": "node dist/scripts/verify-variant-removal-postgres.js",
+    "test:i-12-migration-postgres": "node dist/scripts/verify-i-12-migration-postgres.js",
     "rehearse:previous-api": "node scripts/rehearse-previous-api.mjs",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
