@@ -1212,7 +1212,7 @@ En el Excel (9.19), los repuestos van en la misma hoja y los distingue la column
 
 ### 9.21 I-12: arreglos de Inventario (compatibilidad con el propio modelo y quitar variantes)
 
-Rama `i-12`, sobre `main` (`9b2b064`), del 17 y 18/12/2026. La primera parte (la compatibilidad con el propio modelo) va **sin migración**. La segunda («Quitar variante») trae la migración `20261219100000_inventory_item_archive`, que el dueño aprobó el 18/12/2026; la aplica él con el [runbook](despliegue-i-12.md).
+Rama `i-12`, sobre `main` (`9b2b064`), del 17 y 18/12/2026. La primera parte (la compatibilidad con el propio modelo) va **sin migración**. La segunda («Quitar variante») trae la migración `20261219100000_inventory_item_archive`, que el dueño aprobó el 18/12/2026 y **aplicó en producción** ese día con el [runbook](despliegue-i-12.md) (`migrate status` limpio). Publicada en `main` con push autorizado por el dueño el 18/12/2026.
 
 #### Compatibilidad con el propio modelo
 
@@ -1262,7 +1262,7 @@ El dueño fijó la regla y la migración el 18/12/2026. Runbook: [despliegue-i-1
 | Cualquier otro historial. | `ARCHIVE`, «Se archivará» | Se archiva solo con disponibles, averiadas y en proveedor en 0. Si no, `blocked: "HAS_STOCK"` y el panel dice cuántas tiene y que las ajuste a 0 en Existencias. |
 | Es la única variante activa de su producto. | `blocked: "LAST_VARIANT"` | No se quita: se archiva el producto completo. |
 
-- **Desviación de la regla, para que el dueño la confirme.** Una variante sin movimientos pero con compatibilidades registradas («También sirve para», también retiradas) se **archiva**, no se borra. Su historial (`compatibility_events`) es inmutable y no deja borrar la variante.
+- **Desviación de la regla, aceptada por el dueño el 18/12/2026.** Una variante sin movimientos pero con compatibilidades registradas («También sirve para», también retiradas) se **archiva**, no se borra. Su historial (`compatibility_events`) es inmutable y no deja borrar la variante.
 - **La vista previa** responde `{variantId, name, action, blocked, stock, damagedStock, atSupplierStock, stockVersion, history{movements, sales, orders, serviceOrders, units, compatibilities}}`.
 - **`POST /inventory/variants/:id/remove`** recibe `{operationId, expectedAction, expectedStockVersion}`. Es idempotente, con recibo en `compatibility_operations` (`INVENTORY_VARIANT_REMOVE`).
   - Bloqueos, en este orden:

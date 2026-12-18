@@ -4,7 +4,7 @@ I-12 arregla dos cosas de Inventario: una variante ya no puede ser compatible co
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `i-12` | `20261219100000_inventory_item_archive` | **Pendiente.** La aplica el dueño con este runbook; ningún agente la ejecuta |
+| `i-12` | `20261219100000_inventory_item_archive` | **Aplicada en producción** por el dueño con este runbook el 18/12/2026 (`migrate status` limpio) y publicada en `main` (avance rápido y push autorizados por el dueño) |
 
 ## Runbook
 
