@@ -60,6 +60,13 @@ test("compatibilities: known by any name, new with brand and model, only what is
   const ten = Array.from({ length: 10 }, (_, index) => `Samsung B${index}`).join(",");
   assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: ten })), []); assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: ten }, withModel)), ["models:MODEL_LIMIT"]);
   assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: "Xyz" })), ["models:MODEL_NAME"]); assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: "Nokia 3310, Samsung S3" })), ["models:MODEL_RETIRED", "models:MODEL_RETIRED"]);
+  // I-12: the model of the variant itself is not added to it, new or known, also by an alias.
+  assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: "Samsung A36" })), ["models:OWN_MODEL"]);
+  assert.match(one({ product: "Forro", sku: "FOR-A36", models: "Samsung A36" }).errors[0]!.message, /esta variante ya es de ese modelo; no hace falta agregarlo/);
+  const aliases = state({ models: [{ modelId: "m14", brandId: "b2", names: ["iPhone 14 Pro", "IP 14 Pro"], brandNames: ["Apple"] }], brands: [{ names: ["Samsung"] }, { names: ["Apple"] }] });
+  assert.deepEqual(codes(one({ product: "Forro", variant: "IP 14 Pro", price: "1", models: "iPhone 14 Pro" }, aliases)), ["models:OWN_MODEL"]);
+  assert.deepEqual(codes(one({ product: "Forro", variant: "IP 14 Pro Max", price: "1", models: "iPhone 14 Pro" }, aliases)), []);
+  assert.deepEqual(one({ product: "Forro", sku: "FOR-A36", models: "Samsung A36" }, state({ models: [{ modelId: "m36", brandId: "b1", names: ["A36"], brandNames: ["Samsung"] }], items: [item({ id: "i1", models: [{ modelId: "m36", pending: false }] })] })).errors, [], "one it already has is left as it is");
   assert.deepEqual(importSummary(plan(rows({ product: "Forro", sku: "FOR-A36", models: "Samsung A56" }, { product: "Forro", variant: "iPhone 13", models: "samsung a56,A37" })), []).newModels, ["Samsung A56"], "one new model for two rows");
 });
 

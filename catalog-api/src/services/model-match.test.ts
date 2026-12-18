@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { modelMatcher, nameWords } from "./model-match";
+import { modelMatcher, nameWords, ownModelRule } from "./model-match";
 
 // I-10c (docs/inventory-v2-contract.md, 9.17): which variants are of a model by their name.
 const variant = (productName: string, value?: string, { attribute = "Modelo", brand = null as string | null, more = [] as { name: string; value: string }[] } = {}) =>
@@ -76,4 +76,14 @@ test("I-10c: «A36 5G» is named apart («nombre (5G)»), unless the account has
     assert.equal(matcher.reason(variant("Forros", "A36 5G")), null); assert.equal(matcher.reason(variant("Forros", "A36")), "NAME");
   }
   for (const matcher of [own(["A36 5G"], ["Motorola"]), own(["A37 5G"], ["Samsung"])]) assert.equal(matcher.reason(variant("Forros", "A36 5G")), "NAME_5G", "another phone's");
+});
+
+test("I-12: a variant is already of a model by its name, also by an alias; «5G» and other phones are not", () => {
+  const models = [{ modelId: "m14", names: ["iPhone 14 Pro", "IP 14 Pro"], brandNames: ["Apple"] }, { modelId: "m36", names: ["A36"], brandNames: ["Samsung"] }, { modelId: "m13", names: ["iPhone 13"], brandNames: ["Apple"] }];
+  const isOwn = ownModelRule(models), [m14, m36, m13] = models;
+  for (const [name, value] of [["Forro", "IP 14 Pro"], ["Forro", "iPhone 14 Pro"], ["Forro iPhone", "14 Pro"], ["Forro IP 14 Pro", undefined]] as const) assert.equal(isOwn(m14!, variant(name, value)), true, `${name} · ${value}`);
+  for (const [name, value] of [["Forro", "IP 14 Pro Max"], ["Forro", "iPhone 14"], ["Forro", "iPhone 13"]] as const) assert.equal(isOwn(m14!, variant(name, value)), false, `${name} · ${value}`);
+  assert.equal(isOwn(m36!, variant("Forro", "A36")), true); assert.equal(isOwn(m36!, variant("Forro", "A36 5G")), false, "a doubtful «5G» is not refused");
+  assert.equal(isOwn(m13!, variant("Forro", "IP 14 Pro")), false);
+  assert.equal(isOwn({ names: ["14 Pro"], brandNames: ["iPhone"] }, variant("Forro", "iPhone 14 Pro")), true, "a model not created yet, by the name written");
 });

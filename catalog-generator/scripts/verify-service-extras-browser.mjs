@@ -37,7 +37,8 @@ await lightPhotosStack(async ({ db, owner, folder, evaluate, poll, wait, viewpor
   // What the account had: its business, products, parts and phones with IMEI.
   await go("/dashboard/cuenta/negocio", "document.querySelector('[data-business-form]')");
   await db.businessProfile.create({ data: { ownerId: owner.id, businessName: "Celulares Prueba", country: "CO", phone: "6010000000", address: "Calle 1 # 2-3, Local 4", whatsappPhone: "+573000000000" } });
-  const product = async (name, sku, price, cost, extra = {}) => api("POST", "/inventory/products/quick", { ...op(), product: { name, ...extra }, variants: [{ sku, attributes: [], price, cost, ...(extra.kind === "UNIT" ? {} : { initialStock: 5, compatibleModels: [{ brandName: "Samsung", modelName: "A54" }] }) }] });
+  // I-12: a product whose name says A54 is already of it (and fits it by name); only the others get it in «También sirve para».
+  const product = async (name, sku, price, cost, extra = {}) => api("POST", "/inventory/products/quick", { ...op(), product: { name, ...extra }, variants: [{ sku, attributes: [], price, cost, ...(extra.kind === "UNIT" ? {} : { initialStock: 5, ...(/A54/.test(name) ? {} : { compatibleModels: [{ brandName: "Samsung", modelName: "A54" }] }) }) }] });
   await product("Vidrio templado A54", "VID", "20000", "6000"); await product("Forro A54", "FOR", "35000", "12000"); await product("iPhone 12 128 GB", "IPH", "1500000", "1000000", { kind: "UNIT" }); await product("Flex de carga", "FLX", "0", "25000", { internalUse: true });
   const phone = await db.inventoryItem.findFirstOrThrow({ where: { userId: owner.id, sku: "IPH" } }), spares = ["UNO", "DOS", "TRES", "CUATRO"].map(() => imei()); await api("POST", `/inventory/variants/${phone.id}/units`, { ...op(), units: spares.map(imei1 => ({ imei1 })) });
   const units = await Promise.all(spares.map(imei1 => db.inventoryUnit.findFirstOrThrow({ where: { ownerId: owner.id, imei1 } })));

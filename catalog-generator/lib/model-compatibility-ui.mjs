@@ -47,25 +47,61 @@ export const filterRows = (rows, productId, categoryId) => rows.filter(row => (!
  * What adding these models does to a variant: the ones it already has (confirmed: a «sin confirmar» one is confirmed by adding it) are not
  * sent; if the rest would pass 10, the whole variant stays out.
  */
-export function rowState(row, models) {
+export function rowState(row, models, own = null) {
   const has = key => row.models.find(model => model.modelId === key);
-  const missing = models.filter(model => !has(model.key) || has(model.key).pending), total = row.models.length + missing.filter(model => !has(model.key)).length;
-  return { missing, has: models.filter(model => !missing.includes(model)), overLimit: total > MODELS_MAX, total };
+  // I-12: a variant that is already of a model (by its name) does not get it.
+  const mine = models.filter(model => own?.get(model.key)?.has(row.id)), rest = models.filter(model => !mine.includes(model));
+  const missing = rest.filter(model => !has(model.key) || has(model.key).pending), total = row.models.length + missing.filter(model => !has(model.key)).length;
+  return { missing, has: rest.filter(model => !missing.includes(model)), own: mine, overLimit: total > MODELS_MAX, total };
 }
 const some = (count, one, many) => count === 1 ? `1 ${one}` : `${count} ${many}`;
 const productsOf = rows => new Set(rows.map(row => row.productId)).size;
 /** Per model: to how many variants and products it goes, and how many already had it; and the variants left out by the limit. */
-export function applySummary(chosen, models) {
-  const states = chosen.map(row => ({ row, state: rowState(row, models) })), fit = states.filter(({ state }) => !state.overLimit);
+export function applySummary(chosen, models, own = null) {
+  const states = chosen.map(row => ({ row, state: rowState(row, models, own) })), fit = states.filter(({ state }) => !state.overLimit);
   return {
-    models: models.map(model => { const to = fit.filter(({ state }) => state.missing.includes(model)).map(({ row }) => row); return { model, rows: to, products: productsOf(to), already: states.filter(({ state }) => state.has.includes(model)).length }; }),
+    models: models.map(model => { const to = fit.filter(({ state }) => state.missing.includes(model)).map(({ row }) => row);
+      return { model, rows: to, products: productsOf(to), already: states.filter(({ state }) => state.has.includes(model)).length, own: states.filter(({ state }) => state.own.includes(model)).length }; }),
     overLimit: states.filter(({ state }) => state.overLimit).map(({ row }) => row),
   };
 }
 const had = (count, tense) => count ? ` ${count} ya lo ${tense === "past" ? (count === 1 ? "tenía" : "tenían") : (count === 1 ? "tiene" : "tienen")}.` : "";
 /** «Se agregará Samsung A37 a 34 variantes de 6 productos. 3 ya lo tienen.» */
-export const summaryLine = entry => entry.rows.length ? `Se agregará ${entry.model.label} a ${some(entry.rows.length, "variante", "variantes")} de ${some(entry.products, "producto", "productos")}.${had(entry.already)}`
-  : `No hay variantes a las que agregar ${entry.model.label}.${had(entry.already)}`;
+export const summaryLine = entry => entry.rows.length ? `Se agregará ${entry.model.label} a ${some(entry.rows.length, "variante", "variantes")} de ${some(entry.products, "producto", "productos")}.${had(entry.already)}${ownText(entry.own)}`
+  : `No hay variantes a las que agregar ${entry.model.label}.${had(entry.already)}${ownText(entry.own)}`;
+/** I-12: «2 ya son de ese modelo: no se les agrega.» */
+const ownText = (count, past = false) => count ? ` ${count} ya ${past ? (count === 1 ? "era" : "eran") : (count === 1 ? "es" : "son")} de ese modelo: no se ${count === 1 ? "le" : "les"} ${past ? "agregó" : "agrega"}.` : "";
+
+/**
+ * I-12 (contract 9.21): which of the listed variants are already of each model to add, by their name (the rule lives in the API). Only the
+ * models the API can look up: known or with brand and model.
+ */
+export const OWN_CHECK_MAX = 2000;
+export const ownCheckBody = (rows, models) => ({ itemIds: rows.slice(0, OWN_CHECK_MAX).map(row => row.id), models: models.filter(model => model.model).map(model => model.model) });
+export function parseOwnCheck(value, models) {
+  const result = value?.result, asked = models.filter(model => model.model);
+  if (!object(result) || !Array.isArray(result.models) || result.models.length !== asked.length) invalid("la comprobación de modelos");
+  return new Map(asked.map((model, index) => { const entry = result.models[index]; if (!object(entry) || !Array.isArray(entry.itemIds)) invalid("la comprobación de modelos"); return [model.key, new Set(entry.itemIds.filter(text))]; }));
+}
+/** I-12: the compatibilities with the model of their own variant, today (GET /inventory/compatibilities/own-model). */
+export const OWN_MODEL_PATH = "/inventory/compatibilities/own-model";
+export function parseOwnModels(value) {
+  const result = value?.result;
+  if (!object(result) || !int(result.total) || !Array.isArray(result.models)) invalid("las compatibilidades con su propio modelo");
+  return { total: result.total, models: result.models.map(entry => {
+    if (!object(entry) || !text(entry.modelId) || !text(entry.label) || !Array.isArray(entry.variants)) invalid("un modelo");
+    return { modelId: entry.modelId, label: entry.label, rows: entry.variants.map(raw => {
+      if (!object(raw) || !text(raw.id) || !text(raw.name) || !object(raw.product) || !text(raw.product.id) || !text(raw.product.name)) invalid("una variante");
+      return { id: raw.id, label: raw.name, sku: text(raw.sku) ? raw.sku : "", productId: raw.product.id, productName: raw.product.name };
+    }) };
+  }) };
+}
+export const ownModelsLine = total => total === 1 ? "1 variante tiene su propio modelo en «También sirve para»." : `${total} variantes tienen su propio modelo en «También sirve para».`;
+/** I-12: the plan that takes each model out of its own variants, as «Quitar un modelo» (version 2), one model after the other. */
+export function makeOwnModelPlan({ base, account, models }) {
+  const plan = makePlan({ base, account, source: "su propio modelo", summary: { models: models.map(entry => ({ model: { model: { modelId: entry.modelId }, label: entry.label }, rows: entry.rows, already: 0 })), overLimit: [] } });
+  return { ...plan, version: 2 };
+}
 export const overLimitText = (count, past = false) => `${past ? some(count, "variante quedó", "variantes quedaron") : some(count, "variante queda", "variantes quedan")} fuera: con esto ${count === 1 ? "pasaría" : "pasarían"} de ${MODELS_MAX} modelos en «También sirve para».`;
 
 /**
@@ -112,7 +148,7 @@ export const finished = plan => plan.done.length >= plan.batches.length;
 export function parseBatch(value) {
   const result = value?.result?.result;
   if (!object(result) || !int(result.added) || !int(result.alreadyThere) || !Array.isArray(result.overLimit)) invalid("la respuesta");
-  return { added: result.added, already: result.alreadyThere, overLimit: result.overLimit.filter(text), created: result.created?.model === true };
+  return { added: result.added, already: result.alreadyThere, overLimit: result.overLimit.filter(text), created: result.created?.model === true, ownModel: Array.isArray(result.ownModel) ? result.ownModel.filter(text) : [] };
 }
 /** The plan with one more batch done. */
 export const withBatch = (plan, answer) => ({ ...plan, done: [...plan.done, answer] });
@@ -120,12 +156,12 @@ export const withBatch = (plan, answer) => ({ ...plan, done: [...plan.done, answ
 export function planResult(plan) {
   const labels = [...new Set([...Object.keys(plan.already), ...plan.batches.map(batch => batch.label)])], products = new Map(), left = new Set(plan.left);
   const models = labels.map(label => {
-    const entry = { label, added: 0, already: plan.already[label] ?? 0, products: new Set(), created: false };
+    const entry = { label, added: 0, already: plan.already[label] ?? 0, own: 0, products: new Set(), created: false };
     plan.batches.forEach((batch, index) => {
       const answer = plan.done[index];
       if (!answer || batch.label !== label) return;
-      const out = new Set(answer.overLimit), gone = new Set(answer.notThere ?? []);
-      entry.added += answer.added; entry.already += answer.already; entry.created ||= answer.created;
+      const out = new Set(answer.overLimit), gone = new Set([...(answer.notThere ?? []), ...(answer.ownModel ?? [])]);
+      entry.added += answer.added; entry.already += answer.already; entry.own += answer.ownModel?.length ?? 0; entry.created ||= answer.created;
       for (const id of batch.itemIds) { if (out.has(id)) { left.add(id); continue; } if (gone.has(id)) continue;
         const [, productId, productName] = plan.names[id]; entry.products.add(productId);
         const product = products.get(productId) ?? { id: productId, name: productName, variants: new Set() }; product.variants.add(id); products.set(productId, product); }
@@ -134,7 +170,7 @@ export function planResult(plan) {
   });
   return { models, products: [...products.values()].map(product => ({ id: product.id, name: product.name, variants: product.variants.size })), left: [...left].map(id => ({ id, label: plan.names[id]?.[0] ?? "", productName: plan.names[id]?.[2] ?? "" })) };
 }
-export const resultLine = entry => `${entry.added ? `Se agregó ${entry.label} a ${some(entry.added, "variante", "variantes")} de ${some(entry.products, "producto", "productos")}.` : `${entry.label} no se agregó a ninguna variante.`}${had(entry.already, "past")}${entry.created ? " Es un modelo nuevo." : ""}`;
+export const resultLine = entry => `${entry.added ? `Se agregó ${entry.label} a ${some(entry.added, "variante", "variantes")} de ${some(entry.products, "producto", "productos")}.` : `${entry.label} no se agregó a ninguna variante.`}${had(entry.already, "past")}${ownText(entry.own, true)}${entry.created ? " Es un modelo nuevo." : ""}`;
 
 const STORE = "catalogo-model-compatibility-v1";
 /** The unfinished plan of this account in this tab (ids and product names only), or null. */

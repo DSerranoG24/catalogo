@@ -18,6 +18,7 @@
     "test:service-browser": "node scripts/verify-service-browser.mjs",
     "test:service-extras-browser": "node scripts/verify-service-extras-browser.mjs",
     "test:quick-sell-browser": "node scripts/verify-quick-sell-browser.mjs",
+    "test:own-model-browser": "node scripts/verify-own-model-browser.mjs",
     "test:units-browser": "node scripts/verify-units-browser.mjs",
     "test:warranty-browser": "node scripts/verify-warranty-browser.mjs",
     "test:customer-sales-browser": "node scripts/verify-customer-sales-browser.mjs",

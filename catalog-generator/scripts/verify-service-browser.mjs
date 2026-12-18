@@ -38,7 +38,8 @@ await lightPhotosStack(async ({ db, owner, cloud, folder, evaluate, poll, wait, 
   // What the account already had: its business, a customer, models and two parts.
   await go("/dashboard/cuenta/negocio", "document.querySelector('[data-business-form]')");
   await db.businessProfile.create({ data: { ownerId: owner.id, businessName: "Celulares Prueba", country: "CO", phone: "6010000000", address: "Calle 1 # 2-3, Local 4", nit: "900000000-0", whatsappPhone: "+573000000000" } });
-  const part = async (name, sku, cost, model) => (await api("POST", "/inventory/products/quick", { ...op(), product: { name, internalUse: true }, variants: [{ sku, attributes: [{ name: "Modelo", value: model }], price: "0", cost, initialStock: 3, compatibleModels: [{ brandName: "Samsung", modelName: model.replace("Samsung ", "") }] }] }));
+  // I-12: «Pantalla Samsung · Original» fits the A54 by «También sirve para»; a variant named «Samsung A54» could not have its own model.
+  const part = async (name, sku, cost, model) => (await api("POST", "/inventory/products/quick", { ...op(), product: { name, internalUse: true }, variants: [{ sku, attributes: [{ name: "Calidad", value: "Original" }], price: "0", cost, initialStock: 3, compatibleModels: [{ brandName: "Samsung", modelName: model.replace("Samsung ", "") }] }] }));
   await part("Pantalla Samsung", "PAN-A54", "90000", "Samsung A54"); await part("Flex de carga", "FLX-A54", "25000", "Samsung A54");
 
   // 1. Ajustes → Servicio técnico: the terms and the days.

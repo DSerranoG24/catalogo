@@ -91,3 +91,18 @@ export function modelMatcher(model: MatchModel, others: MatchModel[] = []) {
     },
   };
 }
+
+/**
+ * I-12 (contract 9.21): whether a variant is already of a model by its name: then adding that model to its «También sirve para» is refused
+ * («Esta variante ya es de ese modelo»). The same rule as the candidates of I-10c; only «NAME»: «A36 5G» may be another phone. `all`: the models
+ * of the account, to tell «A36 5G» from the A36 as the candidates do. One matcher per model, built once.
+ */
+export function ownModelRule(all: (MatchModel & { modelId: string })[]) {
+  const matchers = new Map<string, ReturnType<typeof modelMatcher>>();
+  return (model: MatchModel & { modelId?: string }, variant: MatchVariant) => {
+    const key = model.modelId ?? `new|${model.brandNames.join("|")}|${model.names.join("|")}`;
+    let matcher = matchers.get(key);
+    if (!matcher) { matcher = modelMatcher(model, all.filter(other => other.modelId !== model.modelId)); matchers.set(key, matcher); }
+    return matcher.reason(variant) === "NAME";
+  };
+}

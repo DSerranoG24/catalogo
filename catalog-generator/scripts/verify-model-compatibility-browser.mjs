@@ -42,6 +42,8 @@ function read(url) {
     const all = having ? variants.filter(v => v.id !== gone && v.fits.some(fit => fit.modelId === model.modelId)).map(v => ({ ...v, reasons: ["COMPATIBLE"] })) : variants.filter(v => v.id !== gone).map(v => ({ ...v, reasons: [...(model.name === "A36" ? v.reasons : []), ...(v.fits.some(fit => fit.modelId === model.modelId) ? ["COMPATIBLE"] : [])] })).filter(v => v.reasons.length);
     return { model, variants: all.slice((page - 1) * size, page * size).map(({ fits, ...v }) => ({ ...v, compatibleModels: fits.map(view) })), total: all.length, page, pageSize: size, hasMore: all.length > page * size };
   }
+  // I-12: none with its own model here (test:own-model-browser covers it with the real API).
+  if (p === "/api/inventory/compatibilities/own-model") return { total: 0, models: [] };
   // The inventory list behind the link, enough to open it.
   if (p === "/api/inventory/categories") return { categories: [] };
   if (p === "/api/inventory/products") return { products: [], page: 1, hasMore: false };
@@ -77,6 +79,7 @@ async function api(req, res) {
     if (url.pathname === "/api/expenses/scheduled/sync") return reply({ success: true });
     if (req.method === "GET") { const result = read(url); if (!result) { unknown.push(url.pathname); return reply({}, 404); } return reply({ result }); }
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    if (url.pathname === "/api/inventory/compatibilities/own-model-check") return reply({ result: { models: body.models.map(() => ({ itemIds: [] })) } });
     if (url.pathname === "/api/inventory/device-models/resolve") return reply({ result: { rows: body.names.map(name => { const words = name.split(" "), model = models.find(row => `${row.brand} ${row.name}`.toLowerCase() === name.toLowerCase()) ?? null; return { name, model, proposal: { brand: words.length > 1 ? words[0] : "", model: words.slice(words.length > 1 ? 1 : 0).join(" "), brandExists: true } }; }) } });
     if (url.pathname === "/api/inventory/compatibilities" || url.pathname === "/api/inventory/compatibilities/remove") {
       writes.push(body); const result = url.pathname.endsWith("/remove") ? takeOut(body) : apply(body);

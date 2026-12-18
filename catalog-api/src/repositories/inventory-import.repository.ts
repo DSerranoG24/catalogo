@@ -301,7 +301,7 @@ export function makeInventoryImportRepository(database = prisma) {
     // «También sirve para», with its receipt and its events.
     const withModels = rows.filter(row => row.models.length); let compatibilities = 0;
     if (withModels.length) {
-      const result = await addModelsToVariants(tx, userId, withModels.map(row => ({ itemId: row.write.itemId, models: row.models.map(model => model.input) })), code => code === "MODEL_LIMIT" || code === "MODEL_NOT_FOUND" || code === "DEVICE_RETIRED" ? stale() : fail(code));
+      const result = await addModelsToVariants(tx, userId, withModels.map(row => ({ itemId: row.write.itemId, models: row.models.map(model => model.input) })), code => code === "MODEL_LIMIT" || code === "MODEL_NOT_FOUND" || code === "DEVICE_RETIRED" || code === "COMPATIBILITY_OWN_MODEL" ? stale() : fail(code));
       compatibilities = result.added;
       await tx.compatibilityOperation.create({ data: { ownerId: userId, operationId, resourceKind: "INVENTORY_IMPORT", resourceId: batch.id, requestHash: batch.planHash!, responseSnapshot: { added: result.added, createdModels: result.createdModels.length, createdBrands: result.createdBrands.length } } });
       for (let start = 0; start < result.events.length; start += 500) await tx.compatibilityEvent.createMany({ data: result.events.slice(start, start + 500).map(event => ({ ownerId: userId, operationId, setId: event.setId, actorId: userId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,

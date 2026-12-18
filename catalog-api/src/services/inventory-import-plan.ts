@@ -5,6 +5,7 @@ import { barcodeSchema, skuSchema, type CompatibleModelInput } from "../schemas/
 import type { ImportField, ImportRow } from "../schemas/inventory-import.schema";
 import { deviceNameFold as fold, resolveDeviceNames, VARIANT_MODELS_MAX, type KnownModel } from "./item-compatibilities";
 import { freeSku, skuBase } from "./inventory-sku";
+import { ownModelRule } from "./model-match";
 import { defaultWarrantyDays, variantName, VARIANT_NAME_MAX, type InventoryCondition, type InventoryKind, type VariantAttribute } from "./inventory-v2";
 
 /** «Color / Capacidad» and «Negro / 128 GB»: a variant with more than one attribute in one cell. */
@@ -267,6 +268,9 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
   return rows.map(row => row.plan);
 }
 
+/** The rule of the own model, built once per file. */
+const ownRules = new WeakMap<ImportState, ReturnType<typeof ownModelRule>>();
+const ownRuleOf = (state: ImportState) => { let rule = ownRules.get(state); if (!rule) { rule = ownModelRule(state.models); ownRules.set(state, rule); } return rule; };
 const DETAIL_NAMES = [["category", "la categoría"], ["brand", "la marca"], ["description", "la descripción"]] as const;
 /** A category is the one of the account with that name, however it is written. */
 const categoryName = (row: Parsed, field: ProductDetail, categories: Map<string, string>) => field === "category" ? categories.get(fold(row.text.category)) ?? row.text.category : row.text[field];
@@ -328,6 +332,17 @@ function changesOf(row: Parsed, groupKind: InventoryKind, part: boolean, state: 
   const confirmed = new Set(item?.models.filter(model => !model.pending).map(model => model.modelId));
   plan.models = [...models.values()].filter(model => !confirmed.has(model.key));
   const total = new Set([...(item?.models ?? []).map(model => model.modelId), ...models.keys()]).size;
+  // I-12 (contract 9.21): «Forro IP 14 Pro» is of the IP 14 Pro (the rule of «Compatibilidades por modelo»): that model is not added to it.
+  const variant = item ? { name: item.name, attributes: item.attributes } : plan.write?.variant ?? null;
+  if (variant) {
+    const isOwn = ownRuleOf(state);
+    for (const model of plan.models) {
+      const input = model.input, match = "modelId" in input ? state.models.find(known => known.modelId === input.modelId)
+        : { names: [input.modelName], brandNames: state.brands.find(brand => brand.names.some(name => fold(name) === fold(input.brandName)))?.names ?? [input.brandName] };
+      if (match && isOwn(match, { name: variant.name, productName: product?.name ?? text.product, productBrand: product?.brand ?? (text.brand || null), attributes: variant.attributes }))
+        error(row, "models", "OWN_MODEL", `«${model.label}»: esta variante ya es de ese modelo; no hace falta agregarlo`);
+    }
+  }
   if (plan.models.length && total > VARIANT_MODELS_MAX) error(row, "models", "MODEL_LIMIT", `quedaría con ${total} modelos en «También sirve para» y el máximo es ${VARIANT_MODELS_MAX}`);
   // Notes that do not stop the row.
   if (plan.price && item?.offerPrice && BigInt(plan.price.after) <= BigInt(item.offerPrice)) warning(row, "price", "OFFER_PAUSED", `el precio baja a ${pesos(plan.price.after)} y pausa la oferta de ${pesos(item.offerPrice)}`);

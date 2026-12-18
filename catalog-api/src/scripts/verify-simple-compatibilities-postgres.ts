@@ -386,7 +386,10 @@ async function main() {
     // «Vidrio · A56» already fits the A36 (verified); a pending one does not count.
     reply = await add([glass56.ids[0]!], { brandName: "Samsung", modelName: "A36" }, shop);
     const a36Id = reply.body.result.result.model.modelId as string;
-    assert.equal((await add([silicone.ids[0]!], { modelId: a36Id }, shop)).status, 200);
+    // I-12: its own model is refused now; one there from before (written as it was then) is still listed with both reasons.
+    assert.deepEqual([(await add([silicone.ids[0]!], { modelId: a36Id }, shop)).body.error], ["COMPATIBILITY_OWN_MODEL"]);
+    const legacy = await db.compatibilitySet.create({ data: { ownerId: shop, inventoryItemId: silicone.ids[0]!, createdById: shop, updatedById: shop } });
+    await db.itemCompatibility.create({ data: { ownerId: shop, setId: legacy.id, modelId: a36Id, createdById: shop, updatedById: shop, status: "VERIFIED", evidenceType: "SELLER_TEST", note: "Agregada por el dueño en «También sirve para».", verifiedAt: new Date(), verifiedById: shop } });
     seen = await candidates(`modelId=${a36Id}`);
     assert.deepEqual(seen.variants.filter(row => row.reasons.includes("COMPATIBLE")).map(row => [row.name, row.reasons]), [["Forros Silicona · A36", ["NAME", "COMPATIBLE"]], ["Vidrio · A56", ["COMPATIBLE"]]]);
     assert.equal(seen.total, 7);
@@ -449,7 +452,8 @@ async function main() {
     reply = await apply({ itemIds: [silicone.ids[0]!, silicone.ids[2]!, many[0]!], operation: keys() });
     assert.deepEqual([reply.body.result.result.added, reply.body.result.result.alreadyThere, reply.body.result.result.overLimit], [1, 1, [silicone.ids[0]]], "one with 10 stays as it was");
     reply = await call("POST", "/compatibilities", { ...keys(), itemIds: [silicone.ids[0]!], model: { modelId: a36Id }, skipOverLimit: true }, shop);
-    assert.deepEqual([reply.body.result.result.alreadyThere, reply.body.result.result.overLimit], [1, []], "full, but it already had it");
+    // I-12: it is of the A36 by its name, so it is named in ownModel (before, «already there»); never «over the limit».
+    assert.deepEqual([reply.body.result.result.alreadyThere, reply.body.result.result.overLimit, reply.body.result.result.ownModel], [0, [], [silicone.ids[0]]], "full, but it is of that model");
     const strange = (await candidates("brandName=Samsung&modelName=A36", stranger)).variants[0]!.id, closed = await shopState();
     reply = await apply({ itemIds: [silicone.ids[3]!, strange], operation: keys() });
     assert.deepEqual([reply.status, reply.body.error], [404, "VARIANT_NOT_FOUND"]);

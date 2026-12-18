@@ -413,6 +413,8 @@ const ERRORS = {
   DEVICE_RETIRED: { title: "Ese modelo ya no está en uso", detail: "Elige otro modelo o créalo con otro nombre.", action: null },
   MODEL_LIMIT: { title: "Son demasiados modelos", detail: "Cada variante puede tener hasta 10 modelos en «También sirve para», contando los de «Todas sirven también para». No se creó nada: quita algunos.", action: null },
   COMPATIBILITY_NOT_FOUND: { title: "La variante ya no tiene ese modelo", detail: "Recarga la ficha para ver la lista actual.", action: "reload" },
+  // I-12 (contract 9.21): the detail names the variants when the API says them (ownModelDetail).
+  COMPATIBILITY_OWN_MODEL: { title: "Esta variante ya es de ese modelo; no hace falta agregarlo", detail: "Quítalo de «También sirve para». No se guardó nada.", action: null },
   VARIANT_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes crear hasta 100 variantes a la vez. Quita filas o crea el resto después.", action: null },
   VARIANT_REPEATED: { title: "Dos variantes quedan con el mismo nombre", detail: "Cambia sus atributos o quita una. Si agregas a un producto, puede que ya tenga ese diseño.", action: null },
   SKU_REPEATED: { title: "Hay un SKU repetido en la lista", detail: "Cada variante necesita un SKU distinto. Las filas repetidas están marcadas.", action: null },
@@ -446,6 +448,13 @@ export function cardPhoto(product) {
   const variant = product.variants.find(item => item.imageUrl)?.imageUrl ?? null;
   return variant ? { imageUrl: variant, source: "VARIANT" } : null;
 }
+/** I-12: «Forro · IP 14 Pro» ya es de Apple iPhone 14 Pro. Quítalo de su «También sirve para». No se guardó nada. */
+export function ownModelDetail(details) {
+  const rows = Array.isArray(details?.variants) ? details.variants.filter(row => object(row) && typeof row.name === "string" && typeof row.model === "string") : [];
+  if (!rows.length) return ERRORS.COMPATIBILITY_OWN_MODEL.detail;
+  const count = int(details.count) ? details.count : rows.length, shown = rows.slice(0, 3).map(row => `«${row.name}» ya es de ${row.model}`).join("; ");
+  return `${shown}${count > 3 ? ` y ${count - 3} más` : ""}. Quítalo de su «También sirve para». No se guardó nada.`;
+}
 /**
  * Failure of an inventory action, never a raw code. The published movements route answers 409 without a code when the
  * movement exceeds the stock.
@@ -455,6 +464,7 @@ export function inventoryFailure(error) {
   // I-9: the limit the API answers with (100; 50 with an API before I-9, while it is published).
   const max = error?.details?.max;
   if (status !== null && error.code === "VARIANT_LIMIT" && Number.isInteger(max)) return { ...ERRORS.VARIANT_LIMIT, detail: `Puedes crear hasta ${max} variantes a la vez. Quita filas o crea el resto después.` };
+  if (status !== null && error.code === "COMPATIBILITY_OWN_MODEL") return { ...ERRORS.COMPATIBILITY_OWN_MODEL, detail: ownModelDetail(error.details) };
   if (status !== null && ERRORS[error.code]) return { ...ERRORS[error.code] };
   if (status === 409 && !error.code) return { title: "El movimiento no cabe en las existencias", detail: "Una salida no puede dejar el stock por debajo de cero. Revisa la cantidad o recarga las existencias.", action: "reload" };
   if (status === 400) return { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null };

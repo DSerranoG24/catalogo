@@ -5,7 +5,7 @@ import { Prisma } from "@prisma/client";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
-  addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, resolveModelsSchema, removeCompatibilitiesSchema, removeCompatibilitySchema,
+  addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, ownModelCheckSchema, resolveModelsSchema, removeCompatibilitiesSchema, removeCompatibilitySchema,
   addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, internalUseSchema, partEntrySchema, summaryQuerySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
@@ -92,6 +92,8 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   DEVICE_RETIRED: [409, "Ese modelo o su marca ya no están en uso. Elige otro."],
   MODEL_LIMIT: [400, `Cada variante puede tener hasta ${VARIANT_MODELS_MAX} modelos en «También sirve para», contando los que van para todas. No se creó nada: quita algunos.`],
   COMPATIBILITY_NOT_FOUND: [404, "Esta variante no tiene ese modelo. Recarga la ficha."],
+  // I-12 (contract 9.21).
+  COMPATIBILITY_OWN_MODEL: [409, "Esta variante ya es de ese modelo; no hace falta agregarlo."],
 };
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
@@ -194,6 +196,9 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/device-models/resolve", authentication, body, route((owner, req) => repository.resolveDeviceModels(owner, resolveModelsSchema.parse(req.body).names)));
   // I-10c: the variants of a model in every product, to choose from (contract 9.17). It writes nothing.
   router.get("/compatibilities/candidates", authentication, route((owner, req) => repository.compatibilityCandidates(owner, candidatesSchema.parse(req.query)), true));
+  // I-12 (contract 9.21): the variants that are already of a model (a read), and the compatibilities with the own model of today.
+  router.post("/compatibilities/own-model-check", authentication, body, route((owner, req) => repository.ownModelCheck(owner, ownModelCheckSchema.parse(req.body)), true));
+  router.get("/compatibilities/own-model", authentication, route(owner => repository.ownModelCompatibilities(owner), true));
   router.post("/compatibilities", authentication, body, route((owner, req) => {
     if (Array.isArray(req.body?.itemIds) && req.body.itemIds.length > COMPATIBILITY_VARIANTS_MAX) throw new InventoryV2Error("COMPATIBILITY_LIMIT", { max: COMPATIBILITY_VARIANTS_MAX });
     return repository.addCompatibility(owner, addCompatibilitySchema.parse(req.body));

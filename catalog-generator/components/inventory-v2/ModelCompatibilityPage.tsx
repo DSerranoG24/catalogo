@@ -7,8 +7,8 @@ import { apiRequest, useStoredSession } from "@/lib/api";
 import { inventoryFailure } from "@/lib/inventory-v2-ui.mjs";
 import { modelLabel } from "@/lib/item-compatibilities-ui.mjs";
 import { applyResolved, foldName, localProposal, modelsProblem, newModelsText, parseResolvedModels, pickedModel, replaceModel, textsToCheck, type FormModel, type ModelInput, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
-import { applySummary, batchBody, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makePlan, makeRemovalPlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, parseRemoval, planDone, planResult, planSize, readPlan, REASONS, removalBody, removalLine, removedLine, removes, resultLine, rowState,
-  summaryLine, withBatch, type Candidate, type Plan, type ProductGroup } from "@/lib/model-compatibility-ui.mjs";
+import { applySummary, batchBody, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makeOwnModelPlan, makePlan, makeRemovalPlan, mergeCandidates, overLimitText, OWN_MODEL_PATH, ownCheckBody, ownModelsLine, parseBatch, parseCandidates, parseOwnCheck, parseOwnModels, parseRemoval, planDone, planResult, planSize, readPlan, REASONS,
+  removalBody, removalLine, removedLine, removes, resultLine, rowState, summaryLine, withBatch, type Candidate, type OwnModelList, type OwnModels, type Plan, type ProductGroup } from "@/lib/model-compatibility-ui.mjs";
 import { AddModelField } from "./compatibility";
 import { ModelsField } from "./quick-models";
 import { Notice, Pill, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
@@ -32,7 +32,7 @@ function GroupCheckbox({ checked, some, name, onChange }: { checked: boolean; so
 }
 
 /** `taking` (I-10d): the model that is going to be taken out; every variant has it, so the reason is not said. */
-function Group({ group, off, models, taking = null, onToggle }: { group: ProductGroup; off: Set<string>; models: FormModel[]; taking?: string | null; onToggle: (ids: string[], on: boolean) => void }) {
+function Group({ group, off, models, own = null, taking = null, onToggle }: { group: ProductGroup; off: Set<string>; models: FormModel[]; own?: OwnModels | null; taking?: string | null; onToggle: (ids: string[], on: boolean) => void }) {
   const [open, setOpen] = useState(true);
   const on = group.rows.filter(row => !off.has(row.id)).length;
   return <li data-candidate-product={group.name} className="rounded-2xl border border-[var(--vy-border)]">
@@ -44,7 +44,7 @@ function Group({ group, off, models, taking = null, onToggle }: { group: Product
       {taking && <button type="button" data-tick-product={group.name} onClick={() => onToggle(group.rows.map(row => row.id), on < group.rows.length)} className={`${ghost} ml-12 shrink-0 text-sm sm:ml-0`}>{on < group.rows.length ? "Marcar producto" : "Desmarcar producto"}</button>}
     </div>
     {open && <ul className="divide-y divide-[var(--vy-border)]">{group.rows.map(row => {
-      const state = models.length ? rowState(row, models) : null, checked = !off.has(row.id);
+      const state = models.length ? rowState(row, models, own) : null, checked = !off.has(row.id);
       return <li key={row.id}><label data-candidate={row.label} className="flex min-h-12 cursor-pointer items-start gap-3 px-4 py-3">
         <input type="checkbox" checked={checked} onChange={event => onToggle([row.id], event.target.checked)} className="mt-0.5 size-5 shrink-0" />
         <span className="min-w-0 flex-1 space-y-1">
@@ -52,6 +52,7 @@ function Group({ group, off, models, taking = null, onToggle }: { group: Product
           <span className="block text-xs text-[var(--vy-text-muted)] wrap-anywhere">{row.sku}{row.models.length ? ` · Sirve para ${row.models.map(modelLabel).join(", ")}` : ""}</span>
           {state?.overLimit ? <span data-over-limit className="block text-sm font-semibold text-[#B42318]">Queda fuera: tendría {state.total} modelos y el máximo es 10.</span>
             : state && state.has.length > 0 && <span data-has className="block text-sm font-semibold text-[#067647]">{models.length === 1 ? "Ya lo tiene" : `Ya tiene ${state.has.map(model => model.label).join(", ")}`}</span>}
+          {state && state.own.length > 0 && <span data-own-model className="block text-sm font-semibold text-[var(--vy-text-muted)]">Ya es de {state.own.map(model => model.label).join(", ")}: no se le agrega.</span>}
         </span>
       </label></li>; })}</ul>}
   </li>;
@@ -71,6 +72,9 @@ export default function ModelCompatibilityPage() {
   const [productId, setProductId] = useState(""), [categoryId, setCategoryId] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null), [running, setRunning] = useState(false), [unchecked, setUnchecked] = useState(false);
   const asked = useRef(new Set<string>());
+  // I-12: the variants already of each model to add (by their name), and the compatibilities with their own model there today.
+  const [own, setOwn] = useState<{ key: string; map: OwnModels | null } | null>(null);
+  const [ownList, setOwnList] = useState<OwnModelList | null>(null), [ownNonce, setOwnNonce] = useState(0);
   const busy = useRef(false), done = useRef<HTMLHeadingElement>(null);
   const command = useInventoryCommand(undefined, () => { if (plan) void run(plan); });
 
@@ -118,12 +122,32 @@ export default function ModelCompatibilityPage() {
   const products = useMemo(() => groupByProduct(rows), [rows]), categories = useMemo(() => categoriesOf(rows), [rows]);
   const shown = useMemo(() => filterRows(rows, productId, categoryId), [rows, productId, categoryId]), filtered = Boolean(productId || categoryId);
   const chosen = useMemo(() => rows.filter(row => !off.has(row.id)), [rows, off]), shownChosen = shown.filter(row => !off.has(row.id)).length;
-  const summary = useMemo(() => applySummary(chosen, models), [chosen, models]);
-  const problem = modelsProblem(models), checking = models.some(model => model.state === "checking");
+  const problem = modelsProblem(models), resolving = models.some(model => model.state === "checking");
+  const ownKey = !taking && current?.ready && rows.length && models.length && !resolving && !problem ? JSON.stringify([current.nonce, models.map(model => model.key)]) : "";
+  const ownMap = own && own.key === ownKey ? own.map : null, checking = resolving || Boolean(ownKey && own?.key !== ownKey);
+  const summary = useMemo(() => applySummary(chosen, models, ownMap), [chosen, models, ownMap]);
   const total = summary.models.reduce((sum, entry) => sum + entry.rows.length, 0), created = models.filter(model => model.state === "new").map(model => model.label);
 
+  useEffect(() => {
+    if (!ownKey || !current) return;
+    let active = true;
+    const asking = models;
+    apiRequest<unknown>("/inventory/compatibilities/own-model-check", { method: "POST", body: JSON.stringify(ownCheckBody(current.rows, asking)) }).then(value => parseOwnCheck(value, asking)).then(
+      map => { if (active) setOwn({ key: ownKey, map }); },
+      // Without the check the batches still leave them out (the API decides); only the summary cannot say it before.
+      () => { if (active) setOwn({ key: ownKey, map: null }); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ownKey says what is asked.
+  }, [ownKey]);
+  useEffect(() => {
+    if (!account) return;
+    let active = true;
+    apiRequest<unknown>(OWN_MODEL_PATH).then(parseOwnModels).then(value => { if (active) setOwnList(value); }, () => { if (active) setOwnList(null); });
+    return () => { active = false; };
+  }, [account, ownNonce]);
+
   function start(model: ModelInput, text: string) { asked.current = new Set(); setOrigin({ model, label: text, nonce: Date.now() }); setOff(new Set()); setProductId(""); setCategoryId(""); }
-  function reset() { setOrigin(null); setList(null); setModels([]); setOff(new Set()); setPlan(null); command.clearFailure(); if (account) keepPlan(window.sessionStorage, null); }
+  function reset() { setOrigin(null); setList(null); setModels([]); setOff(new Set()); setPlan(null); setOwnNonce(value => value + 1); command.clearFailure(); if (account) keepPlan(window.sessionStorage, null); }
   function choose(value: boolean) { if (value === taking) return; reset(); setTaking(value); }
   /** The list again, with what was unticked still unticked. */
   function review(keepModels: boolean) {
@@ -150,6 +174,11 @@ export default function ModelCompatibilityPage() {
   function confirm() {
     if (!account || !total || problem || checking || !current?.ready) return;
     void run(makePlan({ base: crypto.randomUUID(), account, source: current.label, summary }));
+  }
+
+  function removeOwn() {
+    if (!account || !ownList?.total || plan) return;
+    void run(makeOwnModelPlan({ base: crypto.randomUUID(), account, models: ownList.models }));
   }
 
   function confirmRemoval() {
@@ -187,6 +216,13 @@ export default function ModelCompatibilityPage() {
             {origin ? <button type="button" data-review onClick={() => review(true)} className={`${secondary} min-h-12`}>Revisar la lista de nuevo</button> : <button type="button" data-discard onClick={reset} className={`${secondary} min-h-12`}>Dejarlo así</button>}</>}
       </div>}
     </section> : <>
+      {!origin && ownList && ownList.total > 0 && <section aria-labelledby="own-title" data-own-models className="space-y-3 rounded-3xl border border-[#F9DBAF] bg-[#FFF6ED] p-4 text-[#7A2E0E] sm:p-6">
+        <h2 id="own-title" className="text-lg font-bold">{ownModelsLine(ownList.total)}</h2>
+        <p className="text-sm">Por ejemplo, un forro «IP 14 Pro» que dice que también sirve para el IP 14 Pro. No hace falta: ya es de ese modelo. Al quitarlas no cambian los nombres, los precios ni las existencias.</p>
+        <ul data-own-list className="space-y-1 text-sm">{ownList.models.slice(0, 8).map(entry => <li key={entry.modelId}><span className="font-semibold">{entry.label}</span>: {entry.rows.slice(0, 3).map(row => row.label).join(", ")}{entry.rows.length > 3 ? ` y ${entry.rows.length - 3} más` : ""}</li>)}</ul>
+        {ownList.models.length > 8 && <p className="text-sm">Y {ownList.models.length - 8} modelos más.</p>}
+        <button type="button" data-remove-own disabled={!account} onClick={removeOwn} className={`${primary} w-full !bg-[#B42318] !shadow-none hover:!bg-[#912018] sm:w-auto`}>{ownList.total === 1 ? "Quitarla" : `Quitar las ${ownList.total}`}</button>
+      </section>}
       <div role="group" aria-label="Qué quieres hacer" className="grid grid-cols-2 gap-1 rounded-2xl bg-[var(--vy-surface-soft)] p-1 sm:inline-grid">
         {[false, true].map(value => <button key={String(value)} type="button" data-mode={value ? "remove" : "add"} aria-pressed={taking === value} onClick={() => choose(value)}
           className={`min-h-11 rounded-xl px-4 font-semibold ${taking === value ? "bg-white text-[var(--vy-blue-700)] shadow-sm" : "text-[var(--vy-text-muted)] hover:text-[var(--vy-text)]"} ${focus}`}>{value ? "Quitar un modelo" : "Agregar un modelo"}</button>)}
@@ -213,7 +249,7 @@ export default function ModelCompatibilityPage() {
           <button type="button" data-tick-all disabled={shownChosen === shown.length} onClick={() => toggle(shown.map(row => row.id), true)} className={secondary}>{filtered ? "Marcar las del filtro" : "Marcar todo"}</button>
         </div>
         {!current.ready && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Cargando… {rows.length} de {current.total}</p>}
-        {shown.length ? <ul aria-label="Variantes por producto" className="space-y-3">{groupByProduct(shown).map(group => <Group key={group.id} group={group} off={off} models={taking || problem || checking ? [] : models} taking={taking ? current.modelId : null} onToggle={toggle} />)}</ul> : <p className="text-sm text-[var(--vy-text-muted)]">Ninguna variante con ese filtro.</p>}
+        {shown.length ? <ul aria-label="Variantes por producto" className="space-y-3">{groupByProduct(shown).map(group => <Group key={group.id} group={group} off={off} models={taking || problem || checking ? [] : models} own={ownMap} taking={taking ? current.modelId : null} onToggle={toggle} />)}</ul> : <p className="text-sm text-[var(--vy-text-muted)]">Ninguna variante con ese filtro.</p>}
       </Step>}
 
       {taking && current?.ready && rows.length > 0 && <Step number={3} title="Confirma">

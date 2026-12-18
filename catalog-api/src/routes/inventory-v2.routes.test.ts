@@ -504,3 +504,25 @@ test("I-10d «Quitar un modelo»: 1 to 100 variants of the session's account, st
     assert.deepEqual(calls[1]!.args[1], { modelId, page: 1, having: "true" });
   } finally { await api.close(); }
 });
+
+test("I-12: the variants that are already of a model, the compatibilities with the own model, and the answer that refuses one", async () => {
+  const modelId = "00000000-0000-4000-8000-0000000000c1";
+  const { repository, calls } = strictRepository({
+    ownModelCheck: () => ({ models: [{ itemIds: [itemA] }] }),
+    ownModelCompatibilities: () => ({ total: 0, models: [] }),
+    addCompatibility: () => { throw new InventoryV2Error("COMPATIBILITY_OWN_MODEL", { count: 1, variants: [{ id: itemA, name: "Forro · IP 14 Pro", model: "Apple iPhone 14 Pro" }] }); },
+  });
+  const api = await serve(repository);
+  try {
+    for (const bad of [{ itemIds: [], models: [{ modelId }] }, { itemIds: [itemA], models: [] }, { itemIds: [itemA, itemA], models: [{ modelId }] }, { itemIds: [itemA], models: [{ modelId }], ownerId: owner }, { itemIds: [itemA], models: Array.from({ length: 11 }, () => ({ modelId })) }])
+      assert.equal((await api.call("/compatibilities/own-model-check", "POST", bad)).status, 400, JSON.stringify(bad));
+    assert.equal(calls.length, 0);
+    let reply = await api.call("/compatibilities/own-model-check", "POST", { itemIds: [itemA, itemB], models: [{ modelId }, { brandName: "Apple", modelName: "IP 14 Pro" }] });
+    assert.equal(reply.status, 200);
+    assert.equal((await api.call("/compatibilities/own-model")).status, 200);
+    reply = await api.call("/compatibilities", "POST", { ...op(), itemIds: [itemA], model: { modelId } });
+    assert.deepEqual([reply.status, reply.body?.error, reply.body?.count], [409, "COMPATIBILITY_OWN_MODEL", 1]);
+    assert.equal(reply.body?.message, "Esta variante ya es de ese modelo; no hace falta agregarlo.");
+    assert.deepEqual(calls.map(call => [call.method, call.args[0]]), [["ownModelCheck", owner], ["ownModelCompatibilities", owner], ["addCompatibility", owner]]);
+  } finally { await api.close(); }
+});

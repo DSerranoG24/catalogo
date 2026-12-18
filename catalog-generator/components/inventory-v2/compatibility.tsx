@@ -101,6 +101,7 @@ export function AddModelField({ id, label: title = "Agregar modelo", compact = f
 export function AlsoFits({ product, variant, command, onSaved }: { product: Product; variant: Variant; command: Command; onSaved: (text: string) => void }) {
   const archived = product.status === "ARCHIVED", busy = Boolean(command.busy);
   const name = variantLabel(variant, product);
+  const ownFailure = command.failure?.code === "COMPATIBILITY_OWN_MODEL" && command.failure.command.action === "compatibilityAdd" && command.failure.command.resourceId === variant.id ? command.failure : null;
   function add(picked: PickedModel) {
     void command.send({ action: "compatibilityAdd", resourceId: variant.id, path: "/inventory/compatibilities", label: "Agregando modelo…", body: { itemIds: [variant.id], model: picked.model } },
       reply => onSaved(addedText(parseCompatibilityAdd(reply), picked.label)));
@@ -131,6 +132,8 @@ export function AlsoFits({ product, variant, command, onSaved }: { product: Prod
       : <p className="text-sm text-[var(--vy-text-muted)]">Agrega otros modelos en los que sirve: {product.internalUse ? "aparecerá cuando los busques en Repuestos y en las órdenes de esos equipos." : "aparecerá cuando los busquen en Inventario, en Vender y en tu tienda."}</p>}
     {variant.compatibleModels.length > 0 && <p data-store-note className="text-xs text-[var(--vy-text-muted)]">{storeNote(variant.compatibleModels)}</p>}
     {!archived && <AddModelField id={`add-model-${variant.id}`} existingIds={variant.compatibleModels.map(model => model.modelId)} disabled={busy} onPick={add} />}
+    {/* I-12: the refusal also next to the field, where the model was written (the ficha says it at the top too). */}
+    {ownFailure && <p role="alert" data-own-model-failure className="text-sm font-semibold text-[#B42318]">{ownFailure.title}. {ownFailure.detail}</p>}
   </section>;
 }
 

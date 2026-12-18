@@ -1,5 +1,7 @@
 // Inventario I-10c (docs/inventory-v2-contract.md, 9.17): the pure rules of «Compatibilidades por modelo».
 import assert from "node:assert/strict";
+import { makeOwnModelPlan, OWN_MODEL_PATH, ownCheckBody, ownModelsLine, parseOwnCheck, parseOwnModels } from "../lib/model-compatibility-ui.mjs";
+import { inventoryFailure } from "../lib/inventory-v2-ui.mjs";
 import { applySummary, batchBody, batchKey, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makePlan, makeRemovalPlan, mergeCandidates, overLimitText, parseBatch, parseCandidates, parseRemoval, removalBody, removalLine, removedLine, removes, planDone, planResult, planSize, readPlan, resultLine, rowState,
   summaryLine, withBatch } from "../lib/model-compatibility-ui.mjs";
 import { applyResolved, dropModel, knownModel, namedModel, pastedModels } from "../lib/quick-models-ui.mjs";
@@ -72,4 +74,33 @@ assert.equal(removedLine(planResult(withBatch(makeRemovalPlan({ base, account: "
 const [shown, stays] = pastedModels("Samsung A37, Tope M0"), resolved = applyResolved([shown, stays], new Map([["samsung a37", { model: { modelId: "m37", name: "A37", brand: "Samsung" }, proposal: { brand: "Samsung", model: "A37" } }], ["tope m0", { model: null, proposal: { brand: "Tope", model: "M0" } }]]));
 assert.deepEqual(dropModel(resolved, shown.key).map(entry => entry.label), ["Tope M0"]); assert.deepEqual(dropModel(resolved, "m37").map(entry => entry.label), ["Tope M0"]); assert.equal(dropModel(resolved, "otro").length, 2);
 keepPlan({ setItem() { throw new Error("full"); }, removeItem() { throw new Error("denied"); } }, { ...plan, done: [] });
-console.log("PASS I-10c: candidates, limit of 10, batches of 100 with derived keys, the plan to resume and the result; I-10d: taking a model out with the same plan");
+
+// I-12 (contract 9.21): the variants already of a model to add are left out, said before and after; the ones there today are taken out in bulk.
+const k37 = knownModel(model("m37", "A37")), typed37 = namedModel("Samsung", "A38", "new"), noBrand = pastedModels("Tope")[0], few = many.slice(0, 3);
+assert.deepEqual(ownCheckBody(few, [k37, typed37, noBrand]), { itemIds: ["v0", "v1", "v2"], models: [{ modelId: "m37" }, { brandName: "Samsung", modelName: "A38" }] }, "only the models the API can look up");
+const mine = parseOwnCheck({ result: { models: [{ itemIds: ["v1"] }, { itemIds: [] }] } }, [k37, typed37, noBrand]);
+assert.deepEqual([...mine].map(([key, ids]) => [key, [...ids]]), [["m37", ["v1"]], [typed37.key, []]]);
+for (const bad of [null, { result: { models: [{ itemIds: [] }] } }, { result: { models: [{}, {}] } }]) assert.throws(() => parseOwnCheck(bad, [k37, typed37]), /No se pudo validar/);
+assert.deepEqual([rowState(few[1], [k37, typed37], mine).own.map(entry => entry.key), rowState(few[1], [k37, typed37], mine).missing.map(entry => entry.key)], [["m37"], [typed37.key]]);
+const ownSummary = applySummary(few, [k37], mine);
+assert.deepEqual([ownSummary.models[0].rows.map(row => row.id), ownSummary.models[0].own], [["v0", "v2"], 1]);
+assert.equal(summaryLine(ownSummary.models[0]), "Se agregará Samsung A37 a 2 variantes de 2 productos. 1 ya es de ese modelo: no se le agrega.");
+assert.equal(summaryLine(applySummary(few.slice(1, 2), [k37], mine).models[0]), "No hay variantes a las que agregar Samsung A37. 1 ya es de ese modelo: no se le agrega.");
+assert.equal(applySummary(few, [k37]).models[0].rows.length, 3, "without the check the API decides");
+const skipped = withBatch(makePlan({ base, account: "u1", source: "Samsung A36", summary: applySummary(few, [k37]) }), parseBatch({ result: { result: { added: 2, alreadyThere: 0, overLimit: [], ownModel: ["v1"], created: { model: false } } } }));
+assert.equal(resultLine(planResult(skipped).models[0]), "Se agregó Samsung A37 a 2 variantes de 2 productos. 1 ya era de ese modelo: no se le agregó.");
+assert.deepEqual(parseBatch({ result: { result: { added: 1, alreadyThere: 0, overLimit: [] } } }).ownModel, [], "an API before I-12");
+assert.equal(OWN_MODEL_PATH, "/inventory/compatibilities/own-model");
+const ownList = parseOwnModels({ result: { total: 3, models: [{ modelId: "m14", label: "Apple iPhone 14 Pro", variants: [{ id: "x1", name: "Forro · IP 14 Pro", sku: "F-1", product: { id: "p1", name: "Forro" } }, { id: "x2", name: "Vidrio · IP 14 Pro", sku: "V-1", product: { id: "p2", name: "Vidrio" } }] },
+  { modelId: "m36", label: "Samsung Galaxy A36", variants: [{ id: "x3", name: "Forro Samsung A36 · Negro", sku: "A36-N", product: { id: "p3", name: "Forro Samsung A36" } }] }] } });
+for (const bad of [null, { result: { total: 1 } }, { result: { total: 1, models: [{ modelId: "m", label: "x", variants: [{ id: "x" }] }] } }]) assert.throws(() => parseOwnModels(bad), /No se pudo validar/);
+assert.deepEqual([ownModelsLine(1), ownModelsLine(3)], ["1 variante tiene su propio modelo en «También sirve para».", "3 variantes tienen su propio modelo en «También sirve para»."]);
+let ownPlan = makeOwnModelPlan({ base, account: "u1", models: ownList.models });
+assert.deepEqual([removes(ownPlan), ownPlan.batches.map(batch => [batch.label, batch.itemIds])], [true, [["Apple iPhone 14 Pro", ["x1", "x2"]], ["Samsung Galaxy A36", ["x3"]]]]);
+assert.deepEqual(removalBody(ownPlan.batches[1]), { operationId: batchKey(base, 1), itemIds: ["x3"], modelId: "m36" });
+ownPlan = withBatch(withBatch(ownPlan, out(2)), out(0, ["x3"]));
+assert.deepEqual(planResult(ownPlan).models.map(removedLine), ["Se quitó Apple iPhone 14 Pro de 2 variantes de 2 productos.", "Samsung Galaxy A36 no se quitó de ninguna variante. 1 ya no lo tenía."]);
+const refused = inventoryFailure({ status: 409, code: "COMPATIBILITY_OWN_MODEL", details: { count: 4, variants: [{ name: "Forro · IP 14 Pro", model: "Apple iPhone 14 Pro" }, { name: "Vidrio · IP 14 Pro", model: "Apple iPhone 14 Pro" }, { name: "B", model: "C" }, { name: "D", model: "E" }] } });
+assert.deepEqual(refused, { title: "Esta variante ya es de ese modelo; no hace falta agregarlo", detail: "«Forro · IP 14 Pro» ya es de Apple iPhone 14 Pro; «Vidrio · IP 14 Pro» ya es de Apple iPhone 14 Pro; «B» ya es de C y 1 más. Quítalo de su «También sirve para». No se guardó nada.", action: null });
+assert.equal(inventoryFailure({ status: 409, code: "COMPATIBILITY_OWN_MODEL", details: {} }).detail, "Quítalo de «También sirve para». No se guardó nada.");
+console.log("PASS I-10c: candidates, limit of 10, batches of 100 with derived keys, the plan to resume and the result; I-10d: taking a model out with the same plan; I-12: the own model left out and taken out in bulk");

@@ -5,10 +5,10 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { deviceNameKey } from "../schemas/compatibility.schema";
-import type { addCompatibilitySchema, candidatesSchema, CompatibleModelInput, removeCompatibilitiesSchema, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
+import type { addCompatibilitySchema, candidatesSchema, CompatibleModelInput, ownModelCheckSchema, removeCompatibilitiesSchema, removeCompatibilitySchema } from "../schemas/inventory-v2.schema";
 import { CANDIDATES_PAGE, compatibleView, deviceNameFold, findKnownName, resolveDeviceNames, SIMPLE_EVIDENCE, SIMPLE_REMOVAL_REASON, splitDeviceName, VARIANT_MODELS_MAX, type CompatibleModel } from "../services/item-compatibilities";
 import { attributesOf, searchNormalize } from "../services/inventory-v2";
-import { modelMatcher } from "../services/model-match";
+import { modelMatcher, ownModelRule } from "../services/model-match";
 import { sectionSql } from "../services/spare-parts";
 
 type Tx = Prisma.TransactionClient;
@@ -75,6 +75,31 @@ export async function modelsInUse(tx: Tx, ownerId: string) {
   const labels = new Map(brands.map(brand => [brand.id, brand.names.map(name => name.label)]));
   return { brands: [...labels.values()].map(names => ({ names })),
     models: models.filter(model => model.names.length).map(model => ({ modelId: model.id, brandId: model.brandId, names: model.names.map(name => name.label), brandNames: labels.get(model.brandId) ?? [] })) };
+}
+
+export type OwnModelHit = { itemId: string; modelId: string; variant: string; model: string };
+/**
+ * I-12 (contract 9.21): of these pairs, the ones whose variant is already of that model by its name (model-match.ts, the rule of the candidates of
+ * I-10c): adding the model to them is refused. The models must exist (they may have been created in this same transaction).
+ */
+export async function ownModelPairs(tx: Tx, ownerId: string, pairs: { itemId: string; modelId: string }[]): Promise<OwnModelHit[]> {
+  if (!pairs.length) return [];
+  const { models } = await modelsInUse(tx, ownerId), byModel = new Map(models.map(model => [model.modelId, model])), isOwn = ownModelRule(models);
+  const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: [...new Set(pairs.map(pair => pair.itemId))] } }, select: { id: true, name: true,
+    attribute1Name: true, attribute1Value: true, attribute2Name: true, attribute2Value: true, attribute3Name: true, attribute3Value: true, product: { select: { name: true, brand: true } } } });
+  const byItem = new Map(items.map(item => [item.id, item]));
+  return pairs.flatMap(pair => {
+    const model = byModel.get(pair.modelId), item = byItem.get(pair.itemId);
+    if (!model || !item || !isOwn(model, { name: item.name, productName: item.product.name, productBrand: item.product.brand, attributes: attributesOf(item) })) return [];
+    return [{ itemId: pair.itemId, modelId: pair.modelId, variant: item.name, model: [model.brandNames[0], model.names[0]].filter(Boolean).join(" ") }];
+  });
+}
+/** «Esta variante ya es de ese modelo; no hace falta agregarlo», with the first ones named (names of products and models only). */
+const failOwnModel = (fail: Fail, hits: OwnModelHit[]) => fail("COMPATIBILITY_OWN_MODEL", { count: hits.length, variants: hits.slice(0, 20).map(hit => ({ id: hit.itemId, name: hit.variant, model: hit.model })) });
+/** I-12: the compatibilities of the account with the model of their own variant, today: what the bulk action takes out. */
+export async function ownModelCompatibilities(tx: Tx, ownerId: string) {
+  const fits = await compatibleModelsFor(tx, ownerId, null);
+  return ownModelPairs(tx, ownerId, [...fits].flatMap(([itemId, list]) => list.map(model => ({ itemId, modelId: model.modelId }))));
 }
 type ModelView = { modelId: string; name: string; brand: string };
 /**
@@ -168,6 +193,9 @@ export async function addModelsToNewVariants(tx: Tx, ownerId: string, variantIds
     if (unique.length > VARIANT_MODELS_MAX) fail("MODEL_LIMIT", { max: VARIANT_MODELS_MAX });
     return unique;
   });
+  // I-12: «Forro IP 14 Pro» does not «also fit» the IP 14 Pro: it is of it.
+  const ownHits = await ownModelPairs(tx, ownerId, variantIds.flatMap((itemId, index) => perVariant[index]!.map(model => ({ itemId, modelId: model.modelId }))));
+  if (ownHits.length) failOwnModel(fail, ownHits);
   const now = new Date(), verified = verifiedBy(ownerId, now);
   const sets = variantIds.flatMap((itemId, index) => perVariant[index]!.length ? [{ id: randomUUID(), itemId, models: perVariant[index]! }] : []);
   // The database recomputes the search key of a variant on every compatibility. While its set is retired the key does not change, so
@@ -196,6 +224,9 @@ export async function addModelsToVariants(tx: Tx, ownerId: string, variants: { i
   if ([...sets.values()].some(set => set.retiredAt)) fail("DEVICE_RETIRED");
   const rows = new Map((await tx.itemCompatibility.findMany({ where: { ownerId, setId: { in: [...sets.values()].map(set => set.id) } } })).map(row => [`${row.setId}|${row.modelId}`, row]));
   const inUse = await compatibleModelsFor(tx, ownerId, itemIds);
+  // I-12: the plan of the file already refused these rows; a name changed since then is caught here.
+  const own = await ownModelPairs(tx, ownerId, [...wanted].flatMap(([itemId, list]) => list.filter(model => rows.get(`${sets.get(itemId)?.id}|${model.modelId}`)?.status !== "VERIFIED").map(model => ({ itemId, modelId: model.modelId }))));
+  if (own.length) failOwnModel(fail, own);
   const freshSets: { id: string; itemId: string }[] = [], touched: string[] = [], changed: string[] = [], created: Prisma.ItemCompatibilityCreateManyInput[] = [];
   let added = 0;
   for (const [itemId, list] of wanted) {
@@ -334,6 +365,37 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
         };
       });
     },
+    /**
+     * I-12 (contract 9.21): of these variants, the ones that are already of each model by their name, for «Compatibilidades por modelo» to leave
+     * them out before confirming. A model that the account does not have yet is looked for by the name written, as the candidates do. A read.
+     */
+    ownModelCheck(ownerId: string, input: z.infer<typeof ownModelCheckSchema>) {
+      return read(async tx => {
+        await variantsOf(tx, ownerId, input.itemIds);
+        const { models, brands } = await modelsInUse(tx, ownerId), isOwn = ownModelRule(models);
+        const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: input.itemIds } }, select: { id: true, name: true,
+          attribute1Name: true, attribute1Value: true, attribute2Name: true, attribute2Value: true, attribute3Name: true, attribute3Value: true, product: { select: { name: true, brand: true } } } });
+        return { models: input.models.map(query => {
+          let known: (typeof models)[number] | undefined;
+          if ("modelId" in query) known = models.find(model => model.modelId === query.modelId);
+          else known = models.find(model => model.modelId === resolveDeviceNames([`${query.brandName} ${query.modelName}`], models, brands)[0]!.model?.modelId);
+          if (!known && "modelId" in query) return { itemIds: [] };
+          const match = known ?? { names: [(query as { modelName: string }).modelName], brandNames: brands.find(brand => brand.names.some(name => deviceNameFold(name) === deviceNameFold((query as { brandName: string }).brandName)))?.names ?? [(query as { brandName: string }).brandName] };
+          return { itemIds: items.filter(item => isOwn(match, { name: item.name, productName: item.product.name, productBrand: item.product.brand, attributes: attributesOf(item) })).map(item => item.id) };
+        }) };
+      });
+    },
+    /** I-12: the compatibilities with the model of their own variant, by model, for the bulk action (which takes them out with POST /compatibilities/remove). */
+    ownModelCompatibilities(ownerId: string) {
+      return read(async tx => {
+        const hits = await ownModelCompatibilities(tx, ownerId), byModel = new Map<string, { modelId: string; model: string; itemIds: string[] }>();
+        for (const hit of hits) { const entry = byModel.get(hit.modelId) ?? { modelId: hit.modelId, model: hit.model, itemIds: [] }; entry.itemIds.push(hit.itemId); byModel.set(hit.modelId, entry); }
+        const items = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: [...new Set(hits.map(hit => hit.itemId))] } }, select: { id: true, name: true, sku: true, productId: true, product: { select: { name: true } } } });
+        const byItem = new Map(items.map(item => [item.id, item]));
+        return { total: hits.length, models: [...byModel.values()].sort((a, b) => a.model.localeCompare(b.model, "es")).map(entry => ({ modelId: entry.modelId, label: entry.model,
+          variants: entry.itemIds.map(id => { const item = byItem.get(id)!; return { id, name: item.name, sku: item.sku, product: { id: item.productId, name: item.product.name } }; }) })) };
+      });
+    },
     /** One model to 1..100 variants: one idempotent operation. VERIFIED with the seller's test; a removed one comes back VERIFIED. */
     addCompatibility(ownerId: string, input: z.infer<typeof addCompatibilitySchema>) {
       return write(ownerId, input.operationId, "COMPATIBILITY_SIMPLE_ADD", ownerId, input, "group", async tx => {
@@ -345,7 +407,11 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
         let added = 0, already = 0;
         // I-10c: checked here, under the lock: another tab may have added models since the list was read.
         const fits = input.skipOverLimit ? await compatibleModelsFor(tx, ownerId, input.itemIds) : null, overLimit: string[] = [];
+        // I-12: a variant that is of this model by its name is refused; «Compatibilidades por modelo» (skipOverLimit) leaves it as it was and names it.
+        const hits = await ownModelPairs(tx, ownerId, input.itemIds.map(itemId => ({ itemId, modelId: model.modelId }))), own = new Set(hits.map(hit => hit.itemId)), ownModel: string[] = [];
+        if (hits.length && !fits) failOwnModel(fail, hits);
         for (const itemId of input.itemIds) {
+          if (own.has(itemId)) { ownModel.push(itemId); continue; }
           const has = fits?.get(itemId) ?? [];
           if (has.length >= VARIANT_MODELS_MAX && !has.some(row => row.modelId === model.modelId)) { overLimit.push(itemId); continue; }
           const current = await tx.compatibilitySet.findFirst({ where: { ownerId, inventoryItemId: itemId }, select: { id: true } });
@@ -362,7 +428,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
           }
           added++;
         }
-        return { result: { model: compatibleView({ ...model, pending: false }), created, added, alreadyThere: already, ...(fits ? { overLimit } : {}), variants: await variantResult(tx, ownerId, input.itemIds) }, events };
+        return { result: { model: compatibleView({ ...model, pending: false }), created, added, alreadyThere: already, ...(fits ? { overLimit, ownModel } : {}), variants: await variantResult(tx, ownerId, input.itemIds) }, events };
       });
     },
     /** Takes a model out of a variant: WITHDRAWN. Out already (or never there and the model exists): nothing changes. */
