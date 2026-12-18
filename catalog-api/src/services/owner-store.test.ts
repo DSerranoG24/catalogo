@@ -16,7 +16,7 @@ const DAY = "2026-12-08";
 const image = (id: string) => ({ id, storagePath: `owner/inventory/${id}.webp`, alt: null });
 const terms = (price: bigint, offerPrice: bigint | null = null) => ({ unitSalePrice: price, offerPrice, offerStartsOn: offerPrice === null ? null : toDbDate("2026-12-01"), offerEndsOn: offerPrice === null ? null : toDbDate("2026-12-15") });
 const variant = (id: string, change: Partial<StoreVariant> = {}): StoreVariant => ({
-  id, condition: "NEW", stock: 10, minimumStock: 0, attribute1Name: null, attribute1Value: null, attribute2Name: null, attribute2Value: null, attribute3Name: null, attribute3Value: null,
+  id, condition: "NEW", stock: 10, minimumStock: 0, archivedAt: null, attribute1Name: null, attribute1Value: null, attribute2Name: null, attribute2Value: null, attribute3Name: null, attribute3Value: null,
   commercialTerms: terms(50_000n), images: [image(id)], ...change,
 });
 const reference = (id: string, change: Partial<StoreReferenceWithVariants> = {}): StoreReferenceWithVariants => ({

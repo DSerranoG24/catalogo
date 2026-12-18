@@ -53,7 +53,7 @@ export function makeInventoryImportRepository(database = prisma) {
         const terms = item.commercialTerms, offer = terms ? precioVigente(terms, day).offer : null;
         return { id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition, warrantyDays: item.warrantyDays, minimumStock: item.minimumStock, stock: item.stock, dataVersion: item.dataVersion,
           price: terms?.unitSalePrice.toString() ?? null, cost: terms?.referenceUnitCost?.toString() ?? null, termsVersion: terms?.version ?? null, offerPrice: offer && (offer.status === "ACTIVE" || offer.status === "SCHEDULED") ? offer.price.toString() : null,
-          models: (fits.get(item.id) ?? []).map(model => ({ modelId: model.modelId, pending: model.pending })) };
+          models: (fits.get(item.id) ?? []).map(model => ({ modelId: model.modelId, pending: model.pending })), archived: item.archivedAt !== null };
       }),
       categories: await tx.inventoryCategory.findMany({ where: { ownerId: userId }, select: { id: true, name: true } }), models, brands,
       retired: new Set([...retiredBrands.map(row => row.normalizedKey), ...retiredModels.flatMap(row => row.model.brand.names.map(name => `${name.normalizedKey}|${row.normalizedKey}`))]),
@@ -190,7 +190,7 @@ export function makeInventoryImportRepository(database = prisma) {
     overview(userId: string) {
       return database.$transaction(async tx => {
         await lockInventoryOwner(tx, userId);
-        const pending = await pendingImport(tx, userId), variants = await tx.inventoryProduct.findMany({ where: { ownerId: userId, status: "ACTIVE" }, orderBy: [{ internalUse: "asc" }, { name: "asc" }, { id: "asc" }], select: { _count: { select: { variants: true } } } });
+        const pending = await pendingImport(tx, userId), variants = await tx.inventoryProduct.findMany({ where: { ownerId: userId, status: "ACTIVE" }, orderBy: [{ internalUse: "asc" }, { name: "asc" }, { id: "asc" }], select: { _count: { select: { variants: { where: { archivedAt: null } } } } } });
         const files = exportFiles(variants.map(product => ({ items: Array.from({ length: product._count.variants }) }) as unknown as ExportProduct));
         return { current: pending ? viewOf(await batchesOf(tx, userId, pending.importId)) : null, previousSheet: await tx.inventoryWorkbook.count({ where: { userId } }) > 0,
           export: { products: variants.length, variants: variants.reduce((total, product) => total + product._count.variants, 0), files: files.length } };
@@ -201,7 +201,7 @@ export function makeInventoryImportRepository(database = prisma) {
       return database.$transaction(async tx => {
         await lockInventoryOwner(tx, userId);
         const products = await tx.inventoryProduct.findMany({ where: { ownerId: userId, status: "ACTIVE" }, orderBy: [{ internalUse: "asc" }, { name: "asc" }, { id: "asc" }],
-          select: { id: true, name: true, kind: true, internalUse: true, brand: true, description: true, category: { select: { name: true } }, variants: { include: { commercialTerms: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } });
+          select: { id: true, name: true, kind: true, internalUse: true, brand: true, description: true, category: { select: { name: true } }, variants: { where: { archivedAt: null }, include: { commercialTerms: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } });
         const files = exportFiles(products.map(product => ({ ...product, archived: false, category: product.category?.name ?? null, items: product.variants })) as unknown as ExportProduct[]), chosen = files[file - 1];
         if (!chosen) return fail("IMPORT_FILE_NOT_FOUND");
         const items = chosen.flatMap(product => product.items as unknown as (typeof products)[number]["variants"]), fits = await compatibleModelsFor(tx, userId, items.map(item => item.id));
@@ -233,7 +233,9 @@ export function makeInventoryImportRepository(database = prisma) {
     const createdHere = new Set(newProducts.map(product => product.id)), productIds = [...new Set(rows.map(row => row.write.productId))].filter(id => !createdHere.has(id)).sort(), itemIds = known.map(row => row.write.itemId).sort();
     const products = productIds.length ? await tx.$queryRaw<{ id: string; status: string; kind: string; internalUse: boolean; brand: string | null; description: string | null; category: string | null }[]>`SELECT id, status::text AS status, kind::text AS kind, "internalUse", brand, description, (SELECT c.name FROM inventory_categories c WHERE c.id = "categoryId") AS category FROM inventory_products WHERE "ownerId" = ${userId} AND id = ANY(${productIds}) ORDER BY id FOR UPDATE` : [];
     if (products.length !== productIds.length || products.some(product => product.status !== "ACTIVE")) stale();
-    const items = itemIds.length ? await tx.$queryRaw<{ id: string; productId: string; dataVersion: number }[]>`SELECT id, "productId", "dataVersion" FROM inventory_items WHERE "userId" = ${userId} AND id = ANY(${itemIds}) ORDER BY id FOR UPDATE` : [];
+    const items = itemIds.length ? await tx.$queryRaw<{ id: string; productId: string; dataVersion: number; archived: boolean }[]>`SELECT id, "productId", "dataVersion", "archivedAt" IS NOT NULL AS archived FROM inventory_items WHERE "userId" = ${userId} AND id = ANY(${itemIds}) ORDER BY id FOR UPDATE` : [];
+    // I-12: a variant archived with «Quitar variante» since the preview.
+    if (items.some(item => item.archived)) stale();
     const itemById = new Map(items.map(item => [item.id, item])), versions = new Map((await tx.itemCommercialTerms.findMany({ where: { userId, itemId: { in: itemIds } }, select: { itemId: true, version: true } })).map(row => [row.itemId, row.version]));
     for (const { write } of known) {
       const item = itemById.get(write.itemId);

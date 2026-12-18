@@ -24,11 +24,11 @@ export async function addProduct(tx: Tx, order: ServiceOrder, input: z.infer<typ
   if (charged && order.type === "WARRANTY") fail("SERVICE_PRODUCT_WARRANTY");
   const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM inventory_items WHERE id = ${input.itemId} AND "userId" = ${ownerId} FOR UPDATE`;
   if (!locked) return fail("SERVICE_PRODUCT_NOT_FOUND");
-  const { commercialTerms: terms, product } = await tx.inventoryItem.findUniqueOrThrow({ where: { id: input.itemId }, select: { commercialTerms: true, product: { select: { kind: true, internalUse: true, status: true } } } });
+  const { commercialTerms: terms, product, archivedAt } = await tx.inventoryItem.findUniqueOrThrow({ where: { id: input.itemId }, select: { commercialTerms: true, archivedAt: true, product: { select: { kind: true, internalUse: true, status: true } } } });
   if (product.kind === "UNIT") fail("SERVICE_PRODUCT_UNIT");
   if (product.kind === "SERVICE") fail("SERVICE_PRODUCT_SERVICE");
   if (product.internalUse) fail("SERVICE_PRODUCT_PART");
-  if (product.status === "ARCHIVED") fail("SERVICE_PRODUCT_ARCHIVED");
+  if (product.status === "ARCHIVED" || archivedAt) fail("SERVICE_PRODUCT_ARCHIVED"); // I-12: also a variant archived with «Quitar variante»
   const unitCost = terms?.referenceUnitCost ?? null, amount = unitCost === null ? null : unitCost * quantity;
   let billed: Prisma.ServiceOrderCostUncheckedCreateInput | object = {};
   if (charged) {
@@ -58,8 +58,8 @@ export async function productOptions(tx: Tx, order: ServiceOrder, q: string) {
   const inUse = order.deviceModelId && await tx.deviceModel.findFirst({ where: { id: order.deviceModelId, ownerId, retiredAt: null, brand: { retiredAt: null } }, select: { id: true } });
   const fits = new Set(inUse ? (await variantsOfModel(tx, ownerId, { modelId: inUse.id }, fail)).all.map(({ row }) => row.id) : []);
   const ids = condition ? (await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT i.id FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
-    WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND p.kind <> 'SERVICE' AND ${sectionSql("p")} AND (${condition.sql} OR i.sku = ${q.trim().toUpperCase()} OR i.barcode = ${q.trim()})`)).map(row => row.id) : [...fits];
-  const rows = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: ids }, product: { is: { ...NOT_A_PART, status: "ACTIVE", kind: { not: "SERVICE" } } } }, select: { id: true, name: true, sku: true, stock: true, commercialTerms: true, product: { select: { kind: true } } } });
+    WHERE i."userId" = ${ownerId} AND i."archivedAt" IS NULL AND p.status = 'ACTIVE' AND p.kind <> 'SERVICE' AND ${sectionSql("p")} AND (${condition.sql} OR i.sku = ${q.trim().toUpperCase()} OR i.barcode = ${q.trim()})`)).map(row => row.id) : [...fits];
+  const rows = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: ids }, archivedAt: null, product: { is: { ...NOT_A_PART, status: "ACTIVE", kind: { not: "SERVICE" } } } }, select: { id: true, name: true, sku: true, stock: true, commercialTerms: true, product: { select: { kind: true } } } });
   const rank = (row: { id: string; stock: number }) => (fits.has(row.id) ? 0 : 2) + (row.stock > 0 ? 0 : 1);
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "es") || (a.id < b.id ? -1 : 1));
   return { products: rows.slice(0, PART_OPTIONS_MAX).map(row => ({ itemId: row.id, name: row.name, sku: row.sku, kind: row.product.kind, stock: row.stock, listPrice: row.commercialTerms?.unitSalePrice.toString() ?? null, ...currentPriceView(row.commercialTerms),

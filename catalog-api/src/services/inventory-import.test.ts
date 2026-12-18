@@ -70,6 +70,14 @@ test("compatibilities: known by any name, new with brand and model, only what is
   assert.deepEqual(importSummary(plan(rows({ product: "Forro", sku: "FOR-A36", models: "Samsung A56" }, { product: "Forro", variant: "iPhone 13", models: "samsung a56,A37" })), []).newModels, ["Samsung A56"], "one new model for two rows");
 });
 
+test("I-12: an archived variant («Quitar variante») is not changed by a file, by its SKU nor by its name", () => {
+  const archived = state({ items: [item({ id: "i1", archived: true })] });
+  assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", minimumStock: "1" }, archived)), ["sku:VARIANT_ARCHIVED"]);
+  assert.match(one({ product: "Forro", sku: "FOR-A36", entry: "2" }, archived).errors[0]!.message, /una variante que quitaste\. Reactívala en su ficha de Inventario/);
+  assert.deepEqual(codes(one({ product: "Forro", variant: "Samsung A36", minimumStock: "1" }, archived)), ["variant:VARIANT_ARCHIVED"]);
+  assert.deepEqual(codes(one({ product: "Forro", variant: "Samsung A37", price: "1" }, archived)), [], "another variant of the same product is created");
+});
+
 test("every error names its column and says what is missing", () => {
   const cases: [Values, string][] = [
     [{ variant: "X" }, "product:PRODUCT_REQUIRED"], [{ product: "Nuevo", entry: "3", price: "5" }, "cost:COST_REQUIRED"], [{ product: "Nuevo", cost: "3" }, "price:PRICE_REQUIRED"], [{ product: "Nuevo", price: "12,5" }, "price:NUMBER_INVALID"], [{ product: "Nuevo", cost: "abc", price: "1" }, "cost:NUMBER_INVALID"],

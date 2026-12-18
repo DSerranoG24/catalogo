@@ -226,6 +226,10 @@ model InventoryItem {
   /// same transaction as their movements (CHECK inventory_items_buckets_check: never negative).
   damagedStock Int @default(0)
   atSupplierStock Int @default(0)
+  /// I-12 (migration 20261219100000_inventory_item_archive): «Quitar variante» archived it (CHECK inventory_items_archived_check: both or
+  /// neither). It stays in the history but is not sold, moved, shown in the store nor found by a search; «Reactivar» clears both.
+  archivedAt DateTime?
+  archivedById String?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   product InventoryProduct @relation(fields: [productId, userId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   movements InventoryMovement[]

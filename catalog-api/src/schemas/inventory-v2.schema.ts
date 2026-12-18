@@ -116,6 +116,13 @@ export const updateProductSchema = z.object({
   primaryImageId: z.uuid().nullable().optional(),
 }).strict().refine(value => ["name", "categoryId", "brand", "description", "primaryImageId"].some(key => (value as Record<string, unknown>)[key] !== undefined), "Nada que cambiar");
 export const archiveProductSchema = z.object({ ...operation, expectedVersion: version }).strict();
+/**
+ * I-12 «Quitar variante» (contract 9.21): what the preview said it would do and the stock version it read. If either changed, nothing is done
+ * (REMOVAL_CHANGED) and the panel shows the preview again.
+ */
+export const VARIANT_REMOVAL_ACTIONS = ["DELETE", "CORRECT_AND_ARCHIVE", "ARCHIVE"] as const;
+export const removeVariantSchema = z.object({ ...operation, expectedAction: z.enum(VARIANT_REMOVAL_ACTIONS), expectedStockVersion: version }).strict();
+export const reactivateVariantSchema = z.object({ ...operation }).strict();
 /** C-5: «Mostrar en tienda» of one or several references. */
 // I-8a: photos (contract 9.12). The upload is multipart: operationId, requestId and alt travel as fields.
 export const photoOperationSchema = z.object({ ...operation }).strict();

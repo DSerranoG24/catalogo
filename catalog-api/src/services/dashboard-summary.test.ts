@@ -80,7 +80,7 @@ test("SQL: owner bound as a parameter in every owned table; fixed statements; ex
   // C-8b: the step of the store is not in this SQL any more; readStoreSetup counts it with the rule of the store.
   assert.ok(!sql.sql.includes("'hasPublishedCatalog',") );
   // F4-3: a service has no stock to run out of, and the spare parts are counted in their own section.
-  assert.match(sql.sql, /i\.stock = 0 AND p\.kind <> 'SERVICE'/); assert.match(sql.sql, /i\."userId" = \? AND NOT p\."internalUse"/);
+  assert.match(sql.sql, /i\.stock = 0 AND p\.kind <> 'SERVICE'/); assert.match(sql.sql, /i\."userId" = \? AND i\."archivedAt" IS NULL AND NOT p\."internalUse"/);
   for (const table of ['"Sale" s', '"SaleReturn" r', "inventory_items i", "catalogs c"]) assert.ok(sql.sql.includes(table), table);
   const lists = sql.sql.match(/s\.status IN \([^)]*\)/g) ?? [];
   assert.equal(lists[0], "s.status IN ('CONFIRMED', 'DELIVERED', 'RETURNED')", "sales: cancelled and drafts never count");

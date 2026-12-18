@@ -18,7 +18,7 @@ export function adminMetricsSql(asOf: Date) {
       WHERE p.status = 'ACTIVE' AND NOT p."storeHidden" AND p.kind <> 'SERVICE' AND ${sectionSql("p")}
         AND NOT EXISTS (SELECT 1 FROM store_category_settings s WHERE s."categoryId" = p."categoryId" AND s."ownerId" = p."ownerId" AND s.hidden)
         AND EXISTS (SELECT 1 FROM inventory_items i JOIN item_commercial_terms t ON t."itemId" = i.id AND t."userId" = i."userId"
-          WHERE i."productId" = p.id AND i."userId" = p."ownerId" AND t."unitSalePrice" > 0
+          WHERE i."productId" = p.id AND i."userId" = p."ownerId" AND i."archivedAt" IS NULL AND t."unitSalePrice" > 0
             AND (EXISTS (SELECT 1 FROM inventory_product_images g WHERE g."productId" = p.id) OR EXISTS (SELECT 1 FROM "InventoryItemImage" m WHERE m."inventoryItemId" = i.id)))
     ), published AS (
       SELECT c.id, c."userId", c."createdAt" FROM catalogs c

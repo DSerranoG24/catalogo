@@ -12,6 +12,11 @@ export const sectionSql = (alias: string, parts = false) => Prisma.raw(`${parts 
 
 /** The answer of a sale that has a spare part, also one whose product became a part after the ticket was saved. */
 export const PART_NOT_SELLABLE = "PART_NOT_SELLABLE";
-export function assertSellable(items: Iterable<{ product?: { internalUse?: boolean } | null } | null | undefined>) {
-  for (const item of items) if (item?.product?.internalUse) throw new Error(PART_NOT_SELLABLE);
+/** I-12: a variant archived with «Quitar variante» (docs/inventory-v2-contract.md, 9.21) is not sold until it is reactivated. */
+export const VARIANT_ARCHIVED = "VARIANT_ARCHIVED";
+export function assertSellable(items: Iterable<{ archivedAt?: Date | null; product?: { internalUse?: boolean } | null } | null | undefined>) {
+  for (const item of items) {
+    if (item?.product?.internalUse) throw new Error(PART_NOT_SELLABLE);
+    if (item?.archivedAt) throw new Error(VARIANT_ARCHIVED);
+  }
 }

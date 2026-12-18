@@ -28,6 +28,8 @@ export type StateItem = {
   offerPrice: string | null;
   /** Its models in use. One not confirmed yet (PENDING) counts for the limit, and the file confirms it. */
   models: { modelId: string; pending: boolean }[];
+  /** I-12: archived with «Quitar variante». A file does not change it: the owner reactivates it first. */
+  archived?: boolean;
 };
 export type ImportState = {
   products: StateProduct[]; items: StateItem[]; categories: { id: string; name: string }[]; models: KnownModel[]; brands: { names: string[] }[];
@@ -170,6 +172,7 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
       if (!item) continue;
       const owner = productById.get(item.productId)!;
       if (owner.archived) error(row, "sku", "SKU_ARCHIVED", `el SKU «${row.sku}» es de «${owner.name}», que está archivado. Usa otro`);
+      else if (item.archived) error(row, "sku", "VARIANT_ARCHIVED", `el SKU «${row.sku}» es de «${item.name}», una variante que quitaste. Reactívala en su ficha de Inventario o usa otro`);
       else if (fold(owner.name) !== key) error(row, "sku", "SKU_OF_OTHER_PRODUCT", `el SKU «${row.sku}» ya es de otro producto: «${owner.name}»`);
       else if (row.text.variant && fold(row.text.variant) !== fold(joinedVariant(item.attributes))) error(row, "sku", "SKU_OF_OTHER_VARIANT", `el SKU «${row.sku}» ya es de «${item.name}». Usa otro para una variante nueva`);
       else { row.item = item; row.product = owner; }
@@ -194,6 +197,7 @@ export function planImport(source: ImportRow[], state: ImportState, newId: () =>
       const { variant, attribute } = row.text, matches = existing.filter(item => fold(joinedVariant(item.attributes)) === fold(variant));
       if (!variant && attribute) { error(row, "variant", "VARIANT_REQUIRED", `falta la variante: escribe cuál es (${attribute.toLowerCase()})`); continue; }
       if (matches.length > 1) { error(row, "variant", "VARIANT_AMBIGUOUS", `tienes ${matches.length} variantes iguales en este producto. Escribe el SKU`); continue; }
+      if (matches[0]?.archived) { error(row, "variant", "VARIANT_ARCHIVED", `«${matches[0].name}» es una variante que quitaste. Reactívala en su ficha de Inventario antes de importarla`); continue; }
       if (matches[0]) {
         row.item = matches[0];
         if (row.sku) warning(row, "sku", "IGNORED", `esta variante ya tiene el SKU «${row.item.sku}». Se deja ese`);

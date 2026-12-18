@@ -4,8 +4,8 @@ import { variantPhotos } from "./inventory-photos";
 import { NOT_A_PART } from "./spare-parts";
 
 /**
- * What the store shows (docs/catalog-contract.md, 4.4), in one place: the store, the cart and the orders ask here. A variant has no
- * archived state of its own: it is active while its reference is.
+ * What the store shows (docs/catalog-contract.md, 4.4), in one place: the store, the cart and the orders ask here. Since I-12 a variant
+ * archived with «Quitar variante» is out too (ARCHIVED), whatever its reference.
  */
 export type StoreExclusion = "ARCHIVED" | "HIDDEN" | "SERVICE" | "INTERNAL_USE" | "CATEGORY_HIDDEN" | "NO_PRICE" | "NO_PHOTO";
 
@@ -15,7 +15,7 @@ type Reference = {
   /** I-8a: the general photos of the reference (inventory-photos.ts chooses which ones a variant shows). */
   images: readonly object[];
 };
-type Variant = { commercialTerms: PricedTerms | null; images: readonly object[] };
+type Variant = { commercialTerms: PricedTerms | null; images: readonly object[]; archivedAt?: Date | null };
 
 /** The reasons of the reference, which leave out all its variants. */
 function referenceExclusions(reference: Reference): StoreExclusion[] {
@@ -31,6 +31,7 @@ function referenceExclusions(reference: Reference): StoreExclusion[] {
 /** Every reason why a variant is not in the store, the ones of its reference first. None: it is shown and can be ordered, even without stock. */
 export function variantExclusions(reference: Reference, variant: Variant): StoreExclusion[] {
   const reasons = referenceExclusions(reference);
+  if (variant.archivedAt && !reasons.includes("ARCHIVED")) reasons.push("ARCHIVED"); // I-12
   // It has a price, whatever the day: an offer is always above 0 (CHECK item_commercial_terms_offer_check). What it costs is precioVigente.
   if (!variant.commercialTerms || variant.commercialTerms.unitSalePrice <= 0n) reasons.push("NO_PRICE");
   if (variantPhotos(reference, variant).source === "NONE") reasons.push("NO_PHOTO");
@@ -61,8 +62,8 @@ export const visibleReferenceWhere = {
 /** A reference with one eligible variant, for the database: the same rules as `storeState` (test:store-visibility-postgres compares them). */
 const inStoreWhere = {
   AND: [visibleReferenceWhere, { OR: [
-    { images: { some: {} }, variants: { some: { commercialTerms: { is: { unitSalePrice: { gt: 0n } } } } } },
-    { variants: { some: { commercialTerms: { is: { unitSalePrice: { gt: 0n } } }, images: { some: {} } } } },
+    { images: { some: {} }, variants: { some: { archivedAt: null, commercialTerms: { is: { unitSalePrice: { gt: 0n } } } } } },
+    { variants: { some: { archivedAt: null, commercialTerms: { is: { unitSalePrice: { gt: 0n } } }, images: { some: {} } } } },
   ] }],
 } satisfies Prisma.InventoryProductWhereInput;
 /** The filters of Inventario. Neither a service nor a spare part goes to the store, so they are in none of them. «missing»: the owner shows it, but something else keeps it out. */

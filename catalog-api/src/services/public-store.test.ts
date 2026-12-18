@@ -18,7 +18,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const image = (id: string) => ({ id, storagePath: `owner/inventory/${id}.webp`, alt: null });
 const terms = (price: bigint, offer?: [bigint, string, string]) => ({ unitSalePrice: price, offerPrice: offer?.[0] ?? null, offerStartsOn: offer ? toDbDate(offer[1]) : null, offerEndsOn: offer ? toDbDate(offer[2]) : null });
 const variant = (id: string, change: Partial<StoreVariant> = {}): StoreVariant => ({
-  id, condition: "NEW", stock: 10, minimumStock: 0, attribute1Name: null, attribute1Value: null, attribute2Name: null, attribute2Value: null, attribute3Name: null, attribute3Value: null,
+  id, condition: "NEW", stock: 10, minimumStock: 0, archivedAt: null, attribute1Name: null, attribute1Value: null, attribute2Name: null, attribute2Value: null, attribute3Name: null, attribute3Value: null,
   commercialTerms: terms(50_000n), images: [image(`photo-${id}`)], ...change,
 });
 const reference = (id: string, change: Partial<StoreReferenceWithVariants> = {}): StoreReferenceWithVariants => ({

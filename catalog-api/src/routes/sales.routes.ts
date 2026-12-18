@@ -34,6 +34,8 @@ const SPANISH: Record<string, [number, string]> = {
   PRICE_ABOVE_LIST: [400, "El precio final no puede ser mayor que el precio de lista."],
   // F4-3: a spare part is used in a service order, not sold.
   PART_NOT_SELLABLE: [409, "Un producto de esta venta es ahora un repuesto y no se vende suelto. Quítalo de la venta, o pásalo de nuevo a Inventario."],
+  // I-12: archived with «Quitar variante» after the ticket was saved.
+  VARIANT_ARCHIVED: [409, "Un producto de esta venta se quitó del inventario (variante archivada). Quítalo de la venta, o reactívalo en su ficha de Inventario."],
   DISCOUNT_NOT_FOR_SERVICE: [400, "El precio de un servicio se cambia directamente; la rebaja con motivo es para productos."],
 };
 

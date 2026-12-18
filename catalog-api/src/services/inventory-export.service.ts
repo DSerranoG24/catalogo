@@ -45,7 +45,7 @@ export async function exportInventory(userId: string, q: string, limit: number, 
     await lockInventoryOwner(tx, userId);
     if (cursor && !await tx.inventoryItem.findFirst({ where: { id: cursor, userId } })) throw new Error("NOT_FOUND");
     const term = q.replace(/[\\%_]/g, "\\$&");
-    const items = template ? [] : await tx.inventoryItem.findMany({ where: { userId, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" } }, { sku: { contains: term, mode: "insensitive" } }] }, include: { commercialTerms: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const items = template ? [] : await tx.inventoryItem.findMany({ where: { userId, archivedAt: null, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" } }, { sku: { contains: term, mode: "insensitive" } }] }, include: { commercialTerms: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     if (items.length > limit && !segment) throw new Error("EXPORT_LIMIT");
     return { items: items.slice(0, limit).map(inventoryItemView), nextCursor: items.length > limit ? items[limit - 1]?.id : undefined, capturedAt: new Date().toISOString() };
   }, { isolationLevel: "RepeatableRead", timeout: 15000 });

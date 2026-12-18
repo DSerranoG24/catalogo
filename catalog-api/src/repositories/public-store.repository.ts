@@ -10,7 +10,7 @@ import { storeLabels, type CompatibleModel } from "../services/item-compatibilit
 type Reader = Pick<Prisma.TransactionClient, "$queryRaw" | "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage" | "inventoryProductImage">;
 // Reads of the public store from the inventory. They never write nor lock, and always filter by the owner of the catalog.
 const open = (publicId: string) => ({ publicId, active: true, archivedAt: null });
-const withVariants = { ...storeReferenceSelect, variants: { select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
+const withVariants = { ...storeReferenceSelect, variants: { where: { archivedAt: null }, select: storeVariantSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } satisfies Prisma.InventoryProductSelect;
 
 /** What the store gets of a compatible model: its names, never its id, brand nor status. */
 // I-10: the store shows only VERIFIED models (a PENDING one waits for «Confirmar» in the panel), and searches them also with the brand.
@@ -33,7 +33,7 @@ export async function findStoreCatalog(publicId: string, database = prisma) {
  */
 export async function findStoreReferences(ownerId: string, database: Reader = prisma, where: Prisma.InventoryProductWhereInput = visibleReferenceWhere): Promise<StoreReferenceWithVariants[]> {
   const { category: _category, images: generalPhotos, ...columns } = storeReferenceSelect, { commercialTerms, images: photos, ...variantColumns } = storeVariantSelect;
-  const inVisible = { userId: ownerId, product: { is: where } };
+  const inVisible = { userId: ownerId, archivedAt: null, product: { is: where } };
   const [references, categories, variants, terms, images, general, models] = await Promise.all([
     database.inventoryProduct.findMany({ where: { ownerId, ...where }, select: { ...columns, categoryId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }),
     database.inventoryCategory.findMany({ where: { ownerId }, select: storeReferenceSelect.category.select }),

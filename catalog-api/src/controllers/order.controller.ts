@@ -9,7 +9,7 @@ import { convertOrderToSaleSchema } from "../schemas/sales.schema";
 import { makeSaleService, OrderAlreadyConvertedError, OrderPriceDifferenceError } from "../services/sale.service";
 import { UnitOperationError } from "../repositories/inventory-units";
 import { SALE_UNIT_ERRORS } from "../services/sale-units";
-import { PART_NOT_SELLABLE } from "../services/spare-parts";
+import { PART_NOT_SELLABLE, VARIANT_ARCHIVED } from "../services/spare-parts";
 
 type ConversionService = Pick<ReturnType<typeof makeSaleService>, "convertOrderToSale">;
 
@@ -40,6 +40,8 @@ export function createConvertOrderToSaleController(saleService: ConversionServic
     if (code === "ORDER_CONVERSION_DELIVERY_REMOVED") return res.status(409).json({ success: false, error: code, message: "Un pedido ya no se convierte y entrega en un paso: conviértelo en venta confirmada y cóbrala y entrégala desde su detalle en Historial." });
     // F4-3: its product is a spare part since the order was made.
     if (code === PART_NOT_SELLABLE) return res.status(409).json({ success: false, error: code, message: "Un producto del pedido es ahora un repuesto y no se vende suelto. Pásalo de nuevo a Inventario para vender este pedido. No se creó la venta." });
+    // I-12: its variant was archived with «Quitar variante» since the order was made.
+    if (code === VARIANT_ARCHIVED) return res.status(409).json({ success: false, error: code, message: "Un producto del pedido se quitó del inventario (variante archivada). Reactívalo en su ficha de Inventario para vender este pedido. No se creó la venta." });
     if (code === "ORDER_BUYER_PHONE_TOO_LONG") return res.status(409).json({ success: false, error: code, message: "El teléfono del pedido supera la capacidad del snapshot de la venta. No se creó la venta ni se recortó el teléfono." });
     // C-8b (despliegue 2): a sentence in Spanish in `message`; `error` keeps the code the panel reads.
     if (code in CONVERSION_LINE_MESSAGES) return res.status(400).json({ success: false, error: code, message: CONVERSION_LINE_MESSAGES[code] });

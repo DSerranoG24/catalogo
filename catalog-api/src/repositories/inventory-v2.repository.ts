@@ -23,7 +23,7 @@ import { unitWarranty } from "../services/warranty.service";
 import { compatibleView, matchedModels, type CompatibleModel } from "../services/item-compatibilities";
 import { addModelsToNewVariants, compatibleModelsFor, makeItemCompatibilityMethods } from "./item-compatibilities.repository";
 import type {
-  archiveProductSchema, bucketActionSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  archiveProductSchema, bucketActionSchema, reactivateVariantSchema, removeVariantSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput, internalUseSchema, partEntrySchema,
 } from "../schemas/inventory-v2.schema";
 
@@ -56,8 +56,17 @@ const generalPhotosSelect = { images: { orderBy: PHOTO_ORDER, select: { id: true
 const productInclude = {
   category: { select: { id: true, name: true, storeSettings: { select: { hidden: true } } } },
   ...generalPhotosSelect,
-  variants: { include: variantInclude, orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
+  // I-12: only the active ones. The archived ones go apart (archivedVariants), never in a summary, the store nor a search.
+  variants: { where: { archivedAt: null }, include: variantInclude, orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
 } satisfies Prisma.InventoryProductInclude;
+/** I-12: what the ficha shows of a variant archived with «Quitar variante», to reactivate it. */
+const archivedVariantSelect = {
+  id: true, productId: true, name: true, sku: true, stock: true, damagedStock: true, atSupplierStock: true, archivedAt: true,
+  attribute1Name: true, attribute1Value: true, attribute2Name: true, attribute2Value: true, attribute3Name: true, attribute3Value: true,
+} satisfies Prisma.InventoryItemSelect;
+type ArchivedRow = Prisma.InventoryItemGetPayload<{ select: typeof archivedVariantSelect }>;
+const archivedVariantView = (row: ArchivedRow) => ({ id: row.id, name: row.name, sku: row.sku, attributes: attributesOf(row), stock: row.stock, damagedStock: row.damagedStock,
+  atSupplierStock: row.atSupplierStock, archivedAt: row.archivedAt!.toISOString() });
 type VariantRow = Prisma.InventoryItemGetPayload<{ include: typeof variantInclude }>;
 type ProductRow = Prisma.InventoryProductGetPayload<{ include: typeof productInclude }>;
 
@@ -80,7 +89,8 @@ export function variantView(item: VariantRow, reference: GeneralPhotos, units: M
     compatibleModels: (models.get(item.id) ?? []).map(compatibleView),
   };
 }
-export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map(), models: Models = new Map()) {
+/** `archived` (I-12): the ficha and the answers of its writes bring the archived variants; a list or a search does not. */
+export function productView(product: ProductRow, units: Map<string, UnitCounts> = new Map(), models: Models = new Map(), archived?: Map<string, ArchivedRow[]>) {
   // C-5: whether the store shows the reference and each variant, and why not.
   const state = storeState(product);
   const variants = product.variants.map(variant => ({ ...variantView(variant, product, units, models), store: state.variants.get(variant.id)! }));
@@ -102,6 +112,7 @@ export function productView(product: ProductRow, units: Map<string, UnitCounts> 
       // I-5a: a UNIT reference also counts its reserved units (sold to deliver); null for other kinds.
       reservedUnits: product.kind === "UNIT" ? variants.reduce((total, variant) => total + (variant.units?.reserved ?? 0), 0) : null },
     variants,
+    ...(archived ? { archivedVariants: (archived.get(product.id) ?? []).map(archivedVariantView) } : {}),
   };
 }
 const categoryView = (row: { id: string; name: string; icon: string | null; position: number; version: number }, productCount: number) =>
@@ -146,7 +157,7 @@ export function searchSql(ownerId: string, q: string, limit: number, parts = fal
              CASE WHEN i."searchKey" LIKE ${`%|${condition.compact}%`} THEN 1 WHEN i."searchKey" LIKE ${`%${condition.compact}%`} THEN 2 ELSE 3 END AS relevance
         FROM inventory_items i
         JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
-       WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND ${sectionSql("p", parts)}
+       WHERE i."userId" = ${ownerId} AND i."archivedAt" IS NULL AND p.status = 'ACTIVE' AND ${sectionSql("p", parts)}
          AND (i.sku = ${sku} OR i.barcode = ${raw} OR ${condition.sql})
     )
     SELECT v."productId" AS "productId", bool_or(v.exact) AS exact, min(v.relevance)::int AS relevance, bool_or(v.stock > 0) AS available,
@@ -247,6 +258,43 @@ async function releaseFile(tx: Tx, storagePath: string) {
   await enqueueStoredFiles(tx, [storagePath]);
 }
 
+/** I-12: the reason of the adjustment to 0 of «Quitar variante» when its only movement was the initial entry. */
+export const INITIAL_CORRECTION_REASON = "Corrección de alta";
+export type VariantRemovalAction = "DELETE" | "CORRECT_AND_ARCHIVE" | "ARCHIVE";
+/**
+ * I-12, the rule of the owner (18/12/2026): never moved nor used anywhere, it is deleted; its only movement is the initial entry (no sales,
+ * orders, service orders nor IMEI), its stock is corrected to 0 («Corrección de alta») and it is archived; with any other history, it is
+ * archived only with every bucket at 0. Never the last active variant of its reference. A variant with compatibilities keeps their
+ * history, which is never deleted: it is archived, not deleted.
+ */
+async function removalPlan(tx: Tx, ownerId: string, id: string) {
+  const item = await tx.inventoryItem.findFirst({ where: { id, userId: ownerId }, select: { id: true, productId: true, name: true, stock: true, damagedStock: true, atSupplierStock: true, stockVersion: true, archivedAt: true,
+    product: { select: { status: true } }, compatibilitySet: { select: { id: true } } } });
+  if (!item) fail("VARIANT_NOT_FOUND");
+  if (item!.archivedAt) fail("VARIANT_ARCHIVED", { itemIds: [id] });
+  if (item!.product.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
+  const movements = await tx.inventoryMovement.count({ where: { itemId: id } });
+  const history = {
+    movements,
+    sales: await tx.saleLine.count({ where: { inventoryItemId: id } }),
+    orders: await tx.orderItem.count({ where: { inventoryItemId: id } }),
+    serviceOrders: await tx.serviceOrderCost.count({ where: { itemId: id, ownerId } }) + await tx.serviceOrder.count({ where: { stockItemId: id, ownerId } }),
+    units: await tx.inventoryUnit.count({ where: { itemId: id, ownerId } }),
+    compatibilities: item!.compatibilitySet !== null,
+  };
+  const used = history.sales + history.orders + history.serviceOrders + history.units > 0;
+  const buckets = item!.stock + item!.damagedStock + item!.atSupplierStock;
+  const only = movements === 1 ? await tx.inventoryMovement.findFirst({ where: { itemId: id }, select: { type: true, bucket: true, origin: true, reason: true, unitId: true } }) : null;
+  // The initial entry: «Alta inicial» of a quick creation, or the entry of the Excel import that created it.
+  const initial = only !== null && only.type === "IN" && only.bucket === "AVAILABLE" && only.unitId === null
+    && ((only.origin === "MANUAL" && only.reason === INITIAL_ENTRY_REASON) || only.origin === "INVENTORY_BATCH");
+  const action: VariantRemovalAction = movements === 0 && !used && !history.compatibilities && buckets === 0 ? "DELETE"
+    : initial && !used && item!.damagedStock === 0 && item!.atSupplierStock === 0 ? "CORRECT_AND_ARCHIVE" : "ARCHIVE";
+  const active = await tx.inventoryItem.count({ where: { userId: ownerId, productId: item!.productId, archivedAt: null } });
+  const blocked = active <= 1 ? "LAST_VARIANT" as const : action === "ARCHIVE" && buckets > 0 ? "HAS_STOCK" as const : null;
+  return { variantId: id, name: item!.name, action, blocked, stock: item!.stock, damagedStock: item!.damagedStock, atSupplierStock: item!.atSupplierStock, stockVersion: item!.stockVersion, history };
+}
+
 export function makeInventoryV2Repository(database = prisma) {
   const write = makeInventoryWrite(database);
   const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
@@ -261,10 +309,12 @@ export function makeInventoryV2Repository(database = prisma) {
     const rows = await tx.inventoryUnit.groupBy({ by: ["itemId", "status"], where: { ownerId, itemId: { in: itemIds } }, _count: { _all: true } });
     return new Map(itemIds.map(id => [id, unitCounts(rows.filter(row => row.itemId === id).map(row => ({ status: row.status as UnitStatus, count: row._count._all })))]));
   }
-  async function viewProducts(tx: Tx, ownerId: string, rows: ProductRow[]) {
+  async function viewProducts(tx: Tx, ownerId: string, rows: ProductRow[], withArchived = true) {
     const counts = await unitCountsFor(tx, ownerId, rows.filter(row => row.kind === "UNIT").flatMap(row => row.variants.map(variant => variant.id)));
     const models = await compatibleModelsFor(tx, ownerId, rows.flatMap(row => row.variants.map(variant => variant.id)));
-    return { views: rows.map(row => productView(row, counts, models)), models };
+    const archived = !withArchived ? undefined : groupRows(rows.length ? await tx.inventoryItem.findMany({ where: { userId: ownerId, productId: { in: rows.map(row => row.id) }, archivedAt: { not: null } },
+      select: archivedVariantSelect, orderBy: [{ archivedAt: "desc" }, { id: "asc" }] }) : [], row => row.productId);
+    return { views: rows.map(row => productView(row, counts, models, archived)), models };
   }
   const productResult = async (tx: Tx, ownerId: string, id: string) => (await viewProducts(tx, ownerId, [await loadProduct(tx, ownerId, id)])).views[0]!;
   async function viewVariant(tx: Tx, ownerId: string, itemId: string) {
@@ -286,6 +336,7 @@ export function makeInventoryV2Repository(database = prisma) {
     await photoProduct(tx, ownerId, item!.productId);
     const [locked] = await lockItems(tx, ownerId, [variantId]);
     if (!locked || locked.productId !== item!.productId) fail("VERSION_CONFLICT");
+    activeOnly([locked!]);
     return { productId: item!.productId };
   }
   /** The reference as it would be without the photo, with every own photo of its variants (not only the first one). */
@@ -306,12 +357,19 @@ export function makeInventoryV2Repository(database = prisma) {
   }
   async function lockItems(tx: Tx, ownerId: string, ids: string[]) {
     if (!ids.length) return [];
-    return tx.$queryRaw<{ id: string; productId: string; stock: number; damagedStock: number; atSupplierStock: number; dataVersion: number }[]>(Prisma.sql`
-      SELECT id, "productId", stock, "damagedStock", "atSupplierStock", "dataVersion" FROM inventory_items WHERE "userId" = ${ownerId} AND id IN (${Prisma.join([...new Set(ids)].sort())}) ORDER BY id FOR UPDATE`);
+    return tx.$queryRaw<{ id: string; productId: string; stock: number; damagedStock: number; atSupplierStock: number; dataVersion: number; stockVersion: number; archived: boolean }[]>(Prisma.sql`
+      SELECT id, "productId", stock, "damagedStock", "atSupplierStock", "dataVersion", "stockVersion", "archivedAt" IS NOT NULL AS archived FROM inventory_items WHERE "userId" = ${ownerId} AND id IN (${Prisma.join([...new Set(ids)].sort())}) ORDER BY id FOR UPDATE`);
+  }
+  /** I-12: a variant archived with «Quitar variante» is read-only until it is reactivated. */
+  function activeOnly(locked: { id: string; archived: boolean }[]) {
+    const archived = locked.filter(item => item.archived).map(item => item.id).sort();
+    if (archived.length) fail("VARIANT_ARCHIVED", { itemIds: archived });
   }
   /** The terms of one owned variant, locked, at the version the caller read; null when it has no price yet. */
   async function offerTerms(tx: Tx, ownerId: string, itemId: string, expectedVersion: number) {
-    if (!(await lockItems(tx, ownerId, [itemId])).length) fail("VARIANT_NOT_FOUND");
+    const locked = await lockItems(tx, ownerId, [itemId]);
+    if (!locked.length) fail("VARIANT_NOT_FOUND");
+    activeOnly(locked);
     const terms = await tx.itemCommercialTerms.findFirst({ where: { itemId, userId: ownerId } });
     if (terms && terms.version !== expectedVersion) fail("TERMS_VERSION_CONFLICT");
     return terms;
@@ -731,7 +789,7 @@ export function makeInventoryV2Repository(database = prisma) {
         if (query.status !== "all") productFilters.push(Prisma.sql`p.status = ${query.status === "active" ? "ACTIVE" : "ARCHIVED"}::"InventoryProductStatus"`);
         if (query.categoryId === "none") productFilters.push(Prisma.sql`p."categoryId" IS NULL`);
         else if (query.categoryId) productFilters.push(Prisma.sql`p."categoryId" = ${query.categoryId}`);
-        if (variantFilters.length) productFilters.push(Prisma.sql`EXISTS (SELECT 1 FROM inventory_items i WHERE i."productId" = p.id AND i."userId" = ${ownerId} AND ${Prisma.join(variantFilters, " AND ")})`);
+        if (variantFilters.length) productFilters.push(Prisma.sql`EXISTS (SELECT 1 FROM inventory_items i WHERE i."productId" = p.id AND i."userId" = ${ownerId} AND i."archivedAt" IS NULL AND ${Prisma.join(variantFilters, " AND ")})`);
         // C-5: the rules of the store stay in store-eligibility.ts; here only its ids.
         if (query.store) productFilters.push(Prisma.sql`p.id = ANY(${(await tx.inventoryProduct.findMany({ where: { ownerId, ...storeFilterWhere[query.store] }, select: { id: true } })).map(row => row.id)})`);
         const ids = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT p.id FROM inventory_products p WHERE ${Prisma.join(productFilters, " AND ")}
@@ -739,7 +797,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const page = ids.slice(0, PAGE_SIZE).map(row => row.id);
         const rows = await tx.inventoryProduct.findMany({ where: { ownerId, id: { in: page } }, include: productInclude });
         const byId = new Map(rows.map(row => [row.id, row]));
-        const { views, models } = await viewProducts(tx, ownerId, page.map(id => byId.get(id)!));
+        const { views, models } = await viewProducts(tx, ownerId, page.map(id => byId.get(id)!), false);
         // I-10: «sirve para A37» on each variant that the search found by a compatible model.
         const products = query.q ? views.map(view => ({ ...view, variants: view.variants.map(variant => ({ ...variant, matchedModels: matchedModels(models.get(variant.id) ?? [], query.q) })) })) : views;
         return { products, page: query.page, pageSize: PAGE_SIZE, hasMore: ids.length > PAGE_SIZE };
@@ -850,6 +908,7 @@ export function makeInventoryV2Repository(database = prisma) {
       return write(ownerId, input.operationId, "INVENTORY_VARIANT_UPDATE", id, input, "standard", async tx => {
         const [locked] = await lockItems(tx, ownerId, [id]);
         if (!locked) fail("VARIANT_NOT_FOUND");
+        activeOnly([locked!]);
         const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { commercialTerms: true, product: { select: { name: true } } } });
         if (item.dataVersion !== input.expectedDataVersion) fail("VERSION_CONFLICT");
         if (input.terms && (item.commercialTerms?.version ?? null) !== input.terms.expectedVersion) fail("TERMS_VERSION_CONFLICT");
@@ -868,6 +927,57 @@ export function makeInventoryV2Repository(database = prisma) {
       });
     },
 
+    // ---- I-12: «Quitar variante» (contract 9.21) ----
+    /** What «Quitar variante» would do now (GET, never writes): the action, why it cannot, and what the variant has. */
+    variantRemoval(ownerId: string, id: string) {
+      return read(async tx => removalPlan(tx, ownerId, id));
+    },
+    /**
+     * Applies the plan the owner read, in one transaction under the account money lock (the correction moves stock): the reference, then
+     * every variant of it FOR UPDATE (the last active one is counted under the lock). If the plan or the stock version changed, nothing is
+     * done (REMOVAL_CHANGED with the new plan).
+     */
+    removeVariant(ownerId: string, id: string, input: z.infer<typeof removeVariantSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_VARIANT_REMOVE", id, input, "money", async tx => {
+        const item = await tx.inventoryItem.findFirst({ where: { id, userId: ownerId }, select: { productId: true } });
+        if (!item) fail("VARIANT_NOT_FOUND");
+        await lockProducts(tx, ownerId, [item!.productId]);
+        const siblings = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId: item!.productId }, select: { id: true } });
+        await lockItems(tx, ownerId, siblings.map(row => row.id));
+        const plan = await removalPlan(tx, ownerId, id);
+        if (plan.action !== input.expectedAction || plan.stockVersion !== input.expectedStockVersion) fail("REMOVAL_CHANGED", { removal: plan });
+        if (plan.blocked === "LAST_VARIANT") fail("LAST_VARIANT");
+        if (plan.blocked === "HAS_STOCK") fail("VARIANT_HAS_STOCK", { stock: plan.stock, damagedStock: plan.damagedStock, atSupplierStock: plan.atSupplierStock });
+        if (plan.action === "DELETE") {
+          const images = await tx.inventoryItemImage.findMany({ where: { inventoryItemId: id }, select: { id: true, storagePath: true } });
+          await tx.inventoryItemImage.deleteMany({ where: { inventoryItemId: id } });
+          for (const image of images) await releaseFile(tx, image.storagePath);
+          await tx.itemCommercialTerms.deleteMany({ where: { itemId: id, userId: ownerId } });
+          await tx.inventoryItem.delete({ where: { id } });
+        } else {
+          // «Corrección de alta»: its only movement was the initial entry; it is not deleted, an adjustment to 0 follows it.
+          if (plan.action === "CORRECT_AND_ARCHIVE" && plan.stock > 0) await applyInventoryMovement(tx, ownerId, id, { key: input.operationId, type: "ADJUSTMENT", quantity: 0, reason: INITIAL_CORRECTION_REASON });
+          await tx.inventoryItem.update({ where: { id }, data: { archivedAt: new Date(), archivedById: ownerId } });
+        }
+        await tx.inventoryProduct.update({ where: { id: item!.productId }, data: { version: { increment: 1 } } });
+        return { result: { action: plan.action, variantId: id, product: await productResult(tx, ownerId, item!.productId) } };
+      });
+    },
+    /** «Reactivar»: the variant is active again, as it was (its stock, prices and history did not change). */
+    reactivateVariant(ownerId: string, id: string, input: z.infer<typeof reactivateVariantSchema>) {
+      return write(ownerId, input.operationId, "INVENTORY_VARIANT_REACTIVATE", id, input, "standard", async tx => {
+        const item = await tx.inventoryItem.findFirst({ where: { id, userId: ownerId }, select: { productId: true } });
+        if (!item) fail("VARIANT_NOT_FOUND");
+        const [product] = await lockProducts(tx, ownerId, [item!.productId]);
+        if (product!.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
+        const [locked] = await lockItems(tx, ownerId, [id]);
+        if (!locked!.archived) fail("VARIANT_NOT_ARCHIVED");
+        await tx.inventoryItem.update({ where: { id }, data: { archivedAt: null, archivedById: null } });
+        await tx.inventoryProduct.update({ where: { id: item!.productId }, data: { version: { increment: 1 } } });
+        return { result: { variantId: id, product: await productResult(tx, ownerId, item!.productId) } };
+      });
+    },
+
     // ---- Grouping ----
     groupVariants(ownerId: string, targetId: string, input: z.infer<typeof groupVariantsSchema>) {
       return write(ownerId, input.operationId, "INVENTORY_GROUP", targetId, input, "group", async tx => {
@@ -883,6 +993,7 @@ export function makeInventoryV2Repository(database = prisma) {
         if (products.some(product => product.kind !== target!.kind)) fail("KIND_MISMATCH");
         if (products.some(product => product.internalUse !== target!.internalUse)) fail("SECTION_MISMATCH");
         const items = await lockItems(tx, ownerId, ids);
+        activeOnly(items);
         const already = items.filter(item => item.productId === targetId).map(item => item.id);
         if (already.length) fail("VARIANT_ALREADY_IN_PRODUCT", { itemIds: already.sort() });
         const stale = input.variants.filter(variant => items.find(item => item.id === variant.itemId)!.dataVersion !== variant.expectedDataVersion).map(variant => variant.itemId);
@@ -895,8 +1006,8 @@ export function makeInventoryV2Repository(database = prisma) {
         }
         const archived: string[] = [];
         for (const sourceId of sourceIds.sort()) {
-          const left = await tx.inventoryItem.count({ where: { userId: ownerId, productId: sourceId } });
-          // A reference left without variants has no stock in any bucket: it is archived, as history.
+          const left = await tx.inventoryItem.count({ where: { userId: ownerId, productId: sourceId, archivedAt: null } });
+          // A reference left without variants has no stock in any bucket: it is archived, as history. I-12: also one left with archived ones only.
           await tx.inventoryProduct.update({ where: { id: sourceId }, data: left ? { version: { increment: 1 } } : { status: "ARCHIVED", archivedAt: new Date(), version: { increment: 1 } } });
           if (!left) archived.push(sourceId);
         }
@@ -904,7 +1015,7 @@ export function makeInventoryV2Repository(database = prisma) {
 
         // Compatibilities (no migration): every variant of the reference receives in its own set the active
         // compatibilities it lacks, each with a COPIED_FROM event naming its source. Nothing is retired or deleted.
-        const members = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId: targetId }, select: { id: true }, orderBy: { id: "asc" } });
+        const members = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId: targetId, archivedAt: null }, select: { id: true }, orderBy: { id: "asc" } });
         const memberIds = members.map(member => member.id);
         const sets = await tx.compatibilitySet.findMany({ where: { ownerId, inventoryItemId: { in: memberIds } } });
         const setOf = new Map(sets.map(set => [set.inventoryItemId, set]));
@@ -962,7 +1073,7 @@ export function makeInventoryV2Repository(database = prisma) {
                  coalesce(sum(i."damagedStock"::numeric * t."referenceUnitCost") FILTER (WHERE t."referenceUnitCost" IS NOT NULL), 0)::text AS "damagedValueAtCost",
                  coalesce(sum(i."atSupplierStock"), 0) AS "atSupplierUnits"
             FROM inventory_products p
-            LEFT JOIN inventory_items i ON i."productId" = p.id AND i."userId" = p."ownerId"
+            LEFT JOIN inventory_items i ON i."productId" = p.id AND i."userId" = p."ownerId" AND i."archivedAt" IS NULL
             LEFT JOIN item_commercial_terms t ON t."itemId" = i.id AND t."userId" = i."userId"
            WHERE p."ownerId" = ${ownerId} AND p.status = 'ACTIVE' AND ${sectionSql("p", parts)}`;
         // I-4: write-offs of this month (Bogotá) over every item of the owner: the copied loss and how many had no cost.
@@ -976,7 +1087,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const unitRows = await tx.$queryRaw<{ status: UnitStatus; count: bigint }[]>`
           SELECT u.status::text AS status, count(*) AS count FROM inventory_units u
             JOIN inventory_items i ON i.id = u."itemId" AND i."userId" = u."ownerId" JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
-           WHERE u."ownerId" = ${ownerId} AND p.status = 'ACTIVE' GROUP BY u.status`;
+           WHERE u."ownerId" = ${ownerId} AND i."archivedAt" IS NULL AND p.status = 'ACTIVE' GROUP BY u.status`;
         return { units: unitCounts(unitRows.map(unit => ({ status: unit.status, count: Number(unit.count) }))), products: n(row?.products), variants: n(row?.variants), valueAtCost: row?.valueAtCost ?? "0", valueAtPrice: row?.valueAtPrice ?? "0",
           withoutCost: n(row?.withoutCost), withoutPrice: n(row?.withoutPrice), lowStock: n(row?.lowStock), outOfStock: n(row?.outOfStock),
           damagedUnits: n(row?.damagedUnits), damagedValueAtCost: row?.damagedValueAtCost ?? "0", atSupplierUnits: n(row?.atSupplierUnits),
@@ -992,7 +1103,7 @@ export function makeInventoryV2Repository(database = prisma) {
         const hits = await tx.$queryRaw<{ productId: string; exact: boolean; relevance: number; available: boolean; variantIds: string[] }[]>(sql);
         // I-5a (contract 6): an exact IMEI or serial of one of the owner's units goes straight to its variant and unit.
         const serial = q.trim(), code = serial.replace(/[\s-]/g, "");
-        const unit = serial && !parts ? await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: code }, { imei2: code }, { serial }], item: { product: { status: "ACTIVE" } } },
+        const unit = serial && !parts ? await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: code }, { imei2: code }, { serial }], item: { archivedAt: null, product: { status: "ACTIVE" } } },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, imei1: true, imei2: true, status: true, item: { select: { productId: true, stock: true } } } }) : null;
         if (unit) {
           const hit = hits.find(entry => entry.productId === unit.item.productId);
@@ -1055,6 +1166,7 @@ export function makeInventoryV2Repository(database = prisma) {
       return write(ownerId, input.operationId, "INVENTORY_PART_ENTRY", itemId, input, "money", async tx => {
         const [locked] = await lockItems(tx, ownerId, [itemId]);
         if (!locked) return fail("VARIANT_NOT_FOUND");
+        activeOnly([locked]);
         const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: locked.productId }, select: { internalUse: true, status: true } });
         if (!product.internalUse) fail("PART_REQUIRED");
         if (product.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
@@ -1077,6 +1189,7 @@ export function makeInventoryV2Repository(database = prisma) {
       return write(ownerId, input.operationId, "INVENTORY_BUCKET_ACTION", itemId, input, "money", async tx => {
         const [locked] = await lockItems(tx, ownerId, [itemId]);
         if (!locked) fail("VARIANT_NOT_FOUND");
+        activeOnly([locked!]);
         const product = await tx.inventoryProduct.findUniqueOrThrow({ where: { id: locked!.productId }, select: { kind: true, status: true, ...generalPhotosSelect } });
         // I-5a: on a UNIT variant the action takes the chosen units (contract 4, column «Unidad»).
         if (product.kind === "UNIT") return unitBucketAction(tx, ownerId, locked!, input);
@@ -1119,6 +1232,7 @@ export function makeInventoryV2Repository(database = prisma) {
       return write(ownerId, input.operationId, "INVENTORY_UNIT_RECEIVE", itemId, input, "money", async tx => {
         const [locked] = await lockItems(tx, ownerId, [itemId]);
         if (!locked) fail("VARIANT_NOT_FOUND");
+        activeOnly([locked!]);
         const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId }, select: { condition: true, product: { select: { kind: true, status: true } } } });
         if (item.product.kind !== "UNIT") fail("UNIT_KIND_REQUIRED");
         if (item.product.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
@@ -1153,7 +1267,11 @@ export function makeInventoryV2Repository(database = prisma) {
         if (product!.kind === "UNIT") fail("PRODUCT_ALREADY_UNIT");
         if (product!.internalUse) fail("PART_KIND");
         if (product!.kind !== "QUANTITY") fail("KIND_NOT_SUPPORTED");
-        const members = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId }, select: { id: true }, orderBy: { id: "asc" } });
+        // I-12: the archived variants change kind with their reference; with stock in any bucket they would need their units first.
+        const archivedMembers = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId, archivedAt: { not: null } }, select: { id: true, stock: true, damagedStock: true, atSupplierStock: true }, orderBy: { id: "asc" } });
+        const stocked = archivedMembers.filter(item => item.stock + item.damagedStock + item.atSupplierStock > 0).map(item => item.id);
+        if (stocked.length) fail("CONVERSION_ARCHIVED_WITH_STOCK", { itemIds: stocked });
+        const members = await tx.inventoryItem.findMany({ where: { userId: ownerId, productId, archivedAt: null }, select: { id: true }, orderBy: { id: "asc" } });
         const listed = input.variants.map(variant => variant.itemId).sort();
         if (members.length !== listed.length || members.some((member, index) => member.id !== listed[index])) fail("CONVERSION_VARIANTS_MISMATCH", { itemIds: members.map(member => member.id) });
         const locked = await lockItems(tx, ownerId, listed);
@@ -1259,6 +1377,7 @@ export function makeInventoryV2Repository(database = prisma) {
       return write(ownerId, input.operationId, "INVENTORY_PRICE_BULK", ownerId, input, "money", async tx => {
         const locked = await lockItems(tx, ownerId, ids);
         if (locked.length !== ids.length) fail("VARIANT_NOT_FOUND");
+        activeOnly(locked);
         const terms = new Map((await tx.itemCommercialTerms.findMany({ where: { userId: ownerId, itemId: { in: ids } } })).map(row => [row.itemId, row]));
         const stale = input.items.filter(item => (terms.get(item.itemId)?.version ?? null) !== item.expectedTermsVersion).map(item => item.itemId).sort();
         if (stale.length) fail("PRICE_VERSION_CONFLICT", { itemIds: stale });

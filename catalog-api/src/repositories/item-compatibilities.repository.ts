@@ -275,11 +275,11 @@ export async function variantsOfModel(tx: Tx, ownerId: string, query: ModelQuery
     const rows = await tx.$queryRaw<{ id: string; name: string; sku: string; stock: number; productId: string; archived: boolean; productName: string; productBrand: string | null; categoryId: string | null; categoryName: string | null; compatible: boolean;
       attribute1Name: string | null; attribute1Value: string | null; attribute2Name: string | null; attribute2Value: string | null; attribute3Name: string | null; attribute3Value: string | null }[]>`
       SELECT i.id, i.name, i.sku, i.stock, i."attribute1Name", i."attribute1Value", i."attribute2Name", i."attribute2Value", i."attribute3Name", i."attribute3Value",
-             p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", (p.status <> 'ACTIVE') AS archived, g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
+             p.id AS "productId", p.name AS "productName", p.brand AS "productBrand", (p.status <> 'ACTIVE' OR i."archivedAt" IS NOT NULL) AS archived, g.id AS "categoryId", g.name AS "categoryName", ${verified} AS compatible
         FROM inventory_items i
         JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
         LEFT JOIN inventory_categories g ON g.id = p."categoryId" AND g."ownerId" = p."ownerId"
-       WHERE i."userId" = ${ownerId} AND ${having ? has(Prisma.sql`'PENDING', 'VERIFIED'`) : Prisma.sql`p.status = 'ACTIVE' AND p.kind = 'QUANTITY' AND ${parts ? sectionSql("p", true) : Prisma.sql`true`} AND (${Prisma.join([...byKey, verified], " OR ")})`}
+       WHERE i."userId" = ${ownerId} AND ${having ? has(Prisma.sql`'PENDING', 'VERIFIED'`) : Prisma.sql`p.status = 'ACTIVE' AND i."archivedAt" IS NULL AND p.kind = 'QUANTITY' AND ${parts ? sectionSql("p", true) : Prisma.sql`true`} AND (${Prisma.join([...byKey, verified], " OR ")})`}
        ORDER BY p.name, p.id, i."createdAt", i.id`;
     const all = rows.flatMap(row => {
       const attributes = attributesOf(row), named = matcher.reason({ name: row.name, productName: row.productName, productBrand: row.productBrand, attributes });

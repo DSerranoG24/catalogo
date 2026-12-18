@@ -183,7 +183,7 @@ test("summary repository: one read-only query scoped to the owner's active refer
       }
       if (/FROM inventory_units/.test(text)) {
         // I-5a: units of active UNIT references, per status.
-        assert.match(text, /u\."ownerId" = \? AND p\.status = 'ACTIVE' GROUP BY u\.status/);
+        assert.match(text, /u\."ownerId" = \? AND i\."archivedAt" IS NULL AND p\.status = 'ACTIVE' GROUP BY u\.status/);
         assert.doesNotMatch(text, /INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|advisory/i, "never writes or locks");
         return [{ status: "AVAILABLE", count: 3n }, { status: "RESERVED", count: 1n }, { status: "IN_REPAIR", count: 2n }];
       }

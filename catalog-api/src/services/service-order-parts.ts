@@ -35,7 +35,7 @@ export async function usePart(tx: Tx, order: ServiceOrder, input: { operationId:
   if (!locked) return fail("SERVICE_PART_NOT_FOUND");
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: input.itemId }, include: { commercialTerms: true, product: { select: { internalUse: true, status: true } } } });
   if (!item.product.internalUse) fail("SERVICE_PART_REQUIRED");
-  if (item.product.status === "ARCHIVED") fail("SERVICE_PART_ARCHIVED");
+  if (item.product.status === "ARCHIVED" || item.archivedAt) fail("SERVICE_PART_ARCHIVED"); // I-12: also a variant archived with «Quitar variante»
   const unitCost = item.commercialTerms?.referenceUnitCost ?? null, amount = unitCost === null ? null : unitCost * BigInt(input.quantity);
   if (amount !== null && amount > COST_MAX) fail("SERVICE_PART_LIMIT");
   const cost = await tx.serviceOrderCost.create({ data: { ownerId: order.ownerId, orderId: order.id, kind: "PART", itemId: input.itemId, quantity: input.quantity, unitCost, amount, createdById: order.ownerId } });
@@ -111,8 +111,8 @@ export async function partOptions(tx: Tx, order: ServiceOrder, q: string) {
   const condition = q ? searchCondition(q) : null;
   if (q && !condition) return { parts: [], hasMore: false };
   const ids = condition ? (await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT i.id FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
-    WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND ${sectionSql("p", true)} AND (${condition.sql} OR i.sku = ${q.trim().toUpperCase()} OR i.barcode = ${q.trim()})`)).map(row => row.id) : [...fits.keys()];
-  const rows = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: ids }, product: { is: { ...ONLY_PARTS, status: "ACTIVE" } } }, select: { id: true, productId: true, name: true, sku: true, stock: true, commercialTerms: { select: { referenceUnitCost: true } } } });
+    WHERE i."userId" = ${ownerId} AND i."archivedAt" IS NULL AND p.status = 'ACTIVE' AND ${sectionSql("p", true)} AND (${condition.sql} OR i.sku = ${q.trim().toUpperCase()} OR i.barcode = ${q.trim()})`)).map(row => row.id) : [...fits.keys()];
+  const rows = await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: ids }, archivedAt: null, product: { is: { ...ONLY_PARTS, status: "ACTIVE" } } }, select: { id: true, productId: true, name: true, sku: true, stock: true, commercialTerms: { select: { referenceUnitCost: true } } } });
   const rank = (row: { id: string; stock: number }) => (fits.has(row.id) ? 0 : 2) + (row.stock > 0 ? 0 : 1);
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "es") || (a.id < b.id ? -1 : 1));
   const page = rows.slice(0, PART_OPTIONS_MAX), models = await compatibleModelsFor(tx, ownerId, page.map(row => row.id));

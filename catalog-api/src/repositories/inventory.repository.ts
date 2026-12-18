@@ -34,7 +34,7 @@ export const pricedInventoryItemView = (item: InventoryWithTerms) => ({ ...inven
 
 export async function applyInventoryMovement(tx: Prisma.TransactionClient, userId: string, itemId: string, input: InventoryMovementInput, batch?: { id: string; rowId: string; operationId: string }) {
   // I-5a: the reference's kind comes with the lock; a UNIT variant's stock only moves with its units (IMEI).
-  const rows = await tx.$queryRaw<{ id: string; kind?: string }[]>`SELECT i.id, p.kind::text AS kind FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+  const rows = await tx.$queryRaw<{ id: string; kind?: string; archived?: boolean }[]>`SELECT i.id, p.kind::text AS kind, i."archivedAt" IS NOT NULL AS archived FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
     WHERE i.id = ${itemId} AND i."userId" = ${userId} FOR UPDATE OF i`;
   if (!rows.length) throw new Error("NOT_FOUND");
   const existing = await tx.inventoryMovement.findUnique({ where: { itemId_key: { itemId, key: input.key } } });
@@ -44,6 +44,7 @@ export async function applyInventoryMovement(tx: Prisma.TransactionClient, userI
   }
   if (rows[0]!.kind === "UNIT") throw new Error("UNIT_TRACKED");
   if (rows[0]!.kind === "SERVICE") throw new Error("SERVICE_NO_STOCK"); // I-7
+  if (rows[0]!.archived) throw new Error("VARIANT_ARCHIVED"); // I-12: «Quitar variante»; it moves again once reactivated
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: itemId } });
   const data = movementData(userId, itemId, item.stock, input, batch);
   await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: data.resultingStock, stockVersion: { increment: 1 } } });
@@ -56,11 +57,12 @@ export async function applyInventoryBatchMovements(tx: Prisma.TransactionClient,
   if (!requests.length) return [];
   const ids = requests.map(row => row.itemId);
   if (new Set(ids).size !== ids.length || ids.length > 500) throw new Error("BATCH_LIMIT");
-  const items = await tx.$queryRaw<{ id: string; stock: number; kind: string }[]>(Prisma.sql`SELECT i.id,i.stock,p.kind::text AS kind FROM inventory_items i JOIN inventory_products p ON p.id=i."productId" AND p."ownerId"=i."userId"
+  const items = await tx.$queryRaw<{ id: string; stock: number; kind: string; archived: boolean }[]>(Prisma.sql`SELECT i.id,i.stock,p.kind::text AS kind,i."archivedAt" IS NOT NULL AS archived FROM inventory_items i JOIN inventory_products p ON p.id=i."productId" AND p."ownerId"=i."userId"
     WHERE i."userId"=${userId} AND i.id IN (${Prisma.join(ids)}) ORDER BY i.id FOR UPDATE OF i`);
   // I-5a: a UNIT variant's stock only moves with its units (IMEI), never with a count.
   if (items.some(item => item.kind === "UNIT")) throw new Error("UNIT_TRACKED");
   if (items.some(item => item.kind === "SERVICE")) throw new Error("SERVICE_NO_STOCK"); // I-7: a service has no stock
+  if (items.some(item => item.archived)) throw new Error("VARIANT_ARCHIVED"); // I-12
   const byId = new Map(items.map(item => [item.id, item]));
   const data = requests.map(row => { const item = byId.get(row.itemId); if (!item) throw new Error("NOT_FOUND"); return { id: randomUUID(), ...movementData(userId, row.itemId, item.stock, row.input, row.batch) }; });
   const changes = JSON.stringify(data.map(row => ({ id: row.itemId, stock: row.resultingStock })));
@@ -76,7 +78,7 @@ function sameInventoryItem(item: { name: string; sku: string; minimumStock: numb
 /** Also the grid of a Vender before I-7: without the spare parts. */
 export async function listInventory(userId: string, page: number, q: string, database = prisma) {
   const term = q.replace(/[\\%_]/g, "\\$&");
-  const where = { userId, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" as const } }, { sku: { contains: term, mode: "insensitive" as const } }] };
+  const where = { userId, archivedAt: null, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" as const } }, { sku: { contains: term, mode: "insensitive" as const } }] };
   return database.$transaction(async tx => ({
     // I-2: imagePath (the variant's main photo, or else its reference's) becomes an optional signed imageUrl in the route.
     items: (await tx.inventoryItem.findMany({ where, include: { commercialTerms: true, images: { orderBy: PHOTO_ORDER, take: 1, select: { storagePath: true } },

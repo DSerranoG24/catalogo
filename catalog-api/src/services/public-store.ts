@@ -13,7 +13,8 @@ import { cardPhoto, PHOTO_ORDER, variantPhotos } from "./inventory-photos";
 
 const imageSelect = { id: true, storagePath: true, alt: true } as const;
 export const storeVariantSelect = {
-  id: true, condition: true, stock: true, minimumStock: true,
+  // I-12: archivedAt only decides (store-eligibility.ts); no view sends it.
+  id: true, condition: true, stock: true, minimumStock: true, archivedAt: true,
   attribute1Name: true, attribute1Value: true, attribute2Name: true, attribute2Value: true, attribute3Name: true, attribute3Value: true,
   commercialTerms: { select: pricedTermsSelect },
   images: { select: imageSelect, orderBy: PHOTO_ORDER },

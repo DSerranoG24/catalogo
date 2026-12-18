@@ -6,7 +6,7 @@ import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
   addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, ownModelCheckSchema, resolveModelsSchema, removeCompatibilitiesSchema, removeCompatibilitySchema,
-  addVariantsSchema, archiveProductSchema, bucketActionSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
+  addVariantsSchema, archiveProductSchema, bucketActionSchema, reactivateVariantSchema, removeVariantSchema, QUICK_VARIANTS_MAX, quickCreateSchema, skuSuggestSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, photoUploadSchema, productListSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, searchSchema, setOfferSchema, storeVisibilitySchema, unitListSchema, unitLookupSchema, updateCategorySchema, internalUseSchema, partEntrySchema, summaryQuerySchema, updateProductSchema, updateVariantSchema,
 } from "../schemas/inventory-v2.schema";
 import { VARIANT_MODELS_MAX } from "../services/item-compatibilities";
@@ -43,6 +43,13 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   OFFER_DATES_INVALID: [400, "La fecha final no puede ser anterior a la inicial."],
   PRODUCT_ARCHIVED: [409, "El producto está archivado."],
   PRODUCT_HAS_STOCK: [409, "El producto tiene existencias (disponibles, averiadas o en el proveedor). Déjalas en cero antes de archivarlo."],
+  // I-12: «Quitar variante» and «Reactivar» (contract 9.21).
+  VARIANT_ARCHIVED: [409, "Esta variante se quitó del inventario (está archivada). Reactívala en la ficha del producto para cambiarla."],
+  VARIANT_NOT_ARCHIVED: [409, "Esta variante ya está activa."],
+  LAST_VARIANT: [409, "Es la única variante activa del producto: no se puede quitar. Si ya no lo vendes, archiva el producto completo."],
+  VARIANT_HAS_STOCK: [409, "La variante tiene existencias (disponibles, averiadas o en el proveedor). Déjalas en cero antes de quitarla."],
+  REMOVAL_CHANGED: [409, "La variante cambió desde que la revisaste. Revisa de nuevo qué se hará antes de quitarla."],
+  CONVERSION_ARCHIVED_WITH_STOCK: [409, "Una variante quitada (archivada) de este producto tiene existencias. Reactívala y déjala en cero antes de convertirlo."],
   INSUFFICIENT_BUCKET_STOCK: [409, "No hay suficientes unidades en ese estado para mover esa cantidad."],
   BUCKET_LIMIT: [409, "La cantidad supera el límite permitido."],
   KIND_NOT_SUPPORTED: [409, "Esa acción no aplica a este tipo de producto."],
@@ -187,6 +194,10 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   router.post("/products/:id/variants/bulk", authentication, quickBody, route((owner, req) => { limit(req); return repository.addVariants(owner, id(req), addVariantsSchema.parse(req.body)); }));
   router.post("/products/:id/group", authentication, body, route((owner, req) => repository.groupVariants(owner, id(req), groupVariantsSchema.parse(req.body))));
   router.post("/variants/:id/buckets", authentication, body, route((owner, req) => repository.bucketAction(owner, id(req), bucketActionSchema.parse(req.body))));
+  // I-12: «Quitar variante»: first what it would do (never writes), then the action the owner confirmed; and «Reactivar».
+  router.get("/variants/:id/removal", authentication, route((owner, req) => repository.variantRemoval(owner, id(req))));
+  router.post("/variants/:id/remove", authentication, body, route((owner, req) => repository.removeVariant(owner, id(req), removeVariantSchema.parse(req.body))));
+  router.post("/variants/:id/reactivate", authentication, body, route((owner, req) => repository.reactivateVariant(owner, id(req), reactivateVariantSchema.parse(req.body))));
   router.patch("/variants/:id", authentication, body, route((owner, req) => repository.updateVariant(owner, id(req), updateVariantSchema.parse(req.body))));
   router.put("/variants/:id/offer", authentication, body, route((owner, req) => repository.setOffer(owner, id(req), setOfferSchema.parse(req.body))));
   router.post("/variants/:id/offer/remove", authentication, body, route((owner, req) => repository.removeOffer(owner, id(req), removeOfferSchema.parse(req.body))));

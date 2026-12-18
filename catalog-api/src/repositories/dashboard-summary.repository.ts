@@ -80,7 +80,8 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
         -- F4-3: a service has no stock, so it is never out of it. An archived product is not missed, neither low nor out (F4-4). The spare parts have their own screen (spare-parts.ts).
         count(*) FILTER (WHERE i.stock = 0 AND p.kind <> 'SERVICE' AND p.status = 'ACTIVE') AS out, count(*) AS total
       FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
-      WHERE i."userId" = ${ownerId} AND ${sectionSql("p")}
+      -- I-12: a variant archived with «Quitar variante» is not counted.
+      WHERE i."userId" = ${ownerId} AND i."archivedAt" IS NULL AND ${sectionSql("p")}
     ), recent AS (
       SELECT s.id, s.status::text AS status, s.total::text AS total,
         to_char(s."confirmedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at,

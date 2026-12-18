@@ -26,7 +26,7 @@ async function knownUnit(tx: Tx, order: ServiceOrder, imei: string | null) {
   const claim = order.warrantyClaimId ? await tx.warrantyClaim.findFirst({ where: { id: order.warrantyClaimId, ownerId: order.ownerId }, select: { unitId: true } }) : null;
   const same = [...(claim?.unitId ? [{ id: claim.unitId }] : []), ...(imei ? [{ imei1: imei }, { imei2: imei }] : []), ...(order.deviceSerial ? [{ serial: order.deviceSerial }] : [])];
   if (!same.length) return null;
-  return tx.inventoryUnit.findFirst({ where: { ownerId: order.ownerId, OR: same }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, status: true, imei1: true, item: { select: { name: true, sku: true, product: { select: { status: true } } } } } });
+  return tx.inventoryUnit.findFirst({ where: { ownerId: order.ownerId, OR: same }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, status: true, imei1: true, item: { select: { name: true, sku: true, archivedAt: true, product: { select: { status: true } } } } } });
 }
 
 /** A new reference for the device: one variant, used and with a cost of 0, so its profit is the whole price. Its SKU comes from the order. */
@@ -52,7 +52,7 @@ export async function passToStock(tx: Tx, order: ServiceOrder, input: Input) {
   if (input.mode === "UNIT" && !imei) fail("SERVICE_STOCK_IMEI");
   const kind = input.mode === "QUANTITY" ? "QUANTITY" as const : "UNIT" as const;
   const itemId = known ? known.itemId : input.itemId ?? await newReference(tx, order, kind, input.newProduct!);
-  const [item] = await tx.$queryRaw<{ stock: number; name: string; kind: string; status: string }[]>`SELECT i.stock, i.name, p.kind::text AS kind, p.status::text AS status FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
+  const [item] = await tx.$queryRaw<{ stock: number; name: string; kind: string; status: string }[]>`SELECT i.stock, i.name, p.kind::text AS kind, CASE WHEN i."archivedAt" IS NOT NULL THEN 'ARCHIVED' ELSE p.status::text END AS status FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId"
     WHERE i.id = ${itemId} AND i."userId" = ${ownerId} FOR UPDATE OF i`;
   if (!item) return fail("SERVICE_PRODUCT_NOT_FOUND");
   if (item.status === "ARCHIVED") fail("SERVICE_PRODUCT_ARCHIVED");
@@ -78,6 +78,6 @@ export async function stockOptions(tx: Tx, order: ServiceOrder, { q, kind, imei 
   const { ownerId } = order, unit = await knownUnit(tx, order, order.deviceImei ?? imei ?? null), condition = q ? searchCondition(q) : null;
   const rows = condition ? await tx.$queryRaw<{ itemId: string; name: string; sku: string; stock: number; internalUse: boolean; unitCost: string | null }[]>(Prisma.sql`SELECT i.id AS "itemId", i.name, i.sku, i.stock, p."internalUse", t."referenceUnitCost"::text AS "unitCost"
       FROM inventory_items i JOIN inventory_products p ON p.id = i."productId" AND p."ownerId" = i."userId" LEFT JOIN item_commercial_terms t ON t."itemId" = i.id
-     WHERE i."userId" = ${ownerId} AND p.status = 'ACTIVE' AND p.kind::text = ${kind} AND (${condition.sql} OR i.sku = ${q.trim().toUpperCase()}) ORDER BY i.name, i.id LIMIT ${PART_OPTIONS_MAX}`) : [];
-  return { known: unit ? { unitId: unit.id, itemId: unit.itemId, name: unit.item.name, sku: unit.item.sku, imei: unit.imei1, canReturn: unit.status === "SOLD" && unit.item.product.status === "ACTIVE" } : null, items: rows };
+     WHERE i."userId" = ${ownerId} AND i."archivedAt" IS NULL AND p.status = 'ACTIVE' AND p.kind::text = ${kind} AND (${condition.sql} OR i.sku = ${q.trim().toUpperCase()}) ORDER BY i.name, i.id LIMIT ${PART_OPTIONS_MAX}`) : [];
+  return { known: unit ? { unitId: unit.id, itemId: unit.itemId, name: unit.item.name, sku: unit.item.sku, imei: unit.imei1, canReturn: unit.status === "SOLD" && unit.item.product.status === "ACTIVE" && !unit.item.archivedAt } : null, items: rows };
 }
