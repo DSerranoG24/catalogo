@@ -561,7 +561,7 @@ Todas llevan `operationId` y versión, y siguen el orden de bloqueo de `Agents.m
 
 ## 23. F4-7: «Servicio rápido» en Vender y cierre de F4
 
-Rama `f4-7` sobre `main` (`d3f733c`), **sin migración**. Aplica D12 (sección 9) y cierra F4.
+Publicada en `main` (`9b2b064`, 17/12/2026), **sin migración**. Aplica D12 (sección 9) y cierra F4: **F4 cerrado**.
 
 ### 23.1 Cómo se cobra un servicio rápido junto a productos
 
