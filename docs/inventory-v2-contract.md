@@ -1210,6 +1210,52 @@ En el Excel (9.19), los repuestos van en la misma hoja y los distingue la column
 
 **Despliegue simultáneo.** Panel anterior con la API nueva: no lee la columna (avisa «no usamos estas columnas») y un repuesto nuevo entraría en Inventario. Panel nuevo con la API anterior: un archivo con «Sección» se rechaza sin escribir nada.
 
+### 9.21 I-12: arreglos de Inventario (compatibilidad con el propio modelo y quitar variantes)
+
+Rama `i-12`, sobre `main` (`9b2b064`), el 17/12/2026. La primera parte (la compatibilidad con el propio modelo) está implementada **sin migración**. La segunda (quitar una variante) **está detenida**: archivar una variante necesita una columna nueva y el prompt pide parar antes de crear la migración (ver «Quitar una variante», abajo).
+
+#### Compatibilidad con el propio modelo
+
+Antes se podía agregar a «Forro silicona · IP 14 Pro» el modelo «iPhone 14 Pro» (o su alias «IP 14 Pro») en «También sirve para». No sirve de nada: la variante ya es de ese modelo, y la búsqueda la encuentra por su nombre.
+
+**La regla** es la de I-10c ([9.17](#917-i-10c-implementada-compatibilidades-por-modelo-en-todos-los-productos), `model-match.ts`): una variante es de un modelo cuando el nombre de la variante, del producto o el atributo «Modelo» lo dice, sin tildes, espacios, mayúsculas ni la marca, con cualquiera de sus nombres o alias. Solo cuenta el motivo `NAME`. `NAME_5G` («A36 5G» para el A36) no se rechaza, porque puede ser otro teléfono. La función `ownModelRule` construye una sola vez el comparador de cada modelo.
+
+**Dónde se rechaza** (409 `COMPATIBILITY_OWN_MODEL`, «Esta variante ya es de ese modelo; no hace falta agregarlo.», con `count` y hasta 20 `variants` `{id, name, model}`):
+
+| Camino | Qué pasa |
+| --- | --- |
+| Ficha, «Agregar modelo» (`POST /inventory/compatibilities`) | Se rechaza la operación entera, también si la variante es una de varias. No queda recibo. |
+| Alta rápida y «Agregar variantes» (`compatibleModels` de la fila y `compatibleModelsForAll`) | Se deshace toda la creación, como con `MODEL_LIMIT`. El panel muestra «“Forro cuero · IP 14 Pro” ya es de Apple iPhone 14 Pro». |
+| Excel (vista previa) | La fila tiene el error `OWN_MODEL` en la columna «Sirve para»: «“Apple iPhone 14 Pro”: esta variante ya es de ese modelo; no hace falta agregarlo». Uno que la variante ya tiene confirmado no se revisa, así que reimportar un archivo exportado no falla. Al confirmar se revisa otra vez: si el nombre cambió entretanto, la parte se rechaza como desactualizada (`IMPORT_STALE`). |
+| «Compatibilidades por modelo» (`skipOverLimit`) | No se rechaza el lote: esas variantes quedan como estaban y vuelven en `ownModel[]`, igual que `overLimit[]`. Antes de confirmar, el panel pregunta cuáles son ya de cada modelo y muestra «Ya es de Apple iPhone 13: no se le agrega.». El resumen dice «1 ya es de ese modelo: no se le agrega.». |
+
+**Rutas nuevas (solo leen):**
+
+| Ruta | Entrada | Respuesta |
+| --- | --- | --- |
+| `POST /inventory/compatibilities/own-model-check` | `itemIds` (1 a 2.000, sin repetir) y `models` (1 a 10, `{modelId}` o `{brandName, modelName}`) | `models[]` en el mismo orden, cada uno con `itemIds` de las variantes que ya son de ese modelo. Un modelo que la cuenta no tiene se busca por el nombre escrito, como en los candidatos. 404 `VARIANT_NOT_FOUND` si alguna variante no es de la cuenta. |
+| `GET /inventory/compatibilities/own-model` | — | `total` y `models[]` `{modelId, label, variants[{id, name, sku, product{id, name}}]}`: las compatibilidades (confirmadas o «sin confirmar») que hay hoy con el modelo de su propia variante. |
+
+#### Las que ya existen
+
+- **Contarlas en producción** (solo lectura): `npm run build` y `node dist/scripts/report-own-model-compatibilities.js` con la `DATABASE_URL` de producción. Lo ejecuta el dueño; nadie más consulta producción. Usa una transacción `READ ONLY` por cuenta e imprime solo ids de cuenta y conteos: `{accountsChecked, total, accounts[{ownerId, compatibilities, variants, models}]}`. No es una consulta SQL porque la regla vive en `model-match.ts`; en SQL sería otra regla y contaría otra cosa.
+- **Quitarlas:** «Compatibilidades por modelo» muestra un aviso, «N variantes tienen su propio modelo en «También sirve para».», con los modelos y las primeras variantes, y el botón «Quitar las N». Las quita con `POST /inventory/compatibilities/remove` de I-10d: un lote por modelo y por cada 100 variantes, `WITHDRAWN` con su evento, reanudable con `version: 2`. No cambian nombres, precios ni existencias.
+
+#### Despliegue simultáneo (compatibilidad propia)
+
+Sin migración, en cualquier orden.
+- **API nueva y panel anterior:** la ficha y el alta reciben el 409 y no guardan nada. El panel anterior no conoce el código y muestra el mensaje genérico «No se pudo completar la acción. Revisa los datos e intenta de nuevo.». La página por modelo sigue funcionando: la API deja fuera esas variantes y el panel anterior no lee `ownModel`, así que el resultado las cuenta como agregadas aunque no lo estén.
+- **Panel nuevo y API anterior:** `own-model-check` y `own-model` responden 404. El panel no muestra el aviso ni la marca «Ya es de…» y la API anterior agrega como antes.
+
+#### Quitar una variante (detenida: falta la columna)
+
+`inventory_items` no tiene estado ni fecha de archivo: solo el producto (`inventory_products.status` = `ACTIVE` / `ARCHIVED`). Archivar una variante con historial, para que deje de verse en Vender, en la tienda y en las listas y se pueda reactivar, necesita una columna nueva, por ejemplo `inventory_items."archivedAt" timestamptz NULL`. El prompt pide parar y reportarlo antes de crear la migración. Propuesta para que el dueño decida:
+
+1. **Migración** aditiva: `archivedAt` y `archivedById` nulos, sin datos personales. Un índice parcial `(userId) WHERE "archivedAt" IS NULL` si las consultas lo piden. El trigger de búsqueda no cambia.
+2. **Borrar sin historial:** solo si la variante no tiene movimientos aparte del alta, ni ventas, pedidos, órdenes, costos de órdenes ni unidades con IMEI. Una variante creada con stock inicial ya tiene un movimiento de entrada. Para borrarla, la opción más limpia es borrar ese movimiento con ella, en la misma transacción, mientras sea el único. Así no queda un movimiento de compensación que ya no apunta a nada. La alternativa del prompt (ajustarla a 0 con un movimiento y borrarla después) deja de nuevo dos movimientos: ya no estaría «sin historial».
+3. **Archivar con historial:** sin stock disponible, averiado ni en el proveedor, como `PRODUCT_HAS_STOCK`; nunca la última variante activa del producto (`LAST_VARIANT`: se archiva el producto). Deja de salir en Vender, en la búsqueda, en la tienda, en las listas y en los candidatos por modelo. Conserva ventas e historial, y «Reactivar» la devuelve.
+4. **Orden de bloqueo:** borrar o archivar con stock 0 no mueve dinero ni existencias. Aun así, al borrar el movimiento de alta se usa `lockAccountForMoney` primero, como toda operación sobre existencias.
+
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
 - Ventas, Cartera, lotes y publicaciones existentes siguen igual tras I-1 (mismas pruebas en verde).
