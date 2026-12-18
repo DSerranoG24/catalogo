@@ -49,6 +49,10 @@ function parseVariant(raw) {
     // I-10: «También sirve para» and, in a search, the models it was found by («sirve para A37»). [] before I-10.
     compatibleModels: parseCompatibleModels(raw.compatibleModels), matchedModels: parseMatchedModels(raw.matchedModels) };
 }
+/** I-12: a variant removed with «Quitar variante» and archived, as the ficha lists it to reactivate it. */
+const parseArchivedVariant = raw => object(raw) && text(raw.id) && text(raw.name) && text(raw.sku) && Array.isArray(raw.attributes) && int(raw.stock) && text(raw.archivedAt)
+  ? { id: raw.id, name: raw.name, sku: raw.sku, attributes: raw.attributes.filter(pair => object(pair) && text(pair.name) && text(pair.value)).map(pair => ({ name: pair.name, value: pair.value })),
+      stock: raw.stock, damagedStock: int(raw.damagedStock) ? raw.damagedStock : 0, atSupplierStock: int(raw.atSupplierStock) ? raw.atSupplierStock : 0, archivedAt: raw.archivedAt } : null;
 export function parseProduct(raw) {
   if (!object(raw) || !text(raw.id) || !text(raw.name) || !(raw.kind in KINDS) || !["ACTIVE", "ARCHIVED"].includes(raw.status) || !int(raw.version)
     || !nullable(raw.brand, text) || !nullable(raw.description, text) || !nullable(raw.category, value => object(value) && text(value.id) && text(value.name))
@@ -67,8 +71,50 @@ export function parseProduct(raw) {
     summary: { variantCount: summary.variantCount, stock: summary.stock, minPrice: summary.minPrice, maxPrice: summary.maxPrice, withoutPrice: summary.withoutPrice,
       damagedStock: int(summary.damagedStock) ? summary.damagedStock : 0, atSupplierStock: int(summary.atSupplierStock) ? summary.atSupplierStock : 0,
       reservedUnits: int(summary.reservedUnits) ? summary.reservedUnits : 0 },
-    store: parseStore(raw.store, "visible"), variants: raw.variants.map(parseVariant) };
+    store: parseStore(raw.store, "visible"), variants: raw.variants.map(parseVariant),
+    // I-12: only the ficha brings them; null in a list or with an API before I-12 (then «Variantes quitadas» is not shown).
+    archivedVariants: Array.isArray(raw.archivedVariants) ? raw.archivedVariants.map(parseArchivedVariant).filter(Boolean) : null };
 }
+
+// ---- I-12: «Quitar variante» (docs/inventory-v2-contract.md, 9.21) ----
+const REMOVAL_ACTIONS = ["DELETE", "CORRECT_AND_ARCHIVE", "ARCHIVE"];
+/** GET /inventory/variants/:id/removal → what «Quitar variante» would do now. */
+export function parseVariantRemoval(value) {
+  const r = value?.result, h = r?.history;
+  if (!object(r) || !text(r.variantId) || !REMOVAL_ACTIONS.includes(r.action) || !(r.blocked === null || r.blocked === "LAST_VARIANT" || r.blocked === "HAS_STOCK")
+    || ![r.stock, r.damagedStock, r.atSupplierStock, r.stockVersion].every(int) || !object(h) || ![h.movements, h.sales, h.orders, h.serviceOrders, h.units].every(int)) invalid("qué se hará con la variante");
+  return { variantId: r.variantId, action: r.action, blocked: r.blocked, stock: r.stock, damagedStock: r.damagedStock, atSupplierStock: r.atSupplierStock, stockVersion: r.stockVersion,
+    history: { movements: h.movements, sales: h.sales, orders: h.orders, serviceOrders: h.serviceOrders, units: h.units, compatibilities: h.compatibilities === true } };
+}
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/** «2 disponibles, 1 averiada y 1 en el proveedor»: only the buckets that are not 0. */
+export function bucketsText({ stock, damagedStock, atSupplierStock }) {
+  const parts = [stock ? count(stock, "disponible", "disponibles") : "", damagedStock ? count(damagedStock, "averiada", "averiadas") : "", atSupplierStock ? `${atSupplierStock} en el proveedor` : ""].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}` : parts[0] ?? "0";
+}
+function historyText(h) {
+  const parts = [h.movements ? count(h.movements, "movimiento", "movimientos") : "", h.sales ? count(h.sales, "venta", "ventas") : "", h.orders ? count(h.orders, "pedido", "pedidos") : "",
+    h.serviceOrders ? count(h.serviceOrders, "uso en servicio técnico", "usos en servicio técnico") : "", h.units ? count(h.units, "equipo con IMEI", "equipos con IMEI") : "", h.compatibilities ? "compatibilidades registradas" : ""].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}` : parts[0] ?? "";
+}
+/**
+ * What the dialog says before confirming, in the words of the owner's rule: what will happen and why, and the button. `confirm` null: it
+ * cannot be removed now (the reason says what to do).
+ */
+export function removalView(plan) {
+  if (plan.blocked === "LAST_VARIANT") return { title: "No se puede quitar", detail: "Es la única variante activa de este producto. Si ya no lo vendes, archiva el producto completo.", confirm: null, done: "" };
+  if (plan.blocked === "HAS_STOCK") return { title: "Primero deja sus existencias en cero", detail: `Tiene historial (${historyText(plan.history)}), así que se archiva, y para eso no puede tener existencias. Tiene ${bucketsText(plan)}: ajústalas a 0 en Existencias y vuelve a quitarla.`, confirm: null, done: "" };
+  if (plan.action === "DELETE") return { title: "Se borrará", detail: "Nunca tuvo movimientos, ventas, pedidos ni órdenes de servicio. Se borra con su precio y sus fotos propias, y no queda en ninguna parte.", confirm: "Borrar variante", done: "Variante borrada." };
+  if (plan.action === "CORRECT_AND_ARCHIVE") return { title: "Se corregirá el alta y se archivará",
+    detail: `Su único movimiento es el alta inicial de ${count(plan.stock, "unidad", "unidades")}. Se registra un ajuste a 0 con el motivo «Corrección de alta» (el alta queda en el historial) y la variante se archiva: no se vende, no está en la tienda ni en las búsquedas. Puedes reactivarla cuando quieras.`,
+    confirm: "Corregir y archivar", done: "Alta corregida y variante archivada." };
+  return { title: "Se archivará", detail: `Tiene historial (${historyText(plan.history)}), que se conserva. La variante se archiva: no se vende, no se mueve, no está en la tienda ni en las búsquedas. Puedes reactivarla cuando quieras.`,
+    confirm: "Archivar variante", done: "Variante archivada." };
+}
+/** The body of POST /inventory/variants/:id/remove: what the owner read. If it changed, the API answers REMOVAL_CHANGED with the new plan. */
+export const removalBody = plan => ({ expectedAction: plan.action, expectedStockVersion: plan.stockVersion });
+/** An API before I-12 has neither route: a 404 without a code. */
+export const removalUnavailable = error => error?.status === 404 && !error?.code;
 /** GET /inventory/products → { products, page, hasMore }. */
 export function parseProductPage(value) {
   const result = value?.result;
@@ -383,6 +429,13 @@ const ERRORS = {
   PRICE_OUT_OF_RANGE: { title: "El ajuste deja algún precio por debajo de cero", detail: "Revisa el ajuste. No se aplicó ningún cambio.", action: null },
   PRODUCT_ARCHIVED: { title: "El producto está archivado", detail: "Ya no admite cambios.", action: "reload" },
   PRODUCT_HAS_STOCK: { title: "El producto tiene existencias", detail: "Déjalas en cero (disponibles, averiadas y en el proveedor) antes de archivarlo.", action: null },
+  // I-12: «Quitar variante» and «Reactivar».
+  VARIANT_ARCHIVED: { title: "Esta variante está quitada", detail: "Está archivada: reactívala en «Variantes quitadas» de su producto para cambiarla o venderla.", action: "reload" },
+  VARIANT_NOT_ARCHIVED: { title: "Esta variante ya está activa", detail: "Recarga el producto.", action: "reload" },
+  LAST_VARIANT: { title: "Es la única variante activa", detail: "No se puede quitar. Si ya no lo vendes, archiva el producto completo.", action: "reload" },
+  VARIANT_HAS_STOCK: { title: "La variante tiene existencias", detail: "Déjalas en cero (disponibles, averiadas y en el proveedor) antes de quitarla.", action: "reload" },
+  REMOVAL_CHANGED: { title: "La variante cambió", detail: "Alguien la movió o la vendió mientras la revisabas. Revisa de nuevo qué se hará.", action: null },
+  CONVERSION_ARCHIVED_WITH_STOCK: { title: "Una variante quitada tiene existencias", detail: "Reactívala y deja sus existencias en cero antes de convertir el producto.", action: null },
   INSUFFICIENT_BUCKET_STOCK: { title: "No hay suficientes unidades en ese estado", detail: "Otra persona o pestaña movió existencias. Recarga y revisa la cantidad.", action: "reload" },
   BUCKET_LIMIT: { title: "La cantidad supera el límite permitido", detail: "Revisa la cantidad.", action: null },
   KIND_NOT_SUPPORTED: { title: "Ese tipo de producto todavía no admite variantes", detail: "Llegará en una fase próxima.", action: null },

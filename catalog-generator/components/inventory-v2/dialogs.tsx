@@ -6,8 +6,8 @@ import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet } from "@/components/expenses/Sheet";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { bulkEditRequest } from "@/lib/inventory-quick-ui.mjs";
-import { BUCKETS, BUCKET_ACTIONS, bucketAvailable, lossPreview, offerPausedBy, parseCategories, previewPrice, priceChange, variantLabel, writeResult,
-  type BucketAction, type Category, type PriceChange, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { BUCKETS, BUCKET_ACTIONS, bucketAvailable, inventoryFailure, lossPreview, offerPausedBy, parseCategories, parseVariantRemoval, previewPrice, priceChange, removalBody, removalUnavailable, removalView, variantLabel, writeResult,
+  type BucketAction, type Category, type PriceChange, type Product, type Variant, type VariantRemoval } from "@/lib/inventory-v2-ui.mjs";
 import { field, focus, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
 
 
@@ -108,6 +108,55 @@ export function QuickAdjustDialog({ variant, direction, onClose, onDone }: { var
       {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
       {command.failureView}
       <button type="button" data-quick-confirm disabled={Boolean(command.busy) || next < 0} onClick={confirm} className={`${primary} w-full`}>{direction === "IN" ? <Plus aria-hidden="true" className="size-5" /> : <Minus aria-hidden="true" className="size-5" />}Confirmar</button>
+    </div>
+  </Sheet>;
+}
+
+// ---- I-12: «Quitar variante» (contract 9.21) ----
+function changedPlan(details: unknown) {
+  try { return parseVariantRemoval({ result: (details as { removal?: unknown } | undefined)?.removal }); } catch { return null; }
+}
+/**
+ * One button for the owner's rule: first what will happen and why (deleted, initial entry corrected and archived, or archived; or why it
+ * cannot), then the action. If the variant changed meanwhile, the API answers with the new plan and the dialog shows it before a new
+ * confirmation. Mounted with a key per opening.
+ */
+export function RemoveVariantDialog({ product, variant, onClose, onDone }: { product: Product; variant: Variant; onClose: () => void; onDone: (message: string) => void }) {
+  const [state, setState] = useState<{ plan: VariantRemoval | null; error: { title: string; detail: string } | null; changed?: boolean }>({ plan: null, error: null });
+  const [nonce, setNonce] = useState(0);
+  const command = useInventoryCommand(() => setNonce(value => value + 1));
+  useEffect(() => {
+    let active = true;
+    apiRequest<unknown>(`/inventory/variants/${variant.id}/removal`).then(parseVariantRemoval).then(
+      plan => { if (active) setState({ plan, error: null }); },
+      cause => { if (active) setState({ plan: null, error: removalUnavailable(cause)
+        ? { title: "Esta acción todavía no está disponible", detail: "El servidor aún no tiene «Quitar variante». Inténtalo más tarde: no se cambió nada." } : inventoryFailure(cause) }); });
+    return () => { active = false; };
+  }, [variant.id, nonce]);
+  // The variant changed while the owner read: the API sends what it would do now, which replaces the plan (kept when it is confirmed).
+  const fresh = command.failure?.code === "REMOVAL_CHANGED" ? changedPlan(command.failure.details) : null;
+  const changed = Boolean(fresh || state.changed), plan = fresh ?? state.plan, view = plan ? removalView(plan) : null;
+  function confirm() {
+    if (!plan) return;
+    if (fresh) setState({ plan: fresh, error: null, changed: true });
+    void command.send({ action: "removeVariant", resourceId: variant.id, path: `/inventory/variants/${variant.id}/remove`, label: "Quitando la variante…", body: removalBody(plan) }, () => onDone(view!.done));
+  }
+  return <Sheet open onOpenChange={value => { if (!value) onClose(); }} title="Quitar variante" description={variantLabel(variant, product)}>
+    <div data-remove-variant-dialog className="space-y-4">
+      {!plan && !state.error && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Revisando su historial…</p>}
+      {state.error && !plan && <Notice title={state.error.title} detail={state.error.detail}><button type="button" onClick={onClose} className={secondary}>Cerrar</button></Notice>}
+      {changed && <p role="status" data-removal-changed className="text-sm font-semibold text-[#B93815]">La variante cambió mientras la revisabas. Esto es lo que se hará ahora:</p>}
+      {command.failure && !changed && command.failureView}
+      {view && <div data-removal={plan!.blocked ?? plan!.action} className={`space-y-2 rounded-2xl p-4 text-sm ${view.confirm ? "bg-[var(--vy-surface-soft)]" : "border border-[#F9DBAF] bg-[#FFF6ED]"}`}>
+        <p className="flex items-center gap-2 text-base font-bold">{!view.confirm && <AlertTriangle aria-hidden="true" className="size-5 text-[#B93815]" />}{view.title}</p>
+        <p>{view.detail}</p>
+      </div>}
+      {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onClose} className={secondary}>{view?.confirm ? "Cancelar" : "Cerrar"}</button>
+        {view?.confirm && <button type="button" data-removal-confirm disabled={Boolean(command.busy)} onClick={confirm}
+          className={`${primary} ${plan!.action === "DELETE" ? "bg-[#B42318] hover:bg-[#912018]" : ""}`}><Trash2 aria-hidden="true" className="size-4" />{view.confirm}</button>}
+      </div>
     </div>
   </Sheet>;
 }

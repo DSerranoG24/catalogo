@@ -161,3 +161,38 @@ console.log("PASS store labels and messages, offer states, pause warning and off
   }
 }
 console.log("PASS I-8a: general photos, the card's photo (also with an API before it), the impact of deleting a photo and its failures in Spanish");
+
+// I-12: «Quitar variante»: the plan of the API, what the dialog says before confirming, and the ones removed in the ficha.
+{
+  const plan = (overrides = {}, history = {}) => ({ result: { variantId: "v1", name: "Forro · Rojo", action: "ARCHIVE", blocked: null, stock: 0, damagedStock: 0, atSupplierStock: 0, stockVersion: 3,
+    history: { movements: 0, sales: 0, orders: 0, serviceOrders: 0, units: 0, compatibilities: false, ...history }, ...overrides } });
+  const view = (overrides, history) => ui.removalView(ui.parseVariantRemoval(plan(overrides, history)));
+  assert.throws(() => ui.parseVariantRemoval(plan({ action: "BORRAR" })), /No se pudo validar/);
+  assert.throws(() => ui.parseVariantRemoval({ result: { variantId: "v1" } }), /No se pudo validar/);
+  assert.deepEqual(ui.removalBody(ui.parseVariantRemoval(plan({ action: "CORRECT_AND_ARCHIVE", stock: 4 }))), { expectedAction: "CORRECT_AND_ARCHIVE", expectedStockVersion: 3 });
+  const deleted = view({ action: "DELETE" });
+  assert.deepEqual([deleted.title, deleted.confirm, deleted.done], ["Se borrará", "Borrar variante", "Variante borrada."]);
+  const corrected = view({ action: "CORRECT_AND_ARCHIVE", stock: 4 }, { movements: 1 });
+  assert.match(corrected.detail, /alta inicial de 4 unidades\. Se registra un ajuste a 0 con el motivo «Corrección de alta» \(el alta queda en el historial\)/);
+  assert.equal(corrected.confirm, "Corregir y archivar");
+  assert.equal(view({ action: "CORRECT_AND_ARCHIVE", stock: 1 }, { movements: 1 }).detail.includes("alta inicial de 1 unidad."), true);
+  const archived = view({}, { movements: 3, sales: 1, compatibilities: true });
+  assert.match(archived.detail, /Tiene historial \(3 movimientos, 1 venta y compatibilidades registradas\), que se conserva\./);
+  assert.equal(archived.confirm, "Archivar variante");
+  const stocked = view({ blocked: "HAS_STOCK", stock: 2, damagedStock: 1, atSupplierStock: 1 }, { movements: 2, orders: 2 });
+  assert.equal(stocked.confirm, null);
+  assert.match(stocked.detail, /Tiene historial \(2 movimientos y 2 pedidos\)[\s\S]*Tiene 2 disponibles, 1 averiada y 1 en el proveedor: ajústalas a 0 en Existencias/);
+  const last = view({ action: "DELETE", blocked: "LAST_VARIANT" });
+  assert.deepEqual([last.title, last.confirm], ["No se puede quitar", null]);
+  assert.equal(ui.bucketsText({ stock: 0, damagedStock: 0, atSupplierStock: 3 }), "3 en el proveedor");
+  assert.equal(ui.removalUnavailable({ status: 404 }), true, "an API before I-12");
+  assert.equal(ui.removalUnavailable({ status: 404, code: "VARIANT_NOT_FOUND" }), false);
+  for (const code of ["VARIANT_ARCHIVED", "VARIANT_NOT_ARCHIVED", "LAST_VARIANT", "VARIANT_HAS_STOCK", "REMOVAL_CHANGED", "CONVERSION_ARCHIVED_WITH_STOCK"]) {
+    const failure = inventoryFailure({ status: 409, code }); assert.ok(failure.title && !/_/.test(failure.title + failure.detail), code);
+  }
+  // The ficha brings the removed ones apart; a list or an API before I-12 does not (null: no «Variantes quitadas» nor «Quitar variante»).
+  const withRemoved = ui.parseProduct(product([variant()], { archivedVariants: [{ id: "v2", name: "Forro · Rojo", sku: "F-RO", attributes: [{ name: "Color", value: "Rojo" }], stock: 1, damagedStock: 0, atSupplierStock: 0, archivedAt: "2026-12-18T15:00:00.000Z" }, { id: 3 }] }));
+  assert.deepEqual(withRemoved.archivedVariants.map(row => [row.id, row.stock, variantLabel(row, withRemoved)]), [["v2", 1, "Rojo"]]);
+  assert.equal(ui.parseProduct(product([variant()])).archivedVariants, null);
+}
+console.log("PASS I-12: «Quitar variante» says what will happen (deleted, corrected and archived, archived) or why not, before confirming; the removed ones apart in the ficha");

@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, Link2, Minus, Plus, Smartphone, Tag, X } from "lucide-react";
+import { Archive, Link2, Minus, Plus, RotateCcw, Smartphone, Tag, Trash2, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
-import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
+import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, bucketsText, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
   type BucketAction, type Category, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
-import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog } from "./dialogs";
+import { BucketActionDialog, BulkPriceDialog, QuickAdjustDialog, RemoveVariantDialog } from "./dialogs";
 import { AlsoFits, BulkCompatibilityDialog } from "./compatibility";
 import { QuickProductSheet } from "./quick";
 import { GeneralPhotos, VariantPhotos } from "./photos";
@@ -84,6 +84,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
   const [movement, setMovement] = useState<{ type: string; quantity: string; reason: string; cost: string | null }>({ type: "IN", quantity: "1", reason: "", cost: null });
   const [convert, setConvert] = useState<number | null>(null);
+  // I-12: «Quitar variante», a key per opening.
+  const [removing, setRemoving] = useState<{ variant: Variant; nonce: number } | null>(null);
   const reload = useCallback(() => setRevision(value => value + 1), []);
   const command = useInventoryCommand(reload);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -186,6 +188,18 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
           <button type="button" data-open-bulk-compatibility onClick={() => setFits(Date.now())} className={`${secondary} min-h-11`}><Link2 aria-hidden="true" className="size-4" />Agregar compatibilidad</button>
           <button type="button" data-open-bulk onClick={() => setBulk(true)} className={`${primary} min-h-11`}>{part ? "Editar costo o mínimo" : "Editar precio, costo o mínimo"}</button></span>
       </div>}
+      {/* I-12: the variants taken out with «Quitar variante» and archived: they stay in the history; «Reactivar» brings one back as it was. */}
+      {product.archivedVariants && product.archivedVariants.length > 0 && <details data-archived-variants className="rounded-2xl border border-[var(--vy-border)] bg-white p-3 text-sm">
+        <summary className={`cursor-pointer font-semibold ${focus}`}>Variantes quitadas ({product.archivedVariants.length})</summary>
+        <p className="mt-2 text-[var(--vy-text-muted)]">Siguen en el historial de ventas y movimientos, pero no se venden ni aparecen en la tienda ni en las búsquedas.</p>
+        <ul className="mt-2 divide-y divide-[var(--vy-border)]">{product.archivedVariants.map(row => <li key={row.id} data-archived-variant={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <span className="min-w-0"><span className="block font-semibold">{variantLabel(row, product)}</span><span className="block text-xs text-[var(--vy-text-muted)]">{row.sku}</span>
+            {row.stock + row.damagedStock + row.atSupplierStock > 0 && <span className="block text-xs font-semibold text-[#B93815]">Tiene {bucketsText(row)} (por una devolución o un regreso).</span>}</span>
+          {!archived && <button type="button" data-reactivate={row.id} disabled={Boolean(command.busy)} aria-label={`Reactivar ${variantLabel(row, product)}`}
+            onClick={() => void command.send({ action: "reactivateVariant", resourceId: row.id, path: `/inventory/variants/${row.id}/reactivate`, label: "Reactivando…", body: {} }, () => { setCurrentId(row.id); changed("Variante reactivada."); })}
+            className={`${secondary} min-h-11`}><RotateCcw aria-hidden="true" className="size-4" />Reactivar</button>}
+        </li>)}</ul>
+      </details>}
       {fits !== null && <BulkCompatibilityDialog key={fits} open onOpenChange={value => { if (!value) setFits(null); }} variants={selected} onDone={text => { setFits(null); setChecked(new Set()); changed(text); }} />}
       {bulk && <BulkPriceDialog open onOpenChange={setBulk} product={product} variants={selected} onReload={reload} onDone={text => { setBulk(false); setChecked(new Set()); changed(text); }} />}
     </div>}
@@ -248,6 +262,9 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <VariantPhotos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       {/* I-10: «También sirve para», per variant (the old section with statuses and «pendiente» was retired). */}
       <AlsoFits key={`fits-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
+      {/* I-12: one button for the owner's rule; the dialog says what will happen before confirming. Not with an API before I-12 (no archivedVariants). */}
+      {!archived && product.archivedVariants !== null && <button type="button" data-remove-variant onClick={() => setRemoving({ variant, nonce: Date.now() })} aria-label={`Quitar variante ${variantLabel(variant, product)}`}
+        className={`${secondary} w-full text-[#B42318]`}><Trash2 aria-hidden="true" className="size-4" />Quitar variante</button>}
       {/* I-5b: a product by quantity can become one by unit (phones with their IMEI). */}
       {!archived && product.kind === "QUANTITY" && !part && <button type="button" data-open-convert onClick={() => setConvert(Date.now())} className={`${secondary} w-full`}><Smartphone aria-hidden="true" className="size-4" />Convertir a por unidad (IMEI)</button>}
       {/* F4-3: «Pasar a Repuestos» and back. Not with an API before it. */}
@@ -266,6 +283,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
     {/* C-1: «Publicar en la tienda» is hidden because it never worked (docs/catalog-diagnosis.md, 4.2 and 4.3). C-7 brings the new one. */}
     {bucket && <BucketActionDialog key={`${bucket.variant.id}:${bucket.action}:${bucket.nonce}`} variant={bucket.variant} action={bucket.action} onClose={() => setBucket(null)} onDone={text => { setBucket(null); changed(text); }} />}
     {convert !== null && <ConvertDialog key={convert} product={product} onClose={() => setConvert(null)} onDone={text => { setConvert(null); setTab("stock"); changed(text); }} />}
+    {removing && <RemoveVariantDialog key={`${removing.variant.id}:${removing.nonce}`} product={product} variant={removing.variant} onClose={() => setRemoving(null)}
+      onDone={text => { setRemoving(null); setCurrentId(null); changed(text); }} />}
     {quick && <QuickAdjustDialog key={`${quick.variant.id}:${quick.direction}:${quick.nonce}`} variant={quick.variant} direction={quick.direction} onClose={() => setQuick(null)} onDone={text => { setQuick(null); changed(text); }} />}
   </section>;
 }

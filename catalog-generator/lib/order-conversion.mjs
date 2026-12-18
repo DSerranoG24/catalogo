@@ -30,6 +30,7 @@ export function isDefinitiveFailure(error) {
 const RETRY = "Reintenta: se enviará la misma operación y no se duplicará la venta.";
 const MESSAGES = {
   PART_NOT_SELLABLE: "Un producto del pedido es ahora un repuesto y no se vende suelto. Pásalo de nuevo a Inventario para vender este pedido. No se creó la venta.",
+  VARIANT_ARCHIVED: "Un producto del pedido se quitó del inventario (variante archivada). Reactívalo en «Variantes quitadas» de su producto para vender este pedido. No se creó la venta.",
   STOCK_INSUFFICIENT: "No hay existencias suficientes para confirmar esta venta. Puedes convertirla como borrador o corregir el inventario.",
   ORDER_ITEM_NOT_INVENTORY: "Uno o más productos del pedido no están vinculados al inventario.",
   PRICE_REQUIRED: "Un producto del pedido no tiene precio configurado en Inventario.",

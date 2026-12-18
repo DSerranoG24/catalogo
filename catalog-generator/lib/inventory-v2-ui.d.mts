@@ -17,7 +17,17 @@ export type Product = { id: string; name: string; kind: Kind; status: "ACTIVE" |
   category: { id: string; name: string } | null; primaryImage: { id: string; imageUrl: string | null } | null;
   /** I-8a: the general photos, the main first; and the photo of the store's card. */ images: ProductPhoto[]; cardImage: { id: string; imageUrl: string | null; source: "GENERAL" | "VARIANT" } | null;
   summary: { variantCount: number; stock: number; minPrice: string | null; maxPrice: string | null; withoutPrice: number; damagedStock: number; atSupplierStock: number; reservedUnits: number };
-  /** C-5: null with an API before it. */ store: Store | null; variants: Variant[] };
+  /** C-5: null with an API before it. */ store: Store | null; variants: Variant[];
+  /** I-12: the ones removed and archived; only the ficha brings them (null in a list or with an API before I-12). */ archivedVariants: ArchivedVariant[] | null };
+export type ArchivedVariant = { id: string; name: string; sku: string; attributes: { name: string; value: string }[]; stock: number; damagedStock: number; atSupplierStock: number; archivedAt: string };
+export type RemovalAction = "DELETE" | "CORRECT_AND_ARCHIVE" | "ARCHIVE";
+export type VariantRemoval = { variantId: string; action: RemovalAction; blocked: "LAST_VARIANT" | "HAS_STOCK" | null; stock: number; damagedStock: number; atSupplierStock: number; stockVersion: number;
+  history: { movements: number; sales: number; orders: number; serviceOrders: number; units: number; compatibilities: boolean } };
+export function parseVariantRemoval(value: unknown): VariantRemoval;
+export function bucketsText(figures: { stock: number; damagedStock: number; atSupplierStock: number }): string;
+export function removalView(plan: VariantRemoval): { title: string; detail: string; confirm: string | null; done: string };
+export function removalBody(plan: VariantRemoval): { expectedAction: RemovalAction; expectedStockVersion: number };
+export function removalUnavailable(error: unknown): boolean;
 export type CompatibleModel = { modelId: string; name: string; brand: string; status: string; variantIds: string[] };
 export type BucketFigures = { damagedUnits: number; damagedValueAtCost: string; atSupplierUnits: number; lossesThisMonth: string; writeOffsThisMonth: number; writeOffsWithoutCostThisMonth: number };
 export type InventorySummary = { products: number; variants: number; valueAtCost: string; valueAtPrice: string; withoutCost: number; withoutPrice: number; lowStock: number; outOfStock: number; buckets: BucketFigures | null };
@@ -52,7 +62,7 @@ export function marginOf(price: string | null, cost: string | null): number | nu
 export function marginRange(product: Product): string | null;
 export function stockBar(product: Product): { stock: number; minimum: number; width: number; tone: "ok" | "low" | "out" };
 export function attributesText(variant: Variant): string;
-export function variantLabel(variant: Variant, product: { name: string }): string;
+export function variantLabel(variant: Pick<Variant, "name" | "attributes">, product: { name: string }): string;
 export function photoAlt(product: { name: string }, variant?: Variant | null): string;
 export function priceChange(mode: PriceChange["mode"], input: string): { change: PriceChange; error?: undefined } | { error: string; change?: undefined };
 export function previewPrice(current: string | null, change: PriceChange): string | null | "PRICE_REQUIRED";

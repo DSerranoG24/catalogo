@@ -175,6 +175,8 @@ const ERRORS = {
   PRICE_NOT_EDITABLE: { title: "Precio no editable", detail: "Solo el precio de un servicio se cambia directamente; a un producto se le hace una rebaja con motivo.", action: null },
   SERVICE_PRICE_OUT_OF_RANGE: { title: "Precio del servicio no válido", detail: "Escribe un valor entero entre $ 0 y $ 1.000.000.000.000.", action: null },
   PART_NOT_SELLABLE: { title: "Un repuesto no se vende suelto", detail: "Un artículo de la venta es ahora un repuesto. Quítalo, o pásalo de nuevo a Inventario desde su ficha en Repuestos.", action: null },
+  // I-12: archived with «Quitar variante» after the ticket was saved.
+  VARIANT_ARCHIVED: { title: "Un producto se quitó del inventario", detail: "Una variante de la venta está archivada. Quítala de la venta, o reactívala en «Variantes quitadas» de su producto en Inventario.", action: null },
   ITEM_NOT_FOUND: { title: "Artículo no disponible", detail: "Un artículo ya no está en tu inventario. Quítalo del borrador.", action: null },
   RETURN_LINE_DUPLICATE: { title: "Línea repetida", detail: "Cada línea solo puede aparecer una vez por devolución.", action: null },
   RETURN_LINE_NOT_FOUND: { title: "Línea no encontrada", detail: "Recarga la venta e intenta de nuevo.", action: "reload" },
