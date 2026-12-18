@@ -1212,7 +1212,7 @@ En el Excel (9.19), los repuestos van en la misma hoja y los distingue la column
 
 ### 9.21 I-12: arreglos de Inventario (compatibilidad con el propio modelo y quitar variantes)
 
-Rama `i-12`, sobre `main` (`9b2b064`), el 17/12/2026. La primera parte (la compatibilidad con el propio modelo) está implementada **sin migración**. La segunda (quitar una variante) **está detenida**: archivar una variante necesita una columna nueva y el prompt pide parar antes de crear la migración (ver «Quitar una variante», abajo).
+Rama `i-12`, sobre `main` (`9b2b064`), del 17 y 18/12/2026. La primera parte (la compatibilidad con el propio modelo) va **sin migración**. La segunda («Quitar variante») trae la migración `20261219100000_inventory_item_archive`, que el dueño aprobó el 18/12/2026; la aplica él con el [runbook](despliegue-i-12.md).
 
 #### Compatibilidad con el propio modelo
 
@@ -1247,14 +1247,53 @@ Sin migración, en cualquier orden.
 - **API nueva y panel anterior:** la ficha y el alta reciben el 409 y no guardan nada. El panel anterior no conoce el código y muestra el mensaje genérico «No se pudo completar la acción. Revisa los datos e intenta de nuevo.». La página por modelo sigue funcionando: la API deja fuera esas variantes y el panel anterior no lee `ownModel`, así que el resultado las cuenta como agregadas aunque no lo estén.
 - **Panel nuevo y API anterior:** `own-model-check` y `own-model` responden 404. El panel no muestra el aviso ni la marca «Ya es de…» y la API anterior agrega como antes.
 
-#### Quitar una variante (detenida: falta la columna)
+#### Quitar una variante (migración `20261219100000_inventory_item_archive`)
 
-`inventory_items` no tiene estado ni fecha de archivo: solo el producto (`inventory_products.status` = `ACTIVE` / `ARCHIVED`). Archivar una variante con historial, para que deje de verse en Vender, en la tienda y en las listas y se pueda reactivar, necesita una columna nueva, por ejemplo `inventory_items."archivedAt" timestamptz NULL`. El prompt pide parar y reportarlo antes de crear la migración. Propuesta para que el dueño decida:
+El dueño fijó la regla y la migración el 18/12/2026. Runbook: [despliegue-i-12.md](despliegue-i-12.md).
 
-1. **Migración** aditiva: `archivedAt` y `archivedById` nulos, sin datos personales. Un índice parcial `(userId) WHERE "archivedAt" IS NULL` si las consultas lo piden. El trigger de búsqueda no cambia.
-2. **Borrar sin historial:** solo si la variante no tiene movimientos aparte del alta, ni ventas, pedidos, órdenes, costos de órdenes ni unidades con IMEI. Una variante creada con stock inicial ya tiene un movimiento de entrada. Para borrarla, la opción más limpia es borrar ese movimiento con ella, en la misma transacción, mientras sea el único. Así no queda un movimiento de compensación que ya no apunta a nada. La alternativa del prompt (ajustarla a 0 con un movimiento y borrarla después) deja de nuevo dos movimientos: ya no estaría «sin historial».
-3. **Archivar con historial:** sin stock disponible, averiado ni en el proveedor, como `PRODUCT_HAS_STOCK`; nunca la última variante activa del producto (`LAST_VARIANT`: se archiva el producto). Deja de salir en Vender, en la búsqueda, en la tienda, en las listas y en los candidatos por modelo. Conserva ventas e historial, y «Reactivar» la devuelve.
-4. **Orden de bloqueo:** borrar o archivar con stock 0 no mueve dinero ni existencias. Aun así, al borrar el movimiento de alta se usa `lockAccountForMoney` primero, como toda operación sobre existencias.
+**Migración** aditiva, una transacción con `lock_timeout` de 5 s. Añade `inventory_items."archivedAt"` y `"archivedById"` (nulos; no son datos personales: el autor es el id de la cuenta) y la regla `inventory_items_archived_check`: las dos van juntas. No cambia ninguna fila: toda variante queda activa.
+
+**Un solo botón, «Quitar variante»**, en la pestaña Ficha de cada variante. Antes de confirmar, el panel pide `GET /inventory/variants/:id/removal`, que no escribe, y explica qué pasará:
+
+| La variante | Acción (`action`) | Qué se hace |
+| --- | --- | --- |
+| Nunca tuvo movimientos y nada la usa: ventas (también borradores), pedidos, órdenes de servicio, equipos con IMEI ni compatibilidades. Existencias en 0. | `DELETE`, «Se borrará» | Se borra con su precio y sus fotos propias; los archivos de las fotos van a la cola de Storage si nadie más los usa. |
+| Su único movimiento es el alta inicial («Alta inicial» de la creación rápida, o la entrada de la importación que la creó), sin ventas, pedidos, órdenes ni IMEI. | `CORRECT_AND_ARCHIVE`, «Se corregirá el alta y se archivará» | En una sola operación: un ajuste a 0 con el motivo «Corrección de alta» (el alta no se borra) y la variante se archiva. |
+| Cualquier otro historial. | `ARCHIVE`, «Se archivará» | Se archiva solo con disponibles, averiadas y en proveedor en 0. Si no, `blocked: "HAS_STOCK"` y el panel dice cuántas tiene y que las ajuste a 0 en Existencias. |
+| Es la única variante activa de su producto. | `blocked: "LAST_VARIANT"` | No se quita: se archiva el producto completo. |
+
+- **Desviación de la regla, para que el dueño la confirme.** Una variante sin movimientos pero con compatibilidades registradas («También sirve para», también retiradas) se **archiva**, no se borra. Su historial (`compatibility_events`) es inmutable y no deja borrar la variante.
+- **La vista previa** responde `{variantId, name, action, blocked, stock, damagedStock, atSupplierStock, stockVersion, history{movements, sales, orders, serviceOrders, units, compatibilities}}`.
+- **`POST /inventory/variants/:id/remove`** recibe `{operationId, expectedAction, expectedStockVersion}`. Es idempotente, con recibo en `compatibility_operations` (`INVENTORY_VARIANT_REMOVE`).
+  - Bloqueos, en este orden:
+    1. `lockAccountForMoney`, porque la corrección mueve existencias.
+    2. Identidad.
+    3. Recibo.
+    4. El producto `FOR UPDATE`.
+    5. Todas sus variantes `FOR UPDATE`, para contar la última bajo bloqueo.
+  - Calcula el plan otra vez. Si la acción o `stockVersion` cambiaron, responde 409 `REMOVAL_CHANGED` con el plan nuevo en `removal` y no hace nada. El panel muestra el plan nuevo antes de otra confirmación.
+  - Otros errores: 409 `LAST_VARIANT`, 409 `VARIANT_HAS_STOCK` (con las tres existencias), 409 `VARIANT_ARCHIVED` y 404 `VARIANT_NOT_FOUND`.
+  - Responde `{action, variantId, product}`.
+- **`POST /inventory/variants/:id/reactivate`** recibe `{operationId}` y la devuelve como estaba: precio, existencias e historial sin cambios. Errores: 409 `VARIANT_NOT_ARCHIVED` y 409 `PRODUCT_ARCHIVED`.
+- **La ficha** (`GET /inventory/products/:id` y la respuesta de cada escritura sobre el producto) trae aparte `archivedVariants[{id, name, sku, attributes, stock, damagedStock, atSupplierStock, archivedAt}]`. El panel las muestra plegadas en «Variantes quitadas (N)», con «Reactivar». Una lista o una búsqueda no trae el campo.
+
+**Qué deja de ver o hacer una variante archivada:**
+
+| Dónde | Cómo |
+| --- | --- |
+| Listas, búsqueda, cifras de Inventario, Inicio, Excel exportado, lista antigua de Vender (`/inventory/items`), CSV | Fuera: `"archivedAt" IS NULL`. `variants` y `summary` del producto solo cuentan las activas. |
+| Tienda, carrito y pedidos públicos | Fuera de la tienda; en el carrito y en un pedido nuevo es `ARCHIVED` en `store-eligibility.ts`, como un producto archivado. |
+| Ventas (`assertSellable`) | Un borrador que la tenía no se puede guardar ni confirmar, y un pedido con ella no se convierte: 409 `VARIANT_ARCHIVED` («Quítalo de la venta, o reactívalo…»). |
+| Inventario | Entradas, salidas, ajustes, lotes, averiados, equipos, repuestos, precio, oferta, precio en bloque, fotos, datos de la variante y agrupar: 409 `VARIANT_ARCHIVED`. Convertir el producto a IMEI la lleva consigo si no tiene existencias (si no, `CONVERSION_ARCHIVED_WITH_STOCK`). |
+| Excel | Una fila con su SKU o su nombre es un error `VARIANT_ARCHIVED`: «una variante que quitaste. Reactívala en su ficha de Inventario…». Si se archiva después de la vista previa, la parte queda desactualizada. |
+| Compatibilidades por modelo, Servicio técnico (repuestos, productos, «Pasar a inventario») | Fuera de los candidatos; usarla responde `SERVICE_PART_ARCHIVED` / `SERVICE_PRODUCT_ARCHIVED`. |
+
+**Sigue funcionando:** el historial y las devoluciones o anulaciones de ventas antiguas. Una devolución puede reponer existencias de una variante archivada. Sigue archivada, y «Variantes quitadas» muestra esas existencias para reactivarla.
+
+**Despliegue simultáneo (quitar variante):**
+- **API nueva y panel anterior:** el panel anterior no ve las archivadas, porque `variants` solo trae las activas, ni tiene el botón. Si una venta o un movimiento la usa, recibe 409 `VARIANT_ARCHIVED` con el mensaje en español en `message`. Ventas y la conversión de pedidos muestran el genérico «No se pudo completar la acción…».
+- **Panel nuevo y API anterior:** la ficha no trae `archivedVariants`, así que el panel no muestra «Quitar variante» ni «Variantes quitadas». Si la vista previa respondiera 404 sin código, el diálogo dice «Esta acción todavía no está disponible…».
+- **API anterior con la base migrada** (`rehearse:previous-api`): no lee ni escribe las columnas nuevas, y toda variante está activa.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).
