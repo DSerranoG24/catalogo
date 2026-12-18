@@ -179,7 +179,7 @@ function createdText(kind, totals, mode, part) {
   const what = mode === "new" ? (part ? "Repuesto creado" : "Producto creado") : totals.variants === 1 ? "Variante agregada" : "Variantes agregadas";
   const count = `${totals.variants} ${totals.variants === 1 ? "variante" : "variantes"}`;
   if (kind === "UNIT") return `${what} con ${count}. Registra los IMEI de cada equipo en la pestaña Equipos.`;
-  if (kind === "SERVICE") return `${what} con ${count}. Ya aparece en Vender con su precio de lista.`;
+  if (kind === "SERVICE") return `${what} con ${count}.`; // F4-7: only an old service gets variants; Vender no longer shows services.
   return totals.stock ? `${what} con ${count} y ${totals.stock} ${totals.stock === 1 ? "unidad" : "unidades"} en existencia.` : `${what} con ${count}. Registra una entrada para cargar existencias.`;
 }
 

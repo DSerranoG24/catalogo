@@ -247,7 +247,7 @@ Rama `v-1`, migración `20261206100000_sale_line_discount_reason` ([runbook](des
 | `discountReason` | Texto de 3 a 200 caracteres (se recortan los espacios de los extremos). **Obligatorio en toda rebaja de un producto**, venga de `finalUnitPrice` o de `unitDiscount` (`DISCOUNT_REASON_REQUIRED`). Sin rebaja, se descarta: la línea queda sin motivo. |
 | `discountReasonCode` | Opcional: `NEGOTIATION` («Negociación con el cliente»), `FREQUENT_CUSTOMER` («Cliente frecuente»), `PRODUCT_DETAIL` («Producto con detalle») u `OTHER`. Un código rápido sin texto guarda su etiqueta; `OTHER` exige el texto. |
 
-Las **líneas de servicio siguen como en I-7**: su precio se cambia con `unitPrice` y no llevan motivo; `finalUnitPrice`, `discountReason` o `discountReasonCode` en un servicio responden `DISCOUNT_NOT_FOR_SERVICE`. Los pedidos convertidos siguen con descuento 0.
+Las **líneas de servicio siguen como en I-7**: su precio se cambia con `unitPrice` y no llevan motivo; `finalUnitPrice`, `discountReason` o `discountReasonCode` en un servicio responden `DISCOUNT_NOT_FOR_SERVICE`. Los pedidos convertidos siguen con descuento 0. **F4-7:** el panel ya no agrega líneas de servicio (Vender cobra el «Servicio rápido» con `POST /service-orders/quick-sale`, [contrato de Servicio técnico, 23](service-contract.md#23-f4-7-servicio-rápido-en-vender-y-cierre-de-f4)); la API las sigue aceptando para un panel anterior y para leer las ventas antiguas.
 
 ### 15.2 Lo que guarda la línea y lo que responde
 

@@ -30,7 +30,7 @@ const forro = addProduct("Forro iPhone 13 Pro", "QUANTITY", "Forros", [
   { label: "Carbono", sku: "FOR-13P-CAR", price: "30000", stock: 0 }, { label: "Transparente", sku: "FOR-13P-TRA", price: "25000", stock: 12, photo: OWN_PHOTO }], PHOTO);
 addProduct("Cargador 20W", "QUANTITY", "Cargadores", [{ sku: "CARG-20W", price: "45000", stock: 25 }]);
 const iphone = addProduct("iPhone 13 Pro 128 GB", "UNIT", "Celulares", [{ sku: "IP13P-128", price: "2100000", stock: 2, condition: "USED" }]);
-const pantalla = addProduct("Cambio de pantalla", "SERVICE", "Servicios", [{ sku: "SERV-PANT", price: "80000" }]);
+addProduct("Cambio de pantalla", "SERVICE", "Servicios", [{ sku: "SERV-PANT", price: "80000" }]);
 addProduct("Diagnóstico", "SERVICE", "Servicios", [{ sku: "SERV-DIAG", price: "20000" }]);
 const variantOf = product => items.find(i => i.productId === product.id);
 for (const imei of ["356789012345678", "356789012345679"]) units.push({ id: randomUUID(), itemId: variantOf(iphone).id, imei1: imei, imei2: null, serial: null, condition: "USED", purchaseCost: null, status: "AVAILABLE", version: 1 });
@@ -201,21 +201,21 @@ try {
     const lastSale = () => [...sales.values()].at(-1);
     const patches = () => mutations.filter(x => x.method === "PATCH");
 
-    // Opening: one card per reference with photo and price range; category chips; a service is never out of stock.
+    // Opening: one card per reference with photo and price range; category chips; F4-7: the services of Inventario are not shown.
     await viewport(1440);
     await command("Page.navigate", { url: "http://localhost:4338/dashboard/ventas" });
     await waitText("El ticket está vacío"); await waitText("Forro iPhone 13 Pro");
-    assert.deepEqual(await cards(), ["Forro iPhone 13 Pro", "Cargador 20W", "iPhone 13 Pro 128 GB", "Cambio de pantalla", "Diagnóstico"], "one card per reference");
+    assert.deepEqual(await cards(), ["Forro iPhone 13 Pro", "Cargador 20W", "iPhone 13 Pro 128 GB"], "one card per reference, no services (F4-7)");
     const group = `document.querySelector('[data-product-group="${forro.id}"]')`;
     assert.equal(norm(await evaluate(`${group}.innerText`)).includes("3 diseños · 14 disponibles"), true);
     assert.match(norm(await evaluate(`${group}.innerText`)), /\$ 25\.000 – 35\.000/, "price range");
     assert.equal(await evaluate(`${group}.querySelector('img')?.getAttribute('src')?.startsWith('data:image/svg')`), true, "card photo (imageUrl)");
-    assert.equal(await evaluate(`document.querySelector('[data-product="SERV-PANT"] [data-availability]')?.dataset.availability`), "service");
+    assert.equal(await evaluate(`Boolean(document.querySelector('[data-product="SERV-PANT"]'))`), false, "no service card");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-sell-category]')].map(b=>[b.textContent.trim(),b.getAttribute('aria-pressed')])`),
       [["Todos", "true"], ["Forros", "false"], ["Cargadores", "false"], ["Celulares", "false"], ["Servicios", "false"]]);
     assert.equal(await evaluate(`document.querySelector('#sell-search').placeholder`), "Buscar por modelo, nombre, diseño, código o IMEI");
     assert.deepEqual(mutations, [], "opening writes nothing");
-    checks.push("Opening 1440 px: one card per reference with its photo (imageUrl) and price range («$ 25.000 – 35.000», «3 diseños · 14 disponibles»), category chips Todos + the owner's categories, services marked «Servicio» (never Agotado); nothing written");
+    checks.push("Opening 1440 px: one card per reference with its photo (imageUrl) and price range («$ 25.000 – 35.000», «3 diseños · 14 disponibles»), category chips Todos + the owner's categories, no card for the services of Inventario (F4-7); nothing written");
 
     // Variants: the chips «diseño · precio · disponible»; one tap adds; sold-out chip disabled.
     await click(`${group}.querySelector('[data-open-variants]')`, "Elegir diseño");
@@ -235,20 +235,22 @@ try {
     await waitTotal("$ 70.000");
     checks.push("Variants: «Elegir diseño» opens chips «diseño · $ precio · disponibles» (sold out disabled), one tap adds that variant; a reference with one variant adds with its + directly");
 
-    // Categories: Servicios shows only services (GET /inventory/products?categoryId), Todos restores.
+    // Categories: Forros shows only its products (GET /inventory/products?categoryId), Servicios none (F4-7), Todos restores.
+    await press("Forros");
+    await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===1`, "solo forros");
+    assert.deepEqual(await cards(), ["Forro iPhone 13 Pro"]);
     await press("Servicios");
-    await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===2`, "solo servicios");
-    assert.deepEqual(await cards(), ["Cambio de pantalla", "Diagnóstico"]);
+    await waitText("Aún no tienes productos en el inventario.");
     await press("Todos");
-    await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===5`, "todos");
-    checks.push("Category chips filter the grid by GET /inventory/products?categoryId (aria-pressed), «Todos» restores");
+    await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===3`, "todos");
+    checks.push("Category chips filter the grid by GET /inventory/products?categoryId (aria-pressed): «Forros» its product, «Servicios» nothing (F4-7), «Todos» restores");
 
     // Search by model with GET /search («13pro» finds «13 Pro»).
     await search("13pro");
     await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===2`, "búsqueda por modelo");
     assert.deepEqual(await cards(), ["Forro iPhone 13 Pro", "iPhone 13 Pro 128 GB"]);
     await search("");
-    await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===5`, "búsqueda vacía");
+    await waitFor(`document.querySelectorAll('ul[aria-label="Productos"] > li[data-kind]').length===3`, "búsqueda vacía");
     checks.push("Search with GET /inventory/search: «13pro» finds the cards of model «13 Pro»");
 
     // Reader: an exact barcode adds its variant without clicks; an IMEI adds that phone; an unknown code says so.
@@ -270,53 +272,33 @@ try {
     await search("");
     checks.push("Reader: Enter with an exact barcode or SKU adds that variant without clicks (search cleared); an IMEI adds that phone with its IMEI; the same IMEI twice is refused; an unknown code says «Ningún producto coincide con ese código.»");
 
-    // Service: editable price with «Precio de lista $X», any quantity; out-of-range blocked in the browser.
-    await tap("Agregar Cambio de pantalla al ticket");
-    await waitFor(`${inTicket("[data-service-price]")}`, "precio del servicio");
-    assert.ok(norm(await evaluate(`${inTicket("[data-service-price]")}.innerText`)).includes("Precio de lista $ 80.000"));
-    await waitTotal("$ 2.330.000"); await saved();
-    const priceInput = `aside[aria-label="Ticket de la venta"] [data-service-price] input`;
-    await fill(priceInput, "95000");
-    await waitTotal("$ 2.345.000"); await saved();
-    let service = lastSale().lines.find(l => l.sku === "SERV-PANT");
-    assert.deepEqual([service.unitPrice, service.listPrice], ["95000", "80000"], "the server keeps the list price next to the charged one");
-    assert.equal(patches().at(-1).body.lines.find(l => l.inventoryItemId === variantOf(pantalla).id).unitPrice, "95000");
-    assert.ok(patches().every(x => x.body.lines.every(l => l.unitPrice === undefined || l.inventoryItemId === variantOf(pantalla).id)), "only services send unitPrice");
-    await fill(priceInput, "2000000000000");
-    await waitFor(`${inTicket('[data-service-price] [role="alert"]')}`, "error de rango");
-    assert.ok(norm(await evaluate(`${inTicket('[data-service-price] [role="alert"]')}.textContent`)).includes("no puede pasar de"));
-    await fill(priceInput, "95000");
-    for (let n = 0; n < 4; n++) await tap("Agregar una unidad de Cambio de pantalla");
-    await waitTotal("$ 2.725.000"); await saved();
-    service = lastSale().lines.find(l => l.sku === "SERV-PANT");
-    assert.equal(service.quantity, 5, "a service sells in any quantity");
-    checks.push("Service in the ticket: «Precio cobrado» editable with «Precio de lista $ 80.000»; the PATCH sends unitPrice only for the service and the server keeps listPrice 80000 with unitPrice 95000; more than 1e12 shows an error instead of sending; quantity 5 without a stock cap");
+    // F4-7: the code of a service of Inventario does not add it: «Servicio rápido» takes its place.
+    await scan("SERV-PANT");
+    await waitText("Los servicios se registran en Servicio técnico: usa «Servicio rápido».");
+    await waitTotal("$ 2.250.000");
+    await search("");
+    assert.ok(patches().every(x => x.body.lines.every(l => l.unitPrice === undefined)), "no line sends unitPrice any more");
+    checks.push("F4-7: scanning the SKU of a service of Inventario says «Los servicios se registran en Servicio técnico: usa «Servicio rápido».» and adds nothing; no PATCH sends unitPrice");
 
-    // Mixed ticket (product, phone, service): pay and deliver; the service moves no stock.
+    // Mixed ticket (products and a phone): pay and deliver.
     await shot("1440-ticket-mixto");
     await tap("Agregar pago: Efectivo");
     await waitFor(`${inTicket("[data-payment-status]")}?.textContent.includes("Completo")`, "pago completo");
     await click(charge, "Cobrar y entregar");
-    await waitText("Venta entregada · $ 2.725.000");
+    await waitText("Venta entregada · $ 2.250.000");
     const sale = lastSale();
     assert.equal(sale.status, "DELIVERED");
-    assert.deepEqual(sale.lines.map(l => [l.sku, l.quantity]).sort(), [["CARG-20W", 2], ["FOR-13P-MAR", 1], ["FOR-13P-TRA", 1], ["IP13P-128", 1], ["SERV-PANT", 5]]);
+    assert.deepEqual(sale.lines.map(l => [l.sku, l.quantity]).sort(), [["CARG-20W", 2], ["FOR-13P-MAR", 1], ["FOR-13P-TRA", 1], ["IP13P-128", 1]]);
     assert.deepEqual(mutations.filter(x => x.path.endsWith("/confirm")).at(-1).body.units, [{ inventoryItemId: variantOf(iphone).id, unitIds: [units[0].id] }]);
-    assert.equal(units[0].status, "SOLD"); assert.equal(variantOf(pantalla).stock, 0, "a service has no stock");
+    assert.equal(units[0].status, "SOLD");
     assert.equal(byId(items.find(i => i.sku === "FOR-13P-MAR").id).stock, 1);
     await shot("1440-venta-mixta");
-    checks.push("Mixed ticket (forro by design, cargador, iPhone by IMEI, service at an edited price): one confirm with the phone's unit; products and the phone lower stock, the service none");
+    checks.push("Mixed ticket (forro by design, cargador, iPhone by IMEI): one confirm with the phone's unit; products and the phone lower stock");
 
-    // Restore a draft with a service: the list price stays as the note and the charged price in the field.
     await press("Nueva venta"); await waitText("El ticket está vacío");
-    await tap("Agregar Diagnóstico al ticket"); await saved();
-    await fill(priceInput, "15000"); await waitTotal("$ 15.000"); await saved();
-    await command("Page.reload", {});
-    await waitFor(`${inTicket("[data-service-price] input")}?.value==="15.000"`, "precio cobrado restaurado");
-    assert.ok(norm(await evaluate(`${inTicket("[data-service-price]")}.innerText`)).includes("Precio de lista $ 20.000"));
-    checks.push("Reload: the draft restores the service with its charged price in the field and «Precio de lista $ 20.000»");
+    await command("Page.reload", {}); await waitText("El ticket está vacío"); await waitText("Forro iPhone 13 Pro");
 
-    // 375 px: chips, categories and the ticket sheet with the service fit without horizontal overflow.
+    // 375 px: chips, categories and the ticket sheet fit without horizontal overflow.
     await viewport(375);
     await waitFor(`document.querySelector('[data-sell-categories]')`, "categorías en móvil");
     assert.equal(await overflow(), false, "375 px grid");
@@ -330,12 +312,12 @@ try {
     await search("");
     await waitFor(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Ticket ·')&&b.getClientRects().length)`, "barra del ticket");
     await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Ticket ·')&&b.getClientRects().length).click()`);
-    await waitFor(`[...document.querySelectorAll('[role="dialog"] [data-service-price]')].length`, "hoja del ticket con el servicio");
+    await waitFor(`[...document.querySelectorAll('[role="dialog"] [data-ticket-line]')].length===2`, "hoja del ticket");
     assert.equal(await evaluate(`(()=>{const d=document.querySelector('[role="dialog"]');return d.scrollWidth<=d.clientWidth+1})()`), true, "375 px ticket sheet");
     assert.equal(await overflow(), false, "375 px sheet");
-    await waitFor(`document.querySelector('[role="dialog"] [data-ticket-total]')?.textContent.replace(/\\s+/g," ")==="$ 2.140.000"`, "total del servidor en la hoja");
+    await waitFor(`document.querySelector('[role="dialog"] [data-ticket-total]')?.textContent.replace(/\\s+/g," ")==="$ 2.125.000"`, "total del servidor en la hoja");
     await shot("375-ticket-mixto");
-    checks.push("375 px: categories, variant chips and the ticket sheet (service with its list price, product, phone with IMEI) fit without horizontal overflow");
+    checks.push("375 px: categories, variant chips and the ticket sheet (product, phone with IMEI) fit without horizontal overflow");
 
     assert.deepEqual(unknown, [], "no unknown routes");
   });

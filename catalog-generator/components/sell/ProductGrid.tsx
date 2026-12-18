@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { forwardRef, useState } from "react";
-import { AlertTriangle, Ban, Check, ChevronUp, Layers, Link2, Minus, Package, Plus, ScanBarcode, Search, ShoppingCart, Wrench } from "lucide-react";
+import { AlertTriangle, Ban, Check, ChevronUp, Layers, Link2, Minus, Package, Plus, ScanBarcode, Search, ShoppingCart } from "lucide-react";
 import { availability, formatPesos } from "@/lib/pos-ui.mjs";
 import { chipText, groupPrice, groupServesFor, type SellGroup, type SellVariant } from "@/lib/sell-catalog.mjs";
 import { focus } from "./CustomerField";
@@ -39,15 +39,14 @@ function Thumb({ name, size = "lg", url = null }: { name: string; size?: "lg" | 
 }
 export { Thumb };
 
-/** The one availability fact of a variant: «n disponibles», «Quedan n», «Agotado», or «Servicio» (never out of stock). */
+/** The one availability fact of a variant: «n disponibles», «Quedan n» or «Agotado». F4-7: Vender shows no services (SellPanel leaves them out). */
 function Availability({ variant }: { variant: SellVariant }) {
-  if (variant.kind === "SERVICE") return <span data-availability="service" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold text-[#5925DC]"><Wrench aria-hidden="true" className="size-3.5" />Servicio</span>;
   const stock = availability(variant.stock, variant.minimumStock);
   return <span data-availability={stock.tone} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${TONES[stock.tone]}`}>
     {stock.tone === "out" ? <Ban aria-hidden="true" className="size-3.5" /> : stock.tone === "low" ? <AlertTriangle aria-hidden="true" className="size-3.5" /> : <Package aria-hidden="true" className="size-3.5" />}{stock.label}</span>;
 }
-const canSell = (variant: SellVariant, inTicket: number) => variant.price !== null && (variant.kind === "SERVICE" || variant.stock > inTicket);
-const addLabel = (variant: SellVariant) => variant.price === null ? `${variant.name}: sin precio, configúralo en Inventario` : variant.kind !== "SERVICE" && variant.stock <= 0 ? `${variant.name}: agotado` : `Agregar ${variant.name} al ticket`;
+const canSell = (variant: SellVariant, inTicket: number) => variant.price !== null && variant.stock > inTicket;
+const addLabel = (variant: SellVariant) => variant.price === null ? `${variant.name}: sin precio, configúralo en Inventario` : variant.stock <= 0 ? `${variant.name}: agotado` : `Agregar ${variant.name} al ticket`;
 
 /**
  * The grid by reference (I-7, contract 5.1): each card with its photo and price range. A reference with one variant adds it with +
@@ -67,12 +66,12 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
       if (single) {
         const item = single, canAdd = !disabled && canSell(item, inTicket);
         // The ticket asks for more than there is now (another sale took it): the availability fact wins over «En el ticket».
-        const short = item.kind !== "SERVICE" && inTicket > 0 && inTicket > item.stock;
+        const short = inTicket > 0 && inTicket > item.stock;
         return <li key={group.id} data-product={item.sku} data-kind={item.kind} className={`relative flex flex-col gap-2 rounded-3xl border bg-white p-3 shadow-[0_18px_40px_-34px_rgba(1,28,79,0.6)] ${inTicket ? "border-2 border-[var(--vy-blue-600)]" : "border-[var(--vy-border)]"}`}>
           {inTicket > 0 && <span aria-hidden="true" className="absolute right-3 top-3 z-10 grid size-7 place-items-center rounded-full bg-[var(--vy-blue-600)] text-white"><Check className="size-4" /></span>}
           <Thumb name={item.name} url={item.imageUrl} />
           <h3 className="min-w-0 break-words font-semibold leading-snug text-[var(--vy-text)]">{item.name}</h3>
-          <p className="-mt-1 truncate text-xs text-[var(--vy-text-muted)]">{item.kind === "SERVICE" ? "Precio de lista · editable" : `SKU ${item.sku}`}</p>
+          <p className="-mt-1 truncate text-xs text-[var(--vy-text-muted)]">{`SKU ${item.sku}`}</p>
           <ServesFor names={groupServesFor(group)} />
           <div className="mt-auto flex flex-wrap items-end justify-between gap-2">
             <div className="min-w-0 space-y-1">
@@ -101,7 +100,7 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
           <Thumb name={group.name} url={group.imageUrl ?? group.variants.find(v => v.imageUrl)?.imageUrl ?? null} size={expanded ? "sm" : "lg"} />
           <div className="min-w-0 space-y-1">
             <h3 className="min-w-0 break-words font-semibold leading-snug text-[var(--vy-text)]">{group.name}</h3>
-            <p className="text-xs text-[var(--vy-text-muted)]">{group.variants.length} {group.kind === "UNIT" ? "versiones" : "diseños"}{group.kind !== "SERVICE" ? ` · ${stock} disponibles` : ""}</p>
+            <p className="text-xs text-[var(--vy-text-muted)]">{group.variants.length} {group.kind === "UNIT" ? "versiones" : "diseños"}{` · ${stock} disponibles`}</p>
             <p className="text-lg font-bold text-[var(--vy-blue-600)]">{price ?? <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Sin precio</span>}</p>
             {group.variants.some(variant => variant.offerApplied) && <OfferTag />}
             <ServesFor names={groupServesFor(group)} />
@@ -113,13 +112,13 @@ export default function ProductGrid({ groups, quantities, onAdd, onStep, disable
           {expanded ? <><ChevronUp aria-hidden="true" className="size-4" />Cerrar</> : <><Layers aria-hidden="true" className="size-4" />Elegir {group.kind === "UNIT" ? "versión" : "diseño"}</>}</button>
         {expanded && <div role="group" aria-label={`Variantes de ${group.name}`} className="flex flex-wrap gap-2">
           {group.variants.map(variant => { const count = quantities.get(variant.id) ?? 0, can = !disabled && canSell(variant, count);
-            const tone = variant.kind === "SERVICE" || variant.price === null ? "ok" : availability(variant.stock, variant.minimumStock).tone;
+            const tone = variant.price === null ? "ok" : availability(variant.stock, variant.minimumStock).tone;
             return <button key={variant.id} type="button" data-variant-chip={variant.sku} disabled={!can} onClick={() => onAdd(variant)}
-              aria-label={`${addLabel(variant)}${variant.price ? `, ${formatPesos(variant.price)}` : ""}${variant.offerApplied ? `, en oferta${variant.listPrice ? `, precio de lista ${formatPesos(variant.listPrice)}` : ""}` : ""}${variant.kind !== "SERVICE" ? `, ${variant.stock} disponibles` : ""}`}
+              aria-label={`${addLabel(variant)}${variant.price ? `, ${formatPesos(variant.price)}` : ""}${variant.offerApplied ? `, en oferta${variant.listPrice ? `, precio de lista ${formatPesos(variant.listPrice)}` : ""}` : ""}${`, ${variant.stock} disponibles`}`}
               className={`inline-flex min-h-11 max-w-full flex-wrap items-center gap-1.5 rounded-xl border px-3 py-1 text-sm disabled:opacity-50 ${count ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : tone === "out" ? "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]" : tone === "low" ? "border-[#F9DBAF] bg-[#FFF6ED] text-[#B93815]" : "border-[var(--vy-border)] bg-white"} ${focus}`}>
               <span className="font-semibold">{chipText(variant)}</span><span aria-hidden="true">·</span><strong>{variant.price ? formatPesos(variant.price) : "Sin precio"}</strong>
               {variant.offerApplied && variant.price && <><ListPrice listPrice={variant.listPrice} price={variant.price} /><OfferTag /></>}
-              {variant.kind !== "SERVICE" && <><span aria-hidden="true">·</span><span>{variant.stock}<span className="sr-only"> disponibles</span></span></>}
+              <span aria-hidden="true">·</span><span>{variant.stock}<span className="sr-only"> disponibles</span></span>
               {count > 0 && <span className="rounded-full bg-[var(--vy-blue-600)] px-1.5 text-xs font-bold text-white">{count}</span>}</button>; })}
         </div>}
       </li>;

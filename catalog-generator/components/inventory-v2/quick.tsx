@@ -18,8 +18,8 @@ import { VariantList } from "./quick-list";
 import { ModelsField } from "./quick-models";
 
 const COMMON_LABELS: Record<CommonField, string> = { price: "precio", cost: "costo", minimumStock: "stock mínimo", initialStock: "stock inicial" };
-const KIND_OPTIONS = [["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."],
-  ["SERVICE", "Servicio", "Reparaciones o instalaciones: sin existencias."]] as const;
+// F4-7 (D12): no «Servicio» here; a service is a «Servicio rápido» of Vender or an order of Servicio técnico. The ones created before are still read.
+const KIND_OPTIONS = [["QUANTITY", "Por cantidad", "Accesorios y repuestos: cuentas unidades."], ["UNIT", "Por unidad (IMEI)", "Celulares: cada equipo con su IMEI."]] as const;
 const emptyCommon = (kind: Kind): Common => ({ price: "", cost: "", minimumStock: "0", initialStock: "0", warrantyDays: String(defaultWarranty(kind, "NEW")), condition: "NEW" });
 type VariantMode = "list" | "combine";
 const MODE_OPTIONS = [["list", "Lista de variantes", "Una fila por variante, con su código y su stock: forros por modelo, colores…"],
@@ -233,11 +233,12 @@ export function QuickProductSheet({ open, onOpenChange, categories, product = nu
     description={mode === "new" ? "Escribe los valores una vez para todas las variantes y ajusta cada fila antes de guardar." : "Las variantes nuevas copian los valores comunes; después cada una es independiente."}>
     <form {...(mode === "new" ? { "data-new-product": "" } : { "data-add-variants": "" })} onSubmit={event => { event.preventDefault(); submit(); }} className="space-y-5">
       {mode === "new" && <>
-        {!part && <fieldset className="grid gap-2 sm:grid-cols-3"><legend className="mb-1 text-sm font-bold">¿Cómo se controla?</legend>
+        {!part && <fieldset className="grid gap-2 sm:grid-cols-2"><legend className="mb-1 text-sm font-bold">¿Cómo se controla?</legend>
           {KIND_OPTIONS.map(([value, title, hint]) =>
             <label key={value} data-kind-option={value} className={`flex min-h-14 cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm ${kind === value ? "border-[var(--vy-blue-600)] bg-[#E8EFFE]" : "border-[var(--vy-border)] bg-white"}`}>
               <input type="radio" name="new-product-kind" value={value} checked={kind === value} onChange={() => changeKind(value)} className="mt-0.5 size-4" />
               <span><span className="block font-semibold">{title}</span><span className="block text-[var(--vy-text-muted)]">{hint}</span></span></label>)}
+          <p data-service-retired className="text-sm text-[var(--vy-text-muted)] sm:col-span-2">Los servicios se registran en Servicio técnico.</p>
         </fieldset>}
         {part && <p data-part-note className="rounded-2xl bg-[#E8EFFE] p-3 text-sm text-[var(--vy-blue-700)]">Los repuestos se usan en tus órdenes de servicio. No se venden sueltos, no salen en Vender ni en tu tienda, y no llevan precio de venta.</p>}
         <div className="grid gap-3 sm:grid-cols-2">

@@ -260,26 +260,26 @@ try {
       bySku("CARGADOR").offer = { price: "40000", startsOn: day(), endsOn: day(1) }; await go("/dashboard/inventario"); await waitText("Oferta $ 40.000", `${row("Cargador 20 W")} [data-row-offer]`); bySku("CARGADOR").offer = null;
 
       // ---- Vender: «Oferta» and the list price crossed out; a cut is measured against the offer.
-      bySku("SERV-PANTALLA").offer = { price: "70000", startsOn: day(), endsOn: day(1) };
       const phone = width < 1024, root = phone ? "[role=dialog]" : 'aside[aria-label="Ticket de la venta"]', line = sku => `${root} [data-ticket-line="${sku}"]`, chip = '[data-variant-chip="FORRO-TR"]';
       const openTicket = async () => { if (!phone) return; const ticket = `[...document.querySelectorAll('button')].find(b=>b.getClientRects().length&&/^Ver ticket|^Ticket|Cobrar/.test(b.innerText.trim())&&!b.closest('[role=dialog]'))`; await waitFor(ticket, "abrir el ticket"); await evaluate(`${ticket}.click()`); };
       await go("/dashboard/ventas"); await press(`[data-product-group="${named("Forro iPhone 13 Pro").id}"] [data-open-variants]`);
       await waitText("$ 42.000", chip); await waitText("Oferta", chip); await waitText("$ 50.000", `${chip} s`); assert.equal(await exists('[data-variant-chip="FORRO-MN"] [data-offer-tag]'), false);
       await fits("sell"); await shot(`${width}-vender-productos`, chip);
-      await press(chip); await press('[data-product="CARGADOR"] button'); await press('[data-product="SERV-PANTALLA"] button'); await openTicket();
-      await waitText("$ 157.000", `${root} [data-ticket-total]`); // 42.000 + 45.000 + 70.000
+      await press(chip); await press('[data-product="CARGADOR"] button'); await openTicket();
+      await waitText("$ 87.000", `${root} [data-ticket-total]`); // 42.000 + 45.000 (F4-7: Vender shows no services)
+      assert.equal(await exists('[data-product="SERV-PANTALLA"]'), false, "no service card in Vender");
       await waitText("$ 42.000 c/u", line("FORRO-TR")); await waitText("Oferta", line("FORRO-TR")); await waitText("$ 50.000", `${line("FORRO-TR")} s`);
-      assert.equal(await exists(`${line("CARGADOR")} [data-offer-tag]`), false); await waitText("Precio de oferta $ 70.000", line("SERV-PANTALLA")); await waitText("$ 80.000", `${line("SERV-PANTALLA")} s`);
+      assert.equal(await exists(`${line("CARGADOR")} [data-offer-tag]`), false);
       await fits("ticket"); await shot(`${width}-vender-oferta`, line("FORRO-TR"));
       const editor = `${line("FORRO-TR")} [data-price-editor]`;
       await press(`${line("FORRO-TR")} [data-price-button]`); await waitText("Precio de oferta $ 42.000 · de lista $ 50.000", editor);
       await fill(`${editor} input`, "45000"); await press(`${line("FORRO-TR")} [data-cut-apply]`); await waitText("no puede ser mayor que el de oferta ($ 42.000)", editor);
       await fill(`${editor} input`, "40000"); await press(`${line("FORRO-TR")} [data-reason-chip=NEGOTIATION]`); await press(`${line("FORRO-TR")} [data-cut-apply]`);
-      await waitText("$ 42.000 → $ 40.000 · rebaja $ 2.000", line("FORRO-TR")); await waitText("$ 155.000", `${root} [data-ticket-total]`);
+      await waitText("$ 42.000 → $ 40.000 · rebaja $ 2.000", line("FORRO-TR")); await waitText("$ 85.000", `${root} [data-ticket-total]`);
       await waitFor(`document.querySelector(${js(`${root} [data-draft-state]`)})?.dataset.draftState==='saved'`, "borrador guardado");
       // A saved ticket keeps its labels after a reload.
       await go("/dashboard/ventas"); await waitText("Cargador 20 W"); await openTicket(); await waitText("rebaja $ 2.000", line("FORRO-TR")); await waitText("Oferta", line("FORRO-TR")); await waitText("$ 50.000", `${line("FORRO-TR")} s`);
-      checks.push(`${width}: Vender labels the offer and crosses out the list price (product, service, restored ticket); the cut is measured against the offer`);
+      checks.push(`${width}: Vender labels the offer and crosses out the list price (product, restored ticket; no service card since F4-7); the cut is measured against the offer`);
 
       // ---- Pedidos: the sale keeps the price of the order.
       await go("/dashboard/ventas/pedidos"); await pressText("Convertir a venta"); await waitText("Se respeta el precio del pedido, el que vio el cliente."); await pressText("Confirmar conversión");

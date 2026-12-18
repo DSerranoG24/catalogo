@@ -777,30 +777,26 @@ try {
     assert.deepEqual([mate13.cost, mate13.minimumStock, mate13.termsVersion, mate14.termsVersion, mate13.price], ["4500", 8, 2, 2, "16000"]);
     checks.push("I-8b bulk edit «Editar precio, costo o mínimo»: price empty (unchanged), cost 4.500 and minimum 8 with a preview per column; POST /inventory/prices without change, with expectedDataVersion per variant; each variant a new terms version; «Cambios guardados en 2 variantes.»");
 
-    // 9c. I-7 and I-8b: a service (kind SERVICE): no stock and no minimum; the «Servicios» chip lists it.
+    // 9c. F4-7: «Nuevo producto» no longer offers «Servicio» (services are registered in Servicio técnico). One created before is still read.
     await click(`document.querySelector('[data-new-product-open]')`, "Agregar producto");
-    await waitFor(`document.querySelector('[data-kind-option="SERVICE"]')`, "opción Servicio");
-    await click(`document.querySelector('[data-kind-option="SERVICE"] input')`, "Servicio");
-    await waitText("Un servicio no lleva existencias ni stock mínimo.");
-    assert.equal(await evaluate(`Boolean(document.querySelector('#common-minimum, #common-initial, #list-0-initialStock, #list-0-minimumStock'))`), false, "no stock fields for a service");
-    await fill("#new-product-name", "Cambio de pantalla"); await fill("#common-price", "80000");
-    // I-9: a list without names is the product with one variant, without attributes; its automatic code shows in the empty cell.
-    await waitFor(`document.querySelector('#list-0-sku')?.dataset.suggested==="CAMDEPA"&&document.querySelector('#list-0-sku').value===""&&document.querySelector('[data-list-single]')`, "SKU sugerido del servicio");
-    await waitText("Se crea 1 variante, sin existencias.");
-    await click(`document.querySelector('[data-submit-product]')`, "Crear producto");
+    await waitFor(`document.querySelector('[data-service-retired]')`, "aviso de servicios");
+    assert.equal((await evaluate(`document.querySelector('[data-service-retired]').textContent`)).replace(/\s+/g, " ").trim(), "Los servicios se registran en Servicio técnico.");
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-kind-option]')].map(o=>o.dataset.kindOption)`), ["QUANTITY", "UNIT"], "no «Servicio» option");
+    await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await waitFor(`!document.querySelector('[data-new-product]')`, "alta cerrada");
+    const oldService = product("Cambio de pantalla", { kind: "SERVICE" }); item(oldService, "CAMDEPA", { price: "80000" });
+    await click(`document.querySelector('[data-chip="services"]')`, "chip Servicios");
+    await waitFor(`[...document.querySelectorAll('[data-product-row] button')].some(b=>b.textContent.trim()==="Cambio de pantalla")`, "servicio anterior en la lista");
+    await click(`[...document.querySelectorAll('[data-product-row] button')].find(b=>b.textContent.trim()==="Cambio de pantalla")`, "Cambio de pantalla");
     await waitFor(`${panel}?.querySelector('#inventory-product-title')?.textContent==="Cambio de pantalla"`, "ficha del servicio");
-    const serviceBody = last("/products/quick").body;
-    assert.deepEqual([serviceBody.product.kind, serviceBody.variants[0].attributes, serviceBody.variants[0].minimumStock, serviceBody.variants[0].initialStock, serviceBody.variants[0].price], ["SERVICE", [], 0, 0, "80000"]);
-    await waitText("Producto creado con 1 variante. Ya aparece en Vender con su precio de lista.");
     await tab("Existencias");
     await waitFor(`${panel}.querySelector('[data-service-stock]')`, "un servicio no lleva existencias");
     assert.equal(await evaluate(`Boolean(${panel}.querySelector('[data-movement-form], [data-quick]'))`), false, "no stock actions for a service");
-    await click(`document.querySelector('[data-chip="services"]')`, "chip Servicios");
     await waitFor(`document.querySelectorAll('[data-product-row]').length===1`, "solo el servicio");
     const serviceRow = (await evaluate(`document.querySelector('[data-product-row]').innerText`)).replace(/\s+/g, " ");
     assert.ok(serviceRow.includes("Sin existencias") && serviceRow.includes("Servicio") && !serviceRow.includes("Agotado"), serviceRow);
     await click(`document.querySelector('[data-chip="all"]')`, "chip Todos");
-    checks.push("I-7 with the I-8b form: «Servicio» hides minimum and initial stock, one row without attributes (SKU CAMDEPA suggested) and kind SERVICE with the list price; its Existencias tab says it has no stock; the «Servicios» chip lists it with «Sin existencias», never «Agotado»");
+    checks.push("F4-7: «Nuevo producto» offers «Por cantidad» and «Por unidad (IMEI)» only, with «Los servicios se registran en Servicio técnico.»; a service created before is listed by the «Servicios» chip with «Sin existencias», never «Agotado», and its Existencias tab says it has no stock");
 
     // 10. Group three products into one reference, with a compatibility conflict.
     await click(button("Cerrar la ficha del producto") + `??document.querySelector('[aria-label="Cerrar la ficha del producto"]')`, "Cerrar");

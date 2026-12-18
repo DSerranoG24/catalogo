@@ -7,15 +7,15 @@ import { cutFields, lineCut, sameCut, type DiscountReasonCode, type TicketCut } 
 
 /**
  * I-5b: `kind` (UNIT asks for its phones) and the phones chosen for the line; neither is part of the server draft.
- * I-7: a SERVICE line's `price` is its list price and `chargedPrice` the price typed in the ticket (sent as unitPrice).
+ * F4-7: no SERVICE lines any more (their editable price of I-7 was retired): a quick service is charged apart, see SellPanel.
  * V-1: a product line's `cut` (final price and reason) is sent as finalUnitPrice and discountReason; `unitDiscount` stays "0" except
  * on a draft saved before V-1 with a discount and no reason, which keeps it as it was.
  * C-5: `price` is the price of today; `offerApplied` says it is an offer and `listPrice` is only shown crossed out. Neither is sent.
  */
-export type TicketLine = { itemId: string; name: string; sku: string; price: string; quantity: number; unitDiscount: string; kind?: string; chargedPrice?: string;
+export type TicketLine = { itemId: string; name: string; sku: string; price: string; quantity: number; unitDiscount: string; kind?: string;
   offerApplied?: boolean; listPrice?: string | null; cut?: TicketCut; imageUrl?: string | null; units?: { id: string; imei1: string; condition: string }[] };
 export type TicketCustomer = { id: string; fullName: string; phone: string };
-type Wanted = { lines: { inventoryItemId: string; quantity: number; unitDiscount?: string; unitPrice?: string; finalUnitPrice?: string; discountReason?: string; discountReasonCode?: string }[];
+type Wanted = { lines: { inventoryItemId: string; quantity: number; unitDiscount?: string; finalUnitPrice?: string; discountReason?: string; discountReasonCode?: string }[];
   customerId: string | null };
 export type DraftState = "empty" | "saving" | "saved" | "error";
 
@@ -28,11 +28,10 @@ function draftFromUrl() {
   return id && UUID.test(id) ? id : null;
 }
 const wantedOf = (lines: TicketLine[], customer: TicketCustomer | null): Wanted =>
-  ({ lines: lines.map(line => ({ inventoryItemId: line.itemId, quantity: line.quantity, ...(line.kind === "SERVICE" ? { unitDiscount: line.unitDiscount } : cutFields(line)),
-    ...(line.kind === "SERVICE" && line.chargedPrice !== undefined ? { unitPrice: line.chargedPrice } : {}) })), customerId: customer?.id ?? null });
+  ({ lines: lines.map(line => ({ inventoryItemId: line.itemId, quantity: line.quantity, ...cutFields(line) })), customerId: customer?.id ?? null });
 const sameLines = (sale: Sale, wanted: Wanted) => sale.lines.length === wanted.lines.length && wanted.lines.every(line => {
   const saved = sale.lines.find(row => row.inventoryItemId === line.inventoryItemId);
-  return saved && saved.quantity === line.quantity && sameCut(saved, line) && (line.unitPrice === undefined || saved.unitPrice === line.unitPrice);
+  return saved && saved.quantity === line.quantity && sameCut(saved, line);
 });
 /** True when the saved draft is exactly the ticket on screen: only then are its totals shown as valid. */
 export const isSynced = (sale: Sale | null, lines: TicketLine[], customer: TicketCustomer | null) =>
@@ -81,14 +80,13 @@ export function useSellDraft() {
     apiRequest<unknown>(`/sales/${encodeURIComponent(id)}`).then(reply).then(found => {
       if (!active) return;
       const products = found.lines.flatMap(line => line.inventoryItemId ? [{ ...line, inventoryItemId: line.inventoryItemId }] : []);
-      if (found.status !== "DRAFT" || products.length !== found.lines.length) { localStorage.removeItem(STORAGE_KEY); return; }
+      // F4-7: a draft with a service of Inventario (I-7, a line with its list price) is no longer opened here: it stays in Historial.
+      if (found.status !== "DRAFT" || products.length !== found.lines.length || found.lines.some(line => line.listPrice != null)) { localStorage.removeItem(STORAGE_KEY); return; }
       adopt(found);
-      // A line with a list price is a service (I-7): its list price stays as the reference and the saved price is the charged one.
       // V-1: a product line's cut comes back with its reason; one saved before V-1 (no reason) keeps its discount until it is edited.
       setLines(products.map(line => { const cut = lineCut(line);
         return { itemId: line.inventoryItemId, name: line.itemName, sku: line.sku, quantity: line.quantity, offerApplied: line.offerApplied ?? false,
-          ...(line.listPrice != null ? { kind: "SERVICE", price: line.listPrice, chargedPrice: line.unitPrice, unitDiscount: line.unitDiscount }
-            : cut?.reason ? { price: line.unitPrice, unitDiscount: "0", cut: { finalPrice: cut.finalPrice, reason: cut.reason, reasonCode: (cut.reasonCode ?? "OTHER") as DiscountReasonCode } }
+          ...(cut?.reason ? { price: line.unitPrice, unitDiscount: "0", cut: { finalPrice: cut.finalPrice, reason: cut.reason, reasonCode: (cut.reasonCode ?? "OTHER") as DiscountReasonCode } }
             : { price: line.unitPrice, unitDiscount: line.unitDiscount }) }; }));
       setCustomer(found.customerId && found.customer ? { id: found.customerId, fullName: found.customer.fullName, phone: found.customer.phone ?? "" } : null);
       setState(found.lines.length ? "saved" : "empty");

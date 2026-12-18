@@ -102,6 +102,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 - Las existentes se **archivan**: no se borran y el historial de ventas queda intacto.
 - En Vender, el botón de servicios se reemplaza por **«Servicio rápido»**, que crea y cobra una orden `QUICK` en el mismo flujo.
 - El diagnóstico F4-0 cuenta cuántos servicios hay y si alguno tiene ventas, para planear el cambio sin romper reportes.
+- **Hecho en F4-7 ([23](#23-f4-7-servicio-rápido-en-vender-y-cierre-de-f4)):** la API, el alta rápida y el Excel rechazan el tipo «Servicio» con «Los servicios se registran en Servicio técnico». No se archivó nada automáticamente: producción tenía 0 referencias de servicio (dato del dueño, 15/12/2026), y una que exista se sigue leyendo y se archiva a mano.
 
 ## 10. Integración
 
@@ -140,8 +141,8 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | F4-4 | Interfaz R4 y comprobantes (PDF y WhatsApp) | No |
 | F4-5 | Cobro al entregar, abonos, fiado opcional y Cartera; utilidad del taller; corregir la marca y el modelo del equipo, con su evento de antes y después; guardar la decisión «quedó instalado» de cada repuesto | Sí |
 | F4-6 | Colega, garantía, recordatorios, abandono, «Pasar a inventario» y productos del inventario en la orden (decisión del dueño, 17/12/2026) | Sí |
-| F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender | No |
-| F4-8 | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3) | Posible |
+| F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender. **Hecha** ([23](#23-f4-7-servicio-rápido-en-vender-y-cierre-de-f4)) | No |
+| ~~F4-8~~ | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3). **Absorbida:** cada fase metió sus tablas en la privacidad, como exige `Agents.md` ([diagnóstico F4-0](f4-diagnostico.md)) | — |
 
 ## 14. Criterios de salida
 
@@ -152,6 +153,8 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 - Los equipos sin recoger generan recordatorios y, a los 90 días, se pueden pasar a inventario.
 - No queda ningún producto de tipo servicio activo en Inventario y el historial sigue intacto.
 - El cierre de cuenta y «Anonimizar cliente» limpian los datos de las órdenes.
+
+Resultado de cada criterio al cerrar F4: [23.7](#237-criterios-de-salida-de-la-sección-14).
 
 ## 15. Fuera de este bloque
 
@@ -555,3 +558,104 @@ Todas llevan `operationId` y versión, y siguen el orden de bloqueo de `Agents.m
 - Los recordatorios no se envían solos (F3).
 - Un producto agregado sale del stock aunque la orden tarde semanas en entregarse: es la decisión del dueño, no una reserva.
 - «Servicio rápido» en Vender y bloquear el tipo Servicio: F4-7. Arqueo: F5.
+
+## 23. F4-7: «Servicio rápido» en Vender y cierre de F4
+
+Rama `f4-7` sobre `main` (`d3f733c`), **sin migración**. Aplica D12 (sección 9) y cierra F4.
+
+### 23.1 Cómo se cobra un servicio rápido junto a productos
+
+- En Vender, el botón **«Servicio rápido»** abre una ventana corta: qué se hace, precio, cliente y equipo (marca y modelo, opcional). El cliente es el mismo del ticket: es opcional, pero el fiado lo exige.
+- El servicio no es una línea del borrador. Queda en el ticket como «Servicio rápido» y su precio se suma al total que se ve; el servidor vuelve a calcular todo al cobrar.
+- **Una sola llamada idempotente:** `POST /api/service-orders/quick-sale`. Dentro de una transacción, con el orden de bloqueo de `Agents.md`:
+  1. Crea la orden `QUICK`.
+  2. Si el ticket tiene productos, llega `draft` con `{saleId, expectedVersion}`. Bloquea ese borrador después del cliente y comprueba tres cosas: que siga en `DRAFT`, que tenga esa versión y que no tenga otro cliente.
+  3. Cada línea del borrador pasa a la orden como producto «Cobrar» de F4-6, con el precio que tenía y su rebaja con motivo.
+  4. Entrega la orden y la cobra con el cobro de F4-5. Ese cobro **convierte el borrador** (`DRAFT → DELIVERED`, transición que la base ya permite) en la venta de la orden, en lugar de crear otra.
+- **Resultado:** una sola venta con la línea del servicio (`serviceOrderId`) y las de los productos (`serviceCostId`). Se cobra todo junto con los pagos mixtos, el saldo a favor y el fiado de Ventas. No queda ningún borrador suelto.
+- **No hizo falta cambiar el modelo de la venta.** Crear otra venta habría dejado el borrador sin poder cancelarse: la base no permite `DRAFT → CANCELLED`. Mezclar el servicio con líneas que no son de la orden lo impide el disparador `sale_line_service_order`.
+
+### 23.2 Reglas y rechazos
+
+| Caso | Respuesta |
+|---|---|
+| El ticket cambió, ya se cobró o tiene otro cliente | 409 `SERVICE_QUICK_DRAFT_CHANGED`: el panel guarda el ticket otra vez y pide revisar el total |
+| El borrador viene de un pedido del catálogo | 409 `SERVICE_QUICK_DRAFT_ORDER`: se cobra en Vender y el servicio aparte |
+| Una línea es un servicio de Inventario (I-7) | 409 `SERVICE_QUICK_DRAFT_SERVICE` |
+| Un celular con IMEI en el ticket | El panel no deja cobrar («Un celular con IMEI no se cobra junto a un servicio rápido…»), también en un borrador restaurado. La API responde 409 `SERVICE_PRODUCT_UNIT` |
+| Borrador de otra cuenta o inexistente | 404 `SALE_NOT_FOUND` |
+| Fiado | Sigue el ajuste `allowCredit` de Servicio técnico (`SERVICE_CREDIT_DISABLED`) y exige cliente (`CUSTOMER_REQUIRED_FOR_CREDIT`); el plazo y el cupo son los de Ventas |
+| Pagos incompletos | 409 `SALE_BALANCE_DUE`; nada queda escrito |
+| Misma operación repetida | La misma respuesta con `idempotent: true`; con otro cuerpo, `IDEMPOTENCY_CONFLICT` |
+
+- Con un servicio en el ticket no hay «Guardar borrador» ni «Confirmar, entregar después»: se cobra y se entrega ahora. Los avisos de pago ya no sugieren «entregar después».
+- El recibo `SERVICE_QUICK_SALE` guarda ids, estado y versión, sin datos personales. No hay tablas ni columnas nuevas, así que la privacidad no cambia.
+- La venta queda en Cartera e Historial con el número OS-. Cartera reconoce la venta de una orden por su línea de servicio, no por la primera línea: las líneas no tienen orden y ahora la venta puede llevar productos.
+
+### 23.3 Inventario
+
+- `POST /inventory/products`, `POST /inventory/products/quick` y el Excel rechazan `SERVICE` con 409 `SERVICE_KIND_RETIRED`: «Los servicios se registran en Servicio técnico.»
+- El alta rápida ya no ofrece «Servicio» y muestra ese mismo texto.
+- Las referencias de servicio que ya existan se siguen leyendo (chip «Servicios», ficha) y se archivan como cualquier otra.
+
+### 23.4 Qué se retiró de Vender
+
+- Las tarjetas de servicios de Inventario y el precio editable de I-7: «Precio cobrado (c/u)», `chargedPrice` y el `unitPrice` del borrador.
+- Escanear el código de un servicio ya no lo agrega: avisa que se use «Servicio rápido».
+- Un borrador guardado con una línea de servicio de I-7 ya no se abre en Vender; sigue en Historial.
+- **Lo que se mantiene:**
+  - La API sigue aceptando líneas de servicio de I-7, para que un panel anterior funcione mientras se publica.
+  - Las ventas antiguas con servicios se siguen leyendo, en el detalle y en la lista.
+  - `servicePrice` sigue en uso: valida el precio del servicio rápido.
+
+### 23.5 Versiones mezcladas durante el despliegue
+
+- **API nueva con panel anterior:**
+  - Vender sigue igual.
+  - Crear un servicio en Inventario devuelve el mensaje en español.
+  - En producción no hay servicios, así que no hay tarjetas que vender.
+- **Panel nuevo con API anterior:**
+  - «Servicio rápido» recibe 404 y el ticket dice «Esto se está publicando. Inténtalo de nuevo en unos minutos.»
+  - No se cobra ni se crea nada.
+  - El resto de Vender funciona.
+
+### 23.6 Pruebas
+
+- `test:quick-service-postgres` (9 comprobaciones por HTTP):
+  - Servicio solo sin cliente.
+  - Equipo por nombre.
+  - Servicio junto a productos con rebaja.
+  - Tickets rechazados (cambiado, de otra cuenta, de un pedido, con celular o con servicio antiguo).
+  - Fiado.
+  - Idempotencia.
+  - Rechazo en Inventario y Excel.
+  - Venta antigua legible.
+  - Recibos sin datos personales y stock cuadrado.
+- `test:service-extras-postgres` añade «Decision 2»: el anticipo de una orden abandonada se devuelve con «Devolver saldo a favor» de Cartera.
+- En el panel, `test:quick-sell-browser` (6 recorridos con panel, API y PostgreSQL reales, a 1440 y 375 px; `SERVICE_SHOTS=<carpeta>` guarda las capturas):
+  - Solo, con doble clic.
+  - Con productos.
+  - Con celular.
+  - Fiado con el cliente del ticket.
+  - Móvil.
+  - Venta antigua en Historial.
+- `test:sell-v2-browser` y `test:inventory-browser` se ajustaron a lo retirado.
+
+### 23.7 Criterios de salida de la sección 14
+
+| Criterio | Resultado | Dónde se comprueba |
+|---|---|---|
+| Recibir, diagnosticar, presupuestar, aprobar, reparar con repuestos, entregar y cobrar, con PDF y WhatsApp | Cumple (F4-2 a F4-6) | `test:service-orders-postgres`, `test:spare-parts-postgres`, `test:service-charges-postgres`, `test:service-browser`, `test:service-extras-browser` |
+| El total respeta la regla del diagnóstico (D2) | Cumple | `test:service-orders-postgres` |
+| Los repuestos se descuentan y su costo aparece en la ganancia | Cumple | `test:spare-parts-postgres`, `test:service-charges-postgres` («Ganancia del mes») |
+| Un servicio rápido se cobra en un paso desde Servicio técnico o desde Vender | Cumple. En Servicio técnico es un paso para el dueño (F4-5: guardar y cobrar en la misma ventana, dos llamadas). En Vender es una sola operación idempotente | `test:service-browser`, `test:quick-service-postgres`, `test:quick-sell-browser` |
+| Recordatorios y, a los 90 días, pasar a inventario | Cumple (F4-6) | `test:service-extras-postgres`, `test:service-extras-browser` |
+| Ningún producto de tipo servicio activo en Inventario y el historial intacto | Cumple en producción (0 servicios, dato del dueño del 15/12/2026) y ya no se pueden crear. Una cuenta que tuviera alguno lo conserva legible hasta archivarlo a mano | `test:quick-service-postgres`, `test:quick-sell-browser` |
+| El cierre de cuenta y «Anonimizar cliente» limpian las órdenes | Cumple: cada fase metió sus tablas en la privacidad (F4-8 absorbida) | `test:s-3-migration-postgres`, `test:f4-6-migration-postgres`, `test:service-extras-postgres` |
+
+### 23.8 Límites
+
+- Un ticket lleva un servicio rápido. Si se recarga la página antes de cobrar, el servicio se pierde (los productos siguen en el borrador). Se vuelve a agregar.
+- Con un celular con IMEI, el servicio se cobra aparte.
+- El servicio rápido de Vender no pide días de garantía. Si hacen falta, se usa el servicio rápido de Servicio técnico.
+- Un servicio de precio $ 0 no se cobra desde Vender.

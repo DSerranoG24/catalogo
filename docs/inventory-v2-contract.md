@@ -99,6 +99,7 @@ Nombre visible de la variante: nombre de la referencia + atributos, p. ej. «For
 - Toda transición de unidad crea un evento inmutable (de, a, motivo, venta u operación, actor).
 
 ### 3.5 Servicio (tipo `SERVICE`)
+> **Retirado en F4-7 (D12):** ya no se crea en la API, el alta rápida ni el Excel (409 `SERVICE_KIND_RETIRED`, «Los servicios se registran en Servicio técnico.») y Vender no lo muestra; un servicio se cobra como «Servicio rápido» ([contrato de Servicio técnico, 23](service-contract.md#23-f4-7-servicio-rápido-en-vender-y-cierre-de-f4)). Los que existan se leen y se archivan; las ventas antiguas no cambian. Lo que sigue describe I-7.
 - Sin stock, sin movimientos, nunca agotado.
 - Tiene **precio de lista** en sus términos comerciales. En Vender el precio de la línea es editable (1.2 #3): la línea guarda el precio de lista copiado y el cobrado. El descuento sigue funcionando igual.
 - Al confirmar, la línea de servicio se salta bloqueo de stock, comprobación y movimientos.
