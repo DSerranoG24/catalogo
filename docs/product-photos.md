@@ -1,6 +1,6 @@
 # Fotos de productos
 
-## P-2: fotos en Cloudflare R2 (rama `p-2`, sin publicar, sin migración)
+## P-2: fotos en Cloudflare R2 (en `main`, sin migración)
 
 Las fotos pasan de Supabase Storage a Cloudflare R2, que no cobra por enviarlas. Todo el código usa una interfaz de almacenamiento; solo los archivos de [services/storage](../catalog-api/src/services/storage/types.ts) hablan con un proveedor. Pasos del dueño: [runbook](despliegue-p-2.md).
 
@@ -47,7 +47,7 @@ Ninguna prueba se conecta a Cloudflare: la primera subida real es la comprobaci�
 
 ---
 
-## P-1: fotos ligeras (rama `p-1`, sin publicar, sin migración)
+## P-1: fotos ligeras (en `main`, sin migración)
 
 Supabase restringió el proyecto por pasar los 5 GB de egress del mes. Causas: fotos de 1,2 MB en promedio mostradas en recuadros de 50 a 200 px, y una URL firmada distinta en cada respuesta, así que el navegador volvía a descargar todo en cada visita.
 
@@ -86,7 +86,7 @@ En Catálogo, la vista previa carga al bajar: en esta medición parte de ella ca
 
 ### Fotos anteriores a P-1
 
-Las reduce el script de P-2 al copiarlas a R2: [despliegue de P-2](despliegue-p-2.md#4-copiar-las-fotos-anteriores-1-de-enero-de-2027-o-después).
+Las reduce el script de P-2 al copiarlas a R2: [despliegue de P-2](despliegue-p-2.md#4-copiar-las-fotos-anteriores).
 
 ### Pruebas
 

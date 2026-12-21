@@ -199,7 +199,7 @@ En la propia orden (`deviceImei`, `deviceSerial`), **sin unicidad**: el mismo eq
 
 **Se reutiliza el mecanismo de inventario**, con tabla y carpeta propias: `service_order_photos` y `<cuenta>/service/<orden>/<archivo>`.
 
-- **Actualización (P-2, 15/12/2026):** las fotos nuevas de `<cuenta>/service/…` van al bucket privado `vitrinaya-private` de Cloudflare R2, con enlaces de 10 minutos como máximo. F4-2 usa `newFileId`, `uploadInventoryImage` y `createPrivatePhotoUrls` ([fotos de productos, P-2](product-photos.md#p-2-fotos-en-cloudflare-r2-rama-p-2-sin-publicar-sin-migración)). Los dos puntos siguientes describen cómo era antes.
+- **Actualización (P-2, 15/12/2026):** las fotos nuevas de `<cuenta>/service/…` van al bucket privado `vitrinaya-private` de Cloudflare R2, con enlaces de 10 minutos como máximo. F4-2 usa `newFileId`, `uploadInventoryImage` y `createPrivatePhotoUrls` ([fotos de productos, P-2](product-photos.md#p-2-fotos-en-cloudflare-r2-en-main-sin-migración)). Los dos puntos siguientes describen cómo era antes.
 - **Bucket.** La aplicación usa uno solo, `product-images`, siempre con enlaces firmados o lectura autenticada. Según el código, se trata como privado, pero eso solo lo confirma Supabase: consulta 9, esperado `public = false`. **Si sale `true`, hay que parar**: ningún dato de clientes debería ir allí.
 - No hace falta un segundo bucket. La cola de limpieza rechaza cualquier otro ([product-image-cleanup-worker.ts:16](../catalog-api/src/services/product-image-cleanup-worker.ts#L16)) y el cierre de cuenta recorre solo este.
 - **Enlaces:** 10 minutos. El valor por defecto es 1 hora. Solo para quien abre la orden.

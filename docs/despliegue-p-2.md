@@ -1,18 +1,19 @@
 # Despliegue de P-2: fotos en Cloudflare R2
 
-P-2 guarda las fotos en Cloudflare R2. Supabase queda solo para la base de datos. El diseño está en [fotos de productos](product-photos.md#p-2-fotos-en-cloudflare-r2-rama-p-2-sin-publicar-sin-migración).
+P-2 guarda las fotos en Cloudflare R2. Supabase queda solo para la base de datos. El diseño está en [fotos de productos](product-photos.md#p-2-fotos-en-cloudflare-r2-en-main-sin-migración).
 
-| Rama | Migración de la base | Estado |
+| Fase | Migración de la base | Estado |
 | --- | --- | --- |
-| `p-2` sobre `p-1` | Ninguna | Sin publicar. Incluye P-1: se publican juntas |
+| P-1 y P-2 | Ninguna | En `main` desde el 15/12/2026 (`0619083`); pasos 1 a 3 hechos |
+| P-3: registro de rutas, `--deshacer` y confirmación «BORRAR» | Ninguna | En la rama `p-3`. Publícala antes del paso 4 |
 
 | Cuándo | Qué haces |
 | --- | --- |
-| Ahora | Pasos 1 a 3: token, variables y publicación. Las fotos **nuevas** van a R2 y se ven de inmediato |
-| Desde el 1 de enero de 2027, cuando Supabase levante la restricción | Paso 4: copiar las fotos anteriores a R2 |
+| Hecho | Pasos 1 a 3: token, variables y publicación. Las fotos **nuevas** ya van a R2 |
+| Ya: Supabase está en el plan Pro y no tiene restricción desde el 21/12/2026 | Paso 4: copiar las fotos anteriores a R2 |
 | Después de unos días con la tienda bien | Paso 5: borrar las originales de Supabase |
 
-Hasta el paso 4, las fotos anteriores siguen sin verse: están en Supabase, que no las entrega. La tienda y el panel abren con normalidad sin ellas.
+Hasta el paso 4, las fotos anteriores siguen en Supabase. El plan Pro las entrega de nuevo, así que se ven.
 
 Este documento no autoriza a ningún agente a ejecutarlo: lo ejecuta el dueño.
 
@@ -63,7 +64,7 @@ Comprueba:
 
 Si una foto no se puede subir, revisa el token (permiso y buckets) y las siete variables.
 
-## 4. Copiar las fotos anteriores (1 de enero de 2027 o después)
+## 4. Copiar las fotos anteriores
 
 El script sustituye al de P-1: en el mismo paso reduce la foto, crea la miniatura y la copia a R2.
 
@@ -75,16 +76,24 @@ El script sustituye al de P-1: en el mismo paso reduce la foto, crea la miniatur
 | El archivo no existe o la ruta no se reconoce | No la toca y lo dice |
 
 - Cambia la fila **solo después** de comprobar que la foto y la miniatura están en R2 con el tamaño correcto.
+- Antes de cambiar la fila anota la ruta antigua y la nueva en `rutas-fotos-r2.jsonl`, en la carpeta que indicas con `--registro`. Con ese archivo, `--deshacer` vuelve a las originales mientras sigan en Supabase. Solo tiene rutas, nunca nombres, precios ni claves.
 - **No borra nada de Supabase.**
 - Si se corta, repite el mismo comando: sigue donde iba.
-- Gasta egress de Supabase una sola vez: unos 140 MB con las fotos de hoy.
+- Gasta egress de Supabase una sola vez: lo que pesan las originales; el ensayo lo calcula.
 - No lee archivos `.env` ni muestra claves, direcciones o cuentas.
 
 ### Antes de empezar
 
-1. Supabase ya levantó la restricción: las fotos anteriores se ven otra vez en el panel.
-2. Los pasos 1 a 3 están hechos y comprobados.
-3. En tu equipo, el repositorio está en la versión publicada. Desde la raíz:
+1. Las fotos anteriores se ven en el panel (Supabase ya no tiene restricción).
+2. Los pasos 1 a 3 están hechos y en Render está `STORAGE_PROVIDER=r2`.
+3. Las fotos de **Servicio técnico** ya están todas en R2, porque el script no las mueve. En el SQL Editor de Supabase (solo lee), el resultado debe ser 0. Si no, detente:
+
+   ```sql
+   SELECT count(*) FROM service_order_photos WHERE "storagePath" !~ '/[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-';
+   ```
+
+4. Elige la carpeta del registro, fuera del repositorio y sin sincronizar con la nube, por ejemplo `C:\Respaldos\vitrinaya\fotos`. El script la crea y se niega a usar una dentro de un repositorio.
+5. En tu equipo, el repositorio está en `main`, ya con P-3. Desde la raíz:
 
    ```powershell
    cd catalog-generator; npm.cmd ci
@@ -92,7 +101,9 @@ El script sustituye al de P-1: en el mismo paso reduce la foto, crea la miniatur
    ```
 
    La primera línea instala `sharp`, que el script toma del panel.
-4. Haz el volcado de la base con los pasos 2.1 a 2.4 del [runbook de Ventas](despliegue-2026-11-ventas.md#22-abrir-la-powershell-dedicada-y-leer-la-url-sin-eco).
+6. Haz una copia de la base. Con las [copias automáticas](respaldo.md), ejecuta `respaldar` y `verificar` y copia el `.dump` y su `.huella.json` a otra carpeta. Si no las tienes, usa los pasos 2.1 a 2.4 del [runbook de Ventas](despliegue-2026-11-ventas.md#22-abrir-la-powershell-dedicada-y-leer-la-url-sin-eco), que también dejan `DATABASE_URL` comprobada.
+
+   Con las copias automáticas, pon tú `DATABASE_URL` en la terminal con el bloque de 2.2 de ese runbook: comprueba que la URL es del proyecto de producción.
 
 ### Pasos
 
@@ -118,13 +129,15 @@ El script sustituye al de P-1: en el mismo paso reduce la foto, crea la miniatur
    node dist/scripts/migrate-photos.js --dry-run
    ```
 
-   Lee el resumen. Si el total no se parece a las fotos que tienes (117 fotos y 141 MB en diciembre, más las nuevas), **detente**: puede ser otro proyecto.
+   Lee el resumen. Si el total no se parece a las fotos, logos y banners que tienes, o casi todas salen «Sin archivo en Supabase», **detente**: puede ser otro proyecto. Tampoco sigas si aparece «Fallaron» o «ruta que no se reconoce»: una sola de ellas impide después el paso 5.
 
 3. Copia real:
 
    ```powershell
-   node dist/scripts/migrate-photos.js --ejecutar
+   node dist/scripts/migrate-photos.js --ejecutar --registro 'C:\Respaldos\vitrinaya\fotos'
    ```
+
+   Usa siempre la misma carpeta: cada ejecución añade sus líneas al mismo archivo.
 
    La foto que falla queda como estaba, en Supabase. Si fallan todas, revisa las claves y que Supabase ya responda.
 
@@ -138,6 +151,8 @@ El script sustituye al de P-1: en el mismo paso reduce la foto, crea la miniatur
 
 ### Comprobar
 
+Guarda `rutas-fotos-r2.jsonl` hasta terminar el paso 5. Si algo se ve mal, lee «Volver atrás».
+
 - Inventario, Vender, Catálogo, la tienda y un producto de la tienda muestran todas las fotos, los banners y el logo.
 - Una cotización en PDF sale con el logo.
 - En `/admin` → «Imágenes sin uso» **aparecerán las originales de Supabase**. Es lo esperado: ya nadie las usa. No las borres desde ahí; usa el paso 5, que antes comprueba cada copia.
@@ -146,7 +161,7 @@ El script sustituye al de P-1: en el mismo paso reduce la foto, crea la miniatur
 
 Hazlo unos días después, con la tienda comprobada. **No se pueden recuperar.** Abre otra vez la terminal con las variables del paso 4.1.
 
-1. Ver qué borraría:
+1. Haz otra copia de la base, como en «Antes de empezar», punto 6. Luego mira qué borraría:
 
    ```powershell
    node dist/scripts/migrate-photos.js --delete-source --dry-run
@@ -158,6 +173,8 @@ Hazlo unos días después, con la tienda comprobada. **No se pueden recuperar.**
    node dist/scripts/migrate-photos.js --delete-source
    ```
 
+   Antes de borrar, el script dice cuántos archivos y cuántos MB va a borrar. Solo sigue si escribes `BORRAR`, en mayúsculas. Con cualquier otra respuesta no borra nada.
+
 Antes de borrar comprueba **todas** las fotos en R2. Si una sola sigue en Supabase o está incompleta en R2, no borra ninguna y dice cuántas faltan. Solo borra originales cuya copia está en uso. «Se quedan» cuenta los archivos que ninguna foto usaba: esos se revisan en `/admin` → «Imágenes sin uso».
 
 Cuando en Supabase → Storage no quede ningún archivo, puedes quitar de Render `SUPABASE_URL` y `SUPABASE_SECRET_KEY`. Hazlo solo con `STORAGE_PROVIDER=r2`.
@@ -168,7 +185,8 @@ Cuando en Supabase → Storage no quede ningún archivo, puedes quitar de Render
 | --- | --- |
 | R2 falla al subir | `STORAGE_PROVIDER=supabase` en Render. Las fotos nuevas vuelven a Supabase y las que están en R2 **se siguen viendo**. No borres las variables `R2_*` |
 | Hay que volver al código anterior | Evítalo si ya hay fotos en R2: P-1 y las versiones anteriores las buscan en Supabase y no las encuentran. Las fotos no se pierden: se ven otra vez al publicar de nuevo P-2 |
-| Después del paso 4, antes del 5 | Las originales siguen en Supabase. Para apuntar otra vez a ellas hay que restaurar las rutas desde el volcado |
+| Después del paso 4, antes del 5 | Las originales siguen en Supabase. En la terminal del paso 4.1: `node dist/scripts/migrate-photos.js --deshacer --registro 'C:\Respaldos\vitrinaya\fotos' --dry-run`; si el número cuadra, el mismo comando sin `--dry-run`. Las filas vuelven a las originales y las copias se quedan en R2, en «Imágenes sin uso»: no las borres si vas a repetir el paso 4, que las reutiliza sin descargar nada. Sin el registro hay que restaurar las rutas desde la copia de la base |
+| Después del paso 5 | Las originales ya no existen: `--deshacer` lo dice y no toca esas fotos |
 
 ## Cuando tengas dominio propio
 
