@@ -1,6 +1,7 @@
 import { Prisma, type ServiceOrder } from "@prisma/client";
 import type { z } from "zod";
 import type { advanceServiceOrderSchema, deliverServiceOrderSchema } from "../schemas/service-order.schema";
+import { profitOf, SOLD, soldAtSql } from "./profit";
 import { receiptRef } from "./receipt-ref";
 import { dateValue, dueDateFor } from "./receivables";
 import { defaultTermDays } from "./receivables.service";
@@ -128,11 +129,13 @@ export async function monthProfit(tx: Pick<Tx, "$queryRaw">, ownerId: string) {
   const [row] = await tx.$queryRaw<{ charged: string; cost: string; returned: string; uncharged: string; withoutCost: number }[]>(Prisma.sql`
     WITH b AS (SELECT (date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Bogota') AT TIME ZONE 'America/Bogota') AT TIME ZONE 'UTC' AS since),
     charged AS (SELECT coalesce(sum(l."lineTotal"::numeric), 0) AS amount, coalesce(sum(l."unitCost"::numeric * l.quantity), 0) AS cost, (count(DISTINCT s.id) FILTER (WHERE l."unitCost" IS NULL OR ${withoutCostSql}))::int AS missing
-      FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" CROSS JOIN b WHERE s."userId" = ${ownerId} AND (l."serviceOrderId" IS NOT NULL OR l."serviceCostId" IS NOT NULL) AND s."confirmedAt" >= b.since),
+      FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" CROSS JOIN b WHERE s."userId" = ${ownerId} AND (l."serviceOrderId" IS NOT NULL OR l."serviceCostId" IS NOT NULL) AND s.status IN ${SOLD} AND ${soldAtSql()} >= b.since),
     returned AS (SELECT coalesce(sum((l."unitPrice" - l."unitDiscount")::numeric * rl."receivedQuantity"), 0) AS amount, coalesce(sum(coalesce(l."unitCost", 0)::numeric * rl."resellableQuantity"), 0) AS cost
       FROM "SaleReturn" r JOIN "SaleReturnLine" rl ON rl."returnId" = r.id JOIN "SaleLine" l ON l.id = rl."saleLineId" CROSS JOIN b WHERE r."userId" = ${ownerId} AND (l."serviceOrderId" IS NOT NULL OR l."serviceCostId" IS NOT NULL) AND r."createdAt" >= b.since),
     uncharged AS (SELECT coalesce(sum(u.amount::numeric), 0) AS amount, (count(*) FILTER (WHERE u.amount IS NULL))::int AS missing FROM (${unchargedCostsSql(ownerId)}) u CROSS JOIN b WHERE u.at >= b.since)
     SELECT c.amount::text AS charged, (c.cost - r.cost)::text AS cost, r.amount::text AS returned, u.amount::text AS uncharged, c.missing + u.missing AS "withoutCost" FROM charged c, returned r, uncharged u`);
   const { charged, cost, returned, uncharged, withoutCost } = row!;
-  return { charged, returned, costs: cost, unchargedCosts: uncharged, profit: (BigInt(charged) - BigInt(returned) - BigInt(cost) - BigInt(uncharged)).toString(), withoutCost };
+  // R2b: the gross profit of Inicio. The expenses of the business are not of the workshop.
+  const { gross } = profitOf({ sales: BigInt(charged) - BigInt(returned), cost: BigInt(cost) + BigInt(uncharged), expenses: null });
+  return { charged, returned, costs: cost, unchargedCosts: uncharged, profit: gross.toString(), withoutCost };
 }

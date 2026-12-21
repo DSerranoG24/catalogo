@@ -8,16 +8,15 @@ import { dashboardExpensesSql, dashboardSummarySql, readDashboardSummary } from 
 import { storeFilterWhere } from "./store-eligibility";
 
 const zero: RawSummary = {
-  today: "2026-11-25", todaySales: "0", todayCount: 0, yesterdaySales: "0",
-  month: { sales: "0", cost: "0", withoutCost: 0 }, previousMonth: { sales: "0", cost: "0" },
-  series: [], attention: { low: 0, out: 0, pending: 0, dueSoon: 0, overdue: 0, serviceRemind: 0, serviceAbandon: 0 }, recent: [],
+  today: "2026-11-25", days: [], undelivered: { count: 0, total: "0" }, attention: { low: 0, out: 0, pending: 0, dueSoon: 0, overdue: 0, serviceRemind: 0, serviceAbandon: 0 }, recent: [],
   setup: { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false },
 };
 const at = new Date("2026-11-25T17:00:00.000Z");
+const day = (date: string, patch: Partial<RawSummary["days"][number]> = {}) => ({ date, sales: "0", returns: "0", cost: "0", costBack: "0", uncharged: "0", count: 0, missing: 0, ...patch });
 
 test("query: days 7|30|90 (default 7); unknown, repeated, nested or other values are rejected", () => {
-  assert.deepEqual(parseDashboardQuery({}), { days: 7 });
-  for (const days of [7, 30, 90]) assert.deepEqual(parseDashboardQuery({ days: String(days) }), { days });
+  assert.deepEqual(parseDashboardQuery({}), { days: 7, period: { key: "hoy" } });
+  for (const days of [7, 30, 90]) assert.deepEqual(parseDashboardQuery({ days: String(days) }), { days, period: { key: "hoy" } });
   for (const query of [{ days: "14" }, { days: "" }, { days: "7.0" }, { days: " 7" }, { days: ["7", "30"] }, { days: { a: "7" } }, { ownerId: "x" }, { days: "7", userId: "x" }, null, "days=7"])
     assert.throws(() => parseDashboardQuery(query), DashboardQueryError, JSON.stringify(query));
 });
@@ -37,17 +36,17 @@ test("new account: every figure in zero, setup false; expenses null only when no
 });
 
 test("profit = sales − cost − (expenses ?? 0) with BigInt beyond Number precision; negative allowed", () => {
-  const raw: RawSummary = { ...zero, month: { sales: "9007199254740993000", cost: "1", withoutCost: 2 }, previousMonth: { sales: "100", cost: "250" } };
+  const raw: RawSummary = { ...zero, days: [day("2026-10-31", { sales: "100", cost: "250" }), day("2026-11-01", { sales: "9007199254740993000", cost: "1", missing: 2, count: 2 })] };
   const without = presentSummary(raw, null, at, 7);
   assert.equal(without.month.estimatedProfit, "9007199254740992999");
   assert.equal(without.month.previousMonth.estimatedProfit, "-150");
   assert.equal(without.month.salesWithoutCostCount, 2);
-  const withExpenses = presentSummary(raw, { month: "1000000000000", previousMonth: "50" }, at, 7);
+  const withExpenses = presentSummary(raw, [{ date: "2026-10-01", amount: "50" }, { date: "2026-11-25", amount: "1000000000000" }], at, 7);
   assert.equal(withExpenses.month.expensesTotal, "1000000000000");
   assert.equal(withExpenses.month.estimatedProfit, "9007198254740992999");
   assert.deepEqual(withExpenses.month.previousMonth, { salesTotal: "100", expensesTotal: "50", estimatedProfit: "-200" });
   assert.deepEqual(withExpenses.modules, { expenses: true, scheduledExpenses: true, receivables: false });
-  assert.equal(presentSummary({ ...raw, month: { ...raw.month, sales: "-5000" } }, null, at, 7).month.estimatedProfit, "-5001", "a month with only returns is negative");
+  assert.equal(presentSummary({ ...zero, days: [day("2026-11-02", { returns: "5000", cost: "1" })] }, null, at, 7).month.estimatedProfit, "-5001", "a month with only returns is negative");
 });
 
 test("series: one point per day ending today, empty days filled, month and year borders", () => {
@@ -64,10 +63,11 @@ test("series: one point per day ending today, empty days filled, month and year 
 });
 
 test("raw rows are validated: money must be a decimal string, no extra keys, recent limited to 5", () => {
-  assert.throws(() => presentSummary({ ...zero, todaySales: 5 }, null, at, 7));
-  assert.throws(() => presentSummary({ ...zero, todaySales: "1.5" }, null, at, 7));
+  assert.throws(() => presentSummary({ ...zero, days: [{ ...day("2026-11-25"), sales: 5 }] }, null, at, 7));
+  assert.throws(() => presentSummary({ ...zero, days: [day("2026-11-25", { sales: "1.5" })] }, null, at, 7));
   assert.throws(() => presentSummary({ ...zero, extra: true }, null, at, 7));
-  assert.throws(() => presentSummary(zero, { month: 1, previousMonth: "0" }, at, 7));
+  assert.throws(() => presentSummary(zero, [{ date: "2026-11-25", amount: 1 }], at, 7));
+  assert.throws(() => presentSummary({ ...zero, days: [day("2026-11-25"), day("2026-11-25")] }, null, at, 7), /DUPLICATE/);
   const sale = { id: "s", status: "DELIVERED" as const, total: "1", at: "2026-11-25T04:59:59.000Z", customerName: null };
   assert.throws(() => presentSummary({ ...zero, recent: Array(6).fill(sale) }, null, at, 7));
   assert.deepEqual(presentSummary({ ...zero, recent: [sale] }, null, at, 7).recent, [{ kind: "SALE", ...sale }]);
@@ -76,14 +76,15 @@ test("raw rows are validated: money must be a decimal string, no extra keys, rec
 test("SQL: owner bound as a parameter in every owned table; fixed statements; expenses only with the module", async () => {
   const sql = dashboardSummarySql("owner-a", at, 30);
   assert.ok(!sql.sql.includes("owner-a"), "owner is never interpolated");
-  assert.equal(sql.values.filter(v => v === "owner-a").length, 12, "sales, returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2, devices not picked up ×2 (F4-6)");
+  assert.equal(sql.values.filter(v => v === "owner-a").length, 13, "sales, sales to be delivered (R2b), returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2, devices not picked up ×2 (F4-6)");
   // C-8b: the step of the store is not in this SQL any more; readStoreSetup counts it with the rule of the store.
   assert.ok(!sql.sql.includes("'hasPublishedCatalog',") );
   // F4-3: a service has no stock to run out of, and the spare parts are counted in their own section.
   assert.match(sql.sql, /i\.stock = 0 AND p\.kind <> 'SERVICE'/); assert.match(sql.sql, /i\."userId" = \? AND i\."archivedAt" IS NULL AND NOT p\."internalUse"/);
   for (const table of ['"Sale" s', '"SaleReturn" r', "inventory_items i", "catalogs c"]) assert.ok(sql.sql.includes(table), table);
   const lists = sql.sql.match(/s\.status IN \([^)]*\)/g) ?? [];
-  assert.equal(lists[0], "s.status IN ('CONFIRMED', 'DELIVERED', 'RETURNED')", "sales: cancelled and drafts never count");
+  assert.equal(lists[0], "s.status IN ('DELIVERED', 'RETURNED')", "sales: only what was delivered (R2b)");
+  assert.match(sql.sql, /coalesce\("s"\."deliveredAt", "s"\."confirmedAt"\)/, "by the day of the delivery");
   assert.equal(lists[1], "s.status IN ('DELIVERED', 'RETURNED')", "returns only exist on delivered sales");
   assert.ok(lists.slice(2).every(list => !list.includes("DRAFT")), "recent and hasSales exclude drafts");
   assert.equal(dashboardExpensesSql("owner-a", at).values.filter(v => v === "owner-a").length, 1);
@@ -94,8 +95,8 @@ test("SQL: owner bound as a parameter in every owned table; fixed statements; ex
       const text = "sql" in query ? query.sql : query.join("?");
       statements.push(text);
       if (text.includes("CURRENT_TIMESTAMP")) return [{ asOf: at }];
-      if (text.includes("expenseDate")) return [{ data: { month: "7", previousMonth: "0" } }];
-      return [{ data: { ...zero, month: { sales: "10", cost: "1", withoutCost: 0 } } }];
+      if (text.includes("expenseDate")) return [{ data: [{ date: "2026-11-25", amount: "7" }] }];
+      return [{ data: { ...zero, days: [day("2026-11-25", { sales: "10", cost: "1", count: 1 })] } }];
     },
     // C-8b: what Catálogo counts, through store-eligibility (storeFilterWhere.visible).
     inventoryProduct: { count: async (args: { where: object }) => { statements.push("inventoryProduct.count"); assert.deepEqual(args.where, { ownerId: "owner-a", ...storeFilterWhere.visible }); return 2; } },
@@ -122,13 +123,13 @@ test("receivables block (F2-3): the F2-2 Cartera summary on the Bogotá day of t
       const text = "sql" in query ? query.sql : query.join("?");
       statements.push(text);
       if (text.includes("CURRENT_TIMESTAMP")) return [{ asOf: clock }];
-      if (text.includes("expenseDate")) return [{ data: { month: "0", previousMonth: "0" } }];
+      if (text.includes("expenseDate")) return [{ data: [] }];
       if (text.includes("debtTotal")) {
         const values = (query as { values: unknown[] }).values;
         assert.ok(values.includes("owner-a") && values.includes("2026-11-30") && values.includes("2026-11-01"), "owner and Bogotá day as parameters");
         return [{ debtTotal: 12345678901234567n, debtCustomers: 6, overdueTotal: 680000n, overdueCustomers: 3, pendingOrderBalance: 5n, creditTotal: 100000n, creditCustomers: 1, collectedThisMonth: 0n, receiptsThisMonth: 0 }];
       }
-      return [{ data: { ...zero } }];
+      return [{ data: { ...zero, today: "2026-11-30" } }];
     };
     if (key === "inventoryProduct") return { count: async () => { statements.push("inventoryProduct.count"); return 0; } };
     if (key === "catalog") return { count: async () => { statements.push("catalog.count"); return 1; } };
@@ -150,13 +151,13 @@ test("route: 401 without session, 400 invalid query, owner from the session, pri
   const { makeDashboardRouter } = await import("../routes/dashboard.routes.js");
   const { generateToken } = await import("../utils/jwt.js");
   const owner: User = { id: "owner-a", email: "owner@example.invalid", name: null, passwordHash: null, googleId: null, emailVerifiedAt: null, sessionVersion: 0, closedAt: null, role: "USER", createdAt: new Date(), updatedAt: new Date() };
-  const calls: [string, number][] = [];
+  const calls: [string, number, string][] = [];
   let fail = false;
   const app = express();
-  app.use("/api/dashboard", makeDashboardRouter(makeAuthenticate(async id => id === owner.id ? { ...owner } : null), async (ownerId, days) => {
-    calls.push([ownerId, days]);
+  app.use("/api/dashboard", makeDashboardRouter(makeAuthenticate(async id => id === owner.id ? { ...owner } : null), async (ownerId, days, period) => {
+    calls.push([ownerId, days, period.key]);
     if (fail) throw new Error("relation \"Sale\" failed for owner@example.invalid owner-a");
-    return presentSummary(zero, null, at, days);
+    return presentSummary(zero, null, at, days, null, period);
   }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -167,7 +168,8 @@ test("route: 401 without session, 400 invalid query, owner from the session, pri
   try {
     const anonymous = await fetch(base);
     assert.equal(anonymous.status, 401); assert.equal(anonymous.headers.get("cache-control"), "private, no-store");
-    for (const query of ["?days=14", "?days=7&days=30", "?ownerId=owner-b", "?days=7&userId=owner-b", "?days[x]=7", "?days="]) {
+    for (const query of ["?days=14", "?days=7&days=30", "?ownerId=owner-b", "?days=7&userId=owner-b", "?days[x]=7", "?days=", "?periodo=siempre", "?periodo=hoy&periodo=ayer", "?desde=2026-11-01", "?hasta=2026-11-01", "?periodo=mes&desde=2026-11-01&hasta=2026-11-02",
+      "?desde=2026-11-02&hasta=2026-11-01", "?desde=2026-02-30&hasta=2026-03-01", "?desde=2025-11-24&hasta=2026-11-25", "?desde=1999-12-31&hasta=2000-01-01"]) {
       const response = await fetch(base + query, { headers });
       assert.equal(response.status, 400, query);
       assert.equal((await response.json() as { error: string }).error, "INVALID_DASHBOARD_QUERY");
@@ -179,7 +181,14 @@ test("route: 401 without session, 400 invalid query, owner from the session, pri
     const body = await ok.json() as { success: boolean; salesSeries: unknown[] };
     assert.equal(body.success, true); assert.equal(body.salesSeries.length, 90);
     assert.equal((await fetch(base, { headers })).status, 200);
-    assert.deepEqual(calls, [["owner-a", 90], ["owner-a", 7]]);
+    assert.deepEqual(calls, [["owner-a", 90, "hoy"], ["owner-a", 7, "hoy"]]);
+    // R2b: each period, a range of 366 days, and one that ends after today (known only with the clock of the database).
+    for (const [query, expected] of [["periodo=ayer", "ayer"], ["periodo=7d", "7d"], ["periodo=mes", "mes"], ["periodo=mes_anterior", "mes_anterior"], ["desde=2025-11-25&hasta=2026-11-25", "rango"]] as const) {
+      const response = await fetch(`${base}?days=7&${query}`, { headers });
+      assert.equal(response.status, 200, query); assert.equal((await response.json() as { period: { key: string } }).period.key, expected);
+    }
+    const future = await fetch(`${base}?desde=2026-11-20&hasta=2026-11-26`, { headers });
+    assert.equal(future.status, 400); assert.equal((await future.json() as { error: string }).error, "INVALID_DASHBOARD_QUERY");
     fail = true;
     const broken = await fetch(base, { headers });
     assert.equal(broken.status, 500);

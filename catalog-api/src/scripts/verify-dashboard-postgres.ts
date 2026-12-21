@@ -58,7 +58,7 @@ async function main() {
   const { presentSummary } = await import("../services/dashboard-summary.js");
   async function summaryAt(ownerId: string, asOf: Date, days: 7 | 30 | 90, expenses = false) {
     const [row] = await db.$queryRaw<{ data: unknown }[]>(dashboardSummarySql(ownerId, asOf, days));
-    const expenseRow = expenses ? (await db.$queryRaw<{ data: unknown }[]>(dashboardExpensesSql(ownerId, asOf)))[0]?.data : null;
+    const expenseRow = expenses ? (await db.$queryRaw<{ data: unknown }[]>(dashboardExpensesSql(ownerId, asOf, days)))[0]?.data : null;
     // The step of the store, as readDashboardSummary reads it (C-8b: the rule of the store).
     return presentSummary(withStoreSetup(row?.data, await readStoreSetup(db, ownerId)), expenseRow ?? null, asOf, days);
   }
@@ -69,10 +69,10 @@ async function main() {
   const item = (userId: string, sku: string, stock: number, minimumStock: number) => db.inventoryItem.create({ data: { userId, name: `Artículo ${sku}`, sku, stock, minimumStock }, select: { id: true } });
   const items = { x: await item(a.id, "X", 5, 10), y: await item(a.id, "Y", 0, 3), z: await item(a.id, "Z", 3, 3), w: await item(a.id, "W", 0, 0), v: await item(a.id, "V", 50, 0), bItem: await item(b.id, "B", 1, 0) };
   type Line = { item: string; quantity: number; unitPrice: bigint; unitDiscount?: bigint; unitCost: bigint | null };
-  async function sale(userId: string, status: "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | "RETURNED", confirmedAt: string | null, lines: Line[], customerNameSnapshot: string | null = null) {
+  async function sale(userId: string, status: "DRAFT" | "CONFIRMED" | "DELIVERED" | "CANCELLED" | "RETURNED", confirmedAt: string | null, lines: Line[], customerNameSnapshot: string | null = null, deliveredAt: string | null = null) {
     const rows = lines.map(l => ({ ...l, unitDiscount: l.unitDiscount ?? 0n }));
     const subtotal = rows.reduce((sum, l) => sum + l.unitPrice * BigInt(l.quantity), 0n), discountTotal = rows.reduce((sum, l) => sum + l.unitDiscount * BigInt(l.quantity), 0n);
-    return db.sale.create({ data: { userId, status, confirmedAt: confirmedAt ? new Date(confirmedAt) : null, subtotal, discountTotal, total: subtotal - discountTotal, customerNameSnapshot,
+    return db.sale.create({ data: { userId, status, confirmedAt: confirmedAt ? new Date(confirmedAt) : null, deliveredAt: deliveredAt ? new Date(deliveredAt) : null, subtotal, discountTotal, total: subtotal - discountTotal, customerNameSnapshot,
       lines: { create: rows.map(l => ({ inventoryItemId: l.item, quantity: l.quantity, itemName: "Línea", sku: "SKU", unitPrice: l.unitPrice, unitDiscount: l.unitDiscount, unitCost: l.unitCost,
         lineTotal: (l.unitPrice - l.unitDiscount) * BigInt(l.quantity), commercialTermsVersion: 1 })) } }, include: { lines: true } });
   }
@@ -84,14 +84,14 @@ async function main() {
   const asOf = new Date("2026-03-01T15:00:00.000Z");
   const big = 9007199254740993000n;
   await sale(a.id, "DELIVERED", "2026-03-01T05:00:00.000Z", [{ item: items.x.id, quantity: 2, unitPrice: 50000n, unitCost: 30000n }], "Cliente A"); // 00:00 today
-  await sale(a.id, "CONFIRMED", "2026-03-01T04:59:59.999Z", [{ item: items.y.id, quantity: 1, unitPrice: 7000n, unitCost: null }]); // 23:59:59.999 Feb 28
+  await sale(a.id, "DELIVERED", "2026-03-01T04:59:59.999Z", [{ item: items.y.id, quantity: 1, unitPrice: 7000n, unitCost: null }]); // 23:59:59.999 Feb 28
   await sale(a.id, "CANCELLED", "2026-03-01T13:00:00.000Z", [{ item: items.z.id, quantity: 1, unitPrice: 999999n, unitCost: 1n }]);
   await sale(a.id, "DRAFT", null, [{ item: items.w.id, quantity: 1, unitPrice: 5555n, unitCost: 1n }]);
   const s5 = await sale(a.id, "RETURNED", "2026-02-10T17:00:00.000Z", [{ item: items.v.id, quantity: 1, unitPrice: big, unitCost: 1n }]);
   await giveBack(a.id, s5.id, s5.lines[0]!.id, "2026-03-01T15:00:00.000Z", 1, 0); // returned today: −big, cost back 1
   const s6 = await sale(a.id, "DELIVERED", "2026-02-01T04:00:00.000Z", [{ item: items.x.id, quantity: 3, unitPrice: 1000n, unitDiscount: 100n, unitCost: 400n }]); // Jan 31 23:00
   await giveBack(a.id, s6.id, s6.lines[0]!.id, "2026-02-15T12:00:00.000Z", 0, 1); // damaged: −900 on Feb 15, no cost back
-  await sale(a.id, "CONFIRMED", "2026-03-01T14:00:00.000Z", [{ item: items.y.id, quantity: 1, unitPrice: 1000n, unitCost: 10n }, { item: items.z.id, quantity: 1, unitPrice: 2000n, unitCost: null }]);
+  await sale(a.id, "DELIVERED", "2026-03-01T14:00:00.000Z", [{ item: items.y.id, quantity: 1, unitPrice: 1000n, unitCost: 10n }, { item: items.z.id, quantity: 1, unitPrice: 2000n, unitCost: null }]);
   await sale(b.id, "DELIVERED", "2026-03-01T14:30:00.000Z", [{ item: items.bItem.id, quantity: 1, unitPrice: 123n, unitCost: 100n }]);
   const catalogA = await db.catalog.create({ data: { userId: a.id, name: "A", slug: `a-${runId}` }, select: { id: true } });
   const catalogB = await db.catalog.create({ data: { userId: b.id, name: "B", slug: `b-${runId}`, active: false }, select: { id: true } });
@@ -115,8 +115,8 @@ async function main() {
   // F4-6: Servicio técnico has its own suite (verify-service-extras-postgres.ts).
   const service = { serviceRemindersCount: 0, serviceAbandonCount: 0 };
   assert.deepEqual(sumA.attention, { lowStockCount: 2, outOfStockCount: 2, pendingOrdersCount: 1, scheduledDueSoonCount: 0, scheduledOverdueCount: 0, ...service });
-  assert.deepEqual(sumA.recent.map(r => [r.status, r.total, r.at]), [["CONFIRMED", "3000", "2026-03-01T14:00:00.000Z"], ["CANCELLED", "999999", "2026-03-01T13:00:00.000Z"],
-    ["DELIVERED", "100000", "2026-03-01T05:00:00.000Z"], ["CONFIRMED", "7000", "2026-03-01T04:59:59.999Z"], ["RETURNED", big.toString(), "2026-02-10T17:00:00.000Z"]]);
+  assert.deepEqual(sumA.recent.map(r => [r.status, r.total, r.at]), [["DELIVERED", "3000", "2026-03-01T14:00:00.000Z"], ["CANCELLED", "999999", "2026-03-01T13:00:00.000Z"],
+    ["DELIVERED", "100000", "2026-03-01T05:00:00.000Z"], ["DELIVERED", "7000", "2026-03-01T04:59:59.999Z"], ["RETURNED", big.toString(), "2026-02-10T17:00:00.000Z"]]);
   assert.equal(sumA.recent[2]?.customerName, "Cliente A");
   assert.deepEqual(sumA.setup, { hasInventoryItems: true, hasPublishedCatalog: true, hasSales: true });
   assert.deepEqual(sumA.modules, { expenses: false, scheduledExpenses: true, receivables: false }, "presentSummary without the Cartera block (F2-3)");
@@ -229,6 +229,68 @@ async function main() {
   assert.equal((await readExpenseOverview(c.id, "2026-03", db)).byCategory.length, 0);
   passed("Expenses overview on real F1a rows: confirmed total, voided apart, previous month, one point per day (31/28), categories with server percent, isolated per owner");
 
+  stage = "PERIODS";
+  // R2b: a sale counts when it is delivered; each period and its previous one; the days of a month add up to the month.
+  {
+    const p = await db.user.create({ data: { email: `${runId}-p@example.invalid` }, select: { id: true } });
+    const thing = await item(p.id, "P", 100, 0), clock = new Date("2026-03-21T15:00:00.000Z"); // 21 Mar 2026 10:00 in Bogotá
+    const sell = (quantity: number, unitPrice: bigint, unitCost: bigint | null, confirmedAt: string, deliveredAt: string | null, status: "CONFIRMED" | "DELIVERED" | "RETURNED" = "DELIVERED") =>
+      sale(p.id, status, confirmedAt, [{ item: thing.id, quantity, unitPrice, unitCost }], null, deliveredAt);
+    await sell(1, 100000n, 60000n, "2026-03-20T15:00:00.000Z", "2026-03-21T14:00:00.000Z"); // confirmed on the 20th, delivered today
+    await sell(1, 40000n, null, "2026-03-21T14:30:00.000Z", "2026-03-21T14:30:00.000Z"); // today, without cost
+    await sell(1, 70000n, 1000n, "2026-03-21T14:40:00.000Z", null, "CONFIRMED"); // today, still to be delivered
+    await sell(1, 30000n, 10000n, "2026-03-21T04:59:59.999Z", "2026-03-21T04:59:59.999Z"); // 23:59:59.999 of the 20th
+    await sell(1, 5000n, 2000n, "2026-03-21T05:00:00.000Z", "2026-03-21T05:00:00.000Z"); // 00:00 of the 21st
+    const old = await sell(2, 25000n, 15000n, "2026-02-21T17:00:00.000Z", "2026-02-21T17:00:00.000Z"); // 21 Feb
+    await giveBack(p.id, old.id, old.lines[0]!.id, "2026-03-21T13:00:00.000Z", 1, 0); // one comes back today
+    await sell(1, 9000n, 4000n, "2026-02-25T17:00:00.000Z", "2026-02-25T17:00:00.000Z"); // after the 21st of the previous month
+    await sell(1, 8000n, 3000n, "2025-03-22T17:00:00.000Z", "2025-03-22T17:00:00.000Z"); // a year ago
+    const cat = await category(p.id);
+    await spend(p.id, cat.id, 12000n, "2026-03-21"); await spend(p.id, cat.id, 3000n, "2026-03-05"); await spend(p.id, cat.id, 1000n, "2026-02-10"); await spend(p.id, cat.id, 500n, "2026-02-28");
+    type Query = NonNullable<NonNullable<Parameters<typeof readDashboardSummary>[2]>["period"]>;
+    const read = async (query: Query, ownerId = p.id) => {
+      const [row] = await db.$queryRaw<{ data: unknown }[]>(dashboardSummarySql(ownerId, clock, 7, query)), [spent] = await db.$queryRaw<{ data: unknown }[]>(dashboardExpensesSql(ownerId, clock, 7, query));
+      return presentSummary(withStoreSetup(row?.data, { hasPublishedCatalog: false }), spent?.data, clock, 7, null, query);
+    };
+    const brief = (f: { salesTotal: string; salesCount: number; costOfSales: string; grossProfit: string; expensesTotal: string | null; netProfit: string }) => [f.salesTotal, f.salesCount, f.costOfSales, f.grossProfit, f.expensesTotal, f.netProfit];
+    const today = (await read({ key: "hoy" })).period;
+    assert.deepEqual([today.from, today.to, today.previous.from, today.previous.to], ["2026-03-21", "2026-03-21", "2026-03-20", "2026-03-20"]);
+    assert.deepEqual(brief(today), ["120000", 3, "47000", "73000", "12000", "61000"], "100000 + 40000 + 5000 − 25000 returned; 60000 + 2000 − 15000 back in stock");
+    assert.equal(today.salesWithoutCostCount, 1); assert.deepEqual(today.undelivered, { count: 1, total: "70000" }, "confirmed today, not delivered: told apart");
+    assert.deepEqual(brief(today.previous), ["30000", 1, "10000", "20000", "0", "20000"], "23:59:59.999 belongs to the 20th; the sale confirmed that day counts when delivered");
+    assert.deepEqual(brief((await read({ key: "ayer" })).period), brief(today.previous));
+    const week = (await read({ key: "7d" })).period;
+    assert.deepEqual([week.from, week.to, week.previous.from, week.previous.to], ["2026-03-15", "2026-03-21", "2026-03-08", "2026-03-14"]);
+    assert.deepEqual(brief(week), ["150000", 4, "57000", "93000", "12000", "81000"]);
+    const whole = await read({ key: "mes" }), month = whole.period;
+    assert.deepEqual([month.from, month.to, month.previous.from, month.previous.to], ["2026-03-01", "2026-03-21", "2026-02-01", "2026-02-21"]);
+    assert.deepEqual(brief(month), ["150000", 4, "57000", "93000", "15000", "78000"]);
+    assert.deepEqual(brief(month.previous), ["50000", 1, "30000", "20000", "1000", "19000"], "the same days of February: not the 25th nor the 28th");
+    assert.deepEqual([whole.month.salesTotal, whole.month.costOfSales, whole.month.expensesTotal, whole.month.estimatedProfit], [month.salesTotal, month.costOfSales, month.expensesTotal, month.netProfit], "`month` is the same figure");
+    const last = (await read({ key: "mes_anterior" })).period;
+    assert.deepEqual([last.from, last.to, last.previous.from, last.previous.to], ["2026-02-01", "2026-02-28", "2026-01-01", "2026-01-31"]);
+    assert.deepEqual(brief(last), ["59000", 2, "34000", "25000", "1500", "23500"], "the return of March does not change February");
+    const year = (await read({ key: "rango", from: "2025-03-21", to: "2026-03-21" })).period;
+    assert.deepEqual(brief(year), ["217000", 7, "94000", "123000", "16500", "106500"]);
+    const far = await read({ key: "rango", from: "2025-03-22", to: "2025-03-22" });
+    assert.deepEqual(brief(far.period), ["8000", 1, "3000", "5000", "0", "5000"], "an old range has a window of its own"); assert.equal(far.today.salesTotal, "120000");
+    // Day by day = the month (March to date and the whole February).
+    for (const [range, total] of [[month, month], [last, last]] as const) {
+      const sums = { salesTotal: 0n, costOfSales: 0n, grossProfit: 0n, expensesTotal: 0n, netProfit: 0n }; let sales = 0, missing = 0;
+      for (const day = new Date(`${range.from}T00:00:00Z`); day.toISOString().slice(0, 10) <= range.to; day.setUTCDate(day.getUTCDate() + 1)) {
+        const date = day.toISOString().slice(0, 10), one = (await read({ key: "rango", from: date, to: date })).period;
+        for (const key of Object.keys(sums) as (keyof typeof sums)[]) sums[key] += BigInt(one[key] ?? "0");
+        sales += one.salesCount; missing += one.salesWithoutCostCount;
+      }
+      assert.deepEqual([sums.salesTotal, sums.costOfSales, sums.grossProfit, sums.expensesTotal, sums.netProfit].map(String).concat(String(sales), String(missing)),
+        [total.salesTotal, total.costOfSales, total.grossProfit, total.expensesTotal, total.netProfit, String(total.salesCount), String(total.salesWithoutCostCount)], `${range.from} to ${range.to}: the days add up to the month`);
+    }
+    const other = await read({ key: "rango", from: "2025-03-21", to: "2026-03-21" }, c.id);
+    assert.deepEqual(brief(other.period), ["0", 0, "0", "0", "0", "0"], "another account sees nothing");
+    await assert.rejects(() => read({ key: "rango", from: "2026-03-20", to: "2026-03-22" }), /INVALID_DASHBOARD_QUERY/, "a range cannot end after today");
+  }
+  passed("R2b: hoy, ayer, 7d, mes, mes_anterior and a range with their previous period; a sale counts the day it is delivered; return on another day; sales without cost; the days of a month add up to the month; another account sees zeros");
+
   stage = "RUNTIME_PATH";
   const bogotaToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
   await spend(a.id, categoryA.id, 321n, bogotaToday);
@@ -250,6 +312,10 @@ async function main() {
   observations.saleScans = [...new Set(text.match(/(Seq Scan|Index Scan|Bitmap Heap Scan|Index Only Scan)[^\n]* on "Sale"/g) ?? [])];
   const lines = text.split("\n");
   observations.saleSeqScans = lines.flatMap((line, i) => /Seq Scan on "Sale"/.test(line) ? [lines.slice(Math.max(0, i - 3), i + 3).map(l => l.trim()).join(" | ")] : []);
+  const wide = dashboardSummarySql(a.id, asOf, 90, { key: "rango", from: "2025-03-01", to: "2026-03-01" });
+  const widePlan = (await db.$queryRawUnsafe<{ "QUERY PLAN": string }[]>(`EXPLAIN (ANALYZE, BUFFERS) ${wide.text}`, ...wide.values)).map(row => row["QUERY PLAN"]).join("\n");
+  observations.yearExecutionMs = Number(widePlan.match(/Execution Time: ([\d.]+) ms/)?.[1]);
+  assert.ok(Number(observations.yearExecutionMs) < 1500, "a range of 366 days stays under half of the statement timeout");
   const empty = dashboardSummarySql(c.id, asOf, 90);
   const emptyPlan = (await db.$queryRawUnsafe<{ "QUERY PLAN": string }[]>(`EXPLAIN (ANALYZE, BUFFERS) ${empty.text}`, ...empty.values)).map(row => row["QUERY PLAN"]).join("\n");
   observations.emptyAccountExecutionMs = Number(emptyPlan.match(/Execution Time: ([\d.]+) ms/)?.[1]);

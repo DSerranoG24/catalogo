@@ -274,7 +274,7 @@ async function figureStages({ db }: Context) {
   const { makeScheduledExpenseRepository } = await import("../repositories/scheduled-expense.repository.js");
   const { makeExpenseRepository } = await import("../repositories/expense.repository.js");
   const { expenseOverviewSql, monthBounds, presentOverview } = await import("../repositories/expense-overview.repository.js");
-  const { dashboardExpensesSql, dashboardSummarySql, readDashboardSummary } = await import("../repositories/dashboard-summary.repository.js");
+  const { dashboardExpensesSql, dashboardSummarySql, readDashboardSummary, readStoreSetup, withStoreSetup } = await import("../repositories/dashboard-summary.repository.js");
   const { presentSummary } = await import("../services/dashboard-summary.js");
   const asOf = new Date("2026-03-10T15:00:00.000Z"), clock = () => asOf; // 10 Mar 2026 in Bogotá
   const scheduled = makeScheduledExpenseRepository(db, clock), expenses = makeExpenseRepository(db, clock);
@@ -311,7 +311,7 @@ async function figureStages({ db }: Context) {
   stage = "FIGURES_SUMMARY";
   const [summaryRow] = await db.$queryRaw<{ data: unknown }[]>(dashboardSummarySql(c.id, asOf, 7));
   const [expenseRow] = await db.$queryRaw<{ data: unknown }[]>(dashboardExpensesSql(c.id, asOf));
-  const summary = presentSummary(summaryRow?.data, expenseRow?.data ?? null, asOf, 7);
+  const summary = presentSummary(withStoreSetup(summaryRow?.data, await readStoreSetup(db, c.id)), expenseRow?.data ?? null, asOf, 7);
   assert.equal(summary.attention.scheduledDueSoonCount, 2); assert.equal(summary.attention.scheduledOverdueCount, 1);
   assert.equal(summary.month.expensesTotal, "180000"); assert.equal(summary.month.estimatedProfit, "-180000", "profit subtracts real expenses only");
   // The real summary runs READ ONLY and never generates occurrences.
