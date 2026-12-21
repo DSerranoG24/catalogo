@@ -70,6 +70,7 @@ La versión instalada de express-rate-limit registra los errores de validación 
 ## Respaldo previo
 
 > **Proyecto en Supabase Free: volcado manual obligatorio.** El plan Free no tiene respaldos automáticos. Antes de **cualquier** migración en producción:
+> - si ya tienes las [copias automáticas](respaldo.md), sirven también aquí: ejecuta `respaldar`, `verificar` y copia el archivo con su huella a otra carpeta; si no,
 > - crea un volcado manual con `pg_dump --format=custom` (conexión directa o *Session pooler*, URL leída sin eco en una PowerShell dedicada);
 > - guárdalo **fuera del repositorio** y verifícalo con `pg_restore --list`;
 > - registra su fecha, tamaño, ruta y SHA-256, nunca la URL.
