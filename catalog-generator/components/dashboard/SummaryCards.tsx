@@ -1,8 +1,9 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDown, ArrowUp, BarChart3, ShieldAlert, ShoppingCart, Wallet } from "lucide-react";
-import { compare, formatCopCompact, isNegative, plural, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
+import { compare, comparedWith, formatCopCompact, isNegative, periodName, plural, rangeText, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
 import { isEnabled } from "@/lib/panel-navigation";
+import ProfitSheet from "./ProfitSheet";
 
 // BigInt() instead of literals: the TypeScript target is lower than ES2020.
 const ZERO = BigInt(0), THOUSAND = BigInt(1000);
@@ -16,14 +17,14 @@ const TINTS = {
 // Static class names (Tailwind only keeps literal classes): one row of cards from lg.
 const LG_COLUMNS: Record<number, string> = { 2: "", 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
 
-/** Change line: «+12% vs ayer», «Igual que ayer» or «Sin datos del periodo anterior». */
+/** Change line: «+12% vs ayer», «+$ 844.600 vs ayer», «Igual que ayer» or «Sin datos para comparar». */
 function Change({ current, previous, against, equal }: { current: string; previous: string; against: string; equal: string }) {
   const change = compare(current, previous);
-  if (!change) return <p className="text-sm text-[var(--vy-text-muted)]">Sin datos del periodo anterior</p>;
+  if (!change) return <p className="text-sm text-[var(--vy-text-muted)]">Sin datos para comparar</p>;
   if (change.direction === "equal") return <p className="text-sm text-[var(--vy-text-muted)]">{equal}</p>;
   const up = change.direction === "up";
-  return <p className={`flex items-center gap-1 text-sm font-medium ${up ? "text-[#166534]" : "text-[#B42318]"}`}>
-    {up ? <ArrowUp aria-hidden="true" className="size-4" /> : <ArrowDown aria-hidden="true" className="size-4" />}{change.text} {against}
+  return <p className={`text-sm font-medium ${up ? "text-[#166534]" : "text-[#B42318]"}`}>
+    {up ? <ArrowUp aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" /> : <ArrowDown aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />}{change.text} {against}
   </p>;
 }
 
@@ -40,13 +41,14 @@ export function Sparkline({ values, color, width = "w-28" }: { values: string[];
   </svg>;
 }
 
-/** With `href` the whole card is a link (stretched from its title, F2-4b «Te deben» → Cartera); inner links stay above it. */
-function Card({ tint, icon, title, value, children, spark, href }: { tint: keyof typeof TINTS; icon: ReactNode; title: string; value: string; children: ReactNode; spark?: string[]; href?: string }) {
+/** With `href` the whole card is a link (stretched from its title, F2-4b «Te deben» → Cartera), and with `onOpen`, a button; inner links stay above it. */
+function Card({ tint, icon, title, value, children, spark, href, onOpen, openRef }: { tint: keyof typeof TINTS; icon: ReactNode; title: string; value: string; children: ReactNode; spark?: string[]; href?: string; onOpen?: () => void; openRef?: RefObject<HTMLButtonElement | null> }) {
   const tone = TINTS[tint];
-  return <article className={`relative flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] ${tone.card} ${href ? "transition hover:shadow-[0_16px_34px_-22px_rgba(1,28,79,0.55)] focus-within:ring-2 focus-within:ring-[var(--vy-blue-600)]" : ""}`}>
+  return <article className={`relative flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)] ${tone.card} ${href || onOpen ? "transition hover:shadow-[0_16px_34px_-22px_rgba(1,28,79,0.55)] focus-within:ring-2 focus-within:ring-[var(--vy-blue-600)]" : ""}`}>
     <div className="flex items-center gap-3">
       <span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center rounded-full bg-white shadow-sm ${tone.icon}`}>{icon}</span>
-      <h3 className="font-medium text-[var(--vy-text)]">{href ? <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-2xl after:content-['']">{title}</Link> : title}</h3>
+      <h3 className="font-medium text-[var(--vy-text)]">{href ? <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-2xl after:content-['']">{title}</Link>
+        : onOpen ? <button ref={openRef} type="button" aria-haspopup="dialog" onClick={onOpen} className="min-h-11 text-left outline-none after:absolute after:inset-0 after:rounded-2xl after:content-['']">{title}</button> : title}</h3>
     </div>
     {/* The figure takes the whole width (four cards in a row leave ~220 px); the trend line sits beside the notes. */}
     <p className={`break-words text-3xl font-bold tracking-tight ${isNegative(value) ? "text-[#B42318]" : "text-[var(--vy-text)]"}`} data-figure={title}>{formatCopCompact(value)}</p>
@@ -58,26 +60,36 @@ function Card({ tint, icon, title, value, children, spark, href }: { tint: keyof
 }
 
 /**
- * Figure cards. Gastos only with its module. «Te deben» (F2-3) only when the summary brings the Cartera block; since
+ * Figure cards of the period chosen (R2b): what was sold, what was earned (the gross profit, with the net one below) and what was spent. The
+ * profit opens how it is made. An API before R2b has no period: today's sales and the figures of the month, as before.
+ * Gastos only with its module. «Te deben» (F2-3) only when the summary brings the Cartera block; since
  * F2-4b it opens Cartera.
  */
 export default function SummaryCards({ data }: { data: DashboardSummary }) {
   const expenses = data.modules.expenses && isEnabled("gastos") && data.month.expensesTotal !== null;
-  const { month, receivables } = data;
+  const { month, receivables, period } = data, [open, setOpen] = useState(false), profitRef = useRef<HTMLButtonElement>(null);
+  const name = period ? periodName(period) : "del mes", caption = period ? rangeText(period.from, period.to, data.today.date) : "";
+  const { against, equal } = period ? comparedWith(period) : { against: "vs mes anterior", equal: "Igual que el mes anterior" };
+  const spent = period ? { value: period.expensesTotal, previous: period.previous.expensesTotal } : { value: month.expensesTotal, previous: month.previousMonth.expensesTotal };
+  const withoutCost = period ? period.salesWithoutCostCount : month.salesWithoutCostCount;
   const cards = 2 + (expenses ? 1 : 0) + (receivables ? 1 : 0);
   return <section aria-labelledby="figures-title">
     <h2 id="figures-title" className="sr-only">Cifras</h2>
     {/* Columns follow the visible cards: one on mobile, two on tablet, all of them in one row from lg. */}
     <div data-figure-cards={cards} className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${LG_COLUMNS[cards]}`}>
-      <Card tint="blue" icon={<ShoppingCart className="size-5" />} title="Ventas hoy" value={data.today.salesTotal} spark={data.salesSeries.map(p => p.total)}>
+      {period ? <Card tint="blue" icon={<ShoppingCart className="size-5" />} title={`Ventas ${name}`} value={period.salesTotal} spark={period.key === "hoy" ? data.salesSeries.map(p => p.total) : undefined}>
+        <Change current={period.salesTotal} previous={period.previous.salesTotal} against={against} equal={equal} />
+        <p className="text-xs text-[var(--vy-text-muted)]">{plural(period.salesCount, "venta entregada", "ventas entregadas")}, menos devoluciones</p>
+      </Card> : <Card tint="blue" icon={<ShoppingCart className="size-5" />} title="Ventas hoy" value={data.today.salesTotal} spark={data.salesSeries.map(p => p.total)}>
         <Change current={data.today.salesTotal} previous={data.today.yesterdaySalesTotal} against="vs ayer" equal="Igual que ayer" />
-      </Card>
-      <Card tint="green" icon={<BarChart3 className="size-5" />} title="Utilidad del mes" value={month.estimatedProfit}>
-        <Change current={month.estimatedProfit} previous={month.previousMonth.estimatedProfit} against="vs mes anterior" equal="Igual que el mes anterior" />
-        <p className="text-xs text-[var(--vy-text-muted)]">Utilidad estimada con el costo registrado</p>
-        {month.salesWithoutCostCount > 0 && isEnabled("inventario") && <Link href="/dashboard/inventario"
-          className="inline-flex min-h-11 items-center text-sm font-semibold text-[#7a4f0b] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--vy-blue-600)]">
-          {plural(month.salesWithoutCostCount, "venta sin costo", "ventas sin costo")}: revisa el costo en Inventario
+      </Card>}
+      <Card tint="green" icon={<BarChart3 className="size-5" />} title={`Utilidad ${name}`} value={period ? period.grossProfit : month.estimatedProfit} onOpen={period ? () => setOpen(true) : undefined} openRef={profitRef}>
+        {period && period.expensesTotal !== null && <p data-net-profit className={`text-sm font-semibold ${isNegative(period.netProfit) ? "text-[#B42318]" : "text-[var(--vy-text)]"}`}>Después de gastos: {formatCopCompact(period.netProfit)}</p>}
+        <Change current={period ? period.grossProfit : month.estimatedProfit} previous={period ? period.previous.grossProfit : month.previousMonth.estimatedProfit} against={against} equal={equal} />
+        <p className="text-xs text-[var(--vy-text-muted)]">{period ? "Ventas menos el costo registrado. Toca para ver el detalle" : "Utilidad estimada con el costo registrado"}</p>
+        {withoutCost > 0 && isEnabled("inventario") && <Link href="/dashboard/inventario"
+          className="relative inline-flex min-h-11 items-center text-sm font-semibold text-[#7a4f0b] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--vy-blue-600)]">
+          {plural(withoutCost, "venta sin costo", "ventas sin costo")}: {period ? "la utilidad puede verse más alta" : "revisa el costo en Inventario"}
         </Link>}
       </Card>
       {receivables && <Card tint="orange" icon={<ShieldAlert className="size-5" />} title="Te deben" value={receivables.debtTotal} href={isEnabled("cartera") ? "/dashboard/cartera" : undefined}>
@@ -86,9 +98,10 @@ export default function SummaryCards({ data }: { data: DashboardSummary }) {
           : <p data-receivables-overdue className="text-sm text-[var(--vy-text-muted)]">Nada vencido</p>}
         <p className="text-xs text-[var(--vy-text-muted)]">{receivables.debtCustomers === 0 ? "Ningún cliente te debe" : `${plural(receivables.debtCustomers, "cliente te debe", "clientes te deben")}`}</p>
       </Card>}
-      {expenses && month.expensesTotal !== null && month.previousMonth.expensesTotal !== null && <Card tint="violet" icon={<Wallet className="size-5" />} title="Gastos del mes" value={month.expensesTotal}>
-        <Change current={month.expensesTotal} previous={month.previousMonth.expensesTotal} against="vs mes anterior" equal="Igual que el mes anterior" />
+      {expenses && spent.value !== null && spent.previous !== null && <Card tint="violet" icon={<Wallet className="size-5" />} title={`Gastos ${name}`} value={spent.value}>
+        <Change current={spent.value} previous={spent.previous} against={against} equal={equal} />
       </Card>}
     </div>
+    {period && <ProfitSheet period={period} caption={caption} open={open} onOpenChange={setOpen} returnTo={profitRef} />}
   </section>;
 }

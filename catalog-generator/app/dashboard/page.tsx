@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CircleDollarSign, Package, Plus, RefreshCw, Wallet } from "lucide-react";
-import { apiRequest, useStoredSession } from "@/lib/api";
+import { ApiError, apiRequest, useStoredSession } from "@/lib/api";
 import { isEnabled } from "@/lib/panel-navigation";
-import { bogotaTime, parseDashboardSummary, type DashboardDays, type DashboardSummary } from "@/lib/dashboard-ui.mjs";
+import { bogotaTime, parseDashboardSummary, periodChoice, periodQuery, rangeText, type DashboardDays, type DashboardSummary, type PeriodChoice } from "@/lib/dashboard-ui.mjs";
+import PeriodPicker from "@/components/dashboard/PeriodPicker";
 import SummaryCards from "@/components/dashboard/SummaryCards";
 import AttentionCard from "@/components/dashboard/AttentionCard";
 import SalesChart from "@/components/dashboard/SalesChart";
@@ -16,6 +17,22 @@ function longBogotaDate(now = new Date()) {
   const text = new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now).replace(",", "");
   return text.charAt(0).toLocaleUpperCase("es-CO") + text.slice(1);
 }
+const bogotaToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+/** R2b: the last period chosen, in this browser only. It is a preference: no figure and no personal data. */
+const PERIOD_KEY = "catalogo-periodo-inicio", PERIOD_EVENT = "catalogo-periodo-inicio-change";
+let unsaved: string | null = null; // The browser may refuse to store: the choice then lasts while the page is open.
+const readPeriod = () => { try { return localStorage.getItem(PERIOD_KEY) ?? unsaved; } catch { return unsaved; } };
+const watchPeriod = (notify: () => void) => { window.addEventListener("storage", notify); window.addEventListener(PERIOD_EVENT, notify); return () => { window.removeEventListener("storage", notify); window.removeEventListener(PERIOD_EVENT, notify); }; };
+function savePeriod(choice: PeriodChoice) { unsaved = choice; try { localStorage.setItem(PERIOD_KEY, choice); } catch { /* kept in memory */ } window.dispatchEvent(new Event(PERIOD_EVENT)); }
+async function readSummary(days: DashboardDays, choice: PeriodChoice) {
+  const read = async (query: string) => parseDashboardSummary(await apiRequest<unknown>(`/dashboard/summary?days=${days}${query}`), days);
+  try { return await read(periodQuery(choice)); }
+  catch (cause) {
+    // An API before R2b refuses the period: Inicio works as before, without the selector.
+    if (cause instanceof ApiError && cause.status === 400) { const plain = await read(""); if (!plain.period) return plain; }
+    throw cause;
+  }
+}
 const REFRESH_ON_FOCUS_MS = 60_000;
 const message = (cause: unknown) => cause instanceof Error && cause.message ? cause.message : "No se pudo cargar el resumen.";
 
@@ -24,10 +41,11 @@ export default function HomePage() {
   const session = useStoredSession();
   const firstName = session?.user.name?.trim().split(/\s+/)[0];
 
-  // A request is identified by range + revision; replies for an older key are ignored (late responses).
+  // A request is identified by range, period and revision; replies for an older key are ignored (late responses).
   const [days, setDays] = useState<DashboardDays>(7);
   const [revision, setRevision] = useState(0);
-  const key = `${days}:${revision}`;
+  const choice = periodChoice(useSyncExternalStore(watchPeriod, readPeriod, () => null), bogotaToday());
+  const key = `${days}:${choice}:${revision}`;
   const [reply, setReply] = useState<{ key: string; error: string | null } | null>(null);
   const [data, setData] = useState<DashboardSummary | null>(null);
   const lastRequest = useRef(0);
@@ -46,11 +64,11 @@ export default function HomePage() {
     if (!ready) return;
     let active = true;
     lastRequest.current = Date.now();
-    apiRequest<unknown>(`/dashboard/summary?days=${days}`).then(value => parseDashboardSummary(value, days)).then(
+    readSummary(days, choice).then(
       summary => { if (active) { setData(summary); setReply({ key, error: null }); } },
       cause => { if (active) setReply({ key, error: message(cause) }); });
     return () => { active = false; };
-  }, [key, days, ready]);
+  }, [key, days, choice, ready]);
   // Refresh when the tab regains focus, at most once a minute.
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible" && Date.now() - lastRequest.current >= REFRESH_ON_FOCUS_MS) setRevision(v => v + 1); };
@@ -104,8 +122,10 @@ export default function HomePage() {
       </div>}
 
       {sync === "failed" && <p role="status" data-sync-notice className="rounded-xl border border-[#F5D9B8] bg-[#FFF8EF] px-4 py-2 text-sm text-[#8A3B0C]">No pudimos actualizar los gastos fijos; los avisos de pagos pueden estar incompletos.</p>}
+      {data && <FirstSteps setup={data.setup} />}
+      {(!data || data.period) && <PeriodPicker choice={choice} today={data?.today.date ?? bogotaToday()} onChoice={savePeriod}
+        caption={data?.period ? `${rangeText(data.period.from, data.period.to, data.today.date)}${loading ? " · actualizando…" : ""}` : ""} />}
       {data ? <>
-        <FirstSteps setup={data.setup} />
         <SummaryCards data={data} />
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] xl:items-start">
           <AttentionCard attention={data.attention} ordersHref="/dashboard/ventas/pedidos" scheduled={data.modules.scheduledExpenses === true} receivables={data.receivables} />

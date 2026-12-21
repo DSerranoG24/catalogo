@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { bogotaTime, compare, formatAxis, formatCopCompact, longDay, movementTime, parseDashboardSummary, plural, weekday } from "../lib/dashboard-ui.mjs";
+import { bogotaTime, compare, comparedWith, periodChoice, periodName, periodQuery, rangeError, rangeText, formatAxis, formatCopCompact, longDay, movementTime, parseDashboardSummary, plural, weekday } from "../lib/dashboard-ui.mjs";
 
 const sp = s => s.replace(/\s/g, " ");
 const series = (n, last = "2026-11-25") => Array.from({ length: n }, (_, i) => { const d = new Date(`${last}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - (n - 1) + i); return { date: d.toISOString().slice(0, 10), total: "0" }; });
@@ -37,8 +37,31 @@ assert.deepEqual(compare("845000", "754000"), { direction: "up", text: "+12%" })
 assert.deepEqual(compare("754000", "845000"), { direction: "down", text: "-11%" });
 assert.deepEqual(compare("100", "100"), { direction: "equal", text: "0%" });
 assert.equal(compare("100", "0"), null, "previous period in zero: no percentage");
-assert.deepEqual(compare("-50", "-100"), { direction: "up", text: "+50%" }, "against a negative base the sign follows the change");
-assert.deepEqual(compare("9007199254740993000", "1"), { direction: "up", text: "+900.719.925.474.099.299.900%" });
+// R2b: against almost nothing or a loss, the difference in pesos and never «+8.446 %».
+const change = (now, before) => { const value = compare(now, before); return value && { ...value, text: sp(value.text) }; };
+assert.deepEqual(change("845000", "9890"), { direction: "up", text: "+$ 835.110" });
+assert.deepEqual(change("10990", "1000"), { direction: "up", text: "+999%" }); assert.deepEqual(change("11000", "1000"), { direction: "up", text: "+$ 10.000" });
+assert.deepEqual(change("-3000000", "100"), { direction: "down", text: "-$ 3 M" });
+assert.deepEqual(change("-50", "-100"), { direction: "up", text: "+$ 50" }, "a percentage of a loss says nothing");
+assert.deepEqual(change("9007199254740993000", "1"), { direction: "up", text: "+$ 9.007.199.254.741 M" });
+assert.equal(compare("0", "0"), null);
+// R2b: periods.
+const today = "2026-11-25";
+assert.equal(periodChoice(null, today), "hoy"); assert.equal(periodChoice("mes", today), "mes"); assert.equal(periodChoice("rango:2026-11-01:2026-11-25", today), "rango:2026-11-01:2026-11-25");
+for (const bad of ["siempre", "rango", "rango:2026-11-01", "rango:2026-11-01:2026-11-26", "rango:2026-02-30:2026-03-01", "rango:2026-11-01:2026-11-02:x", "constructor", "rango:2025-11-24:2026-11-25"]) assert.equal(periodChoice(bad, today), "hoy", bad);
+assert.deepEqual(["hoy", "7d", "rango:2026-11-01:2026-11-02"].map(periodQuery), ["", "&periodo=7d", "&desde=2026-11-01&hasta=2026-11-02"]);
+assert.equal(rangeError("2025-11-25", today, today), null, "366 days");
+assert.match(rangeError("2025-11-24", today, today), /366/); assert.match(rangeError("2026-11-02", "2026-11-01", today), /anterior/); assert.match(rangeError(today, "2026-11-26", today), /hoy/); assert.match(rangeError("", today, today), /dos fechas/); assert.match(rangeError("1999-12-31", "2000-01-02", today), /2000/);
+assert.deepEqual([rangeText(today, today, today), rangeText("2026-11-01", today, today), rangeText("2026-10-28", "2026-11-04", today), rangeText("2025-12-31", "2026-01-01", today)],
+  ["25 de noviembre", "1 al 25 de noviembre", "28 de octubre al 4 de noviembre", "31 de diciembre de 2025 al 1 de enero de 2026"]);
+const figures = (from, to) => ({ from, to, salesTotal: "10", salesCount: 1, costOfSales: "4", grossProfit: "6", expensesTotal: null, netProfit: "6" });
+const period = { key: "mes", ...figures("2026-11-01", today), salesWithoutCostCount: 0, undelivered: { count: 0, total: "0" }, previous: figures("2026-10-01", "2026-10-25") };
+assert.equal(periodName(period), "del mes"); assert.deepEqual(comparedWith(period), { against: "vs los mismos días de octubre", equal: "Igual que los mismos días de octubre" });
+assert.equal(comparedWith({ ...period, key: "rango" }).against, "vs los 25 días anteriores");
+assert.equal(comparedWith({ ...period, key: "mes_anterior", previous: figures("2026-09-01", "2026-09-30") }).against, "vs septiembre");
+assert.equal(parseDashboardSummary(valid(), 7).period, null, "an older API sends no period"); assert.deepEqual(parseDashboardSummary(valid({ period }), 7).period, period);
+for (const bad of [{ ...period, key: "siempre" }, { ...period, netProfit: 6 }, { ...period, expensesTotal: "1" }, { ...period, from: "2026-12-01" }, { ...period, previous: undefined }, { ...period, undelivered: { count: 1 } }])
+  assert.throws(() => parseDashboardSummary(valid({ period: bad }), 7), /no es válida/, JSON.stringify(bad));
 // Dates and words.
 assert.equal(bogotaTime("2026-11-25T19:32:00.000Z"), "14:32");
 assert.equal(bogotaTime("2026-11-26T04:59:00.000Z"), "23:59");

@@ -39,7 +39,57 @@ export function parseDashboardSummary(value, days) {
   const block = value.receivables;
   if (block !== undefined && (!object(block) || !["debtTotal", "overdueTotal", "pendingOrderBalance", "creditTotal"].every(k => money(block[k]) && !block[k].startsWith("-"))
     || !count(block.debtCustomers) || !count(block.overdueCount))) fail();
-  return { ...value, receivables: block !== undefined && modules.receivables !== false ? block : null };
+  // R2b: the figures of the period chosen. An API before R2b does not send them: Inicio shows today and the month.
+  const { period } = value, range = v => object(v) && isoDay(v.from) && isoDay(v.to) && v.from <= v.to;
+  const figures = v => range(v) && [v.salesTotal, v.costOfSales, v.grossProfit, v.netProfit].every(money) && count(v.salesCount) && expenses(v.expensesTotal);
+  if (period !== undefined && (!figures(period) || !PERIOD_NAMES[period.key] || !count(period.salesWithoutCostCount) || !figures(period.previous)
+    || !object(period.undelivered) || !count(period.undelivered.count) || !money(period.undelivered.total))) fail();
+  return { ...value, period: period ?? null, receivables: block !== undefined && modules.receivables !== false ? block : null };
+}
+
+/** R2b: periods of Inicio. A choice is one of their keys or «rango:AAAA-MM-DD:AAAA-MM-DD»; it is what the browser remembers. */
+export const PERIODS = [{ key: "hoy", label: "Hoy" }, { key: "ayer", label: "Ayer" }, { key: "7d", label: "7 días" }, { key: "mes", label: "Este mes" }, { key: "mes_anterior", label: "Mes pasado" }];
+export const MAX_RANGE_DAYS = 366;
+/** «Ventas hoy», «Utilidad del mes»… */
+const PERIOD_NAMES = { hoy: "hoy", ayer: "ayer", "7d": "7 días", mes: "del mes", mes_anterior: "del mes pasado", rango: "del periodo" };
+export const periodName = period => PERIOD_NAMES[period.key];
+const length = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+/** What is wrong with a range, in Spanish, or null. The server checks it again. */
+export function rangeError(from, to, today) {
+  if (!isoDay(from) || !isoDay(to)) return "Elige las dos fechas.";
+  if (from > to) return "La fecha «Desde» debe ser anterior a «Hasta».";
+  if (to > today) return "El periodo no puede pasar de hoy.";
+  if (from < "2000-01-01") return "Elige fechas desde el año 2000.";
+  if (length(from, to) > MAX_RANGE_DAYS) return `Elige máximo ${MAX_RANGE_DAYS} días.`;
+  return null;
+}
+export function rangeOf(choice) { const [key, from, to] = choice.split(":"); return key === "rango" ? { from, to } : null; }
+/** What the browser remembered, if it is still valid; otherwise «Hoy». */
+export function periodChoice(stored, today) {
+  if (PERIODS.some(period => period.key === stored)) return stored;
+  const range = typeof stored === "string" ? rangeOf(stored) : null;
+  return range && stored === `rango:${range.from}:${range.to}` && !rangeError(range.from, range.to, today) ? stored : "hoy";
+}
+/** Query of the choice. «Hoy» is what the API answers without a period, so an older API understands it too. */
+export function periodQuery(choice) {
+  const range = rangeOf(choice);
+  return range ? `&desde=${range.from}&hasta=${range.to}` : choice === "hoy" ? "" : `&periodo=${choice}`;
+}
+/** Text after «+12%» and text when both are equal. */
+export function comparedWith(period) {
+  const days = length(period.previous.from, period.previous.to), month = rangeMonth.format(new Date(`${period.previous.from}T12:00:00Z`));
+  const [against, equal] = { hoy: ["vs ayer", "que ayer"], ayer: ["vs el día anterior", "que el día anterior"], "7d": ["vs los 7 días anteriores", "que los 7 días anteriores"],
+    mes: [`vs los mismos días de ${month}`, `que los mismos días de ${month}`], mes_anterior: [`vs ${month}`, `que ${month}`],
+    rango: days === 1 ? ["vs el día anterior", "que el día anterior"] : [`vs los ${days} días anteriores`, `que los ${days} días anteriores`] }[period.key];
+  return { against, equal: `Igual ${equal}` };
+}
+const rangeMonth = new Intl.DateTimeFormat("es-CO", { timeZone: "UTC", month: "long" });
+const rangeDay = new Intl.DateTimeFormat("es-CO", { timeZone: "UTC", day: "numeric", month: "long" }), rangeYear = new Intl.DateTimeFormat("es-CO", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+/** «21 de diciembre», «1 al 21 de diciembre», «28 de noviembre al 4 de diciembre»; with the year when it is not this one. */
+export function rangeText(from, to, today) {
+  const sameYear = from.slice(0, 4) === today.slice(0, 4) && to.slice(0, 4) === today.slice(0, 4), format = sameYear ? rangeDay : rangeYear, date = day => format.format(new Date(`${day}T12:00:00Z`));
+  if (from === to) return date(from);
+  return from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))} al ${date(to)}` : `${date(from)} al ${date(to)}`;
 }
 
 const group = digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -67,7 +117,10 @@ export function formatAxis(value) {
   const [whole, decimal] = scaled(abs, 1000000n, 1);
   return `${sign}${group(whole.toString())}${decimal === "0" ? "" : `,${decimal}`}M`;
 }
-/** Change against the previous period. null when there is nothing to compare with (previous = 0). */
+/**
+ * Change against the previous period. null when there is nothing to compare with (previous = 0). R2b: against almost nothing, or against a
+ * loss, a percentage says nothing («+8.446 %»): the text is the difference in pesos.
+ */
 export function compare(current, previous) {
   const now = BigInt(current), before = BigInt(previous);
   if (before === 0n) return null;
@@ -75,6 +128,7 @@ export function compare(current, previous) {
   const diff = now - before, abs = before < 0n ? -before : before;
   const absDiff = diff < 0n ? -diff : diff;
   const percent = (absDiff * 200n + abs) / (abs * 2n);
+  if (before < 0n || percent > 999n) return { direction: diff > 0n ? "up" : "down", text: `${diff > 0n ? "+" : "-"}${formatCopCompact(absDiff)}` };
   return { direction: diff > 0n ? "up" : "down", text: `${diff > 0n ? "+" : "-"}${group(percent.toString())}%` };
 }
 export const isNegative = value => BigInt(value) < 0n;

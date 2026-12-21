@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { formatAmountInput } from "@/lib/expenses-ui.mjs";
@@ -8,12 +8,12 @@ import { formatAmountInput } from "@/lib/expenses-ui.mjs";
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--vy-blue-600)]";
 
 /** Modal of the Gastos page (Radix: focus trap, Escape, focus return). Bottom sheet on mobile, centered from sm. */
-/** Escape inside `data-escape-local` (an open list of suggestions) closes only that. `wide`: a larger window from the tablet up (I-8b: the table of variants). `full`: the whole screen on the phone (F4-4: a service order). */
-export function Sheet({ open, onOpenChange, title, description, children, wide = false, full = false }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode; wide?: boolean; full?: boolean }) {
+/** Escape inside `data-escape-local` (an open list of suggestions) closes only that. `wide`: a larger window from the tablet up (I-8b: the table of variants). `full`: the whole screen on the phone (F4-4: a service order). `returnTo`: what opened it, which takes the focus when it closes (R2b). */
+export function Sheet({ open, onOpenChange, title, description, children, wide = false, full = false, returnTo }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode; wide?: boolean; full?: boolean; returnTo?: RefObject<HTMLElement | null> }) {
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
       <Dialog.Overlay className="vy-theme fixed inset-0 z-50 bg-[#011C4F]/40" />
-      <Dialog.Content onEscapeKeyDown={event => { if (event.target instanceof Element && event.target.closest("[data-escape-local]")) event.preventDefault(); }} {...(description ? {} : { "aria-describedby": undefined })} className={`vy-theme fixed inset-x-0 bottom-0 z-50 ${full ? "top-0 sm:max-h-[92vh]" : "max-h-[92vh] rounded-t-3xl"} overflow-y-auto bg-white p-5 text-[var(--vy-text)] shadow-[0_-20px_60px_-30px_rgba(1,28,79,0.5)] sm:inset-auto sm:left-1/2 sm:top-1/2 ${wide ? "sm:w-[min(76rem,calc(100vw-2rem))]" : "sm:w-[min(42rem,calc(100vw-2rem))]"} sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-7`}
+      <Dialog.Content onCloseAutoFocus={returnTo ? event => { event.preventDefault(); returnTo.current?.focus(); } : undefined} onEscapeKeyDown={event => { if (event.target instanceof Element && event.target.closest("[data-escape-local]")) event.preventDefault(); }} {...(description ? {} : { "aria-describedby": undefined })} className={`vy-theme fixed inset-x-0 bottom-0 z-50 ${full ? "top-0 sm:max-h-[92vh]" : "max-h-[92vh] rounded-t-3xl"} overflow-y-auto bg-white p-5 text-[var(--vy-text)] shadow-[0_-20px_60px_-30px_rgba(1,28,79,0.5)] sm:inset-auto sm:left-1/2 sm:top-1/2 ${wide ? "sm:w-[min(76rem,calc(100vw-2rem))]" : "sm:w-[min(42rem,calc(100vw-2rem))]"} sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-7`}
         style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))" }}>
         <div className="mb-4 flex items-start justify-between gap-3">
           <div><Dialog.Title className="text-xl font-semibold">{title}</Dialog.Title>{description && <Dialog.Description className="mt-1 text-sm text-[var(--vy-text-muted)]">{description}</Dialog.Description>}</div>

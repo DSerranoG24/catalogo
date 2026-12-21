@@ -34,6 +34,24 @@ const zeroAccount = days => summary(days, base => ({ ...base,
   attention: { lowStockCount: 0, outOfStockCount: 0, pendingOrdersCount: 0 }, salesSeries: series(days), recent: [],
   setup: { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false } }));
 
+// R2b: the period of the figures, as the API answers it. `patch` changes the period only.
+const shift = (day, n) => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const figures = (from, to, sales, cost, expenses, n) => ({ from, to, salesTotal: sales, salesCount: n, costOfSales: cost, grossProfit: String(BigInt(sales) - BigInt(cost)), expensesTotal: expenses, netProfit: String(BigInt(sales) - BigInt(cost) - BigInt(expenses ?? 0)) });
+const PERIODS = {
+  hoy: [figures(today, today, "845000", "520000", "60000", 3), figures(shift(today, -1), shift(today, -1), "754000", "454000", "0", 4)],
+  ayer: [figures(shift(today, -1), shift(today, -1), "754000", "454000", "0", 4), figures(shift(today, -2), shift(today, -2), "780000", "480000", "15000", 5)],
+  "7d": [figures(shift(today, -6), today, "5049000", "3100000", "210000", 24), figures(shift(today, -13), shift(today, -7), "4600000", "2900000", "210000", 21)],
+  mes: [figures("2026-11-01", today, "18600000", "11900000", "4980000", 92), figures("2026-10-01", "2026-10-25", "17200000", "11200000", "4700000", 88)],
+  mes_anterior: [figures("2026-10-01", "2026-10-31", "21000000", "13500000", "5100000", 104), figures("2026-09-01", "2026-09-30", "0", "0", "0", 0)],
+};
+function withPeriod(days, q, patch = {}) {
+  const from = q.get("desde"), key = from ? "rango" : q.get("periodo") ?? "hoy";
+  const [chosen, previous] = from ? [figures(from, q.get("hasta"), "1200000", "1500000", "100000", 6), figures("2026-10-01", "2026-10-05", "9890", "1000", "0", 1)] : PERIODS[key];
+  return summary(days, base => ({ ...base, modules: { expenses: true }, month: { ...base.month, expensesTotal: "980000", previousMonth: { ...base.month.previousMonth, expensesTotal: "980000" } },
+    period: { key, ...chosen, salesWithoutCostCount: key === "hoy" ? 2 : 0, undelivered: { count: key === "hoy" ? 1 : 0, total: key === "hoy" ? "70000" : "0" }, previous, ...patch } }));
+}
+const queries = [];
+
 let scenario = days => summary(days), failNext = 0, delays = {};
 const requests = [], unknown = [], checks = [], log = [];
 let syncFails = 0;
@@ -50,10 +68,12 @@ async function api(req, res) {
   }
   if (url.pathname === "/api/dashboard/summary") {
     const days = Number(url.searchParams.get("days"));
-    requests.push(days);
+    requests.push(days); queries.push(url.search);
+    // The scenarios without a period are an API before R2b: it refuses the parameters it does not know.
+    if (!scenario.r2b && [...url.searchParams.keys()].some(name => name !== "days")) return reply({ success: false, error: "INVALID_DASHBOARD_QUERY", message: "Usa days=7, 30 o 90, sin otros parámetros." }, 400);
     if (delays[days]) { const wait = delays[days]; delete delays[days]; await new Promise(resolve => setTimeout(resolve, wait)); }
     if (failNext > 0) { failNext--; return reply({ success: false, error: "DASHBOARD_UNAVAILABLE", message: "No se pudo cargar el resumen. Intenta de nuevo." }, 500); }
-    return reply(scenario(days));
+    return reply(scenario(days, url.searchParams));
   }
   unknown.push(`${req.method} ${url.pathname}`); return reply({ message: "No disponible en la prueba." }, 404);
 }
@@ -188,10 +208,10 @@ try {
       month: { ...base.month, salesWithoutCostCount: 0, estimatedProfit: "-5000", previousMonth: { salesTotal: "0", expensesTotal: null, estimatedProfit: "0" } } }));
     await open(); await waitText("Todo en orden");
     const calm = norm(await text());
-    assert.ok(calm.includes("-$ 5.000") && calm.includes("Sin datos del periodo anterior") && !calm.includes("ventas sin costo"));
+    assert.ok(calm.includes("-$ 5.000") && calm.includes("Sin datos para comparar") && !calm.includes("ventas sin costo"));
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-figure="Utilidad del mes"]')).color`), "rgb(180, 35, 24)", "negative in red, never hidden");
     assert.equal(await evaluate(`document.querySelectorAll('section[aria-labelledby="attention-title"] li').length`), 0);
-    checks.push("All attention rows in zero → «Todo en orden»; negative profit shown as -$ 5.000 in red; previous period 0 → «Sin datos del periodo anterior»");
+    checks.push("All attention rows in zero → «Todo en orden»; negative profit shown as -$ 5.000 in red; previous period 0 → «Sin datos para comparar»");
 
     // New account: first steps on top, figures in zero still shown.
     scenario = zeroAccount;
@@ -242,6 +262,67 @@ try {
     await evaluate(`[...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Reintentar').click()`);
     await waitText("Ventas hoy");
     checks.push("Errors: with data the alert keeps the last figures and «Reintentar» recovers; a reply outside the contract is an error; without data a clear message and retry");
+
+    // R2b: the period of the figures.
+    scenario = Object.assign((days, q) => withPeriod(days, q), { r2b: true });
+    const choose = label => evaluate(`[...document.querySelectorAll('[aria-labelledby="period-title"] button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
+    const pressed = () => evaluate(`[...document.querySelectorAll('div[aria-labelledby="period-title"] button')].filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.textContent.trim()).join()`);
+    const titles = () => evaluate(`[...document.querySelectorAll('section[aria-labelledby="figures-title"] h3')].map(h=>h.textContent)`);
+    const card = async title => norm(await evaluate(`document.querySelector('[data-figure=${JSON.stringify(title)}]').closest('article').innerText`));
+    const dates = (from, to) => evaluate(`(()=>{const f=document.querySelector('form:has(input[name="desde"])');f.desde.value=${JSON.stringify(from)};f.hasta.value=${JSON.stringify(to)};f.requestSubmit();})()`);
+    const sheet = async () => norm(await evaluate(`document.querySelector('[role="dialog"]')?.innerText ?? ''`));
+    for (const width of [1440, 375]) {
+      await viewport(width); await evaluate(`localStorage.removeItem('catalogo-periodo-inicio')`); queries.length = 0;
+      await open(); await waitText("Utilidad hoy");
+      assert.equal(await pressed(), "Hoy", "«Hoy» by default"); assert.deepEqual(await titles(), ["Ventas hoy", "Utilidad hoy", "Gastos hoy"]);
+      assert.ok(queries.length > 0 && queries.every(query => query === "?days=7"), "«Hoy» asks nothing that an older API refuses");
+      const profit = await card("Utilidad hoy");
+      for (const part of ["$ 325.000", "Después de gastos: $ 265.000", "+8% vs ayer", "2 ventas sin costo: la utilidad puede verse más alta"]) assert.ok(profit.includes(part), `${part} in ${profit}`);
+      assert.ok((await card("Gastos hoy")).includes("Sin datos para comparar"), "yesterday without expenses");
+      await shot(`r2b-inicio-hoy-${width}`);
+      // The whole card opens the breakdown; the link to Inventario stays above it.
+      await evaluate(`document.querySelector('[data-figure="Utilidad hoy"]').closest('article').querySelector('button').focus()`); await key("Enter", "Enter", 13);
+      await poll(async () => (await sheet()).includes("Cómo se calcula tu utilidad"));
+      const detail = await sheet();
+      for (const part of ["25 de noviembre", "Ventas", "$ 845.000", "Costo de lo vendido", "$ 520.000", "Utilidad bruta", "$ 325.000", "Gastos", "$ 60.000", "Utilidad neta", "$ 265.000", "2 ventas sin costo: la utilidad puede verse más alta", "1 venta confirmada por $ 70.000 todavía sin entregar"]) assert.ok(detail.includes(part), `${part} in ${detail}`);
+      assert.equal(await evaluate(`document.querySelectorAll('[data-profit-breakdown] dt').length`), 5);
+      assert.equal(await evaluate(`[...document.querySelectorAll('[role="dialog"] dd')].every(d=>{const r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})`), true, "figures inside the window");
+      await new Promise(r => setTimeout(r, 300)); await shot(`r2b-desglose-${width}`);
+      await key("Escape", "Escape", 27); await poll(async () => (await sheet()) === "");
+      assert.equal(await evaluate(`document.activeElement.textContent`), "Utilidad hoy", "the focus returns to the card");
+      for (const [label, name, sales, against] of [["Ayer", "ayer", "$ 754.000", "vs el día anterior"], ["7 días", "7 días", "$ 5 M", "vs los 7 días anteriores"], ["Este mes", "del mes", "$ 18,6 M", "vs los mismos días de octubre"], ["Mes pasado", "del mes pasado", "$ 21 M", "Sin datos para comparar"]]) {
+        await choose(label); await waitText(`Utilidad ${name}`); assert.equal(await pressed(), label);
+        const sold = await card(`Ventas ${name}`); assert.ok(sold.includes(sales) && sold.includes(against), sold); assert.ok(!norm(await text()).includes("sin costo"), "no notice without sales without cost");
+      }
+      await waitText("1 al 31 de octubre");
+      await choose("Este mes"); await waitText("Utilidad del mes"); await waitText("1 al 25 de noviembre"); await shot(`r2b-inicio-mes-${width}`);
+      // The browser remembers it.
+      await open(); await waitText("Utilidad del mes"); assert.equal(await pressed(), "Este mes"); assert.equal(await evaluate(`localStorage.getItem('catalogo-periodo-inicio')`), "mes");
+      // A range: checked before asking, then a loss and a base close to 0.
+      await choose("Fechas"); const asked = queries.length;
+      await dates("2026-11-05", "2026-11-01"); await waitText("debe ser anterior"); await dates("2025-01-01", "2026-11-01"); await waitText("Elige máximo 366 días."); await dates("", "2026-11-01"); await waitText("Elige las dos fechas.");
+      assert.equal(queries.length, asked, "a wrong range is never asked");
+      await dates("2026-11-01", "2026-11-05"); await waitText("Utilidad del periodo"); await waitText("1 al 5 de noviembre"); assert.equal(queries.at(-1), "?days=7&desde=2026-11-01&hasta=2026-11-05");
+      const loss = await card("Utilidad del periodo"), sold = await card("Ventas del periodo");
+      assert.ok(loss.includes("-$ 300.000") && loss.includes("Después de gastos: -$ 400.000"), loss); assert.ok(sold.includes("+$ 1,2 M vs los 5 días anteriores") && !sold.includes("%"), sold);
+      await shot(`r2b-inicio-rango-${width}`);
+      await open(); await waitText("Utilidad del periodo"); assert.deepEqual(await evaluate(`[...document.querySelectorAll('input[type="date"]')].map(i=>i.value)`), ["2026-11-01", "2026-11-05"], "the range is remembered too");
+      const layout = await evaluate(`({over:document.documentElement.scrollWidth-document.documentElement.clientWidth,small:[...document.querySelectorAll('main a, main button, main input')].filter(e=>e.getClientRects().length&&e.getBoundingClientRect().height<44).map(e=>e.textContent.trim())})`);
+      assert.deepEqual(layout, { over: 0, small: [] }, `layout at ${width}`);
+    }
+    await viewport(1440);
+    // An older API refuses the period remembered: Inicio shows what it had, without the selector.
+    scenario = days => summary(days);
+    await evaluate(`localStorage.setItem('catalogo-periodo-inicio','mes_anterior')`);
+    await open(); await waitText("Ventas hoy"); await waitText("Utilidad del mes"); assert.equal(await evaluate(`document.querySelector('#period-title')`), null);
+    assert.equal(await evaluate(`document.querySelectorAll('[role="alert"]').length`), 0);
+    // A value that nobody understands is «Hoy».
+    await evaluate(`localStorage.setItem('catalogo-periodo-inicio','rango:2099-01-01:2099-01-02')`);
+    scenario = Object.assign((days, q) => withPeriod(days, q), { r2b: true });
+    await open(); await waitText("Utilidad hoy"); assert.equal(await pressed(), "Hoy");
+    await evaluate(`localStorage.removeItem('catalogo-periodo-inicio')`);
+    scenario = days => summary(days);
+    checks.push("R2b at 1440 and 375 px: «Hoy» by default; Ayer, 7 días, Este mes, Mes pasado and a range, with their dates and comparison; the profit card opens the breakdown (five figures, each explained) and gives the focus back; «N ventas sin costo» and sales to be delivered; a base of 0 or close to 0 never gives a percentage; wrong ranges are not asked; the choice is remembered; an older API keeps the previous cards");
 
     // Focus refresh at most once a minute.
     await open(); await waitText("Ventas hoy");
