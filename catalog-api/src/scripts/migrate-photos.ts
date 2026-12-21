@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { PrismaClient } from "@prisma/client";
@@ -12,6 +13,9 @@ import { blockEnvFiles } from "../testing/local-database-guard";
  *
  * Resumable: every photo is finished before the next one, and the name in R2 comes from the old one, so a copy already made is not made again. The
  * rows change only after R2 confirms both files. It never removes anything from Supabase: that is --delete-source, apart and later.
+ *
+ * P-3: --ejecutar writes the old and the new path of every photo in a file of a folder the owner chooses (--registro), outside the repository,
+ * before its rows change; --deshacer uses it to point the rows to Supabase again while the originals are there. --delete-source asks for «BORRAR».
  */
 const BUDGET = 300 * 1024, THUMBNAIL_BUDGET = 40 * 1024, QUALITIES = [80, 70, 60, 50, 40], MAX_SOURCE = 25 * 1024 * 1024;
 const EXTENSIONS = ["webp", "png", "jpg", "jpeg"], typeOf = (extension: string) => extension === "jpg" ? "image/jpeg" : `image/${extension}`;
@@ -99,7 +103,39 @@ const kb = (bytes: number) => `${Math.round(bytes / 1024)} KB`;
 /** The start of a name is enough to find it: no account, product or business is named. */
 const nameOf = (file: string) => file.split("/").at(-1);
 
-export type Deps = { database: PrismaClient; source: FileStore; target: FileStore; encoder: Encoder; log: (line: string) => void; /** The rehearsal cuts here. */ afterCopy?: () => void };
+/** P-3: one line per photo, `{"antigua","nueva","hora"}`. Only paths (identifiers), never names, prices or keys. */
+export const ROUTES_FILE = "rutas-fotos-r2.jsonl";
+export type Route = { antigua: string; nueva: string };
+/** Inside a git working tree the file could end up in a commit. */
+function insideRepository(folder: string) {
+  for (let at = folder; ; at = path.dirname(at)) { if (fs.existsSync(path.join(at, ".git"))) return true; if (path.dirname(at) === at) return false; }
+}
+/** The folder of the file of routes, created if it is not there. */
+export function routesFolder(given: string, create: boolean) {
+  const folder = path.resolve(given);
+  if (insideRepository(folder)) throw new Error("La carpeta de --registro está dentro de un repositorio: elige una fuera, por ejemplo C:\\Respaldos\\vitrinaya\\fotos.");
+  if (create) fs.mkdirSync(folder, { recursive: true });
+  else if (!fs.existsSync(path.join(folder, ROUTES_FILE))) throw new Error(`No está ${ROUTES_FILE} en la carpeta de --registro: es la misma que usaste con --ejecutar.`);
+  return path.join(folder, ROUTES_FILE);
+}
+/** Each line is written whole and on disk before the rows change. */
+export function routeRecorder(file: string) {
+  return (route: Route) => { const handle = fs.openSync(file, "a"); try { fs.writeSync(handle, `${JSON.stringify({ ...route, hora: new Date().toISOString() })}\n`); fs.fsyncSync(handle); } finally { fs.closeSync(handle); } };
+}
+export function readRoutes(file: string): Route[] {
+  const routes = new Map<string, Route>();
+  for (const [index, line] of fs.readFileSync(file, "utf8").split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    let value: unknown; try { value = JSON.parse(line); } catch { value = null; }
+    const route = value as Partial<Route> | null;
+    // A cut write leaves only its last line incomplete: what it named was not pointed yet.
+    if (!route || typeof route.antigua !== "string" || typeof route.nueva !== "string" || !isStoredFilePath(route.antigua) || isR2FilePath(route.antigua) || !isR2FilePath(route.nueva)) { console.log(`Línea ${index + 1} del registro ilegible: se ignora.`); continue; }
+    routes.set(route.nueva, { antigua: route.antigua, nueva: route.nueva });
+  }
+  return [...routes.values()];
+}
+
+export type Deps = { database: PrismaClient; source: FileStore; target: FileStore; encoder: Encoder; log: (line: string) => void; /** The rehearsal cuts here. */ afterCopy?: () => void; /** P-3: before the rows change. */ record?: (route: Route) => void };
 
 /** The files of a folder of Supabase with their sizes. */
 async function sizesOf(source: FileStore, folder: string) {
@@ -118,7 +154,7 @@ async function copied(target: FileStore, next: string, bytes?: { image: number; 
   return bytes && (image.bytes !== bytes.image || (thumbnail && small.bytes !== bytes.thumbnail)) ? null : image;
 }
 
-export async function migratePhotos({ database, source, target, encoder, log, afterCopy }: Deps, apply: boolean) {
+export async function migratePhotos({ database, source, target, encoder, log, afterCopy, record }: Deps, apply: boolean) {
   const photos = await storedPhotos(database), folders = new Map<string, Map<string, number>>();
   const result = { photos: photos.size, ready: 0, reduced: 0, copied: 0, resumed: 0, missing: 0, unknown: 0, failed: 0, bytesBefore: 0, bytesAfter: 0, download: 0 };
   let turn = 0;
@@ -160,6 +196,7 @@ export async function migratePhotos({ database, source, target, encoder, log, af
         result.bytesAfter += size;
       }
       afterCopy?.();
+      record?.({ antigua: original, nueva: next });
       try { await point(database, original, next); log(`${label}: en R2 (${kb(size)})`); }
       catch (error) {
         if (!(error instanceof Error && error.message === "PHOTO_GONE")) throw error;
@@ -178,14 +215,14 @@ export async function migratePhotos({ database, source, target, encoder, log, af
  * The separate step: removes from Supabase the originals whose copy in R2 is in use and has been checked again right now. It refuses if any photo
  * still depends on Supabase or is missing in R2. What nobody uses (orphans) is not touched: that is «Imágenes sin uso» in /admin.
  */
-export async function deleteSources({ database, source, target, log }: Omit<Deps, "encoder" | "afterCopy">, apply: boolean) {
+export async function deleteSources({ database, source, target, log, confirm }: Omit<Deps, "encoder" | "afterCopy" | "record"> & { /** P-3: asked once, before the first file leaves. */ confirm?: (files: number, bytes: number) => Promise<boolean> }, apply: boolean) {
   const photos = [...(await storedPhotos(database)).keys()], used = new Set(photos), blocked = { pending: 0, missing: 0, unknown: 0 };
   for (const path of photos) {
     if (!isStoredFilePath(path)) { blocked.unknown++; log(`${nameOf(path)}: ruta que no se reconoce.`); }
     else if (isR2FilePath(path)) { if (!await copied(target, path)) { blocked.missing++; log(`${nameOf(path)}: no está completa en R2.`); } }
     else if (await source.exists(path)) { blocked.pending++; log(`${nameOf(path)}: todavía está solo en Supabase.`); }
   }
-  const result = { blocked, refused: blocked.pending + blocked.missing + blocked.unknown > 0, files: 0, deleted: 0, kept: 0, bytes: 0 };
+  const result = { blocked, refused: blocked.pending + blocked.missing + blocked.unknown > 0, cancelled: false, files: 0, deleted: 0, kept: 0, bytes: 0 };
   if (result.refused) return result;
   const sizes = new Map<string, number>(), folders = [""];
   for (let folder = folders.shift(); folder !== undefined; folder = folders.shift()) for (let offset = 0; ; offset += 100) {
@@ -196,9 +233,60 @@ export async function deleteSources({ database, source, target, log }: Omit<Deps
   result.files = sizes.size;
   const removable = [...sizes.keys()].filter(file => { const original = originalPath(file); return isStoredFilePath(original) && !isR2FilePath(original) && !used.has(original) && EXTENSIONS.some(extension => used.has(migratedPath(original, extension))); });
   result.kept = sizes.size - removable.length; result.bytes = removable.reduce((sum, file) => sum + sizes.get(file)!, 0);
+  if (apply && removable.length && confirm && !await confirm(removable.length, result.bytes)) { result.cancelled = true; return result; }
   if (apply) for (let start = 0; start < removable.length; start += 100) { const batch = removable.slice(start, start + 100); await source.delete(batch); result.deleted += batch.length; log(`Borrados de Supabase: ${result.deleted} de ${removable.length}`); }
   else result.deleted = removable.length;
   return result;
+}
+
+/**
+ * P-3, --deshacer: every row that names a copy of the file of routes names its original again, if Supabase still has it. The copies stay in R2
+ * (they are in «Imágenes sin uso»), so --ejecutar afterwards finds them and downloads nothing.
+ */
+export async function undoMigration({ database, source, log }: Pick<Deps, "database" | "source" | "log">, routes: Route[], apply: boolean) {
+  const result = { routes: routes.length, back: 0, unused: 0, gone: 0, failed: 0 };
+  for (const [index, { antigua, nueva }] of routes.entries()) {
+    const label = `[${index + 1}/${routes.length}] ${nameOf(nueva)}`;
+    try {
+      const uses = await usesOf(database, nueva);
+      if (!uses) { result.unused++; continue; }
+      if (!await source.exists(antigua)) { result.gone++; log(`${label}: la original ya no está en Supabase; se queda en R2.`); continue; }
+      if (apply) await point(database, nueva, antigua);
+      result.back++;
+    } catch (error) {
+      if (error instanceof Error && error.message === "PHOTO_GONE") { result.unused++; continue; }
+      result.failed++; log(`${label}: no se pudo. Vuelve a ejecutar el mismo comando.`);
+    }
+  }
+  return result;
+}
+/** How many rows name a file. */
+async function usesOf(database: PrismaClient, file: string) {
+  const [row] = await database.$queryRaw<{ uses: bigint }[]>`SELECT
+    (SELECT count(*) FROM "InventoryItemImage" WHERE "storagePath" = ${file}) + (SELECT count(*) FROM inventory_product_images WHERE "storagePath" = ${file})
+    + (SELECT count(*) FROM catalog_banners WHERE "imagePath" = ${file}) + (SELECT count(*) FROM catalogs WHERE "logoUrl" = ${file})
+    + (SELECT count(*) FROM business_profiles WHERE "logoUrl" = ${file}) AS uses`;
+  return Number(row?.uses ?? 0);
+}
+export function undoSummary(result: Awaited<ReturnType<typeof undoMigration>>, apply: boolean) {
+  return ["", apply ? "Resultado" : "Ensayo: no se cambió nada", `  Fotos en el registro: ${result.routes}`, `  ${apply ? "Volvieron" : "Volverían"} a la original de Supabase: ${result.back}`,
+    ...(result.unused ? [`  Ya no estaban en uso (borradas o ya devueltas): ${result.unused}`] : []),
+    ...(result.gone ? [`  Sin original en Supabase (se quedan en R2): ${result.gone}`] : []),
+    ...(result.failed ? [`  Fallaron: ${result.failed}. Vuelve a ejecutar el mismo comando.`] : []),
+    "  Las copias siguen en R2: si vuelves a ejecutar --ejecutar, no se descargan otra vez.",
+    ...(!apply ? ["", "Para hacerlo de verdad: el mismo comando sin --dry-run."] : [])].join("\n");
+}
+
+/** One line typed in the terminal; empty if it is closed. */
+function ask(question: string) {
+  process.stdout.write(question);
+  return new Promise<string>(resolve => {
+    let text = "";
+    const done = (line: string) => { process.stdin.off("data", data); process.stdin.off("end", end); process.stdin.pause(); resolve(line.replace(/\r$/, "").trim()); };
+    const data = (chunk: string) => { text += chunk; const at = text.indexOf("\n"); if (at >= 0) done(text.slice(0, at)); };
+    const end = () => done(text);
+    process.stdin.setEncoding("utf8"); process.stdin.on("data", data); process.stdin.on("end", end); process.stdin.resume();
+  });
 }
 
 export function summary(result: Awaited<ReturnType<typeof migratePhotos>>, apply: boolean) {
@@ -216,38 +304,67 @@ export function summary(result: Awaited<ReturnType<typeof migratePhotos>>, apply
     `  Peso: ${mb(result.bytesBefore)} → ${apply ? "" : "como máximo "}${mb(result.bytesAfter)}`,
     `  Egress de Supabase que ${apply ? "gastó" : "gastaría"} esta ejecución: unos ${mb(result.download)}`,
     "  Supabase conserva todas las originales.",
-    ...(!apply ? ["", "Para hacerlo de verdad: el mismo comando con --ejecutar en lugar de --dry-run."] : []),
+    ...(!apply ? ["", "Para hacerlo de verdad: --ejecutar --registro <carpeta> en lugar de --dry-run."] : []),
   ].join("\n");
 }
 export function deletionSummary(result: Awaited<ReturnType<typeof deleteSources>>, apply: boolean) {
   const { pending, missing, unknown } = result.blocked;
+  if (result.cancelled) return "\nNo se borró nada: no escribiste BORRAR.";
   if (result.refused) return `\nNo se borró nada: ${pending} todavía en Supabase, ${missing} sin copia completa en R2 y ${unknown} con una ruta que no se reconoce. Ejecuta primero la migración.`;
   return ["", apply ? "Resultado" : "Ensayo: no se borró nada", `  Archivos en Supabase: ${result.files}`, `  ${apply ? "Borrados" : "Se borrarían"} (su copia de R2 está comprobada y en uso): ${result.deleted}, ${mb(result.bytes)}`,
     `  Se quedan (ninguna foto en uso viene de ellos): ${result.kept}`].join("\n");
 }
 
-const USAGE = "Uso: --dry-run (solo muestra lo que haría), --ejecutar (copia y apunta) o --delete-source (borra las originales de Supabase; añade --dry-run para ver antes cuáles).";
+const USAGE = "Uso: --dry-run (solo muestra lo que haría), --ejecutar --registro <carpeta> (copia, apunta y anota las rutas), --deshacer --registro <carpeta> (vuelve a las originales; añade --dry-run para ver antes) o --delete-source (borra las originales de Supabase; añade --dry-run para ver antes cuáles).";
+/** The options, or null if they are not one of the four uses. */
+export function parseArgs(args: string[]) {
+  const flags: string[] = []; let folder: string | null = null;
+  for (let at = 0; at < args.length; at++) {
+    if (args[at] !== "--registro") { flags.push(args[at]!); continue; }
+    const value = args[++at];
+    if (folder !== null || !value || value.startsWith("--")) return null;
+    folder = value;
+  }
+  const has = (name: string) => flags.includes(name), modes = ["--ejecutar", "--deshacer", "--delete-source"].filter(has);
+  if (flags.some(name => !["--dry-run", ...modes].includes(name)) || new Set(flags).size !== flags.length || modes.length > 1) return null;
+  const mode = (modes[0]?.slice(2) ?? "dry-run") as "ejecutar" | "deshacer" | "delete-source" | "dry-run";
+  if (mode === "ejecutar" && has("--dry-run")) return null;
+  // The file of routes is what makes --ejecutar reversible; --delete-source and the rehearsal do not use it.
+  if ((mode === "ejecutar" || mode === "deshacer") !== (folder !== null)) return null;
+  return { mode, apply: mode === "ejecutar" || ((mode === "deshacer" || mode === "delete-source") && !has("--dry-run")), folder };
+}
+
 async function main() {
-  const args = process.argv.slice(2), has = (name: string) => args.includes(name);
-  if (args.some(name => !["--dry-run", "--ejecutar", "--delete-source"].includes(name)) || new Set(args).size !== args.length || (has("--ejecutar") && args.length > 1)) throw new Error(USAGE);
+  const options = parseArgs(process.argv.slice(2));
+  if (!options) throw new Error(USAGE);
   // Before Prisma, which would load a .env file by itself.
   blockEnvFiles();
   const missing = ["DATABASE_URL", "SUPABASE_URL", "SUPABASE_SECRET_KEY", ...R2_VARIABLES].filter(name => !process.env[name]);
   if (missing.length) throw new Error(`Escribe en esta terminal: ${missing.join(", ")} (docs/despliegue-p-2.md). El script no lee archivos .env.`);
+  const { mode, apply } = options, file = options.folder === null ? null : routesFolder(options.folder, mode === "ejecutar");
+  const routes = mode === "deshacer" ? readRoutes(file!) : null;
   const { supabase, r2 } = createStorage({ ...process.env, STORAGE_PROVIDER: "r2" }), log = (line: string) => console.log(line);
-  const encoder = has("--delete-source") ? null : makeEncoder(loadSharp());
+  const encoder = mode === "ejecutar" || mode === "dry-run" ? makeEncoder(loadSharp()) : null;
   const { PrismaClient } = await import("@prisma/client"), database = new PrismaClient({ log: [] });
   try {
-    if (!encoder) {
-      const apply = !has("--dry-run"), result = await deleteSources({ database, source: supabase!, target: r2!, log }, apply);
+    if (mode === "delete-source") {
+      const confirm = async (files: number, bytes: number) => await ask(`\nSe van a borrar de Supabase ${files} archivos (${mb(bytes)}). No se pueden recuperar.\nEscribe BORRAR para seguir: `) === "BORRAR";
+      const result = await deleteSources({ database, source: supabase!, target: r2!, log, confirm }, apply);
       console.log(deletionSummary(result, apply));
-      if (result.refused) process.exitCode = 2;
+      if (result.refused || result.cancelled) process.exitCode = 2;
       return;
     }
-    const apply = has("--ejecutar"), result = await migratePhotos({ database, source: supabase!, target: r2!, encoder, log }, apply);
+    if (mode === "deshacer") {
+      const result = await undoMigration({ database, source: supabase!, log }, routes!, apply);
+      console.log(undoSummary(result, apply));
+      if (result.gone || result.failed) process.exitCode = 2;
+      return;
+    }
+    if (file) console.log(`Las rutas se anotan en ${file}. Guárdalo hasta borrar las originales de Supabase.`);
+    const result = await migratePhotos({ database, source: supabase!, target: r2!, encoder: encoder!, log, ...(file ? { record: routeRecorder(file) } : {}) }, apply);
     console.log(summary(result, apply));
     if (result.failed) process.exitCode = 2;
-  } catch { throw new Error("El script se detuvo: no respondió la base de datos, Supabase o R2. Lo que ya se hizo queda hecho; revisa las variables y vuelve a ejecutarlo."); }
+  } catch { throw new Error("El script se detuvo: no respondió la base de datos, Supabase o R2, o no se pudo escribir el registro. Lo que ya se hizo queda hecho; revisa las variables y vuelve a ejecutarlo."); }
   finally { await database.$disconnect(); }
 }
 

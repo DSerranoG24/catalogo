@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import fs from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { r2Double } from "./local-r2-double";
@@ -50,7 +52,7 @@ async function main() {
   const old = await fileServer(), r2 = await r2Double(), passed: string[] = [];
   let disconnect = async () => {};
   try {
-    const { deleteSources, loadSharp, makeEncoder, migratedPath, migratePhotos } = await import("./migrate-photos.js");
+    const { deleteSources, loadSharp, makeEncoder, migratedPath, migratePhotos, readRoutes, routeRecorder, ROUTES_FILE } = await import("./migrate-photos.js");
     const { createStorage } = await import("../services/storage/index.js");
     const { isR2FilePath, r2FileId, thumbnailPath } = await import("../services/storage-path.js");
     const { runProductImageCleanupBatch } = await import("../services/product-image-cleanup-worker.js");
@@ -106,11 +108,11 @@ async function main() {
     const rows = async () => JSON.stringify([await db.inventoryItemImage.findMany({ orderBy: { id: "asc" } }), await db.inventoryProductImage.findMany({ orderBy: { id: "asc" } }), await db.catalogBanner.findMany(), await db.catalog.findMany({ orderBy: { id: "asc" } }), await db.businessProfile.findMany(), await db.productImageCleanupTask.count()]);
 
     /** The command of the runbook, in its own process and with only what the owner writes in the terminal. */
-    const command = async (args: string[], omit: string[] = []) => {
+    const command = async (args: string[], omit: string[] = [], input = "") => {
       const { STORAGE_PROVIDER: _unused, ...typed } = both, env: NodeJS.ProcessEnv = { DATABASE_URL: process.env.DATABASE_URL, ...typed };
       for (const name of ["PATH", "SystemRoot", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME"]) if (process.env[name]) env[name] = process.env[name];
       for (const name of omit) delete env[name];
-      const child = spawn(process.execPath, [path.resolve(__dirname, "migrate-photos.js"), ...args], { env, windowsHide: true });
+      const child = spawn(process.execPath, [path.resolve(__dirname, "migrate-photos.js"), ...args], { env, windowsHide: true }); child.stdin.end(input); // what the owner types
       let text = ""; child.stdout.on("data", chunk => { text += String(chunk); }); child.stderr.on("data", chunk => { text += String(chunk); });
       const [status] = await once(child, "exit") as [number];
       for (const secret of [a.owner, b.owner, "tests-not-a-key", r2.env.R2_SECRET_ACCESS_KEY, r2.env.R2_ACCESS_KEY_ID, r2.env.R2_ACCOUNT_ID, "postgresql:", "http://"]) assert.ok(!text.includes(secret), "no account, key or URL in the output");
@@ -119,8 +121,12 @@ async function main() {
 
     const without = await command(["--dry-run"], ["SUPABASE_SECRET_KEY", "R2_PRIVATE_BUCKET"]);
     assert.equal(without.status, 1); assert.match(without.text, /Escribe en esta terminal: SUPABASE_SECRET_KEY, R2_PRIVATE_BUCKET /);
-    for (const args of [["--borrar"], ["--ejecutar", "--delete-source"], ["--ejecutar", "--dry-run"]]) assert.equal((await command(args)).status, 1);
-    passed.push("pide en la terminal lo que falta y no acepta otras opciones ni combinaciones");
+    // P-3: the folder of the file of routes, outside the repository; --ejecutar and --deshacer need it.
+    const journal = await fs.mkdtemp(path.join(os.tmpdir(), "catalog-routes-")), routes = path.join(journal, ROUTES_FILE), repository = path.resolve(__dirname, "../../src");
+    for (const args of [["--borrar"], ["--ejecutar", "--delete-source"], ["--ejecutar", "--dry-run"], ["--ejecutar"], ["--deshacer"], ["--ejecutar", "--registro"], ["--delete-source", "--registro", journal], ["--ejecutar", "--deshacer", "--registro", journal]]) assert.equal((await command(args)).status, 1, args.join(" "));
+    const inRepository = await command(["--ejecutar", "--registro", repository]); assert.equal(inRepository.status, 1); assert.match(inRepository.text, /dentro de un repositorio/);
+    const noJournal = await command(["--deshacer", "--registro", journal]); assert.equal(noJournal.status, 1); assert.match(noJournal.text, /No está rutas-fotos-r2\.jsonl/);
+    passed.push("pide en la terminal lo que falta y no acepta otras opciones ni combinaciones; --registro va fuera del repositorio");
 
     const before = await rows(), files = [old.objects.size, r2.publicFiles.size];
     for (const args of [["--dry-run"], []]) {
@@ -138,12 +144,12 @@ async function main() {
 
     // The cut: the second photo is already in R2 and its row does not name it yet.
     let copies = 0;
-    await assert.rejects(migratePhotos({ database: db, source: storage.supabase!, target: storage.r2!, encoder, log: () => {}, afterCopy: () => { if (++copies === 2) throw new Error("CUT"); } }, true), /CUT/);
+    await assert.rejects(migratePhotos({ database: db, source: storage.supabase!, target: storage.r2!, encoder, log: () => {}, record: routeRecorder(routes), afterCopy: () => { if (++copies === 2) throw new Error("CUT"); } }, true), /CUT/);
     const downloadsAtCut = old.counts.download; assert.equal(downloadsAtCut, 2);
     const halfway = await command(["--dry-run"]); assert.match(halfway.text, /Se retomarían de una ejecución cortada: 1\n/); assert.match(halfway.text, /Ya estaban en R2: 2\n/);
     // R2 fails for a moment: the request is repeated.
     r2.state.failures = 2;
-    const done = await command(["--ejecutar"]);
+    const done = await command(["--ejecutar", "--registro", journal]);
     assert.equal(done.status, 0, done.text); assert.match(done.text, /Retomadas de una ejecución cortada: 1\n/);
     assert.equal(old.counts.download, originals.length, "each original is downloaded once");
     for (const file of [...originals, orphan]) assert.ok(old.objects.has(file)); assert.deepEqual([old.counts.upload, old.counts.removed], [0, 0]);
@@ -174,10 +180,23 @@ async function main() {
     passed.push("cada foto queda en R2 en 300 KB o menos, sin datos de la cámara y con su miniatura; las filas la nombran");
 
     const after = await rows(), calls = { ...old.counts }, puts = () => r2.state.calls.filter(call => call.startsWith("PUT")).length, written = puts();
-    const again = await command(["--ejecutar"]);
+    const again = await command(["--ejecutar", "--registro", journal]);
     assert.match(again.text, /Ya estaban en R2: 8\n/); assert.match(again.text, /Reducidas y copiadas: 0\n/);
     assert.deepEqual([await rows(), old.counts, puts()], [after, calls, written]);
     passed.push("una ejecución más no descarga, sube ni cambia nada");
+
+    // P-3: the file of routes, and going back to Supabase with it.
+    assert.deepEqual(Object.fromEntries(readRoutes(routes).map(route => [route.antigua, route.nueva])), expected, "every photo migrated, with its old and new path, once");
+    assert.ok(!(await fs.readFile(routes, "utf8")).includes("Forro"), "only paths");
+    const undoPreview = await command(["--deshacer", "--registro", journal, "--dry-run"]);
+    assert.equal(undoPreview.status, 0, undoPreview.text); assert.match(undoPreview.text, /Ensayo: no se cambió nada/); assert.match(undoPreview.text, /Volverían a la original de Supabase: 7\n/); assert.equal(await rows(), after);
+    const undone = await command(["--deshacer", "--registro", journal]);
+    assert.equal(undone.status, 0, undone.text); assert.match(undone.text, /Volvieron a la original de Supabase: 7\n/);
+    assert.equal(await rows(), before, "every row as before --ejecutar, updatedAt too");
+    const twice = await command(["--deshacer", "--registro", journal]); assert.match(twice.text, /Volvieron a la original de Supabase: 0\n/); assert.match(twice.text, /Ya no estaban en uso [^\n]*: 7\n/); assert.equal(await rows(), before);
+    const downloaded = old.counts.download, redo = await command(["--ejecutar", "--registro", journal]);
+    assert.equal(redo.status, 0, redo.text); assert.match(redo.text, /Retomadas de una ejecución cortada: 7\n/); assert.equal(await rows(), after); assert.equal(old.counts.download, downloaded, "the copies in R2 are used again");
+    passed.push("--deshacer devuelve cada fila a su original de Supabase con el registro; repetirlo no cambia nada y --ejecutar vuelve sin descargar");
 
     // A copy that disappeared from R2: the originals stay.
     const lost = expected[variant]!, kept = r2.publicFiles.get(lost)!; r2.publicFiles.delete(lost);
@@ -191,11 +210,19 @@ async function main() {
     const orphans = makeStorageOrphansService({ list: (prefix, offset) => storage.list(prefix, offset, 100), references: () => readStorageReferences(), queue: paths => queueOrphans(paths), now: () => Date.now() + 25 * 3_600_000 });
     assert.deepEqual((await orphans.list()).files.map(file => file.path).sort(), [...originals, thumbnailPath(ready)!, orphan, strayR2].sort());
 
-    const removal = await command(["--delete-source"]);
+    // P-3: nothing is removed without «BORRAR» typed in the terminal.
+    for (const answer of ["", "borrar\n", "si\n"]) {
+      const asked = await command(["--delete-source"], [], answer);
+      assert.equal(asked.status, 2, asked.text); assert.match(asked.text, /Se van a borrar de Supabase 8 archivos \([^)]+ MB\)\. No se pueden recuperar\./); assert.match(asked.text, /No se borró nada: no escribiste BORRAR/); assert.equal(old.objects.size, size);
+    }
+    const removal = await command(["--delete-source"], [], "BORRAR\r\n");
     assert.equal(removal.status, 0, removal.text); assert.match(removal.text, /Borrados [^\n]*: 8, /); assert.deepEqual([...old.objects.keys()], [orphan]);
     assert.equal(await rows(), after); for (const file of Object.values(expected)) assert.ok(r2.publicFiles.has(file));
     const nothing = await deleteSources({ database: db, source: storage.supabase!, target: storage.r2!, log: () => {} }, true); assert.deepEqual([nothing.deleted, nothing.kept], [0, 1]);
-    passed.push("--delete-source comprueba todo en R2 y borra de Supabase solo las originales migradas");
+    passed.push("--delete-source comprueba todo en R2, pide escribir BORRAR y borra de Supabase solo las originales migradas");
+    const late = await command(["--deshacer", "--registro", journal]);
+    assert.equal(late.status, 2, late.text); assert.match(late.text, /Sin original en Supabase \(se quedan en R2\): 7\n/); assert.equal(await rows(), after);
+    passed.push("después de borrar, --deshacer no deja ninguna foto sin archivo");
 
     const review = await orphans.list(); assert.deepEqual(review.files.map(file => file.path).sort(), [orphan, strayR2].sort());
     assert.equal((await orphans.remove(review)).queued, 2);
@@ -217,6 +244,7 @@ async function main() {
     assert.equal(old.objects.size, 0); assert.deepEqual([...r2.privateFiles.keys()], [neighborPrivate]);
     assert.deepEqual([...r2.publicFiles.keys()].sort(), [expected[neighbor]!, thumbnailPath(expected[neighbor]!)!].sort(), "only the other account keeps its files");
     passed.push("el cierre de cuenta borra los archivos de los dos proveedores y los privados, y no los de otra cuenta");
+    await fs.rm(journal, { recursive: true, force: true });
     for (const line of passed) console.log(`✓ ${line}`);
     console.log(`MIGRATE_PHOTOS_OK ${passed.length}`);
   } finally { old.close(); r2.close(); await disconnect(); await close(); }
