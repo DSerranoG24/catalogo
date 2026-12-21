@@ -68,6 +68,7 @@ const businessLogo = "11111111-1111-4111-8111-111111111111/branding/22222222-222
 function workerStore(initial?: JobState, reconcileComplete = false) {
   let job: JobState = initial ?? { id: "job", userId: "owner", phase: "PENDING", attempts: 0, catalogIds: ["catalog"], pendingPaths: [], scanQueue: ["catalog"], scanOffset: 0 };
   const actions: string[] = [];
+  let active = false;
   const update = (args: Prisma.AccountClosureJobUpdateArgs) => {
     const { attempts, ...data } = args.data;
     Object.assign(job, data);
@@ -76,8 +77,8 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
   };
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
-      const before = structuredClone(job);
-      try { return await fn(database); } catch (error) { job = before; throw error; }
+      const before = structuredClone(job); active = true;
+      try { return await fn(database); } catch (error) { job = before; throw error; } finally { active = false; }
     };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray) => { assert.match(sql.join(""), /FOR UPDATE SKIP LOCKED/); return job.phase === "COMPLETE" && !reconcileComplete ? [] : [{ id: job.id }]; };
     if (key === "$executeRaw") return async () => 0;
@@ -103,8 +104,29 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "user") return { update: async (args: Prisma.UserUpdateArgs) => { assert.equal(args.data.passwordHash, null); assert.equal(args.data.googleId, null); actions.push("scrubUser"); return {}; } };
     throw new Error("Unexpected worker operation");
   } });
-  return { database, actions, get job() { return structuredClone(job); } };
+  return { database, actions, get job() { return structuredClone(job); }, get active() { return active; }, set(next: Partial<JobState>) { Object.assign(job, next); } };
 }
+
+test("T-4: listing and removing in Storage happen outside any transaction; a result that another instance overtook is dropped", async () => {
+  const store = workerStore();
+  const calls: string[] = [];
+  const storage: ClosureStorage = {
+    list: async prefix => { assert.equal(store.active, false); calls.push(`list:${prefix}`); return [{ name: "photo.png", folder: false }]; },
+    remove: async paths => { assert.equal(store.active, false); calls.push(`remove:${paths.join(",")}`); },
+  };
+  assert.equal(await runAccountClosureBatch(storage, store.database), true);
+  assert.deepEqual(store.job.pendingPaths, ["catalog/photo.png"]);
+  // Another instance went ahead while this one was at Storage: its list is not applied twice.
+  const again = workerStore({ ...store.job, scanQueue: ["catalog"] });
+  const overtaken: ClosureStorage = { ...storage, list: async () => { again.set({ attempts: again.job.attempts + 1, scanQueue: [], pendingPaths: ["catalog/done.png"] }); return [{ name: "late.png", folder: false }]; } };
+  assert.equal(await runAccountClosureBatch(overtaken, again.database), true);
+  assert.deepEqual([again.job.scanQueue, again.job.pendingPaths], [[], ["catalog/done.png"]]);
+  // The removal goes outside the transaction too.
+  store.set({ phase: "CLEANING", scanQueue: [] });
+  assert.equal(await runAccountClosureBatch(storage, store.database), true);
+  assert.deepEqual(store.job.pendingPaths, []);
+  assert.deepEqual(calls, ["list:catalog", "remove:catalog/photo.png"]);
+});
 
 test("cleanup manifest survives restart; failed removal remains pending and is safely retried", async () => {
   const store = workerStore();

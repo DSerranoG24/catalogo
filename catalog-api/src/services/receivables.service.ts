@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { refText, type ReceiptRef } from "./receipt-ref";
@@ -221,12 +222,13 @@ const presentFigures = (figures: Awaited<ReturnType<typeof customerFigures>>) =>
  */
 export function makeReceivablesService(database = prisma) {
   const run = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work);
-  const read = <T>(ownerId: string, work: (tx: Tx) => Promise<T>) => database.$transaction(async tx => {
+  const retry = readRetryFor(database);
+  const read = <T>(ownerId: string, work: (tx: Tx) => Promise<T>) => retry("receivables.read", () => database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     // A plain read (FOR SHARE is not allowed in a READ ONLY transaction): a closed account reads nothing.
     if (!await tx.user.findFirst({ where: { id: ownerId, closedAt: null }, select: { id: true } })) fail("ACCOUNT_CLOSED");
     return work(tx);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
 
   async function lockCustomer(tx: Tx, ownerId: string, customerId: string) {
     const rows = await tx.$queryRaw<{ id: string; archivedAt: Date | null }[]>`SELECT id, "archivedAt" FROM customers WHERE id = ${customerId} AND "ownerId" = ${ownerId} FOR SHARE`;

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import { bogotaToday } from "../services/expense-dates";
 import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVariantSelect, type StoreReferenceWithVariants, type VariantCartItem } from "../services/public-store";
 import { datosDelNegocio, withBusiness } from "./business-profile.repository";
@@ -23,7 +24,8 @@ function groupBy<T>(rows: T[], key: (row: T) => string) {
 }
 
 export async function findStoreCatalog(publicId: string, database = prisma) {
-  const catalog = await database.catalog.findFirst({ where: open(publicId), select: storeCatalogSelect });
+  // T-4: the first read of the public store: after a pause, the ones that follow already use the new connections.
+  const catalog = await readRetryFor(database)("store.public", () => database.catalog.findFirst({ where: open(publicId), select: storeCatalogSelect }), 4000);
   return catalog && withBusiness(catalog, await datosDelNegocio(catalog.userId, database));
 }
 
@@ -70,9 +72,9 @@ export async function readVariantCart(tx: Prisma.TransactionClient, ownerId: str
 
 /** Anonymous read: one consistent snapshot and no row locks. The order checks it again. */
 export async function quoteVariantCart(publicId: string, items: VariantCartItem[], day = bogotaToday(), database = prisma) {
-  return database.$transaction(async tx => {
+  return readRetryFor(database)("store.quote", () => database.$transaction(async tx => {
     const catalog = await tx.catalog.findFirst({ where: open(publicId), select: { userId: true } });
     if (!catalog) throw new Error("CATALOG_NOT_FOUND");
     return readVariantCart(tx, catalog.userId, items, day);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
 }

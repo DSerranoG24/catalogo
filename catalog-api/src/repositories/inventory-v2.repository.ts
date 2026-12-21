@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { applyInventoryMovement, lockInventoryIdentity } from "./inventory.repository";
 import { isReceiptRef, receiptRef, refText, type ReceiptRef } from "../services/receipt-ref";
@@ -297,7 +298,9 @@ async function removalPlan(tx: Tx, ownerId: string, id: string) {
 
 export function makeInventoryV2Repository(database = prisma) {
   const write = makeInventoryWrite(database);
-  const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
+  // T-4: a read is repeated once if the connection was lost (config/database-recovery.ts).
+  const retry = readRetryFor(database);
+  const read = <T>(work: (tx: Tx) => Promise<T>) => retry("inventory.read", () => database.$transaction(work, { isolationLevel: "RepeatableRead" }));
 
   async function loadProduct(tx: Tx, ownerId: string, id: string) {
     const row = await tx.inventoryProduct.findFirst({ where: { id, ownerId }, include: productInclude });

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import type { SaveBusinessProfile } from "../schemas/business-profile.schema";
 import { storeMissing } from "../services/owner-store";
 import { isStoredFilePath } from "../services/storage-path";
@@ -41,7 +42,8 @@ type Tx = Prisma.TransactionClient;
 
 export function makeBusinessProfileRepository(database = prisma) {
   const write = makeStoreWrite(database);
-  const get = (ownerId: string) => database.$transaction(tx => datosDelNegocio(ownerId, tx), { isolationLevel: "RepeatableRead" });
+  const retry = readRetryFor(database);
+  const get = (ownerId: string) => retry("business.read", () => database.$transaction(tx => datosDelNegocio(ownerId, tx), { isolationLevel: "RepeatableRead" }));
   /** The store first: PUT /catalogs/:id and the publication decide with the same row locked. */
   async function lock(tx: Tx, ownerId: string, expectedVersion: number) {
     const [store] = await tx.$queryRaw<{ published: boolean }[]>`SELECT (active AND "archivedAt" IS NULL) AS published FROM catalogs WHERE "userId" = ${ownerId} FOR UPDATE`;

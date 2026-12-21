@@ -2,6 +2,7 @@ import { NOT_A_PART } from "../services/spare-parts";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import type { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storeProductsQuerySchema, storePublicationSchema } from "../schemas/owner-store.schema";
 import { toPersistedTemplate } from "../services/catalog.service";
 import { bogotaToday } from "../services/expense-dates";
@@ -39,7 +40,8 @@ const storeView = (row: StoreRow, business: BusinessData) => {
 
 export function makeOwnerStoreRepository(database = prisma, today: () => string = () => bogotaToday()) {
   const write = makeStoreWrite(database);
-  const read = <T>(work: (tx: Tx) => Promise<T>) => database.$transaction(work, { isolationLevel: "RepeatableRead" });
+  const retry = readRetryFor(database);
+  const read = <T>(work: (tx: Tx) => Promise<T>) => retry("store.read", () => database.$transaction(work, { isolationLevel: "RepeatableRead" }));
   const rows = async (tx: Tx, ownerId: string, where: Prisma.InventoryProductWhereInput = candidates) => { const day = today(); return (await findStoreReferences(ownerId, tx, where)).map(reference => ({ reference, row: ownerStoreRow(reference, day) })); };
   const current = (ownerId: string) => read(async tx => {
     const store = await tx.catalog.findFirst({ where: { userId: ownerId }, select: storeSelect });

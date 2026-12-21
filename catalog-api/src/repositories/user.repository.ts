@@ -1,19 +1,25 @@
-import { prisma } from "../config/prisma";
+import { prisma, readWithRetry } from "../config/prisma";
+
+/**
+ * T-4: every request starts by looking for its account, also the first one after a pause. It is one row by its key: if it takes this long the
+ * connection is lost, and what the request does next already uses the new ones.
+ */
+const SESSION_DEADLINE_MS = 4000;
 
 export async function findUserByEmail(email: string) {
-  return prisma.user.findUnique({
+  return readWithRetry("session.login", () => prisma.user.findUnique({
     where: {
       email,
     },
-  });
+  }), SESSION_DEADLINE_MS);
 }
 
 export async function findUserById(id: string) {
-  return prisma.user.findUnique({
+  return readWithRetry("session.user", () => prisma.user.findUnique({
     where: {
       id,
     },
-  });
+  }), SESSION_DEADLINE_MS);
 }
 
 export async function findUserRoleById(id: string) {

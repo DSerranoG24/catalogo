@@ -16,7 +16,7 @@ function fixture() {
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const before = structuredClone({ tasks }); active = true;
-      try { const result = await work(database); if (failCommit) throw new Error("commit-failed"); return result; }
+      try { return await work(database); }
       catch (error) { ({ tasks } = before); throw error; } finally { active = false; }
     };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray | Prisma.Sql) => {
@@ -32,8 +32,10 @@ function fixture() {
         return { count: args.data.length };
       },
       findUniqueOrThrow: async () => { assert.ok(active); assert.ok(tasks[0]); return tasks[0]; },
-      update: async (args: { data: { nextAttemptAt: Date } }) => { assert.ok(active); assert.ok(tasks[0]); tasks[0].attempts++; tasks[0].nextAttemptAt = args.data.nextAttemptAt; return tasks[0]; },
-      delete: async () => { assert.ok(active); return tasks.shift(); },
+      update: async (args: { data: { nextAttemptAt: Date; attempts?: unknown } }) => { assert.ok(active); assert.ok(tasks[0]); if (args.data.attempts) tasks[0].attempts++; tasks[0].nextAttemptAt = args.data.nextAttemptAt; return tasks[0]; },
+      // T-4: after Storage, outside a transaction.
+      updateMany: async (args: { where: { id: string }; data: { nextAttemptAt: Date; attempts?: unknown } }) => { assert.ok(!active); const task = tasks.find(row => row.id === args.where.id); if (task) { if (args.data.attempts) task.attempts++; task.nextAttemptAt = args.data.nextAttemptAt; } return { count: task ? 1 : 0 }; },
+      deleteMany: async (args: { where: { id: string } }) => { assert.ok(!active); if (failCommit) throw new Error("commit-failed"); const before = tasks.length; tasks = tasks.filter(row => row.id !== args.where.id); return { count: before - tasks.length }; },
     };
     // The tables that name files: the worker asks them all before removing. C-8b: not the photos nor the categories of the catalog before C-4.
     if (key === "inventoryItemImage" || key === "inventoryProductImage" || key === "serviceOrderPhoto" || key === "catalogBanner" || key === "catalog" || key === "businessProfile") return {
@@ -43,7 +45,7 @@ function fixture() {
   } });
   /** C-8: the queue receives files of inventory, banners, logos and orphans; the worker treats them all the same. */
   const queue = () => { tasks.push({ id: `task-${tasks.length}`, path, bucket: "product-images", catalogId, attempts: 0, nextAttemptAt: new Date(0) }); };
-  return { database, used, queue, get tasks() { return tasks; },
+  return { database, used, queue, get tasks() { return tasks; }, get active() { return active; },
     failQueue() { failEnqueue = true; }, failCommit(value: boolean) { failCommit = value; } };
 }
 
@@ -54,7 +56,8 @@ test("worker confirms remote removal before deleting task; failure persists task
   let called = false;
   await runProductImageCleanupBatch({ remove: async () => { called = true; } }, f.database); assert.equal(called, false);
   f.tasks[0].nextAttemptAt = new Date(0);
-  assert.equal(await runProductImageCleanupBatch({ remove: async paths => { assert.deepEqual(paths, [path]); assert.equal(f.tasks.length, 1); } }, f.database), true);
+  // T-4: Storage is called outside any transaction, with the task leased so that another instance skips it.
+  assert.equal(await runProductImageCleanupBatch({ remove: async paths => { assert.deepEqual(paths, [path]); assert.equal(f.tasks.length, 1); assert.equal(f.active, false); assert.ok(f.tasks[0].nextAttemptAt > new Date(Date.now() + 60_000)); assert.equal(f.tasks[0].attempts, 1); } }, f.database), true);
   assert.equal(f.tasks.length, 0);
 });
 
@@ -63,6 +66,9 @@ test("remote success followed by failed commit is safely retried without losing 
   const storage = { remove: async () => { removes++; } }; f.failCommit(true);
   await assert.rejects(runProductImageCleanupBatch(storage, f.database), /commit-failed/);
   assert.equal(f.tasks.length, 1); f.failCommit(false);
+  // T-4: the task comes back when its lease ends.
+  assert.equal(await runProductImageCleanupBatch(storage, f.database), false); assert.equal(removes, 1);
+  f.tasks[0].nextAttemptAt = new Date(0);
   await runProductImageCleanupBatch(storage, f.database); assert.equal(removes, 2); assert.equal(f.tasks.length, 0);
 });
 

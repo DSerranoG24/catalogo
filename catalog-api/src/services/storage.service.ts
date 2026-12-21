@@ -33,17 +33,21 @@ export async function uploadProductImage(
   filePath: string,
   contentType: string
 ) {
-  // Closure waits for uploads already in flight before persisting its scan frontier.
+  // T-4: the upload goes between two checks, never inside a transaction (a slow provider held a connection of the pool, P2028).
+  // A closure that starts during the upload is seen by the second check, and the file is removed. If that removal fails, the closure
+  // finds the file anyway: it scans the folder again after it completes (account-closure-worker.ts).
   const catalogId = filePath.split("/")[0];
+  const open = async () => prisma.$transaction(async tx => {
+    const catalogs = await tx.$queryRaw<{ userId: string }[]>`SELECT "userId" FROM catalogs WHERE id = ${catalogId} FOR SHARE`;
+    const catalog = catalogs[0];
+    if (!catalog || await tx.accountClosureJob.findUnique({ where: { userId: catalog.userId }, select: { id: true } })) throw new Error("ACCOUNT_CLOSED");
+  });
   let uploaded = false;
   try {
-    await prisma.$transaction(async tx => {
-      const catalogs = await tx.$queryRaw<{ userId: string }[]>`SELECT "userId" FROM catalogs WHERE id = ${catalogId} FOR SHARE`;
-      const catalog = catalogs[0];
-      if (!catalog || await tx.accountClosureJob.findUnique({ where: { userId: catalog.userId }, select: { id: true } })) throw new Error("ACCOUNT_CLOSED");
-      await uploadInventoryImage(fileBuffer, filePath, contentType);
-      uploaded = true;
-    }, { timeout: 25000 });
+    await open();
+    await uploadInventoryImage(fileBuffer, filePath, contentType);
+    uploaded = true;
+    await open();
   } catch (error) {
     if (uploaded) {
       // A failed lock/commit must not leak the object just uploaded by this attempt.

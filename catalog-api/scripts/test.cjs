@@ -75,6 +75,7 @@ const testFiles = [
   "src/repositories/quotation-issue.test.ts",
   "src/proxy-rate-limit.test.ts",
   "src/testing/local-database-guard.test.ts",
+  "src/config/database-recovery.test.ts",
 ];
 
 function isUserInfoSystemError(error) {

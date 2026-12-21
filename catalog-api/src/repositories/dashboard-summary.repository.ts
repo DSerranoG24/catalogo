@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import { DASHBOARD_MODULES, presentSummary, RECEIVABLES_MODULE, type DashboardDays } from "../services/dashboard-summary";
 import { readReceivablesSummary } from "../services/receivables.service";
 import { bogotaToday } from "../services/receivables";
@@ -157,7 +158,7 @@ type Database = Pick<PrismaClient, "$transaction">;
  * with the expenses module, one more. Read-only snapshot so every figure comes from the same instant.
  */
 export async function readDashboardSummary(ownerId: string, days: DashboardDays, { database = prisma as Database, expenses = DASHBOARD_MODULES.expenses, receivables = RECEIVABLES_MODULE } = {}) {
-  return database.$transaction(async tx => {
+  return readRetryFor(database)("dashboard.summary", () => database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
     const [clock] = await tx.$queryRaw<{ asOf: Date }[]>`SELECT CURRENT_TIMESTAMP AS "asOf"`;
@@ -174,5 +175,5 @@ export async function readDashboardSummary(ownerId: string, days: DashboardDays,
     // F2-3: the Cartera summary of F2-2, same query, same snapshot, on the Bogotá day of the database clock.
     const receivablesData = receivables ? await readReceivablesSummary(tx, ownerId, bogotaToday(clock.asOf)) : null;
     return presentSummary(withStoreSetup(summary.data, store), expenseData, clock.asOf, days, receivablesData);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 2000, timeout: 5000 });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 5000, timeout: 5000 }));
 }

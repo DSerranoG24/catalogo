@@ -9,11 +9,13 @@ export async function storageDouble() {
   /** Upload time of an object. Without one it is old enough to be reviewed as an orphan. */
   const uploadedAt = new Map<string, Date>();
   const calls = { sign: 0, remove: 0 };
+  /** T-4: a slow provider. Every answer waits this long. */
+  const control = { delayMs: 0 };
   const bucket = "product-images";
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", chunk => chunks.push(Buffer.from(chunk)));
-    req.on("end", () => {
+    req.on("end", () => setTimeout(() => {
       const path = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
       const reply = (status: number, body: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
       const json = () => JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
@@ -44,9 +46,9 @@ export async function storageDouble() {
         return reply(200, files.map(name => ({ name })));
       }
       return reply(404, { message: "UNEXPECTED_STORAGE_CALL" });
-    });
+    }, control.delayMs));
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  return { objects, uploadedAt, calls, server, url: `http://127.0.0.1:${address.port}` };
+  return { objects, uploadedAt, calls, control, server, url: `http://127.0.0.1:${address.port}` };
 }

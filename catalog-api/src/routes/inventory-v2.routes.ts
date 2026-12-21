@@ -2,7 +2,9 @@ import express, { Router, type NextFunction, type Response } from "express";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
+import { databaseCode } from "../config/database-recovery";
 import { authenticate } from "../middlewares/auth.middleware";
+import { routeOf } from "../utils/safe-log";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import {
   addCompatibilitySchema, candidatesSchema, compatibilityHistorySchema, COMPATIBILITY_VARIANTS_MAX, deviceSuggestSchema, ownModelCheckSchema, resolveModelsSchema, removeCompatibilitiesSchema, removeCompatibilitySchema,
@@ -135,6 +137,7 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
   const route = (work: (owner: string, req: AuthenticatedRequest) => Promise<unknown>, query = false) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.sendStatus(401);
+    const started = Date.now();
     try {
       for (const key of ["id", "imageId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
       const result = await withImageUrls(await work(req.user.id, req), sign);
@@ -156,8 +159,8 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
       }
       // The database's own offer rule (trigger item_commercial_terms_offer_guard), if a write ever reaches it.
       if (error instanceof Error && error.message.includes("ITEM_OFFER_NOT_BELOW_LIST_PRICE")) return res.status(409).json({ error: "OFFER_NOT_BELOW_LIST_PRICE", message: INVENTORY_V2_ERRORS.OFFER_NOT_BELOW_LIST_PRICE![1] });
-      // Only the code goes to the log.
-      console.error("INVENTORY_UNAVAILABLE", error instanceof Prisma.PrismaClientKnownRequestError ? error.code : "UNKNOWN");
+      // Only the code, the pattern of the route and the time go to the log. A write is never repeated here.
+      console.error("INVENTORY_UNAVAILABLE", databaseCode(error), JSON.stringify({ operation: `${req.method} ${routeOf(req)}`, ms: Date.now() - started }));
       return res.status(500).json({ error: "INVENTORY_UNAVAILABLE", message: "No se pudo completar la operación de inventario. Puedes reintentar." });
     }
   };

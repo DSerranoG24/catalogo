@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
+import { readRetryFor } from "../config/database-recovery";
 import { bogotaToday, fromDbDate, toDbDate } from "../services/expense-dates";
 import { projectedDates } from "../services/schedule-dates";
 
@@ -146,7 +147,7 @@ export async function projectMonth(tx: Pick<Tx, "recurringExpenseTemplate" | "sc
 
 /** One read-only snapshot: clock, one aggregate query and, for a future month, the in-memory projection. Owner from the session. */
 export async function readExpenseOverview(ownerId: string, month: string, database: Database = prisma) {
-  return database.$transaction(async tx => {
+  return readRetryFor(database)("expenses.overview", () => database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT CURRENT_TIMESTAMP AS now`;
     if (!clock) throw new Error("EXPENSE_OVERVIEW_UNAVAILABLE");
@@ -155,5 +156,5 @@ export async function readExpenseOverview(ownerId: string, month: string, databa
     if (!row) throw new Error("EXPENSE_OVERVIEW_UNAVAILABLE");
     const projected = bounds.future ? await projectMonth(tx, ownerId, bounds) : [];
     return presentOverview(row.data, month, bounds, clock.now, projected);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 2000, timeout: 5000 });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 5000, timeout: 5000 }));
 }
