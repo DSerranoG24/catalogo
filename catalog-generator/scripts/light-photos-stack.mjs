@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
-import { devToolsPort } from "./browser-port.mjs";
+import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 
 // P-1 (docs/product-photos.md): the real panel, API and PostgreSQL (local, disposable) with a simulated Storage that keeps the files in memory and
 // counts what it sends. Used by verify-light-photos-browser.mjs, which measures the bytes of photos per screen and rehearses the uploads.
@@ -121,7 +121,7 @@ export async function lightPhotosStack(run, { r2 = false, apiEnv = {} } = {}) {
       if (value.id) { const entry = pending.get(value.id); pending.delete(value.id); if (!entry) return; if (value.error) entry.reject(new Error(value.error.message)); else entry.resolve(value.result); }
       else if (value.method === "Runtime.exceptionThrown") errors.push(value.params.exceptionDetails.exception?.description?.split("\n")[0] ?? value.params.exceptionDetails.text);
     });
-    await command("Page.enable"); await command("Runtime.enable"); await command("Network.enable"); await command("DOM.enable");
+    await command("Page.enable"); await refuseDownloads(command); await command("Runtime.enable"); await command("Network.enable"); await command("DOM.enable");
     await command("Network.setBlockedURLs", { urls: ["*accounts.google.com/*", "*fonts.googleapis.com/*", "*fonts.gstatic.com/*"] });
 
     const viewport = (width, height = 900) => command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 768 });

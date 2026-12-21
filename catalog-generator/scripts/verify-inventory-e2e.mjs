@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyInventoryImport } from "./inventory-import-e2e.mjs";
-import { devToolsPort } from "./browser-port.mjs";
+import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 
 // The real case of the path: from «c:\\…» webpack loads Next twice («invariant expected layout router to be mounted»).
 const root = realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -175,7 +175,7 @@ try {
       } else void command("Fetch.continueRequest", { requestId: value.params.requestId });
     }
   });
-  await command("Page.enable"); await command("Runtime.enable"); await command("Network.enable"); pass();
+  await command("Page.enable"); await refuseDownloads(command); await command("Runtime.enable"); await command("Network.enable"); pass();
 
   const accountA = { email: `e2e_${randomUUID()}@example.invalid`, password: randomBytes(24).toString("hex") };
   const accountB = { email: `e2e_${randomUUID()}@example.invalid`, password: randomBytes(24).toString("hex") };

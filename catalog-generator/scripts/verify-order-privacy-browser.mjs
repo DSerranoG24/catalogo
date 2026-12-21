@@ -6,7 +6,7 @@ import https from 'node:https';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
-import { devToolsPort } from "./browser-port.mjs";
+import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 
 const require = createRequire(import.meta.url);
 const { WebSocket } = require('next/dist/compiled/ws');
@@ -72,7 +72,7 @@ try {
   const target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
   socket = new WebSocket(target.webSocketDebuggerUrl); await once(socket, 'open');
   socket.addEventListener('message', event => { const message = JSON.parse(event.data); if (message.id) { const item = pending.get(message.id); pending.delete(message.id); if (message.error) item?.reject(Error(message.error.message)); else item?.resolve(message.result); } else if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.text); });
-  await command('Runtime.enable'); await command('Page.enable'); await command('Network.enable');
+  await command('Runtime.enable'); await command('Page.enable'); await refuseDownloads(command); await command('Network.enable');
   await command('Network.setBlockedURLs', { urls: ['*accounts.google.com/*', '*fonts.googleapis.com/*', '*fonts.gstatic.com/*'] });
   await command('Network.setCookie', { name: 'catalogo_session', value: 'synthetic-fixture', url: 'http://localhost:4338/', httpOnly: true, sameSite: 'Lax' });
   const seed = await command('Page.addScriptToEvaluateOnNewDocument', { source: `

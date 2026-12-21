@@ -26,7 +26,7 @@ import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
-import { devToolsPort } from "./browser-port.mjs";
+import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 
 const require = createRequire(import.meta.url);
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vitrinaya-ui-pilot-"));
@@ -197,7 +197,7 @@ try {
       } else interception("Fetch.continueRequest", { requestId });
     }
   });
-  await command("Page.enable"); await command("Runtime.enable");
+  await command("Page.enable"); await refuseDownloads(command); await command("Runtime.enable");
   await command("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   if (paletteSettings) {
     await command("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-user',email:'test@example.invalid',name:'Prueba local'}}));` });

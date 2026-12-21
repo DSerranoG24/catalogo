@@ -7,7 +7,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
-import { devToolsPort } from "./browser-port.mjs";
+import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 import { storeRead } from "./store-fixture.mjs";
 
 const require = createRequire(import.meta.url), root = process.cwd();
@@ -80,7 +80,7 @@ try {
   const target=(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(p=>p.type==='page');assert.ok(target);
   socket=new WebSocket(target.webSocketDebuggerUrl);await once(socket,'open');
   socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(m.error)p?.reject(Error('CDP_FAILED:'+m.error.message));else p?.resolve(m.result);}else if(m.method==='Network.responseReceived'&&m.params.type==='Script'&&m.params.response.url.includes('/_next/'))scriptUrls.add(m.params.response.url);else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);});
-  await command('Runtime.enable');await command('Page.enable');await command('Network.enable');
+  await command('Runtime.enable');await command('Page.enable'); await refuseDownloads(command);await command('Network.enable');
   await command('Network.setBlockedURLs',{urls:['*accounts.google.com/*','*fonts.googleapis.com/*','*fonts.gstatic.com/*']});
   await command('Network.setCookie',{name:'catalogo_session',value:'synthetic-local-session',url:'http://localhost:4338/',httpOnly:true,sameSite:'Lax'});
   await command('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.hostname==='localhost')localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'local-test-user',email:'test@example.invalid',name:null}}))`});

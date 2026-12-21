@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
 import { auditThemeContrast } from './public-theme-contrast.mjs';
-import { devToolsPort } from "./browser-port.mjs";
+import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 const require=createRequire(import.meta.url),{WebSocket}=require('next/dist/compiled/ws');
 const folder=fs.mkdtempSync(path.join(os.tmpdir(),'public-highlights-browser-'));
 const baseline=process.argv.includes('--baseline'), pending=new Map(), errors=[];
@@ -50,7 +50,7 @@ try{
     const target=(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page=>page.type==='page');assert.ok(target);
     socket=new WebSocket(target.webSocketDebuggerUrl);await once(socket,'open');
     socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(m.error)p?.reject(Error('CDP_FAILED'));else p?.resolve(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);});
-    await command('Runtime.enable');await command('Page.enable');await command('Network.enable');
+    await command('Runtime.enable');await command('Page.enable'); await refuseDownloads(command);await command('Network.enable');
     await command('Network.setBlockedURLs',{urls:['*accounts.google.com/*','*fonts.googleapis.com/*','*fonts.gstatic.com/*']});
     const templates=['TECH','FASHION','BEAUTY','GLAMOUR'],presets=['forest','ocean','terracotta','rose','violet','graphite','night-mint','night-amber'];
     if(!process.argv.includes('--interactions-only')){
