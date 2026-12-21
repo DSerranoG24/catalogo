@@ -14,5 +14,10 @@ catalog-api/platform-metrics-postgres-results.json
 
 *.log
 
+# Copias de la base: tienen datos de clientes y viven fuera del repositorio (docs/respaldo.md).
+*.dump
+*.dump.parcial
+*.huella.json
+
 .DS_Store
 Thumbs.db
