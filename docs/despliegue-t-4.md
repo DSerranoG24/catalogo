@@ -1,6 +1,6 @@
 # Despliegue de T-4
 
-T-4 hace que la API se recupere sola cuando pierde la conexión con la base. Rama `t-4`, sobre `main` (`d4783b7`). **Sin migración y sin cambios del panel.**
+T-4 hace que la API se recupere sola cuando pierde la conexión con la base. Publicada en `main` desde la rama `t-4`, con push autorizado por el dueño el 21/12/2026. **Sin migración y sin cambios del panel.**
 
 ## Qué pasaba
 
