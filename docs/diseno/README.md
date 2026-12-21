@@ -105,9 +105,10 @@ Las cifras vienen de `GET /api/dashboard/summary` ([contrato y definiciones](../
 | Saludo, fecha larga (Bogotá) y «Nueva venta» | Siempre | Sesión. La cabecera oculta su propio «Nueva venta» en Inicio. |
 | Acciones rápidas | Siempre | En el orden de la maqueta: «Registrar gasto» solo con la entrada Gastos habilitada; «Registrar abono» (F2-4c) → Cartera (`?abonar=elegir`: pide elegir al cliente y pone el foco en el buscador), solo con la entrada Cartera habilitada y el bloque `receivables` del resumen; «Agregar producto» → Inventario. |
 | Primeros pasos | Si falta alguna tarea de `setup` | Inventario, catálogo publicado y primera venta, cada una con su enlace y su estado «Hecho» o «Pendiente». |
-| Ventas hoy (azul) | Siempre | `today`; comparación con ayer y minigráfica de `salesSeries`. |
-| Utilidad del mes (verde) | Siempre | `month.estimatedProfit` frente al mes anterior. Con `salesWithoutCostCount` > 0, enlace «n ventas sin costo» a Inventario. |
-| Gastos del mes (violeta) | `modules.expenses` **y** la entrada Gastos habilitada en `panel-navigation` | Visible con F1a: total de gastos confirmados del mes frente al mes anterior. La utilidad ya los resta. |
+| Selector de periodo (R2b) | Con el bloque `period`; una API sin él lo oculta y las tarjetas quedan como antes («Ventas hoy», «Utilidad del mes», «Gastos del mes») | Hoy (por defecto), Ayer, 7 días, Este mes, Mes pasado y Fechas (desde y hasta, con «Aplicar»). Al lado, los días que se muestran. La elección se recuerda en `localStorage` (`catalogo-periodo-inicio`), sin guardar nada en el servidor. |
+| Ventas (azul) | Siempre | `period.salesTotal` y su comparación; minigráfica de `salesSeries` solo en «Hoy». |
+| Utilidad (verde) | Siempre | `period.grossProfit`, con «Después de gastos» (`netProfit`) debajo. Toda la tarjeta abre el desglose: ventas, costo, utilidad bruta, gastos y utilidad neta, con una línea de explicación cada uno. Con ventas sin costo: «N ventas sin costo: la utilidad puede verse más alta» → Inventario. |
+| Gastos (violeta) | `modules.expenses` **y** la entrada Gastos habilitada en `panel-navigation` | `period.expensesTotal` y su comparación. |
 | Te deben (naranja, F2-3) | Con el bloque `receivables` del resumen; una API sin él la oculta | `receivables.debtTotal`; debajo «Vencido: $X» en rojo si es mayor que 0 (si no, «Nada vencido») y «n clientes te deben». Va entre Utilidad y Gastos, como en `inicio-escritorio.png`. Sin minigráfica (no hay serie). Desde F2-4b toda la tarjeta lleva a Cartera. Con cuatro tarjetas: una fila desde 1024 px, 2×2 a 768 px y apiladas a 375 px. |
 | Requiere tu atención | Siempre | Filas de pagos vencidos («n pagos vencidos») y por vencer en 7 días («n pagos vencen esta semana»), ambas con «Ver» → Gastos, solo con `modules.scheduledExpenses` y la entrada Gastos habilitada (F1b). Primero «n cuentas vencidas» (F2-3, `receivables.overdueCount`) con «Cobrar» → Cartera filtrada por vencidos (F2-4b). Después, stock bajo y agotados (→ Inventario) y pedidos nuevos («Revisar»: al único catálogo, o a la lista si hay varios). Las filas en 0 se ocultan; si todas son 0, «Todo en orden». Los equipos no existen. «Ver todos» no se implementa. |
 | Ventas de la semana | Siempre | `salesSeries`. Selector de 7/30/90 días que vuelve a pedir el resumen con `?days=`. Etiquetas por barra solo con 7 días; el valor de cada día aparece al pasar el cursor o con las flechas; hay una tabla oculta como alternativa. |
@@ -115,6 +116,8 @@ Las cifras vienen de `GET /api/dashboard/summary` ([contrato y definiciones](../
 | Pie | Siempre | «Conectado» o «Sin conexión» según la última petición, y «Última actualización» con la hora de `generatedAt` en Bogotá. |
 
 **Generación de pagos programados (F1b, corrección A):** con la entrada Gastos habilitada, Inicio llama a `POST /api/expenses/scheduled/sync` antes de leer el resumen, que sigue siendo de solo lectura. Si `sync` falla, el resumen se carga igual con un aviso discreto (`role="status"`): «No pudimos actualizar los gastos fijos; los avisos de pagos pueden estar incompletos» (corrección C).
+
+**Comparaciones (R2b, también en Gastos):** con el periodo anterior en 0, «Sin datos para comparar». Si el cambio pasa de 999 % o el periodo anterior fue una pérdida, se muestra la diferencia en pesos («+$ 1,2 M vs ayer») y no un porcentaje.
 
 **Estados:**
 - **Carga:** esqueletos del tamaño final.

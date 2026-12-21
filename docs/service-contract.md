@@ -426,7 +426,7 @@ Se hacen desde el Historial, con la venta completa. El dinero sigue las reglas d
 
 ### 21.7 «Ganancia del mes»
 
-En Servicio técnico: lo cobrado desde el día 1 (hora de Bogotá), menos lo devuelto y los costos internos, incluidos los de órdenes sin cobro. «Faltan costos» avisa que hay repuestos sin costo conocido, así que la ganancia real es menor.
+En Servicio técnico: lo cobrado desde el día 1 (hora de Bogotá), menos lo devuelto y los costos internos, incluidos los de órdenes sin cobro. «Faltan costos» avisa que hay repuestos sin costo conocido, así que la ganancia real es menor. Desde R2b se calcula con la misma función de utilidad de Inicio (`catalog-api/src/services/profit.ts`); es la utilidad bruta del taller, sin los gastos del negocio.
 
 ### 21.8 Pendientes de F4-2b y F4-3
 

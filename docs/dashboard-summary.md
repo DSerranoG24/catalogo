@@ -8,6 +8,8 @@ Endpoint privado y de solo lectura con las cifras de la pantalla de Inicio, calc
 
 Código:
 - `catalog-api/src/routes/dashboard.routes.ts`
+- `catalog-api/src/services/profit.ts` (**la única regla de utilidad**: `profitOf` y `rangeFigures`)
+- `catalog-api/src/services/dashboard-period.ts` (periodos y su periodo anterior)
 - `catalog-api/src/services/dashboard-summary.ts` (validación, definiciones y presentación)
 - `catalog-api/src/repositories/dashboard-summary.repository.ts` (SQL)
 
@@ -16,6 +18,9 @@ Código:
 | Caso | Respuesta |
 | --- | --- |
 | `?days=7`, `30` o `90` (por defecto `7`) | 200 con el resumen; `salesSeries` tiene exactamente `days` puntos |
+| `?periodo=hoy`, `ayer`, `7d`, `mes` o `mes_anterior` (por defecto `hoy`, R2b) | 200; `period` trae las cifras de ese periodo |
+| `?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (días de Bogotá, ambos incluidos; R2b) | 200; `period.key` es `rango` |
+| Rango incompleto, invertido, anterior al año 2000, de más de 366 días o que pasa de hoy; o rango junto con `periodo` | 400 `INVALID_DASHBOARD_QUERY` |
 | Sin sesión o sesión expirada | 401, formato del middleware de autenticación |
 | `days` con otro valor, parámetros desconocidos (incluido `ownerId`), repetidos o anidados | 400 `INVALID_DASHBOARD_QUERY` |
 | Fallo de base de datos | 500 `DASHBOARD_UNAVAILABLE`. El log solo lleva el código, sin detalles ni datos personales. |
@@ -27,6 +32,9 @@ Código:
   "success": true,
   "generatedAt": "2026-11-25T17:00:00.000Z",
   "today": { "date": "2026-11-25", "salesTotal": "0", "salesCount": 0, "yesterdaySalesTotal": "0" },
+  "period": { "key": "hoy", "from": "2026-11-25", "to": "2026-11-25", "salesTotal": "0", "salesCount": 0, "costOfSales": "0", "grossProfit": "0", "expensesTotal": "0", "netProfit": "0",
+              "salesWithoutCostCount": 0, "undelivered": { "count": 0, "total": "0" },
+              "previous": { "from": "2026-11-24", "to": "2026-11-24", "salesTotal": "0", "salesCount": 0, "costOfSales": "0", "grossProfit": "0", "expensesTotal": "0", "netProfit": "0" } },
   "month": { "salesTotal": "0", "costOfSales": "0", "salesWithoutCostCount": 0, "expensesTotal": null, "estimatedProfit": "0",
              "previousMonth": { "salesTotal": "0", "expensesTotal": null, "estimatedProfit": "0" } },
   "attention": { "lowStockCount": 0, "outOfStockCount": 0, "pendingOrdersCount": 0, "scheduledDueSoonCount": 0, "scheduledOverdueCount": 0, "serviceRemindersCount": 0, "serviceAbandonCount": 0 },
@@ -45,25 +53,42 @@ Código:
 - **Mes:** del día 1 del mes actual de Bogotá hasta hoy, ambos incluidos.
 - **Mes anterior:** el mes de calendario anterior completo, tenga 28, 29, 30 o 31 días.
 
+**Periodo elegido (`period`, R2b)**
+
+| Periodo | Días | Se compara con |
+| --- | --- | --- |
+| `hoy` | Hoy | Ayer |
+| `ayer` | Ayer | El día anterior |
+| `7d` | Hoy y los 6 días anteriores | Los 7 días previos |
+| `mes` | Del día 1 a hoy | Los mismos días del mes anterior (del 1 al 21 con del 1 al 21). Si ese mes es más corto, hasta su último día |
+| `mes_anterior` | El mes de calendario anterior completo | El mes completo previo a ese |
+| Rango | De `desde` a `hasta` | Los mismos N días justo antes |
+
+- **Utilidad bruta** (`grossProfit`) = `salesTotal − costOfSales`. **Utilidad neta** (`netProfit`) = `grossProfit − expensesTotal`.
+- Una sola función, `rangeFigures`, suma los días que devuelve el SQL. Con ella se calculan `period`, su periodo anterior, `today`, `month` y `previousMonth`. Por eso los días de un mes suman lo mismo que el mes. «Ganancia del mes» de Servicio técnico usa la misma `profitOf` y la misma fecha de venta.
+- `undelivered`: ventas confirmadas en el periodo que siguen sin entregar. **No están en ninguna cifra**; el desglose solo las menciona.
+- `today`, `month` y `previousMonth` se conservan para Vender y para un panel anterior.
+
 **Ventas y devoluciones**
-- **Ventas de un día:** suma del `total` histórico de las ventas con confirmación (`CONFIRMED`, `DELIVERED` o `RETURNED`, es decir, también las que luego se devolvieron) cuyo `confirmedAt` cae ese día, **menos** el valor de las devoluciones registradas ese día.
-  - `CANCELLED` nunca cuenta, ni siquiera el día en que se confirmó. `DRAFT` tampoco.
-  - Así, una cancelación posterior cambia las cifras de días pasados.
+- **Ventas de un día:** suma del `total` histórico de las ventas **entregadas** ese día (`DELIVERED` o `RETURNED`, por `deliveredAt`), **menos** el valor de las devoluciones registradas ese día.
+  - **Cambio de R2b:** antes contaban el día de la confirmación, aunque no se hubieran entregado. Las ventas que se cobran y entregan en el mismo momento no cambian.
+  - Una venta `CONFIRMED` cuenta cuando se entrega. `CANCELLED` y `DRAFT` nunca cuentan.
+  - Si una fila antigua no tuviera `deliveredAt`, se usa `confirmedAt`.
 - **Valor de una devolución:** Σ `(unitPrice − unitDiscount) × receivedQuantity` de sus líneas, tomado de la instantánea de la línea de venta.
   - Es exacto: un CHECK garantiza `lineTotal = (unitPrice − unitDiscount) × quantity`, y el descuento solo existe por línea.
   - Es el valor de venta devuelto, no un reembolso: el contrato de Ventas no registra pagos.
   - Se resta el día de la devolución, aunque la venta sea de otro día o de otro mes, así que un día o un mes pueden quedar en negativo.
-- `salesCount`: ventas confirmadas hoy (las devoluciones no restan unidades).
+- `salesCount`: ventas entregadas en el día o periodo (las devoluciones no restan unidades).
 - `salesSeries`: un punto por día del rango, del más antiguo a hoy, con `"0"` en los días sin actividad.
 
 **Costo y utilidad**
-- `costOfSales` del periodo: Σ `unitCost × quantity` de las líneas de las ventas confirmadas en el periodo, **menos** Σ `unitCost × resellableQuantity` de las devoluciones registradas en el periodo.
+- `costOfSales` del periodo: Σ `unitCost × quantity` de las líneas de las ventas entregadas en el periodo, más los costos de las órdenes de taller sin cobro que terminaron en él, **menos** Σ `unitCost × resellableQuantity` de las devoluciones registradas en el periodo.
   - Lo revendible vuelve al inventario y deja de ser costo de venta.
   - Lo dañado mantiene su costo, que es una pérdida.
-  - Las líneas sin `unitCost` no suman costo, y cada venta con al menos una de esas líneas cuenta una vez en `salesWithoutCostCount`. Ese contador solo se informa para el mes actual.
+  - Las líneas sin `unitCost` no suman costo, y cada venta con al menos una de esas líneas cuenta una vez en `salesWithoutCostCount`. Se informa para el mes actual y para el periodo elegido.
 - `expensesTotal`: gastos `CONFIRMED` (F1a) por `expenseDate`; los anulados y los pendientes no cuentan.
   - Activo desde la integración de F1a (`DASHBOARD_MODULES.expenses = true` en `dashboard-summary.ts`): lee la tabla `expenses` de la migración `20261125000000_operating_expenses`. Con el interruptor apagado vale `null` y `modules.expenses` es `false`.
-- `estimatedProfit` = `salesTotal − costOfSales − (expensesTotal ?? 0)`. Puede ser negativo.
+- `estimatedProfit` (de `month`) es la utilidad neta: `salesTotal − costOfSales − (expensesTotal ?? 0)`. Puede ser negativo.
 
 **Atención, recientes y configuración**
 - `lowStockCount`: artículos con `minimumStock > 0` y `0 < stock ≤ minimumStock`.
@@ -90,11 +115,11 @@ Número fijo de sentencias, todas en una transacción `READ ONLY` con aislamient
 1. `SET TRANSACTION READ ONLY`
 2. `SET LOCAL statement_timeout = '3000ms'`
 3. `SELECT CURRENT_TIMESTAMP`, el reloj de la base, que también da `generatedAt`.
-4. El resumen: una sola consulta SQL con CTE que agrega en PostgreSQL y devuelve `jsonb`, con los importes como `numeric::text`.
+4. El resumen: una sola consulta SQL con CTE que agrega por día en PostgreSQL y devuelve `jsonb`, con los importes como `numeric::text`. Lee dos ventanas de días: la de siempre (gráfica y meses) y la del periodo con su comparación. Un rango antiguo no obliga a leer los años intermedios.
 5. Con el módulo de gastos activo (hoy lo está), una consulta más sobre `expenses`.
 6. Con el módulo de cartera activo (F2-3), el resumen de Cartera (`summarySql`), en la misma instantánea.
 
-No hay N+1. Todas las tablas propias se filtran por el dueño como parámetro (8 apariciones en el resumen y 1 en gastos).
+No hay N+1. Todas las tablas propias se filtran por el dueño como parámetro (13 apariciones en el resumen y 1 en gastos).
 
 ## Ensayo y EXPLAIN
 
@@ -114,6 +139,8 @@ No hay N+1. Todas las tablas propias se filtran por el dueño como parámetro (8
 - Dueño con 20 000 ventas y rango de 90 días: **43 ms**. Para `hasSales` el planificador elige una lectura secuencial que se detiene en la primera fila (0,011 ms).
 - Cuenta sin ventas: **0,37 ms**, sin lectura secuencial de `"Sale"`. `hasSales` y `recent` filtran con `status IN (…)` para poder usar el índice `("userId", status, "createdAt")`.
 
-**Índice propuesto (no aplicado):** `CREATE INDEX CONCURRENTLY "Sale_userId_confirmedAt_idx" ON "Sale" ("userId", "confirmedAt")`. Convertiría en lecturas de rango la ventana de ventas y `recent` (`ORDER BY confirmedAt DESC LIMIT 5`), que hoy filtran por `userId` y ordenan en memoria. Con los volúmenes medidos no hace falta. Conviene revisarlo si una cuenta pasa de unas 100 000 ventas.
+**Resultado de R2b (21/12/2026)**, con los mismos volúmenes: rango de 90 días, **35 ms**; un año completo con su comparación, **52 ms**; cuenta sin ventas, 0,5 ms y sin lectura secuencial de `"Sale"`.
+
+**Índice propuesto (no aplicado; desde R2b la ventana de ventas va por la fecha de entrega, así que este índice ya solo serviría a `recent`):** `CREATE INDEX CONCURRENTLY "Sale_userId_confirmedAt_idx" ON "Sale" ("userId", "confirmedAt")`. Convertiría en lecturas de rango la ventana de ventas y `recent` (`ORDER BY confirmedAt DESC LIMIT 5`), que hoy filtran por `userId` y ordenan en memoria. Con los volúmenes medidos no hace falta. Conviene revisarlo si una cuenta pasa de unas 100 000 ventas.
 
 **Desde F4-5 (rama `f4-5`):** el cobro de una orden de servicio es una venta entregada y cuenta como cualquier otra. Los costos internos de las órdenes **sin cobro** (canceladas, o entregadas por $ 0) restan de la utilidad el día en que la orden terminó, sin sumar al número de ventas. Si un repuesto de esas órdenes no tiene costo conocido, la orden cuenta en «ventas sin costo» ([contrato de Servicio técnico, 21.4](service-contract.md#214-órdenes-sin-cobro-con-repuestos-usados)).
