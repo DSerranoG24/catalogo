@@ -1,0 +1,501 @@
+# Contrato de Compras y proveedores (F2c) — v0 (borrador)
+
+Estado: **borrador para el dueño** (F2c-0, 21/12/2026). No hay código ni migraciones. Las preguntas de la [sección 13](#13-preguntas-para-el-dueño) deben responderse antes de F2c-1.
+
+Depende de:
+- `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
+- `docs/sales-contract.md`: costo copiado a cada línea.
+- `docs/sales-payments-cartera-contract.md`: modelo de deuda derivada, abonos y reversos.
+- `docs/expenses-contract.md`: Gastos.
+- `docs/dashboard-summary.md`: utilidad de R2b.
+- `docs/s-1-diagnostico.md`: privacidad.
+
+## 1. Propósito
+
+Registrar lo que el dueño compra a sus proveedores, de contado, fiado o una parte y otra:
+- Las existencias entran con su **costo real**, que incluye el flete.
+- El costo de la variante pasa a ser el **promedio ponderado**.
+- Lo fiado queda en **«Lo que debo»**, con saldo por proveedor y abonos.
+
+La compra es **inversión**: no es un gasto ni resta de la utilidad.
+
+Sirve para cualquier negocio que compre mercancía para revender. Lo único propio de celulares es lo que ya existe: los equipos por IMEI.
+
+## 2. Decisiones del dueño
+
+| # | Decisión |
+|---|---|
+| D1 | **Costo promedio ponderado.** Al entrar unidades con otro costo: (stock actual × costo actual + cantidad × costo nuevo) ÷ (stock actual + cantidad). Si el stock actual es 0 o negativo, el costo es el nuevo. En pesos enteros (`BigInt`). |
+| D2 | **El flete se reparte en el costo** de las líneas, en proporción al valor de cada una (cantidad × costo). El residuo del redondeo va a la última línea, para que el total cuadre exacto. |
+| D3 | **Proveedores** con nombre, teléfono, nota y activo/inactivo. Relación **proveedor ↔ variante** con el último costo de cada uno: «a quién le compro esto y a cuánto». |
+| D4 | **Pago:** de contado, a crédito o una parte y otra. Lo fiado va a «Lo que debo», con saldo por proveedor y abonos. |
+| D5 | **Compras = inversión.** No entran en Gastos ni restan de la utilidad (ventas − costo de lo vendido − gastos). Inicio puede mostrar «Invertido en mercancía» del periodo, por separado. |
+| D6 | **Para cualquier negocio.** Nada específico de celulares, salvo lo que ya existe, como el IMEI. |
+
+## 3. Diagnóstico de lo actual (21/12/2026, `main` en `bc8bd23`)
+
+### 3.1 Dónde vive el costo
+
+El costo de una variante es **uno solo**: `item_commercial_terms.referenceUnitCost`. Es opcional y está en la misma fila que el precio de venta, que es obligatorio. No hay historial: el trigger `inventory_terms_version` solo sube la versión.
+
+**Quién lo cambia hoy:**
+
+| Camino | Qué hace con el costo |
+|---|---|
+| Ficha («Editar precio, costo o mínimo», `PATCH /variants/:id`, `POST /inventory/prices`) | Lo **reemplaza** por lo que escribe el dueño. |
+| Alta rápida (I-8b, `POST /inventory/products/quick`) | Fija el costo de la variante nueva. El stock inicial (motivo «Alta inicial») usa ese costo, guardado **solo en el recibo**. Es obligatorio si hay stock inicial (I-8c). |
+| Importación de Excel (I-11) | La columna Costo **reemplaza** el costo. Con existencias, el costo es obligatorio: el de la fila o el que ya tenía. La entrada no guarda costo. |
+| Entrada de repuestos (F4-3, `POST /variants/:id/part-entries`) | Pide `unitCost` y lo deja como costo de la variante: **el último**, no un promedio. Si la variante no tenía precio, crea la ficha con `unitSalePrice = 0`. |
+| Entrada manual (ajuste de stock) | No pide ni guarda costo. |
+| Equipos por IMEI (I-5a, `POST /variants/:id/units`) | Cada equipo guarda su `purchaseCost`, opcional. El costo de la variante **no cambia**. |
+
+**Quién lo lee:**
+- **Venta:** cada `SaleLine` copia `referenceUnitCost` al confirmar (`unitCost`, sin costo si es nulo). La utilidad de R2b (`profit.ts`, `dashboard-summary.repository.ts`) suma `SaleLine.unitCost × cantidad`, menos lo devuelto revendible.
+- **Equipos:** `sale_line_units` copia el `purchaseCost` de cada equipo, pero **la utilidad no lo usa**: toma el costo de referencia de la línea.
+- **Bajas (I-4):** valoran la pérdida con el costo del equipo o, si no tiene, con el de referencia, y la copian en el movimiento (`lossUnitCost`, `lossTotal`).
+- **Resumen de Inventario:** «Valor a costo» = Σ stock disponible × costo de referencia.
+
+**El libro de movimientos** (`inventory_movements`) no tiene `ownerId`: el dueño se sabe por la variante.
+- Tampoco guarda el costo de una entrada. Ya estaba anotado como deuda para F2c en `docs/estado.md`, decisión del 09/12/2026.
+- Los orígenes posibles (CHECK) son `MANUAL`, `INVENTORY_BATCH`, `SALE`, `WARRANTY` y `SERVICE_ORDER`.
+- El stock nunca es negativo (`CHECK stock >= 0`, también en los cubos), así que el caso «stock negativo» de D1 no se da: queda como «stock 0».
+
+### 3.2 Proveedores hoy
+
+No hay entidad proveedor. Hay tres textos libres que no se enlazan entre sí:
+- `expenses.supplierName`: el proveedor de un gasto.
+- `inventory_movements.supplierName` y `supplierNote`: «Enviar al proveedor» de I-4, con la nota de que se enlazará en F2c.
+- El nombre del colega en Servicio técnico (F4).
+
+### 3.3 Gastos que pueden ser compras
+
+Gastos no ofrece una categoría de compras: sus categorías sembradas son arriendo, servicios, internet, transporte, publicidad, mantenimiento, papelería, comisiones, impuestos, nómina y «Otros gastos». Además, el formulario avisa: «Las compras de mercancía se registran como entrada de inventario, no como gasto».
+
+Aun así, el dueño pudo registrarlas, sobre todo en «Otros gastos» o «Papelería e insumos».
+- **En local** (bases de prueba, datos sintéticos) no hay ninguno: la única cuenta con gastos tiene 20.005 en «Arriendo» y 1 en «Servicios públicos».
+- La cifra real la da la consulta del [anexo A](#anexo-a-consulta-de-solo-lectura-sobre-gastos), que debe ejecutar el dueño en producción.
+- F2c **no mueve** esos gastos a Compras, porque no tienen existencias ni costo por variante. Si son muchos, el dueño decide si los anula y los registra como compras.
+
+### 3.4 Lo que choca con las decisiones
+
+| # | Choque | Propuesta |
+|---|---|---|
+| C1 | **El costo necesita un precio.** La ficha comercial exige precio de venta. Una variante sin precio no tiene ficha, así que no puede guardar costo. La entrada de repuestos lo resuelve con precio 0, pero en un producto vendible eso lo dejaría en Vender y en la tienda a $0. | Una compra de una variante **vendible** sin precio pide el precio de venta en la misma línea. Los repuestos siguen como hoy (precio 0, nunca se venden). Regla 6.7. |
+| C2 | **La importación, la entrada de repuestos y la ficha reemplazan el costo** en vez de promediarlo. Con D1 conviven dos reglas. | Pregunta 2. |
+| C3 | **El libro no guarda el costo de la entrada.** Sin él no se puede anular una compra ni explicar un promedio. | Columnas nuevas en `inventory_movements` (sección 4.8), como pedía la deuda del 09/12/2026. |
+| C4 | **Equipos:** la utilidad usa el costo de referencia de la línea, no el de cada equipo. Con D1, un equipo comprado a $500.000 y otro a $700.000 cuentan ambos $600.000 al venderse. | Pregunta 3. |
+| C5 | **Orden de bloqueo:** no incluye proveedor ni compra. | Se añaden entre la orden de servicio y los gastos (sección 8). Hay que actualizar `Agents.md` en F2c-1. |
+| C6 | **La huella de la copia (B-1):** sus cifras fijas no incluyen compras. Añadir claves nuevas haría fallar `verificar` con copias anteriores (`compareFingerprints` marca «(falta)»). | Las claves nuevas son opcionales si la huella guardada no las tiene. Las filas de cada tabla ya entran solas (`filas`). Sección 9.6. |
+| C7 | **El cierre de cuenta no bloquea por gastos** («F2 revisará esa regla»). Ahora habría deudas con terceros. | No bloquea, pero avisa del saldo con proveedores. Sección 9.5. |
+| C8 | **Base del promedio:** D1 dice «stock actual», pero una variante tiene tres cubos (disponible, averiado, en proveedor) con el mismo costo de referencia. | Stock actual = los tres cubos. Lo averiado y lo que está en el proveedor también se valoran a ese costo (las bajas de I-4 lo usan). Regla 6.1. |
+
+## 4. Entidades
+
+Todas llevan `ownerId`, `@@unique([id, ownerId])` y llaves foráneas compuestas `(x, ownerId)`, como Cartera y Servicio técnico.
+- **Importes:** `BigInt` COP, nunca negativos salvo donde se diga.
+- **Fechas de negocio:** `@db.Date` de Bogotá; los instantes, `timestamptz`.
+
+### 4.1 Proveedor (`suppliers`)
+- `name` (2 a 120, sin espacios dobles), `normalizedKey` (como las categorías de Gastos), único por dueño.
+- `phone?` (7 a 20, formato de Clientes), `note?` (≤ 300).
+- `active` (por defecto `true`), `version` y fechas.
+- **No se borra si tiene compras, abonos o deuda inicial**; se inactiva. Sin historial, sí se puede borrar.
+- Un proveedor inactivo no se ofrece en compras nuevas, pero sigue en «Lo que debo» y recibe abonos (6.10).
+
+### 4.2 Proveedor ↔ variante (`supplier_items`)
+- PK `(ownerId, supplierId, itemId)`. Llaves foráneas a `suppliers (id, ownerId)` y `inventory_items (id, userId)`.
+- `createdAt` y `source` (`PURCHASE` o `MANUAL`). Se crea sola con la primera compra; el dueño también puede crearla o quitarla a mano: «este proveedor también lo vende».
+- **El último costo no se guarda aquí.** Se **deriva** de la línea de compra vigente más reciente de ese proveedor y esa variante. Así hay una sola fuente del dinero y una anulación lo corrige sola. Índice `(ownerId, itemId, supplierId, purchasedOn DESC)` en las líneas.
+- La ficha de la variante muestra «Proveedores»: nombre, último costo (con y sin flete), fecha y cuántas veces se compró. Sin compras, «Sin compras aún».
+
+### 4.3 Compra (`purchases`)
+- `number`: consecutivo por cuenta (`CP-0001`), como `OS-0001`.
+- `supplierId` (obligatorio) y `supplierNameSnapshot`.
+- `purchasedOn`: fecha de Bogotá, hoy por defecto, nunca futura, como mucho 5 años atrás (como Gastos).
+- `invoiceReference?` (≤ 60: número de factura o remisión) y `note?` (≤ 300).
+- `subtotal` (Σ valor de las líneas), `freight` (≥ 0) y `total` (subtotal + flete). Los calcula el servidor.
+- **Pago al registrar:**
+  - `paidAmount` (0 ≤ pagado ≤ total), `paidMethod?` (obligatorio si pagado > 0) y `paidMethodNote?`;
+  - `creditAmount` = total − pagado: es lo fiado;
+  - `dueDate?`: solo con crédito, igual o posterior a `purchasedOn`.
+- `status`: `REGISTERED` o `VOIDED`. Con `VOIDED` van `voidedAt`, `voidReason` (3 a 300) y `voidOperationId`.
+- `operationId`, `version`, `createdAt` y `actorUserId`.
+- CHECK: `total = subtotal + freight`, `creditAmount = total − paidAmount`, `paidAmount BETWEEN 0 AND total`, `dueDate` solo con `creditAmount > 0`.
+- **Inmutable** por trigger: después de insertar, solo pasa de `REGISTERED` a `VOIDED` (con sus tres campos) y sube `version`.
+
+### 4.4 Línea de compra (`purchase_lines`)
+- `purchaseId`, `ownerId`, `position` (0…) e `itemId`. La variante es del dueño y no está archivada al registrar.
+- `itemNameSnapshot` y `skuSnapshot`.
+- `quantity` (1 a 100.000), `unitCost` (costo del proveedor sin flete, ≥ 0) y `lineValue` = cantidad × costo.
+- `freightShare` (6.2) y `landedTotal` = valor + flete: lo que cuesta de verdad la línea.
+- Para auditar el promedio, que no se vuelve a calcular: `stockBefore` (los tres cubos), `costBefore?` y `costAfter`.
+- `newSalePrice?`: el precio de venta escrito en la compra (C1).
+- Máximo 200 líneas por compra y una por variante: la misma variante dos veces se rechaza con `DUPLICATE_ITEM`.
+
+### 4.5 Equipos de una línea (`purchase_line_units`)
+Solo en variantes de referencias `UNIT`:
+- `lineId` y `unitId`, con FK a `inventory_units (id, ownerId)`, única.
+- `landedUnitCost`: el costo con flete de ese equipo (6.3).
+- El equipo se crea con el motor de I-5a. Su `purchaseCost` es `landedUnitCost`.
+
+### 4.6 Abono a proveedor (`supplier_payments`)
+**Libro de solo inserción**, como `customer_receipts` y `sale_payment_entries`:
+- `supplierId`, `amount` (> 0), `method` (`SalePaymentMethod`), `methodNote?` y `reference?` (≤ 100).
+- `paidOn`: fecha de Bogotá, nunca futura.
+- `targetPurchaseId?` o `targetOpeningDebtId?`: opcionales, para elegir qué se paga.
+- `operationId` y `createdAt`.
+- Para revertir: `reversesPaymentId?` (único) y `reason?`. Un reverso tiene el mismo monto y anula todas sus partes.
+
+**Partes del abono** (`supplier_payment_allocations`): `paymentId`, `purchaseId?` u `openingDebtId?` (exactamente uno) y `amount`.
+- Un reverso inserta las partes con signo contrario.
+- CHECK: las partes de un abono suman su monto.
+
+### 4.7 Deuda inicial con un proveedor (`supplier_opening_debts`)
+Lo que ya se debía antes de usar la app, como `customer_opening_debts`:
+- `amount`, `dueDate?` y `note?`.
+- `status`: `ACTIVE` o `VOIDED`, con motivo.
+- Se paga con abonos.
+
+### 4.8 Cambios en tablas existentes (aditivos)
+**`inventory_movements`:**
+- `unitCost BigInt?` y `costTotal BigInt?`: el costo de una entrada.
+- `purchaseId?` y `purchaseLineId?`, con FK compuesta `(purchaseLineId, purchaseId)`.
+- El CHECK de origen añade `PURCHASE`, que exige compra y línea. Los demás orígenes no las llevan.
+
+**Deuda del 09/12/2026:** el alta inicial (I-8b), la entrada de repuestos y la importación con entrada también guardan `unitCost`, desde F2c-2. La entrada manual, solo si el dueño escribe un costo (pregunta 2).
+
+**`inventory_units.purchaseCost`:** sin cambios. Lo escribe la compra.
+
+### 4.9 Idempotencia (`purchase_operations`)
+- PK `(ownerId, operationId)`, `requestId` único por dueño, `kind`, `resourceId` y `requestHash` (SHA-256 sin `requestId`), igual que `sale_money_operations`.
+- El recibo guarda **solo identificadores, estados y cantidades**: nunca nombres, teléfonos, notas ni referencias (regla de S-2).
+
+### 4.10 Saldo derivado (no se guarda)
+- **Deuda de una compra** = `creditAmount` − Σ partes de abono netas. Es 0 si la compra está `VOIDED`, porque solo se anula sin abonos (6.5).
+- **Deuda de un proveedor** = Σ deudas de sus compras + Σ deudas iniciales activas − sus partes.
+- **«Lo que debo»** = Σ proveedores con deuda > 0.
+
+Invariante, comprobado en las pruebas: ninguna deuda es negativa y cada abono suma sus partes.
+
+## 5. Estados y transiciones
+
+**Sin borrador en el servidor.** La compra se arma en el panel y se registra de una vez, en una sola transacción.
+- El borrador vive en el navegador: `sessionStorage`, nunca el JWT, y se borra al registrar o descartar.
+- **Pro:** nada a medias en la base, sin estados que limpiar y sin bloqueos largos.
+- **Contra:** si cambias de equipo, pierdes lo que no registraste. Basta para compras de 1 a 50 líneas. Un borrador compartido iría en una fase posterior.
+
+| De | Acción | A | Efecto |
+|---|---|---|---|
+| — | Registrar | `REGISTERED` | Entradas `IN` (origen `PURCHASE`) con su costo, nuevo costo promedio, equipos con IMEI, proveedor ↔ variante y, si hay crédito, deuda. |
+| `REGISTERED` | Anular | `VOIDED` | Salidas compensatorias y costo según la pregunta 1. Solo sin abonos aplicados (6.5). |
+| `VOIDED` | — | — | Final. Para rehacerla se registra otra. |
+
+Una compra **no se edita**. Para corregir una cantidad, un costo o el proveedor, se anula y se registra otra; el panel ofrece «Anular y copiar en una nueva».
+
+**Abonos:** `registrado` → `revertido`, por inserción. Nunca se borran.
+
+## 6. Reglas
+
+### 6.1 Costo promedio ponderado (D1)
+Por cada línea, con la variante bloqueada:
+- `S` = stock + averiado + en proveedor (C8). Si es `UNIT`, son los equipos `AVAILABLE`, `RESERVED`, `DAMAGED`, `IN_REPAIR` y `AT_SUPPLIER`.
+- `C` = costo de referencia actual (`referenceUnitCost`).
+- `q` = cantidad de la línea y `T` = `landedTotal`: valor de la línea más su parte del flete.
+
+Cálculo del costo nuevo:
+- Si `S = 0` o `C` es nulo: costo nuevo = `redondear(T / q)`.
+- Si no: costo nuevo = `redondear((S × C + T) / (S + q))`.
+
+El promedio usa `T` y no un costo unitario ya redondeado, así no se redondea dos veces.
+
+**Redondeo:** al peso más cercano y la mitad hacia arriba, con `BigInt` positivo: `(n + d / 2) / d` en división entera. Ejemplos:
+- 10 a $9.000 y entran 5 a $9.500 → (90.000 + 47.500) ÷ 15 = 9.166,67 → **$9.167**.
+- Stock 0 → costo $9.500.
+- 3 unidades por $10.000 en total → $3.333.
+
+Una variante con costo nulo y stock > 0 toma el costo de la compra: no se puede promediar contra un costo desconocido. Lo dice la vista previa: «No tenía costo: queda en $9.500».
+
+**Efecto:**
+- El costo nuevo se escribe en `item_commercial_terms.referenceUnitCost` y sube su `version`. Una edición abierta en otro lado recibe `VERSION_CONFLICT`, como hoy.
+- Las ventas ya confirmadas **no cambian**: guardaron su costo.
+- La línea guarda `costBefore` y `costAfter`.
+
+### 6.2 Reparto del flete (D2)
+Con `V` = Σ `lineValue` y `F` = flete:
+- Si `F = 0`, todas las partes son 0.
+- Si `V > 0`, cada línea menos la última recibe `floor(F × lineValue / V)`; la última, `F − Σ anteriores`. Siempre cuadra exacto.
+- Si `V = 0` (todo regalado), el flete se reparte por **cantidad**, con la misma regla de la última línea.
+
+«La última» es la de mayor `position`, el orden en que el dueño las escribió. Si esa línea vale $0, recibe el residuo igual; puede ser de pocos pesos.
+
+**Ejemplo:** flete $10.000 entre $60.000 y $40.000 → $6.000 y $4.000. Entre $33.333, $33.333 y $33.334 → $3.333, $3.333 y $3.334.
+
+### 6.3 Equipos con IMEI
+- Una línea de una variante `UNIT` lleva `units[]` (IMEI 1, IMEI 2, serial, condición y nota), con tantos equipos como la cantidad. Valen las reglas de I-5a: Luhn avisa, un IMEI repetido se rechaza y tope de 100.
+- **Costo de cada equipo** = `floor(landedTotal / q)`; el último de la línea lleva el residuo. Ejemplo: 3 equipos por $1.000.000 → $333.333, $333.333 y $333.334.
+- Es el `purchaseCost` del equipo. El costo de la variante se promedia igual (6.1), con `S` contando equipos.
+- Cada equipo tiene su movimiento `IN` de 1, con `unitId` y `unitCost`.
+
+### 6.4 Pago y crédito (D4)
+- **Contado:** `paidAmount = total`, con medio de pago.
+- **Crédito:** `paidAmount = 0`, con vencimiento opcional.
+- **Mixto:** 0 < pagado < total.
+
+Comprobaciones:
+- El servidor recalcula el total. Si el panel envía `expectedTotal` y no coincide, responde `TOTAL_CHANGED` sin registrar nada.
+- `paidAmount > total` → `PAYMENT_EXCEEDS_TOTAL`.
+- Con crédito y el proveedor inactivo → `SUPPLIER_INACTIVE`: no se le compra a un inactivo (6.10).
+
+El pago al registrar **no** es un abono: es parte de la compra y no pasa por `supplier_payments`, así que el contado no llena el libro de abonos. «Pagado a proveedores» de un periodo = Σ `paidAmount` de las compras + Σ abonos netos.
+
+### 6.5 Anular una compra
+Comprobaciones previas:
+- Pide motivo (3 a 300) y `expectedVersion`.
+- **Sin abonos aplicados.** Si la compra tiene partes de abono netas > 0 → `PURCHASE_HAS_PAYMENTS`: primero se revierten esos abonos. Así no hace falta un «saldo a favor con el proveedor» en v1.
+- El pago de contado incluido en la compra se da por devuelto: el panel lo dice («El pago de $X de esta compra deja de contar»).
+
+**Existencias:** por cada línea, una salida `OUT` compensatoria, con origen `PURCHASE` y la misma compra y línea. Si es `UNIT`, cada equipo de la línea debe seguir `AVAILABLE` y pasa a `WRITTEN_OFF` con el evento `PURCHASE_VOIDED`.
+
+**Si ya se vendieron unidades o equipos de esa compra:** lo decide la **pregunta 1**. La recomendación es la opción A: solo se anula si lo comprado sigue en existencias.
+
+**Costo al anular.** Recomendado, con la opción A:
+- Se deshace el promedio con `redondear((S × C − T) / (S − q))`, donde `S` y `C` son los de ese momento.
+- Si `S − q = 0`, el costo vuelve a `costBefore` de la línea.
+- Si el resultado sería negativo, porque hubo otras compras o ediciones con otros costos, se deja el costo actual y la anulación lo avisa.
+- La línea anulada guarda el costo resultante.
+
+`supplier_items` no cambia. El último costo se deriva otra vez y salta a la compra anterior.
+
+### 6.6 Abonos
+- Por defecto se aplica a la deuda más antigua de ese proveedor: vencimiento ascendente, luego `purchasedOn` y luego número, igual que Cartera. Se puede elegir una compra o una deuda inicial.
+- **Un abono mayor que la deuda se rechaza:** `PAYMENT_EXCEEDS_DEBT`, con la deuda en la respuesta, igual que `RECEIPT_EXCEEDS_DEBT` en Cartera. No hay saldo a favor con proveedores en v1. Con `expectedDebt` distinto de la deuda real → `BALANCE_CHANGED`.
+- **Revertir un abono:** inserta el reverso y sus partes contrarias, con motivo, en una sola transacción. Un abono revertido no se vuelve a revertir: `ALREADY_REVERSED`.
+
+### 6.7 Productos nuevos y variantes sin precio (C1)
+- **Producto nuevo desde la compra:** «Crear producto» abre el alta rápida de I-8b/I-9 (con stock inicial 0) y la variante creada se añade a la compra. Son dos operaciones con su idempotencia. Si la compra no se registra, el producto queda creado sin stock y se ve en Inventario, igual que hoy con un alta sin stock. No se duplica el motor de alta.
+- **Variante vendible sin precio:** la línea exige `newSalePrice`. La compra crea la ficha con ese precio y el costo del promedio. Si falta → `PRICE_REQUIRED`, con las líneas afectadas.
+- **Repuesto sin precio** (`internalUse`): como la entrada de repuestos de hoy, precio 0, que nunca se vende.
+- `newSalePrice` en una variante que ya tiene precio → `PRICE_ALREADY_SET`: el precio se cambia en la ficha, no en una compra.
+
+### 6.8 Referencias por servicio, archivadas o de otra sección
+- Una variante archivada (I-12) o de un producto archivado → `VARIANT_ARCHIVED`.
+- Los repuestos sí se compran: Compras sustituye a la «Entrada con costo» de Repuestos (ver la pregunta 2).
+- No existen variantes de tipo servicio (F4, D12).
+
+### 6.9 Devoluciones al proveedor
+**Fuera de v1, propuesta para F2c-7.** Lo que ya existe cubre lo urgente:
+- «Enviar al proveedor», «Vuelve del proveedor» y «Baja desde el proveedor» de I-4 mueven las existencias averiadas.
+- Anular corrige una compra errada.
+
+Una devolución con dinero necesita cosas que v1 no tiene: una nota de crédito que reduzca la deuda, o que devuelva dinero si era de contado, y la reversión parcial del costo. Por eso va en una fase propia, cuando el uso real diga si hace falta. En F2c-6, «Enviar al proveedor» de I-4 podrá elegir un proveedor registrado en lugar de texto libre.
+
+### 6.10 Proveedor inactivo con deuda
+- Se puede inactivar con deuda. El panel avisa: «Le debes $X; seguirá en Lo que debo».
+- **Inactivo:**
+  - no aparece al registrar una compra nueva (`SUPPLIER_INACTIVE`);
+  - sí recibe abonos y deudas iniciales, y se ve en «Lo que debo» y en el historial;
+  - se puede reactivar.
+- Para borrarlo, debe estar sin compras, abonos ni deudas iniciales. Si tiene alguno → `SUPPLIER_HAS_HISTORY`.
+
+### 6.11 Fechas y periodos
+- `purchasedOn` es el día de negocio de Bogotá, elegido por el dueño. Las cifras por periodo usan `purchasedOn`, y una anulación resta en el día de Bogotá de `voidedAt`, como las devoluciones de R2b.
+- Las entradas al libro usan `createdAt`, como siempre. El libro dice cuándo se registró; la compra, de qué día es.
+
+## 7. Integración
+
+### 7.1 Inventario
+- **Movimientos:** origen `PURCHASE` (sección 4.8). La ficha → Existencias → Historial dice «Compra CP-0012 · Proveedor X · $9.500 c/u», y la anulación, «Anulación de CP-0012».
+- **«Valor a costo»** sigue con el costo de referencia, que ahora es el promedio.
+- **Ficha de la variante:** pestaña o sección «Proveedores» (4.2) y el botón «Registrar compra», que abre Compras con la variante elegida.
+- **Repuestos:** se compran igual. Lo que pase con «Entrada con costo» depende de la pregunta 2.
+
+### 7.2 Importación de Excel (I-11)
+Sigue sirviendo para cargas **sin proveedor**: inventario inicial o un conteo.
+- **No crea compras ni deuda.** Su columna Costo depende de la pregunta 2.
+- Las entradas por Excel guardan `unitCost` en el movimiento desde F2c-2 (deuda del 09/12/2026).
+- Un aviso en la vista previa recuerda que, si hay proveedor, se usa Compras, porque el Excel no registra deuda ni proveedor.
+
+### 7.3 Inicio y utilidad (R2b)
+- **La utilidad no cambia** (D5): ventas − costo de lo vendido − gastos. `profit.ts` y `dashboard-summary.ts` no suman compras. Cambia, indirectamente, el costo que copian las ventas nuevas, que ahora es el promedio.
+- **Nuevas cifras del periodo elegido en Inicio**, en una tarjeta aparte. No suman ni restan de la utilidad:
+  - «Invertido en mercancía»: Σ `total` de las compras con `purchasedOn` en el periodo, menos las anuladas en el periodo (6.11). Incluye el flete.
+  - «Pagado a proveedores»: lo pagado al registrar más los abonos netos con `paidOn` en el periodo.
+- «Lo que debo» va en Inicio como total y enlace, igual que «Te deben».
+- La API antigua no conoce esos campos y el panel nuevo los oculta si no llegan; el panel antiguo los ignora. Así se mantiene la compatibilidad en ambos sentidos.
+
+### 7.4 Gastos
+- Las compras **nunca** crean gastos y Gastos no mueve existencias (decisión 19 de Gastos).
+- El aviso del formulario de Gastos pasa a enlazar: «Las compras de mercancía se registran en Compras».
+- **Flete:** va en la compra (D2). Si el dueño también lo registra como gasto, se cuenta dos veces; el panel de Compras lo recuerda junto al campo Flete.
+- Un **servicio** que factura el proveedor (por ejemplo, una reparación del colega) no es mercancía: sigue siendo un costo de la orden de servicio o un gasto.
+
+### 7.5 Ventas, garantías y servicio técnico
+- **Ventas:** sin cambios en v1, salvo lo que decida la pregunta 3 sobre los equipos.
+- **Garantía del proveedor** (pendiente desde I-6): queda fuera de v1, junto a las devoluciones (6.9).
+- **Colega de Servicio técnico:** sigue en texto libre. Más adelante podrá elegirse entre los proveedores.
+
+## 8. Concurrencia, idempotencia y bloqueos
+
+Toda escritura de Compras (registrar, anular, abonar, revertir y deuda inicial) va en **una sola transacción**, en este orden. Amplía el de `Agents.md`:
+1. `lockAccountForMoney(tx, ownerId)`.
+2. Para registrar con equipos, `inventory-identity-v1`, el mismo de I-5a.
+3. Recibo de idempotencia (`purchase_operations`).
+4. Filas `FOR UPDATE`, por tipo y luego por `id`: … orden de servicio → **proveedor → compra → deuda inicial del proveedor** → gastos → lote → artículos de inventario (todas las variantes de la compra, por `id`) → unidades con IMEI.
+
+En F2c-1, `Agents.md` y la sección 15.A del contrato de pagos se actualizan con esta posición, junto con su prueba en `test:account-lock-postgres`.
+
+Además:
+- **Lecturas** («Lo que debo», historial, último costo): no bloquean ni escriben.
+- **La misma `operationId`** con el mismo contenido devuelve el recibo con `idempotent: true`. Con otro contenido responde `OPERATION_CONFLICT`.
+- **Dos compras a la vez de la misma variante:** las serializa el bloqueo de la variante, y la segunda promedia sobre el resultado de la primera.
+- **Una venta mientras se compra:** también la serializa el bloqueo de la cuenta. La venta copia el costo anterior o el nuevo, nunca uno a medias.
+
+## 9. Privacidad, cierre de cuenta y copia de seguridad
+
+### 9.1 Datos personales nuevos
+Un proveedor puede ser una persona natural. Son datos personales:
+- del proveedor: nombre, teléfono y nota;
+- de la compra: `supplierNameSnapshot`, `invoiceReference`, `note` y `voidReason`;
+- de los abonos: `methodNote`, `reference` y `reason`;
+- de la deuda inicial: `note` y su motivo de anulación.
+
+No son datos personales los costos, cantidades e identificadores, ni el nombre y el SKU del producto.
+
+### 9.2 Reglas
+- Nada de esto aparece en los logs ni en los recibos de idempotencia (4.9).
+- Ni la tienda ni la API pública ven proveedores, compras ni costos.
+- Respuestas privadas con `Cache-Control: private, no-store`, como el resto del panel.
+
+### 9.3 Cierre de cuenta (`ACCOUNT_PRIVACY_STEPS`)
+Según la regla de `Agents.md`:
+- **Proveedores:** nombre → `privacy_name()`; teléfono y nota → `NULL`.
+- **Compras:** `supplierNameSnapshot` → `privacy_name()`; `invoiceReference`, `note` y `voidReason` → `NULL` o `privacy_text`, según el CHECK.
+- **Abonos y deuda inicial:** sus textos → `NULL`.
+- Las tablas inmutables (`purchases`, `purchase_lines`, `supplier_payments`, `supplier_payment_allocations` y `supplier_opening_debts`) entran en `privacy_update_ok` en la migración de F2c-1.
+- Todo se siembra en `src/scripts/privacy-fixture.ts` para que `test:s-3-migration-postgres` lo compruebe.
+
+**«Anonimizar cliente»** no aplica: un proveedor no es un cliente. Un «Borrar datos del proveedor» (nombre y teléfono anónimos, la historia queda) se propone para una fase posterior, si un proveedor lo pide.
+
+### 9.4 Orden del cierre
+Las tablas nuevas no se borran: se anonimizan y quedan, como ventas y gastos.
+
+### 9.5 El cierre con deuda a proveedores (C7)
+No bloquea, porque la deuda es del dueño con un tercero y la app no la cobra ni la paga. La pantalla de cierre avisa: «Les debes $X a n proveedores; al cerrar, perderás este registro».
+
+### 9.6 Copia de seguridad (B-1)
+- La huella añade `compras` (cuántas), `totalComprado` (Σ `total` de las `REGISTERED`) y `deudaProveedores` (Σ deuda derivada).
+- `filas` ya cuenta todas las tablas de `public`, también las nuevas.
+- `compareFingerprints` trata una clave nueva como **opcional cuando la huella guardada no la tiene**. Así, `verificar` sigue aceptando las copias anteriores a F2c-1 (C6).
+- Prueba: `test:backup-postgres` con una compra y un abono.
+
+## 10. Casos límite
+
+| Caso | Comportamiento |
+|---|---|
+| Compra con la misma variante dos veces | `DUPLICATE_ITEM`: se suma en una línea. |
+| Costo 0 (regalo o muestra) | Válido. Baja el promedio; la vista previa lo dice. |
+| Flete sin líneas con valor | Se reparte por cantidad (6.2). |
+| Compra de $0 con crédito | No hay crédito: `creditAmount = 0`. |
+| Variante con costo nulo y stock | Toma el costo de la compra (6.1). |
+| Variante archivada entre armar y registrar | `VARIANT_ARCHIVED` con la línea; no se registra nada. |
+| El precio o el costo cambió en otra pestaña | La vista previa del servidor recalcula. Con `expectedTotal`, `TOTAL_CHANGED`. El promedio siempre se calcula con el costo del momento del bloqueo. |
+| IMEI ya registrado en otra variante | `IMEI_TAKEN` con la línea y el producto, como I-5a. |
+| Cantidad enorme (desborde) | `BUCKET_LIMIT`, como hoy (`int` de PostgreSQL). Los importes, hasta `1e15` por línea; si no, `AMOUNT_TOO_LARGE`. |
+| Anular con equipos ya vendidos o con existencias insuficientes | Pregunta 1 (opción A: `PURCHASE_STOCK_GONE`, con cuántas faltan por línea). |
+| Anular con abonos | `PURCHASE_HAS_PAYMENTS`. |
+| Abono mayor que la deuda | `PAYMENT_EXCEEDS_DEBT`. |
+| Dos abonos a la vez | Se serializan; el segundo ve la deuda ya reducida. |
+| Proveedor con el mismo nombre | `SUPPLIER_DUPLICATE`, con el normalizado de Gastos («Distribuidora  Sur» = «distribuidora sur»). |
+| Proveedor inactivo en una compra nueva | `SUPPLIER_INACTIVE`. |
+| Fecha futura o de más de 5 años | `INVALID_PURCHASE_DATE`. |
+| Cuenta cerrándose | `ACCOUNT_CLOSED`, como el resto. |
+| Respuesta perdida al registrar | El reintento con la misma `operationId` devuelve la compra registrada; no duplica existencias. |
+
+## 11. Fases
+
+Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al revés.
+
+| Fase | Qué entra | Migración |
+|---|---|---|
+| **F2c-1: esquema** | Las tablas de la sección 4, las columnas de los movimientos, el origen `PURCHASE`, los triggers de inmutabilidad y privacidad, el *fixture* de privacidad, el orden de bloqueo en `Agents.md` y la prueba de bloqueos. Además, la huella de B-1 (9.6). Ningún código escribe todavía. | Sí, aditiva |
+| **F2c-2: API de proveedores y compras de contado** | Proveedores (crear, editar, inactivar y borrar sin historial), proveedor ↔ variante, registrar una compra con vista previa, promedio, flete, precio de una variante sin precio, equipos con IMEI, idempotencia y lista e historial. `unitCost` en las entradas que ya existen (deuda del 09/12). Solo contado o un pago parcial **sin** abonos posteriores. | No |
+| **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
+| **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. | No |
+| **F2c-5: anular una compra** | Anulación según la pregunta 1, con «Anular y copiar en una nueva». | No |
+| **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio. Aviso en Gastos con enlace. Elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
+| **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
+
+## 12. Criterios de salida (al terminar F2c-5)
+
+1. El costo promedio coincide con la fórmula de D1 en las pruebas: variantes con 0, 1 y muchas unidades; costo nulo; los tres cubos; equipos; y residuos de redondeo de 1 peso.
+2. El flete reparte exactamente su total, también con 1, 2 y 200 líneas, con valor 0 y con residuos.
+3. Ninguna compra registrada se edita. Una anulación deja stock, cubos, equipos, costo y deuda como dice la regla, en la misma transacción.
+4. La deuda derivada nunca es negativa, y cada abono suma sus partes y se revierte entero.
+5. La utilidad de Inicio da lo mismo antes y después de una compra, y solo cambia el costo de las ventas confirmadas después.
+6. Las suites de privacidad (`test:s-3-migration-postgres`), bloqueos (`test:account-lock-postgres`) y copia (`test:backup-postgres`) incluyen las tablas nuevas.
+7. Dos cuentas: ninguna ve ni escribe proveedores, compras ni abonos de la otra (FK compuestas y pruebas HTTP).
+8. Una respuesta perdida no duplica existencias ni deuda.
+9. Pasan lint, typecheck, pruebas y build, y las pruebas de navegador de Compras a 1440 y 375 px.
+
+## 13. Preguntas para el dueño
+
+### Pregunta 1: anular una compra cuyas unidades ya se vendieron
+
+| Opción | Qué pasa | Pros | Contras |
+|---|---|---|---|
+| **A. Solo si lo comprado sigue en existencias** (recomendada) | Se anula si los tres cubos tienen al menos la cantidad de cada línea y, si son equipos, si cada equipo sigue disponible. Si no, `PURCHASE_STOCK_GONE`, con cuántas faltan. El costo se deshace (6.5). | Stock y costo exactos. Simple de explicar y probar. | Una compra errada que ya se vendió en parte no se anula: se corrige con un ajuste de existencias y editando el costo, o con la devolución de F2c-7. |
+| B. Anular lo que quede | Sale lo que hay (hasta la cantidad de la línea); lo vendido se da por vendido. La deuda se anula entera. El costo no cambia. | Siempre se puede anular. | El inventario queda sin la parte vendida pero la deuda desaparece entera. El costo de lo que se vendió queda con el promedio de una compra que «no existió». Más difícil de entender. |
+| C. Sin anulación: solo devolución al proveedor | Las compras nunca se anulan; los errores se corrigen con devoluciones (F2c-7) y ajustes. | Un solo camino. | Obliga a adelantar F2c-7; un error de digitación queda en el historial como devolución. |
+
+### Pregunta 2: ¿qué hacen con el costo las otras entradas de mercancía?
+Hoy la importación de Excel, la entrada de repuestos y la ficha **reemplazan** el costo, y la entrada manual no tiene costo.
+
+| Opción | Qué pasa | Pros | Contras |
+|---|---|---|---|
+| **A. Toda entrada con costo promedia; editar en la ficha reemplaza** (recomendada) | Compras, Excel con entrada, alta inicial, entrada de repuestos y la entrada manual si se escribe un costo usan D1. La ficha («Editar costo») y la columna Costo de un Excel **sin** entrada siguen siendo «poner el costo», para corregir. La entrada de repuestos pasa a ser una compra sin proveedor o desaparece en favor de Compras. | Una sola regla para el stock que entra. La ficha sigue sirviendo para corregir. | Cambia el comportamiento de Excel y de Repuestos, que el dueño ya conoce. Hay que explicarlo en la vista previa («costo 9.000 → 9.167»). |
+| B. Solo Compras promedia | Excel, la ficha y Repuestos siguen reemplazando. | Nada de lo publicado cambia. | Dos reglas: el mismo stock vale distinto según por dónde entró. Una carga de Excel después de una compra borra el promedio. |
+| C. Todo promedia, también la ficha | Editar el costo en la ficha ajusta con un movimiento de revaluación. | El costo siempre es un promedio. | Ya no se puede corregir un costo mal escrito sin trucos; necesita un concepto nuevo (revaluación). |
+
+### Pregunta 3: costo de los equipos con IMEI al venderlos
+
+| Opción | Qué pasa | Pros | Contras |
+|---|---|---|---|
+| **A. El costo propio de cada equipo** (recomendada, en F2c-7 o antes si el dueño lo pide) | Al vender, la línea de un producto por unidad toma como costo el promedio de los `purchaseCost` de los equipos elegidos (o el de referencia si alguno no tiene). La utilidad de un celular es exacta. | Es lo que el dueño sabe: «este lo compré a 500». | Cambia Ventas (el costo de la línea ya no sale de la ficha en `UNIT`) y sus pruebas; hay que cuidar la conversión de pedidos. |
+| B. El promedio de la variante para todo | Sin cambios en Ventas: el equipo de $500.000 y el de $700.000 cuentan $600.000. | Nada nuevo. Un solo costo por variante. | La utilidad de cada venta de celulares no es real, aunque el total del mes se acerca. |
+
+## 14. Fuera de este bloque
+
+- Cartera de clientes (F6), facturación y reportes (F5).
+- Copias en la nube y cifrado.
+- Pedidos a proveedores (órdenes de compra antes de recibir) y recepciones parciales.
+- Impuestos (IVA descontable), multimoneda y retenciones.
+- Costeo por lotes, FIFO o fechas de vencimiento.
+- Mover a Compras los gastos ya registrados que eran mercancía (3.3).
+
+## Anexo A: consulta de solo lectura sobre gastos
+
+Para el dueño, en el SQL Editor de Supabase. Solo lee: abre una transacción de solo lectura y la cierra con `ROLLBACK`.
+- Devuelve, por categoría, cuántos gastos confirmados hay y cuánto suman.
+- También cuántos tienen palabras que sugieren mercancía en la descripción y cuántos tienen proveedor.
+- Nunca muestra descripciones, proveedores, montos sueltos ni datos de clientes.
+
+Cambia `TU_CORREO` por el correo de tu cuenta.
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+SELECT c.name AS categoria,
+       count(*) AS gastos,
+       coalesce(sum(e.amount), 0) AS total,
+       count(*) FILTER (WHERE e.description ~* '(mercanc|compra|surtid|inventari|proveedor|pedido|repuesto|pantalla|bateri|forro|vidrio|cargador|cable|audifon|celular|accesorio)') AS parecen_mercancia,
+       coalesce(sum(e.amount) FILTER (WHERE e.description ~* '(mercanc|compra|surtid|inventari|proveedor|pedido|repuesto|pantalla|bateri|forro|vidrio|cargador|cable|audifon|celular|accesorio)'), 0) AS total_parecen_mercancia,
+       count(*) FILTER (WHERE e."supplierName" IS NOT NULL) AS con_proveedor
+FROM expenses e
+JOIN expense_categories c ON c.id = e."categoryId" AND c."ownerId" = e."ownerId"
+JOIN users u ON u.id = e."ownerId"
+WHERE e.status = 'CONFIRMED' AND lower(u.email) = lower('TU_CORREO')
+GROUP BY c.name
+ORDER BY total DESC;
+ROLLBACK;
+```
+
+Probada en local, en una base de prueba migrada con todas las migraciones (datos sintéticos): devuelve una fila por categoría y termina sin cambiar nada. Si `parecen_mercancia` es alto en «Otros gastos» o «Papelería e insumos», dímelo y decidimos si se corrigen a mano (3.3).
