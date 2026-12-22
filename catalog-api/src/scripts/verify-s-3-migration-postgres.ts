@@ -118,6 +118,10 @@ async function main() {
       { table: "expenses", where: `"ownerId" = $1 AND "supplierName" IS NOT NULL`, personal: `"supplierName" = privacy_text(id)`, wrong: `"supplierName" = 'Otro'`, other: `amount = amount + 1` },
       { table: "scheduled_expense_payments", where: `"ownerId" = $1 AND "supplierName" IS NOT NULL AND status = 'PAID'`, personal: `"supplierName" = privacy_text(id)`,
         wrong: `"supplierName" = 'Otro'`, other: `"plannedAmount" = 1` },
+      // Compras (F2c-1): only the closure, never «Anonimizar cliente».
+      { table: "purchases", where: `"ownerId" = $1 AND "invoiceReference" IS NOT NULL`, personal: `"invoiceReference" = privacy_text(id)`, wrong: `"invoiceReference" = 'Otra'`, other: `"dueDate" = "dueDate" + 1` },
+      { table: "supplier_payments", where: `"ownerId" = $1 AND reference IS NOT NULL`, personal: `reference = privacy_text(id)`, wrong: `reference = 'Otra'`, other: `"paidOn" = "paidOn" - 1` },
+      { table: "supplier_opening_debts", where: `"ownerId" = $1 AND note IS NOT NULL`, personal: `note = privacy_text(id)`, wrong: `note = 'Otra nota'`, other: `amount = amount + 1` },
     ];
     const account = (owner: string) => `account:${owner}`;
     for (const c of cases) {
@@ -139,6 +143,7 @@ async function main() {
       { table: "expense_events", where: `"ownerId" = $1`, key: "id" },
       { table: "compatibility_operations", where: `"ownerId" = $1 AND NOT EXISTS (SELECT 1 FROM compatibility_events e WHERE e."ownerId" = compatibility_operations."ownerId" AND e."operationId" = compatibility_operations."operationId")`, key: `"operationId"` },
       { table: "compatibility_events", where: `"ownerId" = $1`, key: "id" },
+      { table: "purchase_operations", where: `"ownerId" = $1`, key: `"operationId"` },
     ];
     for (const d of deletes) {
       await check(`Trigger ${d.table}: the receipt (or its event) is deleted only in the closure of its closed account`, async () => {
@@ -150,7 +155,8 @@ async function main() {
       });
     }
     await check("Trigger: documents with money, claims, expenses and movements are never deleted, not even in the closure", async () => {
-      for (const table of ["sale_payment_entries", "customer_receipts", "warranty_claims", "warranty_claim_events", "inventory_unit_events", "sale_line_units", "expenses", "customer_opening_debts"])
+      for (const table of ["sale_payment_entries", "customer_receipts", "warranty_claims", "warranty_claim_events", "inventory_unit_events", "sale_line_units", "expenses", "customer_opening_debts",
+        "purchases", "purchase_lines", "supplier_payments", "supplier_payment_allocations", "supplier_opening_debts"])
         assert.notEqual(await attempt(account(P.owner), `DELETE FROM "${table}" WHERE id = ${one(table, `"ownerId" = $1`)}`, P.owner), "OK", table);
       assert.notEqual(await attempt(account(P.owner), `DELETE FROM inventory_movements WHERE id = ${one("inventory_movements", `"itemId" IN (SELECT id FROM inventory_items WHERE "userId" = $1)`)}`, P.owner), "OK");
     });
@@ -178,6 +184,9 @@ async function main() {
       service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription",
         "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
       service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"],
+      suppliers: ["name", "normalizedKey", "phone", "note"], purchases: ["supplierNameSnapshot", "invoiceReference", "note", "paidMethodNote", "voidReason"],
+      supplier_payments: ["methodNote", "reference", "reason"], supplier_opening_debts: ["note", "voidReason"],
+      purchase_lines: [], purchase_line_units: [], supplier_payment_allocations: [], supplier_items: [],
       SaleReturnLine: [], sale_line_warranties: [], inventory_items: [], item_commercial_terms: [], customer_privacy_events: [],
     };
     /** Every other column of these tables, for every account: amounts, dates, quantities, states, versions and ids. */
@@ -195,7 +204,9 @@ async function main() {
       (SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE "ownerId" = ${owner} AND status = 'CONFIRMED') AS expenses,
       (SELECT COALESCE(SUM(amount), 0) FROM sale_payment_entries WHERE "ownerId" = ${owner}) AS ledger,
       (SELECT COALESCE(SUM(amount), 0) FROM customer_credit_entries WHERE "ownerId" = ${owner}) AS credit,
-      (SELECT COUNT(*) FROM inventory_units WHERE "ownerId" = ${owner}) AS units`)[0]);
+      (SELECT COUNT(*) FROM inventory_units WHERE "ownerId" = ${owner}) AS units,
+      (SELECT COALESCE(SUM(total), 0) FROM purchases WHERE "ownerId" = ${owner} AND status = 'REGISTERED') AS purchases,
+      (SELECT COALESCE(SUM(amount), 0) FROM supplier_payment_allocations WHERE "ownerId" = ${owner}) AS supplier_paid`)[0]);
     const receipts = async (owner: string) => json((await db.$queryRaw<Record<string, bigint>[]>`SELECT
       (SELECT COUNT(*) FROM "SaleOperation" WHERE "userId" = ${owner}) AS sale_operations,
       (SELECT COUNT(*) FROM sale_money_operations WHERE "ownerId" = ${owner}) AS money,
@@ -207,9 +218,10 @@ async function main() {
       (SELECT COUNT(*) FROM store_operations WHERE "ownerId" = ${owner}) AS store,
       (SELECT COUNT(*) FROM inventory_batch_chunk_receipts r JOIN inventory_batches b ON b.id = r."batchId" WHERE b."userId" = ${owner}) AS batch_chunks,
       (SELECT COUNT(*) FROM inventory_workbook_saves WHERE "userId" = ${owner}) AS workbook_saves,
-      (SELECT COUNT(*) FROM inventory_workbooks WHERE "userId" = ${owner}) AS workbooks`)[0]);
+      (SELECT COUNT(*) FROM inventory_workbooks WHERE "userId" = ${owner}) AS workbooks,
+      (SELECT COUNT(*) FROM purchase_operations WHERE "ownerId" = ${owner}) AS purchase_operations`)[0]);
     const zero = { sale_operations: "0", money: "0", expense_operations: "0", expense_events: "0", compatibility_operations: "0", compatibility_events: "0",
-      order_customer: "0", store: "0", batch_chunks: "0", workbook_saves: "0", workbooks: "0" };
+      order_customer: "0", store: "0", batch_chunks: "0", workbook_saves: "0", workbooks: "0", purchase_operations: "0" };
     const figuresBefore = await figures();
     const preflightFiguresBefore = (await preflight())[4];
     const totalsBefore = { A: await totals(A.owner), P: await totals(P.owner), C: await totals(C.owner) };
@@ -223,7 +235,7 @@ async function main() {
         "receivable_due_date_changes", "warranty_claims", "warranty_claim_events", "inventory_units", "sale_line_units", "inventory_movements", "expenses",
         "scheduled_expense_payments", "recurring_expense_templates", "SaleOperation", "sale_money_operations", "compatibility_operations", "expense_operations",
         "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks", "item_compatibilities", "service_settings", "service_orders", "service_order_events",
-        "service_order_notes", "service_order_costs"])
+        "service_order_notes", "service_order_costs", "suppliers", "purchases", "supplier_payments", "supplier_opening_debts"])
         assert.ok(found.some(f => f.startsWith(`${table}:`)), `A has personal data in ${table}`);
     });
 

@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { seedPurchases } from "./purchase-fixture";
 import { seedServiceOrders } from "./service-fixture";
 
 /**
  * S-3: one account with marked personal data in every module (Ventas, pagos, abonos, deudas iniciales, Garantías, Inventario con IMEI,
- * Gastos, hojas importadas, Servicio técnico desde F4-1), plus receipts written before S-2 (the whole answer, with the data) and the events that hang from receipts.
+ * Gastos, hojas importadas, Servicio técnico desde F4-1, Compras desde F2c-1), plus receipts written before S-2 (the whole answer, with the data) and the events that hang from receipts.
  * Every marked value carries the run's tag or is a number made for this run, so a search by value over the whole database finds
  * any copy left. Only for local rehearsal schemas (createMigratedSchema); import it after the schema exists.
  */
@@ -40,6 +41,9 @@ export function markedValues(label: string, imeiCheckDigitValid: (value: string)
     ownerText: `Texto ${tag} propio`,
     // Servicio técnico (F4-1): the customer's device and its texts, the colleague (a third party) and the device's password.
     fault: `No carga ${tag} taller`, serviceImei: imei(), serviceSerial: `SV${tag}`, colleague: `Colega ${tag}`, unlock: `clave-${tag}`, sellerPhone: `3${digits(9)}`,
+    // Compras (F2c-1): a supplier may be a person. Only the closure of the account reaches these («Anonimizar cliente» is about customers).
+    purchaseSupplier: `Distribuidora ${tag}`, purchasePhone: `3${digits(9)}`, purchaseNote: `Llega ${tag} martes`, invoice: `FV-${tag}`, supplierMethodNote: `Pago ${tag} proveedor`,
+    supplierReference: `TRF-${tag}`, supplierReason: `Abono ${tag} errado`, supplierDebtNote: `Debía ${tag} antes`, purchaseVoid: `Pedido ${tag} duplicado`,
   };
 }
 export type Marked = ReturnType<typeof markedValues>;
@@ -148,6 +152,10 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   const reopened = json(await s.claims.open(owner, sale1, { operationId: randomUUID(), saleLineId: lineOf(delivered, phone), unitId: unit, customerReason: marked.claimReason } as never));
   const service = await seedServiceOrders(db, owner, customer, charger, { brand, model }, reopened.result.claim.id, marked);
 
+  // Compras (F2c-1, in SQL until F2c-2): a supplier, a purchase on part credit, a voided one, an opening debt, payments and a reversal.
+  const purchases = await seedPurchases(db, owner, charger, { supplier: marked.purchaseSupplier, phone: marked.purchasePhone, note: marked.purchaseNote, invoice: marked.invoice,
+    methodNote: marked.supplierMethodNote, reference: marked.supplierReference, reason: marked.supplierReason, debtNote: marked.supplierDebtNote, voidReason: marked.purchaseVoid });
+
   // Receipts written before S-2: the whole answer, with the data.
   const legacy = { receipt: { customer: { fullName: marked.name, phone: marked.phone }, reference: marked.reference } };
   const hash = () => randomBytes(32).toString("hex");
@@ -174,5 +182,5 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   await db.inventoryWorkbook.create({ data: { userId: owner, snapshot: JSON.stringify({ rows: [[marked.sheet, marked.supplier]] }) } });
   await db.inventoryWorkbookSave.create({ data: { userId: owner, operationId: randomUUID(), hash: hash(), version: 1 } });
 
-  return { owner, customer, phone, charger, unit, toSupplier, sale1, sale2: sale2.id as string, claimId, categoryId, legacyClaim, brand, model, service };
+  return { owner, customer, phone, charger, unit, toSupplier, sale1, sale2: sale2.id as string, claimId, categoryId, legacyClaim, brand, model, service, purchases };
 }

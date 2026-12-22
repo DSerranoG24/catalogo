@@ -53,6 +53,19 @@ test("huella: cualquier diferencia se nombra; los números grandes no pierden pr
   assert.equal(compareFingerprints({}, base).length, 9, "una huella vacía nunca pasa por buena");
 });
 
+test("huella de Compras (F2c-1): una copia anterior sin esas cifras sigue sirviendo; si las tiene, se comparan", () => {
+  const before = { ventas: "3", totalVendido: "10", variantes: "5", stockTotal: "40", clientes: "2", ordenesServicio: "1", ultimaMigracion: "20261219100000_x", filas: { Sale: "3" } };
+  const now = { ...before, compras: "2", totalComprado: "9007199254740993001", deudaProveedores: "0" };
+  assert.deepEqual(compareFingerprints(before, now), [], "huella guardada antes de F2c-1");
+  assert.deepEqual(compareFingerprints({ ...before, compras: null, totalComprado: null, deudaProveedores: null }, { ...before, compras: null, totalComprado: null, deudaProveedores: null }), [],
+    "base sin la migración: las tres son null en las dos");
+  assert.deepEqual(compareFingerprints(now, structuredClone(now)), []);
+  assert.deepEqual(compareFingerprints(now, { ...now, totalComprado: "9007199254740993000" }), [{ label: "Total comprado", expected: "9007199254740993001", found: "9007199254740993000" }]);
+  assert.deepEqual(compareFingerprints(now, before).map(d => [d.label, d.found]), [["Compras", "(falta)"], ["Total comprado", "(falta)"], ["Deuda con proveedores", "(falta)"]],
+    "si la huella guardada las tiene, la copia también debe tenerlas");
+  assert.deepEqual(compareFingerprints({ ...now, compras: null }, now).map(d => d.label), ["Compras"], "null antes de migrar y una cifra después no son la misma base");
+});
+
 test("conexión: URL sin parámetros de Prisma, puerto 6543 rechazado y contraseña fuera de los mensajes", () => {
   assert.deepEqual(connectionFromUrl("postgresql://postgres.ref:cl%40ve@aws-0.pooler.supabase.com:5432/postgres?schema=public&connection_limit=5", "X"),
     { host: "aws-0.pooler.supabase.com", port: 5432, user: "postgres.ref", password: "cl@ve", database: "postgres" });

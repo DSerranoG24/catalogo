@@ -78,6 +78,8 @@ async function main() {
       (SELECT count(*) FROM inventory_items) AS variants, (SELECT sum(stock)::bigint FROM inventory_items) AS stock, (SELECT count(*) FROM service_orders) AS orders`;
     assert.deepEqual([record.huella.ventas, record.huella.totalVendido, record.huella.variantes, record.huella.stockTotal, record.huella.ordenesServicio].map(String), [real!.sales, real!.total, real!.variants, real!.stock, real!.orders].map(String));
     assert.ok(real!.sales > 0n && real!.orders > 0n && real!.stock > 0n, "the double has something to compare");
+    // F2c-1: the fixture's purchases (privacy-fixture.ts → purchase-fixture.ts): one registered of 47.000 and one voided; the supplier is owed 32.000.
+    assert.deepEqual([record.huella.compras, record.huella.totalComprado, record.huella.deudaProveedores].map(String), ["2", "47000", "32000"]);
     assert.equal(record.huella.ultimaMigracion, fs.readdirSync("prisma/migrations").filter(entry => /^\d/.test(entry)).sort().at(-1));
     assert.ok(!Object.keys(record.huella.filas).some(table => table.startsWith("auth"))); observations.tables = Object.keys(record.huella.filas).length; observations.bytes = record.bytes;
     const written = first + fs.readFileSync(path.join(copies, "registro.txt"), "utf8") + fs.readFileSync(note(name), "utf8");

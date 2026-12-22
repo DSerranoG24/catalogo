@@ -25,6 +25,8 @@ const sets = (columns: string[]) => columns.map(c => anon(c)).join(", ");
 
 /** Free text of a service order about the customer or their device; «Anonimizar cliente» uses the same list. */
 export const SERVICE_ORDER_TEXTS = ["reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason"];
+/** Texts of a purchase (F2c-1): the supplier's name copied in it, the invoice, the notes and the reason to void it. */
+export const PURCHASE_TEXTS = ["supplierNameSnapshot", "invoiceReference", "note", "paidMethodNote", "voidReason"];
 const SERVICE_ORDER_SELLER = ["sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"];
 
 /**
@@ -46,12 +48,14 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
   remove("expense_events", "id", `"ownerId" = $1`),
   remove("expense_operations", `"ownerId", "operationId"`, `"ownerId" = $1 AND NOT EXISTS (SELECT 1 FROM expense_events e WHERE e."ownerId" = expense_operations."ownerId" AND e."operationId" = expense_operations."operationId")`),
   remove("sale_money_operations", `"ownerId", "operationId"`, `"ownerId" = $1`),
+  remove("purchase_operations", `"ownerId", "operationId"`, `"ownerId" = $1`),
   remove("SaleOperation", "id", `"userId" = $1`),
   remove("order_customer_operations", `"ownerId", "operationId"`, `"ownerId" = $1`),
   remove("inventory_batch_chunk_receipts", `"batchId", "chunkId"`, `"batchId" IN (SELECT id FROM inventory_batches WHERE "userId" = $1)`),
   remove("inventory_workbook_saves", `"userId", "operationId"`, `"userId" = $1`),
   remove("inventory_workbooks", `"userId"`, `"userId" = $1 AND NOT EXISTS (SELECT 1 FROM inventory_workbook_saves s WHERE s."userId" = inventory_workbooks."userId")`),
-  // 2. Customers and their copies, in the lock order: customer -> sale -> claim -> service order -> expenses -> batch -> items -> units.
+  // 2. Customers and their copies, in the lock order: customer -> sale -> claim -> service order -> supplier -> purchase -> supplier's opening
+  // debt -> expenses -> batch -> items -> units.
   { name: "customers", sql: `UPDATE customers SET "fullName" = privacy_name(), phone = privacy_text(id), email = NULL, address = NULL, notes = NULL,
       "archivedAt" = COALESCE("archivedAt", CURRENT_TIMESTAMP), "anonymizedAt" = CURRENT_TIMESTAMP
     WHERE id IN (SELECT id FROM customers WHERE "ownerId" = $1 AND "anonymizedAt" IS NULL ORDER BY id LIMIT $2 FOR UPDATE)` },
@@ -82,6 +86,14 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
   update("service_order_costs", `"ownerId" = $1`, ["restockReason", "colleagueName", "colleagueNote", "discountReason"]),
   remove("service_order_photos", "id", `"ownerId" = $1`),
   remove("service_settings", `"ownerId"`, `"ownerId" = $1`),
+  // Compras (F2c-1). A supplier may be a person: its name and the copy of it in each purchase, its phone, notes, invoices and references.
+  // The name keeps the unique key of the account (privacy_serial is unique per row); the purchases and payments stay, with their figures.
+  { name: "suppliers", sql: `UPDATE suppliers SET name = privacy_serial(id), "normalizedKey" = lower(privacy_serial(id)), phone = NULL, note = NULL
+    WHERE id IN (SELECT id FROM suppliers WHERE "ownerId" = $1 AND (name <> privacy_serial(id) OR "normalizedKey" <> lower(privacy_serial(id)) OR phone IS NOT NULL OR note IS NOT NULL)
+      ORDER BY id LIMIT $2 FOR UPDATE)` },
+  update("purchases", `"ownerId" = $1`, PURCHASE_TEXTS),
+  update("supplier_opening_debts", `"ownerId" = $1`, ["note", "voidReason"]),
+  update("supplier_payments", `"ownerId" = $1`, ["methodNote", "reference", "reason"]),
   // The owner's own text goes too (decision of 10/12/2026): descriptions of expenses, reasons to skip, void or cancel them.
   update("expenses", `"ownerId" = $1`, ["supplierName", "paymentReference", "paymentMethodNote", "description", "skipReason", "voidReason"]),
   update("scheduled_expense_payments", `"ownerId" = $1`, ["supplierName", "paymentMethodNote", "description", "cancelReason"]),

@@ -119,6 +119,10 @@ model User {
   serviceOrderNotes ServiceOrderNote[]
   serviceOrderPhotos ServiceOrderPhoto[]
   serviceOrderCosts ServiceOrderCost[]
+  suppliers Supplier[]
+  purchases Purchase[] @relation("PurchaseOwner")
+  purchasesRegistered Purchase[] @relation("PurchaseActor")
+  purchaseOperations PurchaseOperation[]
 
   @@index([createdAt])
 
@@ -242,6 +246,8 @@ model InventoryItem {
 
   serviceOrderCosts ServiceOrderCost[]
   serviceOrders ServiceOrder[]
+  supplierItems SupplierItem[]
+  purchaseLines PurchaseLine[]
   @@unique([id, userId])
   @@unique([userId, sku])
   @@unique([userId, barcode])
@@ -468,12 +474,21 @@ model InventoryMovement {
   /// it: an abandoned device that enters the stock (IN).
   serviceOrderId String?
   serviceOrderCostId String?
+  /// F2c-1 (migration 20261222100000_purchases): the cost of an entry (IN, any origin) or of the compensating exit of a voided purchase (OUT,
+  /// origin PURCHASE), in COP: costTotal is exact and unitCost = costTotal ÷ quantity rounded half up (CHECK inventory_movements_cost_check).
+  unitCost BigInt?
+  costTotal BigInt?
+  /// F2c-1: origin PURCHASE, the purchase and its line (same item); the other origins never carry them.
+  purchaseId String?
+  purchaseLineId String?
   createdAt DateTime @default(now())
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   unit InventoryUnit? @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
   warrantyClaim WarrantyClaim? @relation(fields: [warrantyClaimId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   serviceOrder ServiceOrder? @relation(fields: [serviceOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   serviceOrderCost ServiceOrderCost? @relation(fields: [serviceOrderCostId, serviceOrderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict)
+  purchase Purchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  purchaseLine PurchaseLine? @relation(fields: [purchaseLineId, purchaseId, itemId], references: [id, purchaseId, itemId], onDelete: Restrict, onUpdate: Restrict)
   actor User? @relation("InventoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
   batchRow InventoryBatchRow? @relation(fields: [batchId, batchRowId], references: [batchId, rowId], onDelete: Restrict)
   sale Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
@@ -488,6 +503,7 @@ model InventoryMovement {
   @@index([unitId])
   @@index([warrantyClaimId])
   @@index([serviceOrderId])
+  @@index([purchaseId])
   @@map("inventory_movements")
 }
 
@@ -533,6 +549,7 @@ model InventoryUnit {
   claims WarrantyClaim[] @relation("WarrantyClaimUnit")
   claimReplacements WarrantyClaim[] @relation("WarrantyClaimReplacement")
   serviceOrders ServiceOrder[]
+  purchaseLineUnits PurchaseLineUnit[]
 
   @@unique([id, ownerId])
   @@unique([id, itemId])
@@ -2041,4 +2058,258 @@ model ServiceOrderCost {
   @@index([orderId])
   @@index([itemId])
   @@map("service_order_costs")
+}
+
+// ---- Compras y proveedores, F2c-1 (docs/purchases-contract.md). Migration 20261222100000_purchases. Nothing writes them until F2c-2. ----
+
+enum PurchaseStatus {
+  REGISTERED
+  VOIDED
+}
+
+enum SupplierItemSource {
+  PURCHASE
+  MANUAL
+}
+
+/// A supplier of the account (contract 4.1). Name unique per owner by its normalized key; inactive = not offered in new purchases, still
+/// paid and listed in «Lo que debo». It cannot be deleted while it has purchases, payments or opening debts (foreign keys).
+model Supplier {
+  id String @id @default(uuid())
+  ownerId String
+  name String @db.VarChar(120)
+  normalizedKey String @db.VarChar(120)
+  phone String? @db.VarChar(20)
+  note String? @db.VarChar(300)
+  active Boolean @default(true)
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  items SupplierItem[]
+  purchases Purchase[]
+  openingDebts SupplierOpeningDebt[]
+  payments SupplierPayment[]
+  allocations SupplierPaymentAllocation[]
+
+  @@unique([id, ownerId])
+  @@unique([ownerId, normalizedKey])
+  @@index([ownerId, active])
+  @@map("suppliers")
+}
+
+/// «This supplier sells this variant» (contract 4.2). The last cost is not stored: it is derived from the latest line of a registered purchase.
+model SupplierItem {
+  ownerId String
+  supplierId String
+  itemId String
+  source SupplierItemSource
+  createdAt DateTime @default(now())
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([ownerId, supplierId, itemId])
+  @@index([ownerId, itemId])
+  @@map("supplier_items")
+}
+
+/// A purchase (contract 4.3), registered at once with its lines, entries, costs and payment. Immutable: only REGISTERED -> VOIDED (trigger
+/// purchase_guard). Amounts in COP: total = subtotal + freight, creditAmount = total - paidAmount (what was bought on credit).
+model Purchase {
+  id String @id @default(uuid())
+  ownerId String
+  /// CP-0001…: consecutive per account, assigned under the account's lock.
+  number Int
+  supplierId String
+  supplierNameSnapshot String @db.VarChar(120)
+  /// Business day of Bogotá chosen by the owner: never in the future, at most 5 years back.
+  purchasedOn DateTime @db.Date
+  invoiceReference String? @db.VarChar(60)
+  note String? @db.VarChar(300)
+  subtotal BigInt
+  freight BigInt @default(0)
+  total BigInt
+  paidAmount BigInt
+  paidMethod SalePaymentMethod?
+  paidMethodNote String? @db.VarChar(80)
+  creditAmount BigInt
+  dueDate DateTime? @db.Date
+  status PurchaseStatus @default(REGISTERED)
+  voidedAt DateTime?
+  voidReason String? @db.VarChar(300)
+  voidOperationId String?
+  operationId String
+  version Int @default(1)
+  actorUserId String
+  createdAt DateTime @default(now())
+  owner User @relation("PurchaseOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  actor User @relation("PurchaseActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  lines PurchaseLine[]
+  movements InventoryMovement[]
+  targetedBy SupplierPayment[]
+  allocations SupplierPaymentAllocation[]
+
+  @@unique([id, ownerId])
+  @@unique([id, ownerId, supplierId])
+  @@unique([id, ownerId, supplierId, purchasedOn])
+  @@unique([ownerId, number])
+  @@unique([ownerId, operationId])
+  @@index([ownerId, purchasedOn])
+  @@index([ownerId, supplierId, purchasedOn])
+  @@map("purchases")
+}
+
+/// A line of a purchase (contract 4.4): one per variant. The average cost is audited, never recomputed: stockBefore (the three buckets),
+/// costBefore and costAfter; voidStockBefore, voidCostBefore and voidCostAfter are written once, when the purchase is voided.
+model PurchaseLine {
+  id String @id @default(uuid())
+  ownerId String
+  purchaseId String
+  /// Copies of the purchase (composite foreign key): the index of the last cost per supplier and variant.
+  supplierId String
+  purchasedOn DateTime @db.Date
+  position Int
+  itemId String
+  itemNameSnapshot String
+  skuSnapshot String
+  quantity Int
+  /// Supplier's cost per unit, without freight; lineValue = quantity × unitCost.
+  unitCost BigInt
+  lineValue BigInt
+  freightShare BigInt
+  /// lineValue + freightShare: what the line really costs.
+  landedTotal BigInt
+  stockBefore Int
+  costBefore BigInt?
+  costAfter BigInt
+  /// The sale price written in the purchase for a sellable variant without one (contract 6.7).
+  newSalePrice BigInt?
+  voidStockBefore Int?
+  voidCostBefore BigInt?
+  voidCostAfter BigInt?
+  purchase Purchase @relation(fields: [purchaseId, ownerId, supplierId, purchasedOn], references: [id, ownerId, supplierId, purchasedOn], onDelete: Restrict, onUpdate: Restrict)
+  item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  units PurchaseLineUnit[]
+  movements InventoryMovement[]
+
+  @@unique([id, ownerId])
+  @@unique([id, ownerId, itemId])
+  @@unique([id, purchaseId, itemId])
+  @@unique([purchaseId, position])
+  @@unique([purchaseId, itemId])
+  @@index([ownerId, itemId, supplierId, purchasedOn(sort: Desc)])
+  @@map("purchase_lines")
+}
+
+/// The phones of a line of a UNIT variant (contract 4.5): as many as its quantity. landedUnitCost = the unit's purchaseCost; the last one
+/// carries the remainder.
+model PurchaseLineUnit {
+  unitId String @id
+  ownerId String
+  lineId String
+  itemId String
+  position Int
+  landedUnitCost BigInt
+  line PurchaseLine @relation(fields: [lineId, ownerId, itemId], references: [id, ownerId, itemId], onDelete: Restrict, onUpdate: Restrict)
+  unit InventoryUnit @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([lineId, position])
+  @@map("purchase_line_units")
+}
+
+/// What was owed to a supplier before the app (contract 4.7). ACTIVE -> VOIDED, only without net payments.
+model SupplierOpeningDebt {
+  id String @id @default(uuid())
+  ownerId String
+  supplierId String
+  amount BigInt
+  dueDate DateTime? @db.Date
+  note String? @db.VarChar(300)
+  status OpeningDebtStatus @default(ACTIVE)
+  voidedAt DateTime?
+  voidReason String? @db.VarChar(300)
+  version Int @default(1)
+  operationId String
+  createdAt DateTime @default(now())
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  targetedBy SupplierPayment[]
+  allocations SupplierPaymentAllocation[]
+
+  @@unique([id, ownerId])
+  @@unique([id, ownerId, supplierId])
+  @@unique([ownerId, operationId])
+  @@index([ownerId, supplierId])
+  @@map("supplier_opening_debts")
+}
+
+/// A payment to a supplier (contract 4.6), split into allocations whose sum is its amount. Append-only: a reversal is another row with
+/// the same amount and reversesPaymentId, whose allocations undo each part.
+model SupplierPayment {
+  id String @id @default(uuid())
+  ownerId String
+  supplierId String
+  amount BigInt
+  method SalePaymentMethod
+  methodNote String? @db.VarChar(80)
+  reference String? @db.VarChar(100)
+  /// Bogotá date, never in the future.
+  paidOn DateTime @db.Date
+  targetPurchaseId String?
+  targetOpeningDebtId String?
+  reversesPaymentId String? @unique
+  reason String? @db.VarChar(300)
+  operationId String
+  createdAt DateTime @default(now())
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  targetPurchase Purchase? @relation(fields: [targetPurchaseId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  targetOpeningDebt SupplierOpeningDebt? @relation(fields: [targetOpeningDebtId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  reverses SupplierPayment? @relation("SupplierPaymentReversal", fields: [reversesPaymentId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy SupplierPayment[] @relation("SupplierPaymentReversal")
+  allocations SupplierPaymentAllocation[]
+
+  @@unique([id, ownerId])
+  @@unique([id, ownerId, supplierId])
+  @@unique([ownerId, operationId])
+  @@index([ownerId, supplierId, paidOn])
+  @@map("supplier_payments")
+}
+
+/// A part of a payment applied to a purchase or an opening debt (exactly one). A reversal's parts carry the opposite sign.
+model SupplierPaymentAllocation {
+  id String @id @default(uuid())
+  ownerId String
+  supplierId String
+  paymentId String
+  purchaseId String?
+  openingDebtId String?
+  amount BigInt
+  position Int
+  createdAt DateTime @default(now())
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  payment SupplierPayment @relation(fields: [paymentId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  purchase Purchase? @relation(fields: [purchaseId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  openingDebt SupplierOpeningDebt? @relation(fields: [openingDebtId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([paymentId, position])
+  @@index([ownerId, purchaseId])
+  @@index([ownerId, openingDebtId])
+  @@map("supplier_payment_allocations")
+}
+
+/// Idempotency receipts of Compras (contract 4.9): only ids, states and quantities, never names, phones, notes nor references (S-2).
+model PurchaseOperation {
+  ownerId String
+  operationId String
+  requestId String
+  kind String @db.VarChar(40)
+  resourceId String
+  requestHash String @db.VarChar(64)
+  responseSnapshot Json
+  createdAt DateTime @default(now())
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@id([ownerId, operationId])
+  @@unique([ownerId, requestId])
+  @@map("purchase_operations")
 }
