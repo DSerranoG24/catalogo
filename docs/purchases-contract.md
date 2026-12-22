@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está en la rama `f2c-3`, sin publicar: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -632,7 +632,7 @@ Cada uno lleva una frase en español, sin códigos crudos; los que señalan lín
 
 ## 17. F2c-3: pantallas de Proveedores y Compras
 
-Rama `f2c-3` (22/12/2026), sin migración. Usa la API de la sección 16. Código: [páginas](../catalog-generator/app/dashboard/compras), [componentes](../catalog-generator/components/purchases) y [reglas del panel](../catalog-generator/lib/purchases-ui.mjs).
+Publicada el 22/12/2026 desde la rama `f2c-3`, sin migración. Usa la API de la sección 16. Código: [páginas](../catalog-generator/app/dashboard/compras), [componentes](../catalog-generator/components/purchases) y [reglas del panel](../catalog-generator/lib/purchases-ui.mjs).
 
 ### 17.1 Qué ve el dueño
 
