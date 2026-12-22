@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está en la rama `f2c-2`, sin publicar: [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -354,11 +354,11 @@ Toda escritura de Compras (registrar, anular, abonar, revertir y deuda inicial) 
 
 F2c-1 actualizó `Agents.md` y la sección 15.A del contrato de pagos con esta posición. `test:account-lock-postgres` lo ensaya con dos compras, una venta, un movimiento y el cierre de cuenta a la vez (sección 15).
 
-**La compra cambia la versión de la ficha comercial.** Una compra cambia el costo de la variante, y todo cambio de costo sube la versión de su ficha (regla que ya existe, `inventory_terms_version`). Una venta en borrador que se armó antes con esa variante se confirma con `PRICE_CHANGED` y hay que recargarla, igual que hoy con «Editar costo». F2c-2 debe decidir si basta con el mensaje o si un cambio solo de costo no debe invalidar el borrador; eso cambiaría una regla de Ventas y necesita autorización del dueño.
+**La compra y las ventas en borrador** (decisión del dueño del 22/12/2026, F2c-2). Una compra cambia el costo de la variante, y todo cambio de costo sube la versión de su ficha (`inventory_terms_version`). Desde F2c-2, un cambio solo de costo, por una compra o por «Editar costo», **no invalida** las ventas en borrador: la compra bloquea esos borradores antes que las variantes y pasa sus líneas a la versión y al costo nuevos, y la venta se confirma con el costo vigente. Un cambio de precio sigue respondiendo `PRICE_CHANGED`. Detalle: [contrato de Ventas, 18](sales-contract.md#18-un-cambio-solo-de-costo-no-invalida-el-borrador-f2c-2).
 
 Además:
 - **Lecturas** («Lo que debo», historial, último costo): no bloquean ni escriben.
-- **La misma `operationId`** con el mismo contenido devuelve el recibo con `idempotent: true`. Con otro contenido responde `OPERATION_CONFLICT`.
+- **La misma `operationId`** con el mismo contenido devuelve el recibo con `idempotent: true`. Con otro contenido responde `IDEMPOTENCY_CONFLICT` (F2c-2 usa el código de Ventas y Gastos).
 - **Dos compras a la vez de la misma variante:** las serializa el bloqueo de la variante, y la segunda promedia sobre el resultado de la primera.
 - **Una venta mientras se compra:** también la serializa el bloqueo de la cuenta. La venta copia el costo anterior o el nuevo, nunca uno a medias.
 
@@ -432,7 +432,8 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | Fase | Qué entra | Migración |
 |---|---|---|
 | **F2c-1: esquema** | Las tablas de la sección 4, las columnas de los movimientos, el origen `PURCHASE`, los triggers de inmutabilidad y privacidad, el *fixture* de privacidad, el orden de bloqueo en `Agents.md` y la prueba de bloqueos. Además, la huella de B-1 (9.6). Ningún código escribe todavía. | Sí, aditiva |
-| **F2c-2: API de proveedores y compras de contado** | Proveedores (crear, editar, inactivar y borrar sin historial), proveedor ↔ variante, registrar una compra con vista previa, promedio, flete, precio de una variante sin precio, equipos con IMEI, idempotencia y lista e historial. `unitCost` en las entradas que ya existen (deuda del 09/12). Solo contado o un pago parcial **sin** abonos posteriores. | No |
+| **F2c-2: API de proveedores y compras de contado** | Proveedores (crear, editar, inactivar y reactivar), proveedor ↔ variante, registrar una compra de contado con `expectedTotal`, promedio, flete, precio de una variante sin precio, equipos con IMEI, idempotencia, lista y detalle. Un cambio solo de costo no invalida los borradores de Ventas. Lo que se movió: sección 16. | No |
+| **F2c-2b: entradas que promedian** | `unitCost` en las entradas que ya existen (deuda del 09/12) y el promedio en la importación de Excel y las entradas manuales (2A), con la función de F2c-2. | No |
 | **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1, con «Anular y copiar en una nueva». | No |
@@ -519,6 +520,115 @@ Migración `20261222100000_purchases`, aplicada en producción por el dueño y p
 - **La validez de lo que el panel calcula** (el promedio, el reparto del flete, el precio de una variante sin precio) la prueba la API desde F2c-2. La base solo exige que los registros cuadren entre sí.
 
 **Ensayos:** `test:f2c-1-migration-postgres` (consulta previa antes y después, cada regla con sus casos inválidos, 3 equipos por 1.000.000 → 333.333, 333.333 y 333.334, 12 compras a la vez de una variante y una compra de 200 líneas); `test:s-3-migration-postgres` (privacidad); `test:account-lock-postgres` (bloqueos); `test:backup-postgres` (huella).
+
+## 16. F2c-2: la API de proveedores y compras de contado
+
+Rama `f2c-2` (22/12/2026), sin migración y sin interfaz. Código: [rutas](../catalog-api/src/routes/purchase.routes.ts), [repositorio](../catalog-api/src/repositories/purchase.repository.ts), [cálculos](../catalog-api/src/services/purchases.ts), [esquemas](../catalog-api/src/schemas/purchase.schema.ts) y [borradores de Ventas](../catalog-api/src/services/draft-cost.ts).
+
+### 16.1 Endpoints
+
+Todos van bajo `/api`, exigen sesión y solo ven la cuenta propia: el recurso de otra cuenta responde 404. Los importes son pesos enteros en texto. Una escritura lleva `operationId` y `requestId` (UUID) y responde `{ result: { …, idempotent } }`: 201 la primera vez y 200 al repetirla con el mismo contenido.
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /suppliers?q=&status=active\|inactive\|all&page=` | Lista de 50 por página, por nombre. `q` busca en el nombre (sin mayúsculas ni espacios de más) o, con 3 dígitos o más, en el teléfono. Cada uno con `purchases` y `lastPurchasedOn`. |
+| `POST /suppliers` | Crea: `name` (2 a 120), `phone` y `note` opcionales. El nombre es único por cuenta, sin distinguir mayúsculas ni espacios. |
+| `GET /suppliers/:id` | Detalle. |
+| `PATCH /suppliers/:id` | Edita nombre, teléfono o nota con `expectedVersion`. |
+| `POST /suppliers/:id/deactivate` y `/reactivate` | Con `expectedVersion`. Un inactivo no recibe compras nuevas. |
+| `POST /purchases` | Registra una compra de contado (16.2). |
+| `GET /purchases?supplierId=&from=&to=&status=REGISTERED\|VOIDED\|all&page=` | Lista de 25 por página, de la más reciente a la más antigua. |
+| `GET /purchases/:id` | Detalle con las líneas y los equipos. |
+| `GET /inventory/variants/:id/suppliers` | «A quién le compro esto»: los proveedores de la variante con su último costo y fecha, calculados de las compras registradas. |
+
+**Ejemplo: crear un proveedor** (datos de prueba).
+
+```json
+POST /api/suppliers
+{ "operationId": "…", "requestId": "…", "name": "  distribuidora   EJEMPLO ", "phone": "300 000 0000" }
+
+201 { "result": { "supplier": { "id": "…", "name": "distribuidora EJEMPLO", "phone": "3000000000", "note": null,
+  "active": true, "version": 1, "createdAt": "…", "updatedAt": "…" }, "idempotent": false } }
+```
+
+**Ejemplo: registrar una compra.** La variante A tenía 10 unidades a $9.000; la B no tenía precio.
+
+```json
+POST /api/purchases
+{ "operationId": "…", "requestId": "…", "supplierId": "…", "purchasedOn": "2026-12-22",
+  "payment": { "method": "CASH" }, "freight": "3000", "expectedTotal": "63000",
+  "lines": [ { "itemId": "A…", "quantity": 5, "unitCost": "9000" },
+             { "itemId": "B…", "quantity": 10, "unitCost": "1500", "newSalePrice": "5000" } ] }
+
+201 { "result": { "purchase": { "id": "…", "number": 1, "label": "CP-0001", "status": "REGISTERED", "purchasedOn": "2026-12-22",
+  "supplier": { "id": "…", "name": "distribuidora EJEMPLO", "active": true }, "subtotal": "60000", "freight": "3000", "total": "63000",
+  "paidAmount": "63000", "paidMethod": "CASH", "creditAmount": "0",
+  "lines": [
+    { "position": 0, "itemName": "…", "quantity": 5, "unitCost": "9000", "lineValue": "45000", "freightShare": "2250",
+      "landedTotal": "47250", "landedUnitCost": "9450", "stockBefore": 10, "costBefore": "9000", "costAfter": "9150", "units": [] },
+    { "position": 1, "itemName": "…", "quantity": 10, "unitCost": "1500", "lineValue": "15000", "freightShare": "750",
+      "landedTotal": "15750", "landedUnitCost": "1575", "stockBefore": 0, "costBefore": null, "costAfter": "1575",
+      "newSalePrice": "5000", "units": [] } ] }, "idempotent": false } }
+```
+
+(Se omiten algunos campos: `id` de las líneas, `sku`, notas, fechas y `version`.) Un error responde su código y una frase:
+
+```json
+409 { "error": "SUPPLIER_INACTIVE", "message": "El proveedor está inactivo: no se le registran compras nuevas. Reactívalo o elige otro." }
+```
+
+**Ejemplo: «A quién le compro esto».**
+
+```json
+GET /api/inventory/variants/A…/suppliers
+200 { "result": { "itemId": "A…", "suppliers": [ { "supplierId": "…", "name": "distribuidora EJEMPLO", "active": true, "purchases": 1,
+  "last": { "purchaseId": "…", "label": "CP-0001", "purchasedOn": "2026-12-22", "unitCost": "9000", "landedUnitCost": "9450" } } ] } }
+```
+
+### 16.2 Registrar una compra
+
+En una sola transacción y en el orden de la sección 8: bloqueo de la cuenta → bloqueo de identidad (si hay equipos) → recibo → ventas en borrador de esas variantes → proveedor → variantes, por `id`. Después:
+1. Valida las variantes (6.7, 6.8) y los equipos (6.3).
+2. Calcula los valores y el flete (6.2) y compara `expectedTotal`, si viene.
+3. Número `max + 1` de la cuenta.
+4. Por línea: el promedio (6.1) con el costo antes y después, la entrada `PURCHASE` con su costo (una por equipo en `UNIT`), el stock y la ficha (costo nuevo, o la ficha nueva con `newSalePrice`; un repuesto, con precio 0).
+5. Proveedor ↔ variante y el recibo, que guarda solo identificadores, número, estado y cantidad de líneas.
+
+Contado: `paidAmount = total`. Una compra de $0 (todo regalado) no lleva medio de pago. Un medio `OTHER` exige `methodNote`.
+
+Límites: 200 líneas, 500 equipos por compra (100 por línea), cantidad de 1 a 100.000, costo de 0 a 1e15 y precio de 1 a 1e12. El cuerpo admite hasta 256 KiB.
+
+### 16.3 Errores
+
+| HTTP | Códigos |
+|---|---|
+| 400 | `INVALID_PURCHASE_INPUT`, `INVALID_SUPPLIER_INPUT`, `INVALID_PURCHASE_QUERY`, `INVALID_PURCHASE_DATE`, `DUPLICATE_ITEM`, `AMOUNT_TOO_LARGE`, `UNITS_COUNT_MISMATCH`, `UNITS_NOT_ALLOWED`, `PRICE_NOT_FOR_PART`, `IMEI_REPEATED`, `SERIAL_REPEATED` |
+| 404 | `SUPPLIER_NOT_FOUND`, `PURCHASE_NOT_FOUND`, `VARIANT_NOT_FOUND` |
+| 409 | `SUPPLIER_DUPLICATE`, `SUPPLIER_INACTIVE`, `INVALID_SUPPLIER_TRANSITION`, `VERSION_CONFLICT`, `VARIANT_ARCHIVED`, `KIND_NOT_SUPPORTED`, `PRICE_REQUIRED`, `PRICE_ALREADY_SET`, `IMEI_TAKEN`, `SERIAL_TAKEN`, `BUCKET_LIMIT`, `TOTAL_CHANGED` (con el total calculado), `IDEMPOTENCY_CONFLICT` |
+
+Cada uno lleva una frase en español, sin códigos crudos; los que señalan líneas traen `details.itemIds` y los de IMEI, `details.imei`. Un error de la base nunca llega al panel: las reglas que también comprueba la base (proveedor inactivo, fecha, variante archivada) se traducen a la misma frase. Los registros solo llevan el código y la ruta, nunca un nombre, teléfono o nota.
+
+### 16.4 Lo que se movió respecto a la sección 11
+
+- **Borrar un proveedor sin historial:** no entra. El alcance de F2c-2 pide inactivar y reactivar; borrar queda para cuando el dueño lo pida.
+- **Vista previa:** no hay un endpoint aparte. El panel calcula y manda `expectedTotal`; si no coincide, `TOTAL_CHANGED` con el total del servidor. El costo antes → después se lee en la respuesta.
+- **Pago parcial:** no entra. F2c-2 es solo de contado; crédito y pagos parciales van en F2c-4.
+- **`unitCost` en las entradas que ya existen y el promedio en Excel y entradas manuales:** pasan a F2c-2b (decisión 2A). La función `averageCost` queda lista para reutilizarla.
+- **El costo de cada equipo en Ventas (3A):** al final de F2c.
+
+### 16.5 Decisiones de la implementación
+
+- **Base del promedio:** en `QUANTITY`, los tres cubos (C8). En `UNIT`, los equipos `AVAILABLE`, `RESERVED`, `DAMAGED`, `IN_REPAIR` y `AT_SUPPLIER`, contados antes de los nuevos (6.1).
+- **Motivo del movimiento:** «Compra CP-0001», sin el nombre del proveedor (privacidad).
+- **Un servicio** no se compra: `KIND_NOT_SUPPORTED`.
+- **Las escrituras de proveedores también toman el bloqueo de la cuenta,** por simplicidad y para no cruzarse con una compra del mismo proveedor.
+- **Variante repetida en la compra:** `DUPLICATE_ITEM`, antes de abrir la transacción.
+
+### 16.6 Pruebas
+
+- Unitarias ([purchases.test.ts](../catalog-api/src/services/purchases.test.ts)): el promedio (stock 0, sin costo, redondeo a la mitad hacia arriba), el flete (residuo, todo a $0, una línea, 200 líneas) y el costo de cada equipo.
+- `test:purchases-postgres` (9 comprobaciones): proveedores; una compra de punta a punta con flete y promedio; idempotencia y conflicto; dos cuentas; los rechazos con su frase sin registrar nada; equipos con IMEI; los borradores de Ventas; 10 compras a la vez con números consecutivos y sin bloqueos mutuos; listas.
+- `test:account-lock-postgres`: la etapa de compras usa ahora el repositorio real contra una venta, un movimiento y el cierre de cuenta.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

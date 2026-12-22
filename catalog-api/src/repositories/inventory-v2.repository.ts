@@ -5,6 +5,7 @@ import { prisma } from "../config/prisma";
 import { readRetryFor } from "../config/database-recovery";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { applyInventoryMovement, lockInventoryIdentity } from "./inventory.repository";
+import { keepDraftsOnCostChange, lockDraftSales, onlyCostChanged } from "../services/draft-cost";
 import { isReceiptRef, receiptRef, refText, type ReceiptRef } from "../services/receipt-ref";
 import { skuBases, suggestSkus } from "../services/inventory-sku";
 import {
@@ -909,6 +910,8 @@ export function makeInventoryV2Repository(database = prisma) {
     },
     updateVariant(ownerId: string, id: string, input: z.infer<typeof updateVariantSchema>) {
       return write(ownerId, input.operationId, "INVENTORY_VARIANT_UPDATE", id, input, "standard", async tx => {
+        // F2c-2: a change of only the cost keeps the drafts of the variant; they are sales, locked before the item (draft-cost.ts).
+        const drafts = input.terms ? await lockDraftSales(tx, ownerId, [id]) : [];
         const [locked] = await lockItems(tx, ownerId, [id]);
         if (!locked) fail("VARIANT_NOT_FOUND");
         activeOnly([locked!]);
@@ -924,7 +927,8 @@ export function makeInventoryV2Repository(database = prisma) {
         } });
         if (input.terms) {
           const terms = { unitSalePrice: BigInt(input.terms.price), referenceUnitCost: input.terms.cost === null ? null : BigInt(input.terms.cost) };
-          await tx.itemCommercialTerms.upsert({ where: { itemId: id }, create: { itemId: id, userId: ownerId, ...terms }, update: terms });
+          const saved = await tx.itemCommercialTerms.upsert({ where: { itemId: id }, create: { itemId: id, userId: ownerId, ...terms }, update: terms });
+          if (item.commercialTerms && onlyCostChanged(item.commercialTerms, saved)) await keepDraftsOnCostChange(tx, drafts, id, item.commercialTerms.version, saved.version, saved.referenceUnitCost);
         }
         return { result: { variant: await viewVariant(tx, ownerId, id) } };
       });
@@ -1378,6 +1382,8 @@ export function makeInventoryV2Repository(database = prisma) {
     bulkPrice(ownerId: string, input: z.infer<typeof bulkPriceSchema>) {
       const ids = input.items.map(item => item.itemId).sort();
       return write(ownerId, input.operationId, "INVENTORY_PRICE_BULK", ownerId, input, "money", async tx => {
+        // F2c-2: «Editar costo» without a price change keeps the drafts of those variants (draft-cost.ts): sales before the items.
+        const drafts = input.cost !== undefined && !input.change ? await lockDraftSales(tx, ownerId, ids) : [];
         const locked = await lockItems(tx, ownerId, ids);
         if (locked.length !== ids.length) fail("VARIANT_NOT_FOUND");
         activeOnly(locked);
@@ -1413,6 +1419,7 @@ export function makeInventoryV2Repository(database = prisma) {
           const saved = price === null ? null : row.current
             ? await tx.itemCommercialTerms.update({ where: { itemId: row.itemId }, data: { unitSalePrice: price, ...(input.cost !== undefined ? { referenceUnitCost: cost } : {}) } })
             : await tx.itemCommercialTerms.create({ data: { itemId: row.itemId, userId: ownerId, unitSalePrice: price, referenceUnitCost: input.cost === undefined ? null : cost } });
+          if (row.current && saved && onlyCostChanged(row.current, saved)) await keepDraftsOnCostChange(tx, drafts, row.itemId, row.current.version, saved.version, saved.referenceUnitCost);
           const before = byId.get(row.itemId)!;
           const item = input.minimumStock === undefined ? null : await tx.inventoryItem.update({ where: { id: row.itemId }, data: { minimumStock: input.minimumStock }, select: { minimumStock: true, dataVersion: true } });
           const current = await tx.inventoryItem.findUniqueOrThrow({ where: { id: row.itemId }, select: { minimumStock: true, dataVersion: true } });

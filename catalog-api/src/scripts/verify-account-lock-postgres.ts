@@ -13,8 +13,7 @@ import { requestAccountClosure } from "../services/account-closure.service";
 import { makeExpenseRepository } from "../repositories/expense.repository";
 import { makeScheduledExpenseRepository } from "../repositories/scheduled-expense.repository";
 import { moveInventory } from "../repositories/inventory.repository";
-import { lockAccountForMoney } from "../repositories/account-lock";
-import { registerPurchase } from "./purchase-fixture";
+import { makePurchaseRepository } from "../repositories/purchase.repository";
 
 // Concurrency rehearsal of the single account lock (F2a-2a, Agents.md and docs/sales-payments-cartera-contract.md 15.A)
 // on a local throwaway PostgreSQL. Never production. Every pair runs several times; no 40P01 and no incoherent data.
@@ -287,23 +286,21 @@ async function twoSalesOneItem(db: Db) {
 }
 
 /**
- * F2c-1: a purchase as F2c-2 will write it (account lock -> supplier -> purchase -> item, purchase-fixture.ts) against a sale of the same item
- * and a stock movement, and in odd rounds against account closure too. There is no API of Compras yet: the purchase is the fixture's SQL.
+ * F2c-1, F2c-2: a purchase of the API (account lock -> draft sales of the item -> supplier -> item, purchase.repository.ts) against a sale
+ * of the same item and a stock movement, and in odd rounds against account closure too.
  */
 async function purchaseVsSaleAndClosure(db: Db) {
   stage = "PURCHASE_VS_SALE_AND_CLOSURE";
-  const service = makeSaleService(db);
+  const service = makeSaleService(db), purchases = makePurchaseRepository(db);
+  const today = new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10); // Bogotá
   const outcomes = new Set<string>();
   for (let round = 0; round < ROUNDS; round += 1) {
     const { ownerId, itemId } = await account(db, 5, false), supplierId = randomUUID(), withClosure = round % 2 === 1;
     await db.$executeRaw`INSERT INTO suppliers (id, "ownerId", name, "normalizedKey", "updatedAt") VALUES (${supplierId}, ${ownerId}, 'Distribuidora', 'distribuidora', now())`;
     const created = await service.create(ownerId, keys()) as { id: string; version: number };
     const draft = await service.updateDraft(ownerId, created.id, { operationId: randomUUID(), expectedVersion: created.version, lines: [{ inventoryItemId: itemId, quantity: 1, unitDiscount: "0" }] }) as { version: number };
-    const purchase = () => db.$transaction(async tx => {
-      await lockAccountForMoney(tx, ownerId);
-      const [next] = await tx.$queryRaw<{ n: number }[]>`SELECT coalesce(max(number), 0)::int + 1 AS n FROM purchases WHERE "ownerId" = ${ownerId}`;
-      return registerPurchase(tx, { owner: ownerId, supplierId, itemId, number: next!.n, quantity: 3, unitCost: 9000n, freight: 0n, paid: 10000n });
-    });
+    const purchase = () => purchases.registerPurchase(ownerId, { operationId: randomUUID(), requestId: randomUUID(), supplierId, purchasedOn: today,
+      payment: { method: "CASH" }, lines: [{ itemId, quantity: 3, unitCost: "9000" }] });
     // Rounds 1 and 5: closure holds the account lock before the others arrive; 3 and 7: it arrives among them.
     const closure = withClosure ? requestAccountClosure(ownerId, { confirmOpenBalances: true }, db, noReauth) : undefined;
     if (round % 4 === 1) await sleep(40);
@@ -317,8 +314,8 @@ async function purchaseVsSaleAndClosure(db: Db) {
     noDeadlock(`round ${round}`, settled);
     const codes = settled.map(outcome);
     if (withClosure) assert.equal(codes[4], "OK", "closure succeeds");
-    // A purchase changes the variant's cost, which raises its terms version: a draft read before it is confirmed with PRICE_CHANGED (existing rule).
-    for (const [i, code] of codes.slice(0, 4).entries()) assert.ok([...(withClosure ? ["OK", "ACCOUNT_CLOSED"] : ["OK"]), ...(i === 1 ? ["PRICE_CHANGED"] : [])].includes(code), `operation ${i}: ${code}`);
+    // F2c-2 (decision of 22/12/2026): a purchase changes only the cost, so the draft read before it is still confirmed (no PRICE_CHANGED).
+    for (const [i, code] of codes.slice(0, 4).entries()) assert.ok((withClosure ? ["OK", "ACCOUNT_CLOSED"] : ["OK"]).includes(code), `operation ${i}: ${code}`);
     outcomes.add(codes.join("/"));
     const bought = [codes[0], codes[2]].filter(code => code === "OK").length;
     const [counted] = await db.$queryRaw<{ purchases: number; numbers: number }[]>`SELECT count(*)::int AS purchases, count(DISTINCT number)::int AS numbers FROM purchases WHERE "ownerId" = ${ownerId}`;
@@ -326,7 +323,7 @@ async function purchaseVsSaleAndClosure(db: Db) {
     await ledgerMatches(db, itemId, 5);
   }
   observations.purchaseVsSaleAndClosure = [...outcomes];
-  passed(`Two purchases + a sale confirm + a stock movement of one item (+ account closure in odd rounds), ${ROUNDS} rounds: numbers never repeat, the ledger reconciles, the rest fail with ACCOUNT_CLOSED (the sale also with PRICE_CHANGED when a purchase changed the cost first); no 40P01`);
+  passed(`Two purchases + a sale confirm + a stock movement of one item (+ account closure in odd rounds), ${ROUNDS} rounds: numbers never repeat, the ledger reconciles, the rest fail with ACCOUNT_CLOSED; the draft sale is confirmed even when a purchase changed the cost first; no 40P01`);
 }
 
 async function main() {

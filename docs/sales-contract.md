@@ -1,6 +1,6 @@
 # Contrato de Ventas — implementación vigente
 
-Versión 2.2, 4 de diciembre de 2026 (V-1: precio rebajado con motivo, [sección 15](#15-precio-rebajado-con-motivo-v-1)); antes, 2.1 del 24 de noviembre. Describe lo que hace el código del repositorio, no una propuesta. Donde el código y la versión 1.1 (17 de noviembre, diseño previo) difieren, manda el código; las diferencias están en la [sección 12](#12-diferencias-con-la-versión-11), y los cambios respecto a la 2.0 en la [sección 14](#14-cambios-de-la-versión-21). No autoriza migraciones, despliegues ni operaciones en producción.
+Versión 2.3, 22 de diciembre de 2026 (F2c-2: un cambio solo de costo no invalida el borrador, [sección 18](#18-un-cambio-solo-de-costo-no-invalida-el-borrador-f2c-2)); antes, 2.2 del 4 de diciembre (V-1: precio rebajado con motivo, [sección 15](#15-precio-rebajado-con-motivo-v-1)) y 2.1 del 24 de noviembre. Describe lo que hace el código del repositorio, no una propuesta. Donde el código y la versión 1.1 (17 de noviembre, diseño previo) difieren, manda el código; las diferencias están en la [sección 12](#12-diferencias-con-la-versión-11), y los cambios respecto a la 2.0 en la [sección 14](#14-cambios-de-la-versión-21). No autoriza migraciones, despliegues ni operaciones en producción.
 
 Código: [rutas](../catalog-api/src/routes/sales.routes.ts), [servicio](../catalog-api/src/services/sale.service.ts), [borradores y clientes](../catalog-api/src/services/sale-customer.ts), [hash de operaciones](../catalog-api/src/services/sale-operation-hash.ts), [esquemas Zod](../catalog-api/src/schemas/sales.schema.ts), [conversión de pedidos](../catalog-api/src/controllers/order.controller.ts) y [Prisma](../catalog-api/prisma/schema.prisma).
 
@@ -67,7 +67,7 @@ discountTotal = Σ unitDiscount × quantity
 total         = subtotal − discountTotal
 ```
 
-Confirmar compara la versión de la ficha guardada en cada línea (`commercialTermsVersion`) con la vigente y, desde C-3, el precio guardado (`listPrice` en un servicio, `unitPrice` en un producto) con el precio vigente del día; si algo cambió, `PRICE_CHANGED`. Así se detecta una oferta que empieza o vence sin cambiar la versión (sección 16). No compara nombre ni SKU. Tras confirmar solo cuentan las instantáneas de la línea (`itemName`, `sku`, `unitPrice`, `unitCost`, `unitDiscount`, `lineTotal`). Una devolución no recalcula importes de la venta.
+Confirmar compara la versión de la ficha guardada en cada línea (`commercialTermsVersion`) con la vigente y, desde C-3, el precio guardado (`listPrice` en un servicio, `unitPrice` en un producto) con el precio vigente del día; si algo cambió, `PRICE_CHANGED`. Así se detecta una oferta que empieza o vence sin cambiar la versión (sección 16). Desde F2c-2, un cambio **solo de costo** hecho por una compra o por «Editar costo» no invalida el borrador (sección 18). No compara nombre ni SKU. Tras confirmar solo cuentan las instantáneas de la línea (`itemName`, `sku`, `unitPrice`, `unitCost`, `unitDiscount`, `lineTotal`). Una devolución no recalcula importes de la venta.
 
 ### Restricciones en base de datos
 
@@ -299,3 +299,29 @@ Decisión del dueño (08/12/2026), sin implementar. Al editar en Vender un borra
 - Las líneas nuevas usan el precio vigente.
 
 Hasta V-2, editar el borrador pone el precio vigente en todas las líneas, y la pantalla de Pedidos lo avisa al convertir.
+
+## 18. Un cambio solo de costo no invalida el borrador (F2c-2)
+
+Decisión del dueño del 22/12/2026, implementada en la rama `f2c-2` sin migración.
+
+**Regla:** si lo único que cambia en la ficha comercial de una variante es el costo de referencia, las ventas en borrador que ya la tienen siguen siendo válidas. Al confirmar, la línea toma el costo vigente en ese momento. Un cambio de precio sigue respondiendo `PRICE_CHANGED` («El precio cambió»), como siempre.
+
+**Qué cuenta como «solo costo»:** la ficha queda con la misma moneda, el mismo precio de venta y la misma oferta (precio y fechas). Lo comprueba `onlyCostChanged` en [draft-cost.ts](../catalog-api/src/services/draft-cost.ts). Si cambian a la vez el precio y el costo, es un cambio de precio.
+
+**Qué escrituras aplican la regla:**
+- Registrar una compra (`POST /api/purchases`), que promedia el costo ([contrato de Compras](purchases-contract.md)).
+- «Editar costo» en bloque (`POST /api/inventory/prices` con `cost` y sin `change`).
+- La ficha de la variante (`PATCH /api/inventory/variants/:id` con `terms`) cuando solo cambia el costo.
+
+Las demás escrituras de costo siguen invalidando el borrador como antes, porque suben la versión de la ficha sin esta corrección: la importación de Excel, la entrada de repuestos y las rutas anteriores de Inventario. Se pueden sumar cuando el dueño lo pida (F2c-2b toca las entradas manuales).
+
+**Cómo funciona, sin migración:** el trigger `inventory_terms_version` sigue subiendo la versión de la ficha con cualquier cambio, también el de costo. La escritura que cambia solo el costo hace esto en su misma transacción:
+1. Bloquea con `FOR UPDATE` las ventas `DRAFT` de la cuenta que tienen esa variante, por `id`, **antes** de las variantes (orden de `Agents.md`: venta antes que artículos de inventario).
+2. Escribe la ficha. La versión sube.
+3. En esas ventas, las líneas de la variante que tenían la versión anterior pasan a la versión nueva y al costo nuevo (`keepDraftsOnCostChange`).
+
+Una línea que ya estaba desactualizada (con una versión más vieja) no se toca: sigue respondiendo `PRICE_CHANGED`. Confirmar no cambia: sigue comparando la versión y el precio, y copia el costo de la línea.
+
+**Límite conocido:** si un borrador se guarda justo mientras la compra está en curso y no tenía antes esa variante, puede quedar con la versión anterior y responder `PRICE_CHANGED` al confirmar. Es el comportamiento de antes, así que no hay riesgo de vender con un precio equivocado; basta con «Actualizar precios».
+
+**Pruebas:** `test:purchases-postgres` (un borrador se confirma tras una compra, tras «Editar costo» y tras la ficha con el mismo precio; un cambio de precio, o de precio y costo, sigue con `PRICE_CHANGED`) y `test:account-lock-postgres` (una venta en borrador se confirma mientras dos compras la tocan, sin `PRICE_CHANGED` ni bloqueos mutuos).

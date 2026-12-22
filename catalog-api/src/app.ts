@@ -10,6 +10,7 @@ import { makeCustomerRouter } from "./routes/customer.routes";
 import { makeDashboardRouter } from "./routes/dashboard.routes";
 import { makeCompatibilityRouter } from "./routes/compatibility.routes";
 import { makeExpenseRouter } from "./routes/expense.routes";
+import { makePurchaseRouter } from "./routes/purchase.routes";
 import { makeInventoryBatchRouter } from "./routes/inventory-batch.routes";
 import { makeInventoryPublicationRouter } from "./routes/inventory-publication.routes";
 import { makeInventoryImportRouter } from "./routes/inventory-import.routes";
@@ -58,6 +59,8 @@ app.use(
 app.use("/api", apiLimiter);
 app.use("/api", makeCompatibilityRouter());
 app.use("/api", makeExpenseRouter());
+// Compras F2c-2: /suppliers, /purchases and /inventory/variants/:id/suppliers, with its own 256 KiB parser (before Inventario v2 and the global one).
+app.use("/api", makePurchaseRouter());
 // I-11: «Importar / Exportar Excel». The old sheet (/inventory/workbook) was retired: it answers 404.
 app.use("/api/inventory", makeInventoryImportRouter());
 // Inventario v2 (I-2): /inventory/{categories,products,variants,search,prices}. The routes above and below stay as they were.
