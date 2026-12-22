@@ -4,7 +4,9 @@ F2c-1 crea en la base el esquema de Compras y proveedores, y lo incluye desde el
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f2c-1` (incluye F2c-0) | `20261222100000_purchases` | **Pendiente: la aplica el dueño** con este runbook. Sin merge ni push. |
+| En `main` por avance rápido de `f2c-1` (incluye F2c-0), autorizado por el dueño el 22/12/2026 | `20261222100000_purchases` | **Aplicada en producción por el dueño y publicada** (22/12/2026) |
+
+**Verificación del dueño (22/12/2026):** copia verificada, `migrate status` limpio y la consulta previa correcta. Aceptó el nombre anonimizado `ANON-<id>` del proveedor y los demás detalles del esquema ([contrato, 15](purchases-contract.md#15-f2c-1-el-esquema)).
 
 ## Runbook
 

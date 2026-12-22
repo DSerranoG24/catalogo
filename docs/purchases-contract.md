@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está en la rama `f2c-1`, **pendiente de que el dueño aplique la migración** ([runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -380,7 +380,7 @@ No son datos personales los costos, cantidades e identificadores, ni el nombre y
 
 ### 9.3 Cierre de cuenta (`ACCOUNT_PRIVACY_STEPS`)
 Según la regla de `Agents.md`:
-- **Proveedores:** nombre → `privacy_serial(id)` y su clave normalizada en minúsculas; teléfono y nota → `NULL`. No es `privacy_name()` porque el nombre es único por cuenta: con un mismo texto para todos, el segundo proveedor chocaría.
+- **Proveedores:** nombre → `privacy_serial(id)` y su clave normalizada en minúsculas; teléfono y nota → `NULL`. No es `privacy_name()` porque el nombre es único por cuenta: con un mismo texto para todos, el segundo proveedor chocaría. Aceptado por el dueño (22/12/2026), igual que los detalles de la sección 15.
 - **Compras:** `supplierNameSnapshot`, `invoiceReference`, `note`, `paidMethodNote` y `voidReason` → `privacy_text(id)` cuando tienen valor. Así se cumplen los CHECK que exigen el nombre y el motivo de anulación.
 - **Abonos** (`methodNote`, `reference`, `reason`) **y deuda inicial** (`note`, `voidReason`): `privacy_text(id)` cuando tienen valor.
 - **Recibos** (`purchase_operations`): se borran, como los demás recibos (entra en `privacy_delete_ok`).
@@ -490,7 +490,7 @@ Hoy la importación de Excel, la entrada de repuestos y la ficha **reemplazan** 
 
 ## 15. F2c-1: el esquema
 
-Migración `20261222100000_purchases` (rama `f2c-1`, 22/12/2026), solo aditiva: no cambia ni borra ninguna fila. Ningún código escribe en las tablas nuevas hasta F2c-2. Despliegue: [runbook](despliegue-f2c-1.md).
+Migración `20261222100000_purchases`, aplicada en producción por el dueño y publicada (22/12/2026), solo aditiva: no cambia ni borra ninguna fila. Ningún código escribe en las tablas nuevas hasta F2c-2. Despliegue: [runbook](despliegue-f2c-1.md).
 
 **Qué crea:** las 9 tablas de la sección 4, los enums `PurchaseStatus` y `SupplierItemSource`, y en `inventory_movements` las columnas `unitCost`, `costTotal`, `purchaseId` y `purchaseLineId` (nulas). Amplía 4 CHECK y 3 funciones, que siguen aceptando todo lo que ya aceptaban.
 

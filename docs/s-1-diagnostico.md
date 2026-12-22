@@ -421,7 +421,7 @@ Migración `20261218100000_service_products_colleague`, aplicada en producción 
 
 ### 11.8 Compras y proveedores (F2c-1)
 
-Migración `20261222100000_purchases`, en la rama `f2c-1`, **pendiente de que la aplique el dueño** ([runbook](despliegue-f2c-1.md), [contrato, 9](purchases-contract.md#9-privacidad-cierre-de-cuenta-y-copia-de-seguridad)). Un proveedor puede ser una persona natural.
+Migración `20261222100000_purchases`, aplicada en producción por el dueño y publicada (22/12/2026) ([runbook](despliegue-f2c-1.md), [contrato, 9](purchases-contract.md#9-privacidad-cierre-de-cuenta-y-copia-de-seguridad)). Un proveedor puede ser una persona natural.
 
 | Dato | Al cerrar la cuenta |
 | --- | --- |
