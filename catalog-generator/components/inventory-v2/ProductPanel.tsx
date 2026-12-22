@@ -16,6 +16,7 @@ import { ConvertDialog, UnitsTab } from "./units";
 import { MoveSection } from "./parts";
 import { partEntryInput } from "@/lib/spare-parts-ui.mjs";
 import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
+import VariantSuppliers from "@/components/purchases/VariantSuppliers";
 
 // I-5b: a UNIT product shows «Equipos» where a QUANTITY one shows «Existencias» (same tab id: the link and the tests keep working).
 const TAB_SETS = {
@@ -258,6 +259,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       {/* Keyed by what each form edits: saving the offer does not clear an unsaved change of the variant, nor the other way round. */}
       <VariantForm key={`${variant.id}:${variant.dataVersion}:${variant.price}:${variant.cost}`} product={product} variant={variant} command={command} onSaved={changed} />
+      {/* F2c-3: «A quién le compro esto», from the purchases. Not for a service, which is not bought. */}
+      {!service && !archived && <VariantSuppliers key={`suppliers-${variant.id}`} productId={product.id} variantId={variant.id} revision={revision} />}
       {product.store && !part && <OfferSection key={`offer-${variant.id}:${variant.offer ? `${variant.offer.price}:${variant.offer.startsOn}:${variant.offer.endsOn}` : ""}`} product={product} variant={variant} command={command} onSaved={changed} />}
       <VariantPhotos key={`photos-${variant.id}`} product={product} variant={variant} command={command} onSaved={changed} />
       {/* I-10: «También sirve para», per variant (the old section with statuses and «pendiente» was retired). */}

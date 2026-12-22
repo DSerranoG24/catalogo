@@ -113,6 +113,7 @@ function read(url) {
   const p = url.pathname, q = url.searchParams;
   let m;
   if (p === "/api/me") return { user: { emailVerifiedAt: now(), hasLocalPassword: true } };
+  { const ficha = p.match(/^\/api\/inventory\/variants\/([^/]+)\/suppliers$/); if (ficha) return { result: { itemId: ficha[1], suppliers: [] } }; } // «A quién le compro esto» (F2c-3): no purchases here
   if (p === "/api/receivables/settings" || p === "/api/inventory/summary") throw new Fail(404, "NOT_FOUND");
   if (p === "/api/dashboard/summary") return { success: true, today: { date: day(), salesTotal: "0", salesCount: 0, yesterdaySalesTotal: "0" } };
   if (p === "/api/customers") return { success: true, customers: [], hasMore: false, page: 1 };

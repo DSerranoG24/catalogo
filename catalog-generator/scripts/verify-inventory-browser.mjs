@@ -369,6 +369,7 @@ function mutate(method, url, body) {
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } };
+  { const ficha = p.match(/^\/api\/inventory\/variants\/([^/]+)\/suppliers$/); if (ficha) return { result: { itemId: ficha[1], suppliers: [] } }; } // «A quién le compro esto» (F2c-3): no purchases here
   if (p === "/api/catalogs") return { catalogs: [] };
   if (p === "/api/inventory/summary") {
     if (summaryDown) throw new Fail(404, "NOT_FOUND"); // an API published before I-3

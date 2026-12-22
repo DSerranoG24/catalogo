@@ -106,6 +106,7 @@ function mutate(method, p, body) {
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { emailVerifiedAt: new Date().toISOString(), hasLocalPassword: true } };
+  { const ficha = p.match(/^\/api\/inventory\/variants\/([^/]+)\/suppliers$/); if (ficha) return { result: { itemId: ficha[1], suppliers: [] } }; } // «A quién le compro esto» (F2c-3): no purchases here
   if (p === "/api/dashboard/summary") return { success: true, today: { date: day(0), salesTotal: "0", salesCount: 0, yesterdaySalesTotal: "0" } };
   if (p.startsWith("/api/store") && !deployed) throw new Fail(404, "ROUTE_NOT_FOUND");
   if (p === "/api/business-profile") { if (!deployed) throw new Fail(404, "ROUTE_NOT_FOUND"); return { result: { saved: Boolean(business), version: business ? 1 : 0, profile: business ?? ficha() } }; }

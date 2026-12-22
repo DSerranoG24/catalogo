@@ -285,9 +285,13 @@ export function makePurchaseRepository(database = prisma) {
           ...(query.from || query.to ? { purchasedOn: { ...(query.from ? { gte: toDbDate(query.from) } : {}), ...(query.to ? { lte: toDbDate(query.to) } : {}) } } : {}) };
         const rows = await tx.purchase.findMany({ where, orderBy: [{ purchasedOn: "desc" }, { number: "desc" }], skip: (query.page - 1) * PAGE, take: PAGE + 1,
           include: { supplier: { select: { id: true, name: true, active: true } }, _count: { select: { lines: true } } } });
-        return { items: rows.slice(0, PAGE).map(p => ({ id: p.id, number: p.number, label: purchaseLabel(p.number), status: p.status, purchasedOn: fromDbDate(p.purchasedOn),
+        // F2c-3: the units of each purchase (Σ quantity of its lines), for the list of the panel. Additive: a panel before it ignores it.
+        const shown = rows.slice(0, PAGE);
+        const sums = shown.length ? await tx.purchaseLine.groupBy({ by: ["purchaseId"], where: { ownerId, purchaseId: { in: shown.map(p => p.id) } }, _sum: { quantity: true } }) : [];
+        const units = new Map(sums.map(row => [row.purchaseId, row._sum.quantity ?? 0]));
+        return { items: shown.map(p => ({ id: p.id, number: p.number, label: purchaseLabel(p.number), status: p.status, purchasedOn: fromDbDate(p.purchasedOn),
           supplier: p.supplier, supplierNameSnapshot: p.supplierNameSnapshot, invoiceReference: p.invoiceReference, total: p.total, paidAmount: p.paidAmount, creditAmount: p.creditAmount,
-          lines: p._count.lines, createdAt: p.createdAt.toISOString() })), page: query.page, hasMore: rows.length > PAGE };
+          lines: p._count.lines, units: units.get(p.id) ?? 0, createdAt: p.createdAt.toISOString() })), page: query.page, hasMore: rows.length > PAGE };
       });
     },
     getPurchase: (ownerId: string, id: string) => read(ownerId, tx => purchaseDetail(tx, ownerId, id)),

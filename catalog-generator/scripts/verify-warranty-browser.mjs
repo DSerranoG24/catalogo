@@ -87,6 +87,7 @@ function mutate(method, p, body) {
 function read(url) {
   const p = url.pathname, q = url.searchParams;
   if (p === "/api/me") return { user: { email: "fixture@example.invalid", name: null, emailVerifiedAt: now(), hasLocalPassword: true } };
+  { const ficha = p.match(/^\/api\/inventory\/variants\/([^/]+)\/suppliers$/); if (ficha) return { result: { itemId: ficha[1], suppliers: [] } }; } // «A quién le compro esto» (F2c-3): no purchases here
   if (p === "/api/catalogs") return { catalogs: [] };
   if (p === "/api/customers") return { success: true, customers: [], hasMore: false, page: 1 };
   if (p === "/api/receivables/settings") throw new Fail(404, "NOT_FOUND");

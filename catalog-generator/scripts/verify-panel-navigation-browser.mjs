@@ -20,6 +20,8 @@ async function api(req, res) {
   if (url.pathname === "/api/sales") return reply({ result: [] });
   if (url.pathname === "/api/inventory/items") return reply({ success: true, result: { items: [], total: 0, page: 1 } });
   if (url.pathname === "/api/customers") return reply({ success: true, customers: [], hasMore: false, page: 1, pageSize: 25 });
+  // F2c-3: Compras, empty.
+  if (url.pathname === "/api/purchases" || url.pathname === "/api/suppliers") return reply({ result: { items: [], page: 1, hasMore: false } });
   if (url.pathname === "/api/dashboard/summary") {
     // Empty account: the shell is under test here; Inicio's figures are covered by test:dashboard-browser.
     const days = Number(url.searchParams.get("days")), today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
@@ -76,19 +78,19 @@ try {
     await evaluate(`localStorage.setItem('catalogo-session',JSON.stringify({user:{id:'fixture',email:'fixture@example.invalid',name:'Daniel Serrano'}}));window.dispatchEvent(new Event('catalogo-session-change'))`);
     await poll(() => evaluate(`document.querySelector('h1')?.textContent==='Hola, Daniel'`));
     const labels = await evaluate(`[...${visibleNav}.querySelectorAll('a')].map(a=>a.textContent.trim())`);
-    assert.deepEqual(labels, ["Inicio", "Vender", "Inventario", "Catálogo", "Servicio técnico", "Repuestos", "Gastos", "Cartera", "Ajustes"]);
+    assert.deepEqual(labels, ["Inicio", "Vender", "Inventario", "Compras", "Catálogo", "Servicio técnico", "Repuestos", "Gastos", "Cartera", "Ajustes"]);
     const sidebar = await evaluate(`${visibleNav}.closest('aside').innerText`);
     for (const absent of ["Reportes"]) assert.ok(!sidebar.includes(absent), `${absent} must not be shown`);
     for (const group of ["Día a día", "Productos", "Taller", "Dinero", "Análisis"]) assert.ok(sidebar.includes(group), group);
     assert.ok(sidebar.includes("Hagamos crecer tu negocio") && sidebar.includes("Con Vitrinaya, es más fácil"));
-    assert.equal(await evaluate(`${visibleNav}.closest('aside').querySelectorAll('a,button,[tabindex]').length`), 10, "decorative card is not focusable (logo + 9 entries, with the group Taller since F4-4)");
+    assert.equal(await evaluate(`${visibleNav}.closest('aside').querySelectorAll('a,button,[tabindex]').length`), 11, "decorative card is not focusable (logo + 10 entries: the group Taller since F4-4 and Compras since F2c-3)");
     assert.equal(await evaluate(`[...document.querySelectorAll('header a')].filter(a=>a.textContent.includes('Nueva venta')&&a.getClientRects().length).length`), 0, "Inicio has its own «Nueva venta»");
     assert.equal(await evaluate(`[...document.querySelectorAll('main a')].find(a=>a.textContent.includes('Nueva venta'))?.getAttribute('href')`), "/dashboard/ventas");
     const quick = await evaluate(`[...document.querySelectorAll('section[aria-labelledby="quick-actions"] a')].map(a=>[a.textContent.trim(),a.getAttribute('href')])`);
     assert.deepEqual(quick, [["Registrar gasto", "/dashboard/gastos"], ["Agregar producto", "/dashboard/inventario"]], "«Registrar gasto» with the Gastos module");
     await waitText("Ventas hoy"); await waitText("Primeros pasos");
     await shot("panel-1440");
-    checks.push(`Inicio: «Hola, Daniel», «${expectedDate}», Nueva venta, quick actions and the summary; menu Inicio/Vender/Inventario/Catálogo/Gastos/Cartera/Ajustes in five groups (Servicio técnico and Repuestos in Taller), no Reportes`);
+    checks.push(`Inicio: «Hola, Daniel», «${expectedDate}», Nueva venta, quick actions and the summary; menu Inicio/Vender/Inventario/Compras/Catálogo/Gastos/Cartera/Ajustes in five groups (Servicio técnico and Repuestos in Taller), no Reportes`);
 
     // Contrast on the navy menu.
     const contrast = await evaluate(`(()=>{
@@ -103,7 +105,7 @@ try {
     checks.push("Contrast: " + Object.entries(contrast).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", "));
 
     // Every entry navigates and is the only aria-current="page".
-    for (const [label, href, marker] of [["Vender", "/dashboard/ventas", "Ventas"], ["Inventario", "/dashboard/inventario", "Inventario"], ["Repuestos", "/dashboard/inventario/repuestos", "Repuestos"], ["Catálogo", "/dashboard/catalogo", "Crea tu tienda"], ["Gastos", "/dashboard/gastos", "Gastos"], ["Ajustes", "/dashboard/cuenta/negocio", "Mi negocio"], ["Inicio", "/dashboard", "Hola"]]) {
+    for (const [label, href, marker] of [["Vender", "/dashboard/ventas", "Ventas"], ["Inventario", "/dashboard/inventario", "Inventario"], ["Compras", "/dashboard/compras", "Compras registradas"], ["Repuestos", "/dashboard/inventario/repuestos", "Repuestos"], ["Catálogo", "/dashboard/catalogo", "Crea tu tienda"], ["Gastos", "/dashboard/gastos", "Gastos"], ["Ajustes", "/dashboard/cuenta/negocio", "Mi negocio"], ["Inicio", "/dashboard", "Hola"]]) {
       await evaluate(`[...${visibleNav}.querySelectorAll('a')].find(a=>a.textContent.trim()===${JSON.stringify(label)}).click()`);
       await poll(async () => (await pathname()) === href);
       await waitText(marker);
@@ -162,7 +164,7 @@ try {
     await evaluate(`[...${visibleNav}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Más').focus()`);
     await key("Enter", "Enter", 13);
     await poll(() => evaluate(`Boolean(document.querySelector('[role="dialog"]'))`));
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role="dialog"] li')].map(li=>li.textContent.trim())`), ["Catálogo", "Servicio técnico", "Repuestos", "Gastos", "Ajustes", "Cerrar sesión"]);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role="dialog"] li')].map(li=>li.textContent.trim())`), ["Compras", "Catálogo", "Servicio técnico", "Repuestos", "Gastos", "Ajustes", "Cerrar sesión"]);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role="dialog"] p')].map(p=>p.textContent)`), ["Productos", "Taller", "Dinero", "Análisis"]);
     await shot("panel-375-mas");
     await key("Escape", "Escape", 27);

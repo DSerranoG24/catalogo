@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está en la rama `f2c-3`, sin publicar: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -537,7 +537,7 @@ Todos van bajo `/api`, exigen sesión y solo ven la cuenta propia: el recurso de
 | `PATCH /suppliers/:id` | Edita nombre, teléfono o nota con `expectedVersion`. |
 | `POST /suppliers/:id/deactivate` y `/reactivate` | Con `expectedVersion`. Un inactivo no recibe compras nuevas. |
 | `POST /purchases` | Registra una compra de contado (16.2). |
-| `GET /purchases?supplierId=&from=&to=&status=REGISTERED\|VOIDED\|all&page=` | Lista de 25 por página, de la más reciente a la más antigua. |
+| `GET /purchases?supplierId=&from=&to=&status=REGISTERED\|VOIDED\|all&page=` | Lista de 25 por página, de la más reciente a la más antigua. Cada fila trae `lines` y, desde F2c-3, `units` (Σ de las cantidades). |
 | `GET /purchases/:id` | Detalle con las líneas y los equipos. |
 | `GET /inventory/variants/:id/suppliers` | «A quién le compro esto»: los proveedores de la variante con su último costo y fecha, calculados de las compras registradas. |
 
@@ -629,6 +629,72 @@ Cada uno lleva una frase en español, sin códigos crudos; los que señalan lín
 - Unitarias ([purchases.test.ts](../catalog-api/src/services/purchases.test.ts)): el promedio (stock 0, sin costo, redondeo a la mitad hacia arriba), el flete (residuo, todo a $0, una línea, 200 líneas) y el costo de cada equipo.
 - `test:purchases-postgres` (9 comprobaciones): proveedores; una compra de punta a punta con flete y promedio; idempotencia y conflicto; dos cuentas; los rechazos con su frase sin registrar nada; equipos con IMEI; los borradores de Ventas; 10 compras a la vez con números consecutivos y sin bloqueos mutuos; listas.
 - `test:account-lock-postgres`: la etapa de compras usa ahora el repositorio real contra una venta, un movimiento y el cierre de cuenta.
+
+## 17. F2c-3: pantallas de Proveedores y Compras
+
+Rama `f2c-3` (22/12/2026), sin migración. Usa la API de la sección 16. Código: [páginas](../catalog-generator/app/dashboard/compras), [componentes](../catalog-generator/components/purchases) y [reglas del panel](../catalog-generator/lib/purchases-ui.mjs).
+
+### 17.1 Qué ve el dueño
+
+- **Menú:** «Compras», en el grupo Productos junto a Inventario. En el teléfono va en «Más». Tiene dos pestañas, **Compras** (`/dashboard/compras`) y **Proveedores** (`/dashboard/compras/proveedores`), como las de Vender.
+- **Proveedores:**
+  - lista de 50 por página, con búsqueda por nombre o teléfono y el filtro Activos/Inactivos;
+  - «Nuevo proveedor» (nombre, teléfono y nota);
+  - el detalle (`?proveedor=<id>`): editar, desactivar o reactivar, sus últimas 5 compras y «Registrar compra».
+- **Nueva compra** (`/dashboard/compras/nueva`):
+  - **Proveedor:** se busca entre los activos. Si no existe, «Crear «X»» lo crea ahí mismo y lo deja elegido.
+  - **Fecha:** hoy en Bogotá, de hoy a cinco años atrás.
+  - **Productos:** la búsqueda de Vender por nombre, SKU o código de barras, en Inventario y en Repuestos. Enter con un código exacto (un lector) lo agrega. La misma variante otra vez suma una unidad (o un equipo) a su línea: el servidor quiere una línea por variante.
+  - **Cada línea:** el costo actual y el último costo con ese proveedor (que llena el costo si está vacío), la cantidad y el costo por unidad sin flete. Si se vende y no tiene precio, pide el precio de venta. Un repuesto va sin precio.
+  - **Equipos con IMEI:** un campo por equipo; la cantidad es el número de IMEI. Enter en el último abre el siguiente. Luhn avisa sin bloquear, como en I-5a.
+  - **Flete** opcional, y factura y nota en «Factura y nota (opcional)».
+  - **Pago:** solo «De contado», con su medio de pago. `PAYMENT_MODES` deja el lugar para «Fiado» (F2c-4) sin mostrarlo.
+  - **Resumen,** siempre a la vista (a la derecha en el escritorio y debajo en el teléfono): subtotal, flete y total, y por línea el costo con flete y cómo queda el costo promedio, del actual al nuevo. Repite las reglas 6.1 a 6.3 solo para mostrarlas: el servidor calcula de nuevo.
+  - **Al terminar,** «Compra CP-000N registrada», con «Ver la compra» y «Hacer otra compra» (que conserva el proveedor).
+- **Compras:**
+  - filtros por proveedor y por fechas (Todas, Hoy, Este mes, Rango);
+  - cada fila con número, fecha, proveedor, unidades y total;
+  - el detalle (`?compra=<id>`) con las líneas, el flete repartido, el costo con flete, el costo antes → después y los IMEI con su costo.
+- **Ficha de la variante** (pestaña Ficha de Inventario y de Repuestos): «A quién le compro esto», con cada proveedor, su último costo (y con flete, si cambia), la fecha y el enlace a la compra, y «Registrar compra», que abre la compra con esa variante. No aparece en un servicio ni en un producto archivado. Si falla, lo dice ahí y la ficha sigue.
+
+### 17.2 Registrar sin duplicar
+
+- **Una clave de idempotencia por formulario** (`operationId`), creada al abrirlo y renovada solo con «Hacer otra compra». Cada envío lleva un `requestId` nuevo.
+- **Un envío a la vez:** mientras envía, el botón se bloquea y un segundo clic no hace nada.
+- **Tras un corte de red,** «Reintentar» manda la misma clave y el mismo cuerpo: si la compra ya había entrado, el servidor la devuelve y no se duplica.
+- **Si se cambia el formulario tras un corte** y la compra sí había entrado, la misma clave con otro contenido responde `IDEMPOTENCY_CONFLICT`, con «Ver mis compras». Así nunca se registra dos veces.
+- **`TOTAL_CHANGED`:** muestra el total del servidor junto al del panel y «Registrar por $X», que reenvía con ese `expectedTotal` y la misma clave (el primer intento no registró nada).
+
+### 17.3 Errores
+
+Cada error muestra un título y la frase del servidor, nunca un código crudo, con una salida clara:
+- `SUPPLIER_INACTIVE`: «Reactivar proveedor» (lee su versión y lo reactiva) y luego registrar de nuevo, sin perder lo escrito.
+- `SUPPLIER_DUPLICATE`: «Usar ese proveedor».
+- `VERSION_CONFLICT`: «Recargar».
+- Sin conexión o 5xx: «Reintentar».
+- Los errores que traen `details.itemIds` (precio que falta, variante archivada, IMEI) marcan sus líneas.
+
+Antes de enviar, el panel revisa la cantidad, el costo, el precio que falta, los IMEI, la fecha, el proveedor y el medio de pago. Así la mayoría de los errores salen junto a su línea.
+
+### 17.4 Ajuste en la API
+
+La lista de compras no traía las unidades de cada compra, que la pantalla pide por fila. `GET /purchases` añade `units` (Σ de las cantidades de sus líneas) en cada fila, con una consulta agrupada para la página. Es aditivo: el panel publicado lo ignora, y el panel nuevo con una API anterior muestra las líneas («2 líneas») en su lugar. Sin migración. Lo prueba `test:purchases-postgres`.
+
+### 17.5 Pruebas
+
+- `scripts/verify-purchases-ui.mjs`, en `npm test` del panel: el promedio, el flete y el costo de cada equipo con los ejemplos del contrato; el resumen con las mismas cifras que el servidor; las validaciones de cantidad, costo, precio faltante, IMEI, fecha y proveedor; las respuestas de la API (con y sin `units`); y los errores.
+- `test:purchases-browser`, con el panel, la API y PostgreSQL locales (`lightPhotosStack`; no guarda nada en Descargas):
+  - crear un proveedor;
+  - una compra de 2 líneas con flete, donde el resumen muestra el promedio que guarda el servidor;
+  - el detalle, el costo nuevo en la ficha y «A quién le compro esto»;
+  - un proveedor inactivo con «Reactivar»;
+  - un doble clic que registra una sola compra;
+  - `TOTAL_CHANGED` confirmado una vez;
+  - dos equipos con IMEI;
+  - los filtros;
+  - y a 375 px, la lista, la nueva compra, el resumen, el detalle, los proveedores y la ficha sin desbordes.
+- `test:panel-browser`: el menú con «Compras».
+- Las suites de navegador con API simulada que abren la ficha (`test:inventory-browser`, `test:store-browser`, `test:store-offers-browser`, `test:units-browser`, `test:warranty-browser`) responden la ruta de «A quién le compro esto» sin proveedores. Si esa consulta falla, la ficha sigue funcionando y la sección dice «No pudimos cargar sus proveedores ahora».
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

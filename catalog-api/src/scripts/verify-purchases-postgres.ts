@@ -223,6 +223,9 @@ async function main() {
       const norte = (await ok("GET", "/suppliers?q=norte")).items[0];
       await ok("POST", "/purchases", buy(norte.id, [{ itemId: glass, quantity: 1, unitCost: "2500" }]));
       const all = await ok("GET", "/purchases"); assert.equal(all.items[0].supplier.name, "Importadora Norte");
+      // F2c-3: each row brings its units (Σ quantity of its lines) besides its lines.
+      assert.deepEqual([all.items[0].lines, all.items[0].units], [1, 1]);
+      const first = all.items.find((p: Json) => p.number === 1); assert.deepEqual([first.lines, first.units], [2, 15], "CP-0001: 5 chargers and 10 cables");
       assert.ok(all.items.length >= 15 && all.items.every((p: Json, i: number, list: Json[]) => i === 0 || list[i - 1].number > p.number));
       assert.equal((await ok("GET", `/purchases?supplierId=${norte.id}`)).items.length, 1);
       assert.equal((await ok("GET", `/purchases?from=${today}&to=${today}`)).items.length, all.items.length);
