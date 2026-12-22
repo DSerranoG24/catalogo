@@ -1297,7 +1297,7 @@ El dueño fijó la regla y la migración el 18/12/2026. Runbook: [despliegue-i-1
 
 ### 9.22 I-14: hasta 30 modelos por variante, también en la ficha
 
-Rama `i-14` (22/12/2026), **sin migración**. Corrige el fallo de producción «no se pueden poner más de 10 compatibilidades a una variante».
+Publicada el 22/12/2026 desde la rama `i-14`, **sin migración**. Corrige el fallo de producción «no se pueden poner más de 10 compatibilidades a una variante».
 
 **Dónde estaba el 10.** Solo en el código; la base no cuenta compatibilidades por variante (`item_compatibilities` y `compatibility_sets` no tienen ni restricción ni trigger que las cuente, y `searchKey` es `TEXT` sin índice ni largo máximo):
 - API: `VARIANT_MODELS_MAX = 10` en `catalog-api/src/services/item-compatibilities.ts`, puesto en I-10b por decisión del dueño del 14/12/2026 (9.16) para el alta rápida y «Agregar variantes». Lo usan:
