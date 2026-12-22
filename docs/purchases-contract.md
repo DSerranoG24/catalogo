@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está en la rama `f2c-2`, sin publicar: [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -523,7 +523,7 @@ Migración `20261222100000_purchases`, aplicada en producción por el dueño y p
 
 ## 16. F2c-2: la API de proveedores y compras de contado
 
-Rama `f2c-2` (22/12/2026), sin migración y sin interfaz. Código: [rutas](../catalog-api/src/routes/purchase.routes.ts), [repositorio](../catalog-api/src/repositories/purchase.repository.ts), [cálculos](../catalog-api/src/services/purchases.ts), [esquemas](../catalog-api/src/schemas/purchase.schema.ts) y [borradores de Ventas](../catalog-api/src/services/draft-cost.ts).
+Rama `f2c-2` (22/12/2026), sin migración y sin interfaz; publicada en `main` el 22/12/2026 con autorización del dueño. Código: [rutas](../catalog-api/src/routes/purchase.routes.ts), [repositorio](../catalog-api/src/repositories/purchase.repository.ts), [cálculos](../catalog-api/src/services/purchases.ts), [esquemas](../catalog-api/src/schemas/purchase.schema.ts) y [borradores de Ventas](../catalog-api/src/services/draft-cost.ts).
 
 ### 16.1 Endpoints
 
