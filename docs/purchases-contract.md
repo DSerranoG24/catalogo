@@ -1,6 +1,6 @@
-# Contrato de Compras y proveedores (F2c) — v0 (borrador)
+# Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **borrador para el dueño** (F2c-0, 21/12/2026). No hay código ni migraciones. Las preguntas de la [sección 13](#13-preguntas-para-el-dueño) deben responderse antes de F2c-1.
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está en la rama `f2c-1`, **pendiente de que el dueño aplique la migración** ([runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -31,6 +31,16 @@ Sirve para cualquier negocio que compre mercancía para revender. Lo único prop
 | D4 | **Pago:** de contado, a crédito o una parte y otra. Lo fiado va a «Lo que debo», con saldo por proveedor y abonos. |
 | D5 | **Compras = inversión.** No entran en Gastos ni restan de la utilidad (ventas − costo de lo vendido − gastos). Inicio puede mostrar «Invertido en mercancía» del periodo, por separado. |
 | D6 | **Para cualquier negocio.** Nada específico de celulares, salvo lo que ya existe, como el IMEI. |
+
+**Respuestas a la sección 13** (22/12/2026, las tres recomendadas):
+
+| # | Decisión |
+|---|---|
+| 1A | Una compra solo se anula si lo comprado sigue en existencias (regla 6.5). |
+| 2A | Toda entrada de unidades con costo promedia; editar el costo en la ficha lo reemplaza. |
+| 3A | Cada celular vendido usa su propio costo. Ese cambio en Ventas va al final de F2c; mientras tanto, se usa el promedio. |
+
+También aprobó las propuestas de los choques C1 a C8 (sección 3.4): pedir el precio al comprar algo vendible que no lo tenga, añadir el costo a los movimientos, el orden de bloqueos, la huella compatible con las copias anteriores y el aviso de deuda con proveedores al cerrar la cuenta.
 
 ## 3. Diagnóstico de lo actual (21/12/2026, `main` en `bc8bd23`)
 
@@ -73,7 +83,7 @@ Gastos no ofrece una categoría de compras: sus categorías sembradas son arrien
 
 Aun así, el dueño pudo registrarlas, sobre todo en «Otros gastos» o «Papelería e insumos».
 - **En local** (bases de prueba, datos sintéticos) no hay ninguno: la única cuenta con gastos tiene 20.005 en «Arriendo» y 1 en «Servicios públicos».
-- La cifra real la da la consulta del [anexo A](#anexo-a-consulta-de-solo-lectura-sobre-gastos), que debe ejecutar el dueño en producción.
+- **En producción** (consulta del [anexo A](#anexo-a-consulta-de-solo-lectura-sobre-gastos), ejecutada por el dueño, 22/12/2026): 4 categorías y 7 gastos. Ninguno parece mercancía y ninguno tiene proveedor. **No hay nada que reclasificar.**
 - F2c **no mueve** esos gastos a Compras, porque no tienen existencias ni costo por variante. Si son muchos, el dueño decide si los anula y los registra como compras.
 
 ### 3.4 Lo que choca con las decisiones
@@ -342,7 +352,9 @@ Toda escritura de Compras (registrar, anular, abonar, revertir y deuda inicial) 
 3. Recibo de idempotencia (`purchase_operations`).
 4. Filas `FOR UPDATE`, por tipo y luego por `id`: … orden de servicio → **proveedor → compra → deuda inicial del proveedor** → gastos → lote → artículos de inventario (todas las variantes de la compra, por `id`) → unidades con IMEI.
 
-En F2c-1, `Agents.md` y la sección 15.A del contrato de pagos se actualizan con esta posición, junto con su prueba en `test:account-lock-postgres`.
+F2c-1 actualizó `Agents.md` y la sección 15.A del contrato de pagos con esta posición. `test:account-lock-postgres` lo ensaya con dos compras, una venta, un movimiento y el cierre de cuenta a la vez (sección 15).
+
+**La compra cambia la versión de la ficha comercial.** Una compra cambia el costo de la variante, y todo cambio de costo sube la versión de su ficha (regla que ya existe, `inventory_terms_version`). Una venta en borrador que se armó antes con esa variante se confirma con `PRICE_CHANGED` y hay que recargarla, igual que hoy con «Editar costo». F2c-2 debe decidir si basta con el mensaje o si un cambio solo de costo no debe invalidar el borrador; eso cambiaría una regla de Ventas y necesita autorización del dueño.
 
 Además:
 - **Lecturas** («Lo que debo», historial, último costo): no bloquean ni escriben.
@@ -368,9 +380,11 @@ No son datos personales los costos, cantidades e identificadores, ni el nombre y
 
 ### 9.3 Cierre de cuenta (`ACCOUNT_PRIVACY_STEPS`)
 Según la regla de `Agents.md`:
-- **Proveedores:** nombre → `privacy_name()`; teléfono y nota → `NULL`.
-- **Compras:** `supplierNameSnapshot` → `privacy_name()`; `invoiceReference`, `note` y `voidReason` → `NULL` o `privacy_text`, según el CHECK.
-- **Abonos y deuda inicial:** sus textos → `NULL`.
+- **Proveedores:** nombre → `privacy_serial(id)` y su clave normalizada en minúsculas; teléfono y nota → `NULL`. No es `privacy_name()` porque el nombre es único por cuenta: con un mismo texto para todos, el segundo proveedor chocaría.
+- **Compras:** `supplierNameSnapshot`, `invoiceReference`, `note`, `paidMethodNote` y `voidReason` → `privacy_text(id)` cuando tienen valor. Así se cumplen los CHECK que exigen el nombre y el motivo de anulación.
+- **Abonos** (`methodNote`, `reference`, `reason`) **y deuda inicial** (`note`, `voidReason`): `privacy_text(id)` cuando tienen valor.
+- **Recibos** (`purchase_operations`): se borran, como los demás recibos (entra en `privacy_delete_ok`).
+- Las líneas, los equipos de una línea, las partes de un abono y proveedor ↔ variante no guardan datos personales: no cambian.
 - Las tablas inmutables (`purchases`, `purchase_lines`, `supplier_payments`, `supplier_payment_allocations` y `supplier_opening_debts`) entran en `privacy_update_ok` en la migración de F2c-1.
 - Todo se siembra en `src/scripts/privacy-fixture.ts` para que `test:s-3-migration-postgres` lo compruebe.
 
@@ -386,7 +400,7 @@ No bloquea, porque la deuda es del dueño con un tercero y la app no la cobra ni
 - La huella añade `compras` (cuántas), `totalComprado` (Σ `total` de las `REGISTERED`) y `deudaProveedores` (Σ deuda derivada).
 - `filas` ya cuenta todas las tablas de `public`, también las nuevas.
 - `compareFingerprints` trata una clave nueva como **opcional cuando la huella guardada no la tiene**. Así, `verificar` sigue aceptando las copias anteriores a F2c-1 (C6).
-- Prueba: `test:backup-postgres` con una compra y un abono.
+- Prueba: `test:backup-postgres`, con las compras del *fixture* de privacidad (una registrada de 47.000 y una anulada; deuda de 32.000). Implementado en F2c-1.
 
 ## 10. Casos límite
 
@@ -439,6 +453,8 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 
 ## 13. Preguntas para el dueño
 
+**Respondidas el 22/12/2026: 1A, 2A y 3A** (sección 2).
+
 ### Pregunta 1: anular una compra cuyas unidades ya se vendieron
 
 | Opción | Qué pasa | Pros | Contras |
@@ -471,6 +487,38 @@ Hoy la importación de Excel, la entrada de repuestos y la ficha **reemplazan** 
 - Impuestos (IVA descontable), multimoneda y retenciones.
 - Costeo por lotes, FIFO o fechas de vencimiento.
 - Mover a Compras los gastos ya registrados que eran mercancía (3.3).
+
+## 15. F2c-1: el esquema
+
+Migración `20261222100000_purchases` (rama `f2c-1`, 22/12/2026), solo aditiva: no cambia ni borra ninguna fila. Ningún código escribe en las tablas nuevas hasta F2c-2. Despliegue: [runbook](despliegue-f2c-1.md).
+
+**Qué crea:** las 9 tablas de la sección 4, los enums `PurchaseStatus` y `SupplierItemSource`, y en `inventory_movements` las columnas `unitCost`, `costTotal`, `purchaseId` y `purchaseLineId` (nulas). Amplía 4 CHECK y 3 funciones, que siguen aceptando todo lo que ya aceptaban.
+
+**Lo que garantiza la base** (además de los CHECK de la sección 4):
+
+| Regla | Error |
+|---|---|
+| Una compra entra `REGISTERED`, con fecha válida (6.11) y con un proveedor activo de la misma cuenta. | `INVALID_PURCHASE_DATE`, `SUPPLIER_INACTIVE` |
+| Compras, líneas y equipos de una línea no se editan ni se borran. La compra solo pasa una vez a `VOIDED`, con sus tres campos; la línea recibe una vez sus tres valores de la anulación. | `PURCHASE_HISTORY_IMMUTABLE`, `PURCHASE_FINAL` |
+| Al confirmar la transacción, la compra cuadra: al menos una línea, Σ valores = subtotal, Σ flete repartido = flete. | `PURCHASE_TOTALS` |
+| Cada línea tiene entradas `PURCHASE` que suman su cantidad y su costo con flete; anulada, también salidas iguales. | `PURCHASE_LINE_STOCK` |
+| En `UNIT`: tantos equipos como unidades, posiciones 0 a q−1, una entrada por equipo con su costo y Σ costos = costo de la línea; el `purchaseCost` del equipo es su costo con flete. | `PURCHASE_LINE_UNITS`, `PURCHASE_UNIT_COST` |
+| No se añade una línea a una compra anulada ni una variante archivada. | `PURCHASE_FINAL`, `VARIANT_ARCHIVED` |
+| Lo pagado de cada compra o deuda inicial queda entre 0 y lo fiado; una anulada no tiene pagos netos. | `SUPPLIER_DEBT_NEGATIVE`, `PURCHASE_HAS_PAYMENTS` |
+| Las partes de un abono suman su monto y van al documento elegido; un reverso deshace cada parte una sola vez, con el mismo monto y método, y no se revierte un reverso. Abonos y partes son de solo inserción. | `SUPPLIER_PAYMENT_PARTS`, `SUPPLIER_PAYMENT_REVERSAL`, `INVALID_PAYMENT_DATE` |
+| Movimientos: `PURCHASE` lleva compra, línea y costo, y es `IN` o `OUT`; ningún otro origen lleva compra. El costo va solo en una entrada (de cualquier origen) o en la salida de una anulación, con `unitCost` = `costTotal ÷ cantidad` redondeado a la mitad hacia arriba. | CHECK `inventory_movements_purchase_check` y `_cost_check` |
+| Un equipo pasa de `AVAILABLE` a `WRITTEN_OFF` con `PURCHASE_VOIDED`, y esa acción no sirve para otra cosa. | `INVENTORY_UNIT_TRANSITION` |
+| Toda llave foránea incluye la cuenta (y el proveedor, en compras y abonos): nada apunta a otra cuenta. | — |
+
+**Lo que decidió la implementación:**
+
+- **Numeración:** `max(number) + 1` de la cuenta, bajo el bloqueo de la cuenta, con `(ownerId, number)` único. No hay tabla de contadores.
+- **La salida de una anulación sale de cualquier cubo**, porque la opción 1A cuenta los tres (C8). F2c-5 decide de cuál.
+- **Una deuda inicial tampoco se anula con pagos netos**, como la compra: primero se revierten sus abonos.
+- **Proveedor ↔ variante se borra con la variante** (`ON DELETE CASCADE`): I-12 permite borrar una variante sin historial, y esa relación no es historia.
+- **La validez de lo que el panel calcula** (el promedio, el reparto del flete, el precio de una variante sin precio) la prueba la API desde F2c-2. La base solo exige que los registros cuadren entre sí.
+
+**Ensayos:** `test:f2c-1-migration-postgres` (consulta previa antes y después, cada regla con sus casos inválidos, 3 equipos por 1.000.000 → 333.333, 333.333 y 333.334, 12 compras a la vez de una variante y una compra de 200 líneas); `test:s-3-migration-postgres` (privacidad); `test:account-lock-postgres` (bloqueos); `test:backup-postgres` (huella).
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

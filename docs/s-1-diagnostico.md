@@ -418,3 +418,18 @@ Migración `20261218100000_service_products_colleague`, aplicada en producción 
 **Equipos abandonados.** Desde que el dueño confirma el abandono, el equipo es del negocio, pase o no a inventario. Su IMEI ya no identifica algo del cliente, así que se aplica la regla de los equipos propios (11.4). Nombre, teléfono, falla, notas, fotos y contraseña se borran igual. Si el equipo pasó a inventario, su unidad tampoco cambia con «Anonimizar cliente», y el cierre de cuenta la anonimiza como a las demás.
 
 `test:s-3-migration-postgres`, `test:f4-6-migration-postgres` y `test:service-extras-postgres` lo comprueban con datos sembrados.
+
+### 11.8 Compras y proveedores (F2c-1)
+
+Migración `20261222100000_purchases`, en la rama `f2c-1`, **pendiente de que la aplique el dueño** ([runbook](despliegue-f2c-1.md), [contrato, 9](purchases-contract.md#9-privacidad-cierre-de-cuenta-y-copia-de-seguridad)). Un proveedor puede ser una persona natural.
+
+| Dato | Al cerrar la cuenta |
+| --- | --- |
+| `suppliers.name` y `"normalizedKey"` | `ANON-<id>` (`privacy_serial`: el nombre es único por cuenta) |
+| `suppliers.phone` y `note` | NULL |
+| `purchases`: `supplierNameSnapshot`, `invoiceReference`, `note`, `paidMethodNote` y `voidReason` | `ANON-<id corto>` |
+| `supplier_payments`: `methodNote`, `reference` y `reason` | `ANON-<id corto>` |
+| `supplier_opening_debts`: `note` y `voidReason` | `ANON-<id corto>` |
+| `purchase_operations` (recibos) | Se borran |
+
+Las tablas inmutables (`purchases`, `supplier_payments` y `supplier_opening_debts`) admiten el cambio en `privacy_update_ok`, y `purchase_operations` el borrado en `privacy_delete_ok`. Las líneas, los equipos de una línea, las partes de un abono y proveedor ↔ variante no guardan datos personales. «Anonimizar cliente» no aplica: un proveedor no es un cliente. `test:s-3-migration-postgres` lo comprueba con las compras del *fixture* (`purchase-fixture.ts`).

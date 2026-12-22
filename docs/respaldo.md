@@ -5,7 +5,7 @@ Copia automática de la base de producción en tu PC, con una prueba real de que
 | Script | Qué hace |
 | --- | --- |
 | `configurar.mjs` | Guarda la carpeta, el servidor y el usuario en `%APPDATA%\vitrinaya\respaldo.json`. Nunca contraseñas. |
-| `respaldar.mjs` | Hace la copia y anota su «huella»: ventas, total vendido, variantes, stock, clientes, órdenes de servicio, última migración y número de filas de cada tabla. |
+| `respaldar.mjs` | Hace la copia y anota su «huella»: ventas, total vendido, variantes, stock, clientes, órdenes de servicio, compras, total comprado y deuda con proveedores (desde F2c-1), última migración y número de filas de cada tabla. Las copias anteriores a F2c-1 no tienen esas tres cifras: `verificar` no las compara. |
 | `verificar.mjs` | Restaura la última copia en la base local `vitrinaya_restauracion` y compara la huella. |
 | `programar.ps1` | Crea las dos tareas en el Programador de tareas de Windows. |
 | `restaurar.mjs` | Emergencia: restaura una copia en una base nueva y vacía de otro proveedor. |

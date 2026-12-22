@@ -333,7 +333,7 @@ Implementado en F2a-2a (26/11/2026); el detalle, el inventario anterior y las pr
 | 1 | `pg_advisory_xact_lock(hashtext('account-money-v1'), hashtext(ownerId))` | El mismo (`accountClosureMoneyLock`) |
 | 2 | `users` `FOR SHARE`, rechazando una cuenta cerrada (`ACCOUNT_CLOSED`) | Pedidos `FOR UPDATE` en orden de `id` |
 | 3 | Otros bloqueos de asesoría por cuenta (`inventory-identity-v1`…) | Catálogos `FOR UPDATE` en orden de `id` |
-| 4 | Filas `FOR UPDATE`, por tipo y después por `id`: pedido → cliente → venta o deuda inicial → filas de gastos (plantilla, pago programado, gasto, categoría) → lote → artículos de inventario | `users` `FOR UPDATE` |
+| 4 | Filas `FOR UPDATE`, por tipo y después por `id`: pedido → cliente → venta o deuda inicial → reclamo de garantía (I-6) → orden de servicio (F4-1) → proveedor → compra → deuda inicial con un proveedor (F2c-1) → filas de gastos (plantilla, pago programado, gasto, categoría) → lote → artículos de inventario → unidades con IMEI (I-5a) | `users` `FOR UPDATE` |
 
 - **Por qué el bloqueo de asesoría va antes que `users`:** el cierre de cuenta no puede tomar `users` primero. El trigger `guard_closed_catalog_write` toma `users FOR SHARE` *después* de bloquear el pedido o el catálogo en la emisión de cotizaciones, los cambios de estado del pedido, la anonimización, los pedidos públicos y las ediciones de catálogo. Con `users FOR UPDATE` al principio del cierre, cualquiera de ellas lo trabaría. El bloqueo de asesoría es un punto común anterior a cualquier fila y no lo toma ningún trigger.
 - **Qué resuelve:** la conversión de pedidos (`users` → pedido) y el cierre (pedidos → catálogos → `users`) se serializan en el paso 1 y ya no se traban. Una operación que espera mientras se cierra la cuenta obtiene el bloqueo después y falla en el paso 2 con `ACCOUNT_CLOSED`, como antes.
@@ -476,6 +476,8 @@ Incorporadas el 26/11/2026. Prevalecen sobre cualquier texto anterior.
 - Ventas, gastos e inventario entre sí no se trababan: no comparten tipos de fila salvo los artículos, que siempre se bloquean en orden de `id`.
 
 **Después de F2a-2a:** los mismos pasos de la [sección 8](#orden-de-bloqueo-único-corrección-a). Las operaciones de la tabla anterior que mueven dinero o existencias (ventas salvo borradores, conversión, gastos, movimientos y lotes de inventario) empiezan por `lockAccountForMoney`. El cierre empieza por `accountClosureMoneyLock` y después sigue igual. Las demás no cambian.
+
+**Compras (F2c-1, 22/12/2026):** registrar, anular, abonar, revertir un abono y la deuda inicial con un proveedor siguen este orden: `lockAccountForMoney` → `inventory-identity-v1` (solo al registrar equipos con IMEI) → recibo de `purchase_operations` → proveedor → compra → deuda inicial del proveedor → artículos de inventario por `id` → unidades. Lo comprueba `test:account-lock-postgres` (compra contra venta y cierre de cuenta). Detalle: [contrato de Compras, 8](purchases-contract.md#8-concurrencia-idempotencia-y-bloqueos).
 
 **Más lento:** dentro de **una misma cuenta**, las operaciones de dinero y existencias ya no corren en paralelo entre sí. Una venta y un gasto, dos ventas de artículos distintos, o una venta y un movimiento de inventario esperan su turno. Antes solo se serializaban los gastos entre sí y las ventas que compartían artículo. Cada operación dura milisegundos, así que la espera es del mismo orden. Las cuentas distintas no se esperan entre sí, y las lecturas y los borradores no esperan.
 
