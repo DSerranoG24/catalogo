@@ -345,7 +345,7 @@ test("I-8b quick creation: 1 to 100 rows since I-9 (101 with its own message), s
   } finally { await api.close(); }
 });
 
-test("I-10b: the quick creation takes models per row and for all of them; up to 10 with its own message; omitted stays omitted", async () => {
+test("I-10b: the quick creation takes models per row and for all of them; up to 30 (I-14) with its own message; omitted stays omitted", async () => {
   const { repository, calls } = strictRepository({
     quickCreateProduct: () => { throw new InventoryV2Error("MODEL_NOT_FOUND", { modelIds: [itemA] }); },
     addVariants: () => { throw new InventoryV2Error("DEVICE_RETIRED", { modelIds: [itemA] }); },
@@ -354,11 +354,17 @@ test("I-10b: the quick creation takes models per row and for all of them; up to 
   const api = await serve(repository);
   const row = { sku: "FOR-1", attributes: [{ name: "Modelo", value: "A36" }] }, named = { brandName: "  Samsung ", modelName: "Galaxy  A37" };
   try {
-    const many = Array.from({ length: 11 }, (_, index) => ({ brandName: "Samsung", modelName: `A${index}` }));
+    // I-14: 30 models per variant (10 before); 30 go through to the repository, 31 are refused before it.
+    const thirty = Array.from({ length: 30 }, (_, index) => ({ brandName: "Samsung", modelName: `A${index}` })), many = [...thirty, { brandName: "Samsung", modelName: "A30" }];
+    for (const body of [{ variants: [{ ...row, compatibleModels: thirty }] }, { variants: [row], compatibleModelsForAll: thirty }]) {
+      const reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, ...body });
+      assert.deepEqual([reply.status, reply.body?.error], [404, "MODEL_NOT_FOUND"], "30 reach the repository");
+    }
+    assert.equal(calls.length, 2); calls.length = 0;
     for (const body of [{ variants: [{ ...row, compatibleModels: many }] }, { variants: [row], compatibleModelsForAll: many }]) for (const path of ["/products/quick", `/products/${productId}/variants/bulk`]) {
       const reply = await api.call(path, "POST", { ...op(), ...(path.endsWith("quick") ? { product: { name: "Forro" } } : {}), ...body });
-      assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "MODEL_LIMIT", 10]);
-      assert.match(String(reply.body?.message), /hasta 10 modelos.*contando los que van para todas/);
+      assert.deepEqual([reply.status, reply.body?.error, reply.body?.max], [400, "MODEL_LIMIT", 30]);
+      assert.match(String(reply.body?.message), /^Máximo 30 modelos por variante.*contando los que van para todas/);
     }
     for (const models of [[], [{ modelId: "x" }], [{ brandName: "", modelName: "A37" }], [{ modelName: "A37" }], [{ modelId: itemA, brandName: "Samsung" }], "A37"]) {
       const reply = await api.call("/products/quick", "POST", { ...op(), product: { name: "Forro" }, variants: [{ ...row, compatibleModels: models }] });
@@ -514,7 +520,7 @@ test("I-12: the variants that are already of a model, the compatibilities with t
   });
   const api = await serve(repository);
   try {
-    for (const bad of [{ itemIds: [], models: [{ modelId }] }, { itemIds: [itemA], models: [] }, { itemIds: [itemA, itemA], models: [{ modelId }] }, { itemIds: [itemA], models: [{ modelId }], ownerId: owner }, { itemIds: [itemA], models: Array.from({ length: 11 }, () => ({ modelId })) }])
+    for (const bad of [{ itemIds: [], models: [{ modelId }] }, { itemIds: [itemA], models: [] }, { itemIds: [itemA, itemA], models: [{ modelId }] }, { itemIds: [itemA], models: [{ modelId }], ownerId: owner }, { itemIds: [itemA], models: Array.from({ length: 31 }, () => ({ modelId })) }])
       assert.equal((await api.call("/compatibilities/own-model-check", "POST", bad)).status, 400, JSON.stringify(bad));
     assert.equal(calls.length, 0);
     let reply = await api.call("/compatibilities/own-model-check", "POST", { itemIds: [itemA, itemB], models: [{ modelId }, { brandName: "Apple", modelName: "IP 14 Pro" }] });

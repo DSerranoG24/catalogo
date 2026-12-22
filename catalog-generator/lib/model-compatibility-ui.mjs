@@ -45,7 +45,7 @@ export const filterRows = (rows, productId, categoryId) => rows.filter(row => (!
 
 /**
  * What adding these models does to a variant: the ones it already has (confirmed: a «sin confirmar» one is confirmed by adding it) are not
- * sent; if the rest would pass 10, the whole variant stays out.
+ * sent; if the rest would pass MODELS_MAX (30), the whole variant stays out.
  */
 export function rowState(row, models, own = null) {
   const has = key => row.models.find(model => model.modelId === key);
@@ -102,7 +102,7 @@ export function makeOwnModelPlan({ base, account, models }) {
   const plan = makePlan({ base, account, source: "su propio modelo", summary: { models: models.map(entry => ({ model: { model: { modelId: entry.modelId }, label: entry.label }, rows: entry.rows, already: 0 })), overLimit: [] } });
   return { ...plan, version: 2 };
 }
-export const overLimitText = (count, past = false) => `${past ? some(count, "variante quedó", "variantes quedaron") : some(count, "variante queda", "variantes quedan")} fuera: con esto ${count === 1 ? "pasaría" : "pasarían"} de ${MODELS_MAX} modelos en «También sirve para».`;
+export const overLimitText = (count, past = false) => `${past ? some(count, "variante quedó", "variantes quedaron") : some(count, "variante queda", "variantes quedan")} fuera: con esto ${count === 1 ? "pasaría" : "pasarían"} de ${MODELS_MAX} modelos en «También sirve para». Máximo ${MODELS_MAX} modelos por variante.`;
 
 /**
  * The key of each batch comes from one key for the whole action: the same batch always sends the same one, also after reloading, so a batch

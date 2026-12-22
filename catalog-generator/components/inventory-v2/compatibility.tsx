@@ -7,6 +7,7 @@ import { Sheet } from "@/components/expenses/Sheet";
 import { COMPATIBILITY_MAX, addedText, confirmedText, storeNote, createBody, historyText, limitText, modelLabel, parseCompatibilityAdd, parseCompatibilityHistory, parseDeviceSuggest, suggestionOptions,
   type CompatibilityHistoryItem, type DeviceSuggest, type PickedModelInput } from "@/lib/item-compatibilities-ui.mjs";
 import { inventoryFailure, variantLabel, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
+import { MODELS_MAX } from "@/lib/quick-models-ui.mjs";
 import { field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 
 // Inventario I-10 (docs/inventory-v2-contract.md, 9.15): «También sirve para». The owner never sees statuses nor evidences.
@@ -102,6 +103,9 @@ export function AlsoFits({ product, variant, command, onSaved }: { product: Prod
   const archived = product.status === "ARCHIVED", busy = Boolean(command.busy);
   const name = variantLabel(variant, product);
   const ownFailure = command.failure?.code === "COMPATIBILITY_OWN_MODEL" && command.failure.command.action === "compatibilityAdd" && command.failure.command.resourceId === variant.id ? command.failure : null;
+  // I-14: at most MODELS_MAX (30) per variant, as the API: with that many, the field gives way to how to go on; one more from a stale ficha is refused next to it.
+  const full = variant.compatibleModels.length >= MODELS_MAX;
+  const fullFailure = command.failure?.code === "VARIANT_MODELS_FULL" && command.failure.command.action === "compatibilityAdd" && command.failure.command.resourceId === variant.id ? command.failure : null;
   function add(picked: PickedModel) {
     void command.send({ action: "compatibilityAdd", resourceId: variant.id, path: "/inventory/compatibilities", label: "Agregando modelo…", body: { itemIds: [variant.id], model: picked.model } },
       reply => onSaved(addedText(parseCompatibilityAdd(reply), picked.label)));
@@ -131,7 +135,9 @@ export function AlsoFits({ product, variant, command, onSaved }: { product: Prod
       </li>; })}</ul>
       : <p className="text-sm text-[var(--vy-text-muted)]">Agrega otros modelos en los que sirve: {product.internalUse ? "aparecerá cuando los busques en Repuestos y en las órdenes de esos equipos." : "aparecerá cuando los busquen en Inventario, en Vender y en tu tienda."}</p>}
     {variant.compatibleModels.length > 0 && <p data-store-note className="text-xs text-[var(--vy-text-muted)]">{storeNote(variant.compatibleModels)}</p>}
-    {!archived && <AddModelField id={`add-model-${variant.id}`} existingIds={variant.compatibleModels.map(model => model.modelId)} disabled={busy} onPick={add} />}
+    {!archived && (full ? <p data-models-full className="text-sm font-semibold text-[#93370D]">Máximo {MODELS_MAX} modelos por variante. Esta ya tiene {variant.compatibleModels.length}: quita uno para agregar otro.</p>
+      : <AddModelField id={`add-model-${variant.id}`} existingIds={variant.compatibleModels.map(model => model.modelId)} disabled={busy} onPick={add} />)}
+    {fullFailure && <p role="alert" data-models-full-failure className="text-sm font-semibold text-[#B42318]">{fullFailure.title}. {fullFailure.detail}</p>}
     {/* I-12: the refusal also next to the field, where the model was written (the ficha says it at the top too). */}
     {ownFailure && <p role="alert" data-own-model-failure className="text-sm font-semibold text-[#B42318]">{ownFailure.title}. {ownFailure.detail}</p>}
   </section>;

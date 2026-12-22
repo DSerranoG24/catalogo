@@ -176,6 +176,9 @@ function mutate(method, url, body) {
     return writeOnce(body, () => {
       const variants = body.itemIds.map(owned);
       let model = body.model.modelId ? models.find(x => x.id === body.model.modelId) : models.find(x => normalize(x.brand) === normalize(body.model.brandName) && normalize(x.name) === normalize(body.model.modelName));
+      // I-14: as the API, from the ficha a variant with 30 models refuses one more and nothing is written.
+      const full = body.skipOverLimit ? [] : variants.filter(v => { const has = activeCompat(v); return has.length >= 30 && !has.some(x => x.id === model?.id); });
+      if (full.length) throw new Fail(409, "VARIANT_MODELS_FULL", { max: 30, itemIds: full.map(v => v.id) });
       const created = { brand: false, model: false };
       if (!model) { created.brand = !models.some(x => normalize(x.brand) === normalize(body.model.brandName)); model = { id: randomUUID(), name: body.model.modelName, alias: "", brand: body.model.brandName }; models.push(model); created.model = true; }
       let added = 0, alreadyThere = 0;
@@ -1200,6 +1203,23 @@ try {
       await click(button("Quitar"), "quitar selección");
       await fill("#inventory-search", " ");
       checks.push(`I-10 at ${tag} px: «También sirve para» in the ficha: «Agregar modelo» offers the account's iPhone 14 (added, chip with ×), «Crear "Samsung ${newName}"» with the brand on one line (created and added), × takes iPhone 14 out; «Historial» lists the three steps; «Agregar compatibilidad» for the 3 selected variants is one operation (2 added, 1 already had it); searching «${short}» shows «Sirve para ${newName}» on the forro A36; the list's selection opens the same dialog; no statuses nor evidences on screen`);
+      // I-14: 30 models per variant in the ficha too. With 29, the 30th goes in and the field gives way to «Máximo 30 modelos por variante»; a ficha
+      // that is behind (29 here, 30 in the API) gets the API's refusal next to the field, and nothing changes.
+      const crowded = item(a36, `FA36-${tag}-Lleno`, { attributes: [{ name: "Color", value: "Lleno" }], price: "25000", cost: "9000", stock: 1 });
+      const extra = Array.from({ length: 31 }, (_, n) => { const model = { id: randomUUID(), name: `Lleno ${tag} M${n}`, alias: "", brand: "Motorola" }; models.push(model); return model; });
+      for (const model of extra.slice(0, 29)) compat.push({ itemId: crowded.id, modelId: model.id, status: "VERIFIED" });
+      await go(`/dashboard/inventario?producto=${a36.id}&variante=${crowded.id}`); await tab("Ficha"); await waitFor(inPanel(`[data-also-fits="${crowded.id}"]`), "ficha con 29 modelos");
+      await fill(`#add-model-${crowded.id}`, `Lleno ${tag} M29`); await pick(`[data-model-option="${extra[29].id}"]`, "el modelo 30");
+      await waitFor(inPanel(`[data-model-chip="${extra[29].id}"]`), "chip del modelo 30");
+      await waitFor(`(${panel}.querySelector('[data-models-full]')?.textContent??"")==="Máximo 30 modelos por variante. Esta ya tiene 30: quita uno para agregar otro."&&!document.querySelector('#add-model-${crowded.id}')`, "aviso del tope en lugar del campo");
+      await evaluate(`${panel}.querySelector('[data-models-full]').scrollIntoView({block:"center"})`); if (width === 375) await noOverflow("375 px models full"); await shot(`${tag}-tope-ficha`);
+      await click(inPanel(`[data-remove-model="${extra[0].id}"]`), "Quitar uno"); await waitFor(`Boolean(document.querySelector('#add-model-${crowded.id}'))`, "el campo vuelve con 29");
+      compat.push({ itemId: crowded.id, modelId: extra[30].id, status: "VERIFIED" }); // another tab added one meanwhile: 30 in the API
+      await fill(`#add-model-${crowded.id}`, `Lleno ${tag} M0`); await pick(`[data-model-option="${extra[0].id}"]`, "el modelo 31");
+      await waitFor(`(${panel}.querySelector('[data-models-full-failure]')?.textContent??"").includes("Máximo 30 modelos por variante. Esta variante ya tiene 30 en «También sirve para»: quita uno antes de agregar otro.")`, "rechazo del modelo 31");
+      assert.equal(compat.filter(c => c.itemId === crowded.id && c.status === "VERIFIED").length, 30, "nothing written");
+      await shot(`${tag}-tope-ficha-rechazo`);
+      checks.push(`I-14 at ${tag} px: in the ficha the 30th model goes in, then «Máximo 30 modelos por variante» replaces the field; a ficha behind the API gets its refusal next to the field`);
     }
     // 12f. I-10b (contract 9.16): the models while creating, at 1440 and 375 px: typed in a row, the common field, a pasted column, the
     // brand that is missing, the summary and one POST; then «A37» finds the new variants.
@@ -1242,17 +1262,17 @@ try {
       assert.equal(await summaryOf(), `También sirve para: 5 compatibilidades con 3 modelos. Modelo nuevo: Samsung S${n}.`);
       await evaluate(`document.querySelector('[data-common-values]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-para-todas`);
-      // More than 10 models per variant, counting the common ones: said under the field and in each row over it; nothing can be saved.
+      // More than 30 models per variant (10 before I-14), counting the common ones: said under the field and in each row over it; nothing can be saved.
       // Once they are checked (until then a chip may change its key under the click), and one at a time.
-      const dropModels = async (field, button) => { await waitFor(`!document.querySelector('[data-models-field="${field}"] [data-state="checking"]')`, "modelos comprobados"); for (let i = 0; i < 9; i++) { const count = await evaluate(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length`);
+      const dropModels = async (field, button) => { await waitFor(`!document.querySelector('[data-models-field="${field}"] [data-state="checking"]')`, "modelos comprobados"); for (let i = 0; i < 29; i++) { const count = await evaluate(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length`);
         await click(`document.querySelector('[data-models-field="${field}"] ${button}')`, "quitar"); await waitFor(`document.querySelectorAll('[data-models-field="${field}"] [data-drop-model]').length===${count - 1}`, "modelo quitado"); } };
-      await paste("#list-1-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
-      await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Son 11 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 1.")&&!document.querySelector('[data-list-errors="0"]')`, "tope en la fila");
+      await paste("#list-1-models", Array.from({ length: 29 }, (_, i) => `Tope M${i}`).join(", "));
+      await waitFor(`(document.querySelector('[data-list-errors="1"]')?.innerText??"").includes("Máximo 30 modelos por variante: son 31, contando los que van para todas. Quita 1.")&&!document.querySelector('[data-list-errors="0"]')`, "tope en la fila");
       await evaluate(`document.querySelector('[data-list-row="1"]').scrollIntoView({block:"center"})`);
       await shot(`${tag}-tope-de-modelos`);
       await dropModels("list-1-models", "[data-drop-model]");
-      await paste("#common-models", Array.from({ length: 9 }, (_, i) => `Tope M${i}`).join(", "));
-      await waitFor(`document.querySelector('[data-for-all-problem]')?.innerText==="Son 11 modelos y el máximo es 10 por variante: quita 1."`, "tope en el campo común");
+      await paste("#common-models", Array.from({ length: 29 }, (_, i) => `Tope M${i}`).join(", "));
+      await waitFor(`document.querySelector('[data-for-all-problem]')?.innerText==="Máximo 30 modelos por variante: son 31. Quita 1."`, "tope en el campo común");
       await dropModels("common-models", "li:last-child [data-drop-model]");
       await waitFor(`!document.querySelector('[data-for-all-problem]')&&document.querySelectorAll('[data-models-field="common-models"] [data-form-model]').length===2`, "campo común como antes");
       // Pasted from Excel: name, stock and models separated by comma. The columns are asked as in I-9.

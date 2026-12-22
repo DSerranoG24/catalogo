@@ -1000,8 +1000,8 @@ Cuando se envía alguno, la respuesta añade `compatibilities`: `added` (filas c
 - **Verificadas por el dueño**, igual que en I-10: `VERIFIED`, `SELLER_TEST`, la misma nota y los mismos eventos (`SET`, `COMPATIBILITY`, `BRAND`, `BRAND_NAME`, `MODEL`, `MODEL_NAME`). El «Historial» de la ficha las muestra.
 - **Sin duplicar.** Un modelo repetido en la fila y en el campo común cuenta una vez. Una marca o un modelo por nombre se reutiliza si ya existe un nombre o alias igual, **sin distinguir mayúsculas, tildes ni espacios repetidos** (`deviceNameFold`). Los signos sí cuentan: «S20» y «S20+» son modelos distintos. La clave de la base (`normalizedKey`) sí distingue tildes y no cambia; la comparación se hace en la API, bajo el bloqueo `compatibility-v1`. Vale también para «Agregar modelo» de la ficha y para las sugerencias de I-10.
 - **Bloqueos:** con modelos, `money-group`: dinero de la cuenta → identidad → `compatibility-v1`, en el orden de [Agents.md](../Agents.md). Sin modelos, `money`, como antes. No hay bloqueos nuevos.
-- **Topes:** 100 variantes por operación (sin cambios) y **10 modelos por variante**, contando los comunes (`MODEL_LIMIT`; decisión del dueño del 14/12/2026). «También sirve para» de la ficha no tiene tope: ahí se agrega un modelo por operación. El cuerpo admite 512 kB (antes 256).
-- **Errores:** 400 `MODEL_LIMIT` (`max: 10`, sin crear nada); 404 `MODEL_NOT_FOUND` (también de otra cuenta) y 409 `DEVICE_RETIRED`, los dos con `modelIds` cuando se conocen, para marcar el chip.
+- **Topes:** 100 variantes por operación (sin cambios) y **10 modelos por variante**, contando los comunes (`MODEL_LIMIT`; decisión del dueño del 14/12/2026). «También sirve para» de la ficha no tiene tope: ahí se agrega un modelo por operación. El cuerpo admite 512 kB (antes 256). **Desde I-14: 30 modelos por variante, también en la ficha, y 1,5 MB** ([9.22](#922-i-14-hasta-30-modelos-por-variante-también-en-la-ficha)).
+- **Errores:** 400 `MODEL_LIMIT` (`max: 10`, 30 desde I-14, sin crear nada); 404 `MODEL_NOT_FOUND` (también de otra cuenta) y 409 `DEVICE_RETIRED`, los dos con `modelIds` cuando se conocen, para marcar el chip.
 - **`POST /inventory/device-models/resolve`** (nueva, lectura): `names` (1 a 200) → `rows[]` con `name`, `model` (el de la cuenta, o `null`) y `proposal` (`brand`, `model`, `brandExists`). Reconoce «marca + nombre o alias», o solo el nombre si un único modelo lo tiene. El panel la usa para lo pegado y para los modelos nuevos.
 - **`searchKey`:** lo recalcula la base. Los conjuntos se insertan retirados y se activan al final de la misma transacción: así el trigger reescribe cada variante una vez, no una por modelo (con 3000 compatibilidades, antes de bajar el tope, pasó de unos 20 s a unos 9,5 s). Nadie ve el estado intermedio.
 - **Eventos** de las escrituras de Inventario v2: se insertan en lotes de 500, no uno por uno.
@@ -1019,7 +1019,7 @@ Cuando se envía alguno, la respuesta añade `compatibilities`: `added` (filas c
   - cuatro: Código, Stock y También sirve para.
   - Elegir para una columna lo que ya es otra las intercambia.
 - **Una palabra sola que la cuenta no tiene («X6»)** queda como «falta la marca» y la fila se marca hasta que se escriba.
-- **Tope de 10 por variante:** al pasarse, la fila dice «Son 12 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 2.», y el campo común lo dice debajo si se pasa solo. No se envía nada.
+- **Tope de 10 por variante (30 desde I-14, con «Máximo 30 modelos por variante» ([9.22](#922-i-14-hasta-30-modelos-por-variante-también-en-la-ficha))):** al pasarse, la fila dice «Son 12 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 2.», y el campo común lo dice debajo si se pasa solo. No se envía nada.
 - **Resumen antes de guardar:** «También sirve para: 14 compatibilidades con 5 modelos. 3 modelos nuevos: …». Si no se pudo consultar la lista de modelos, lo dice y recuerda que al guardar no se duplica ninguno.
 
 #### Despliegue simultáneo
@@ -1070,7 +1070,7 @@ Solo entran productos activos por cantidad (confirmado por el dueño). Los celul
 | `POST /inventory/compatibilities` (la de I-10) | nuevo campo opcional `skipOverLimit: true` | añade `overLimit[]` (ids que no se tocaron) | los de I-10 |
 
 - La lectura no escribe nada: un modelo que la cuenta no tiene se busca por su nombre, sin crearlo. La base preselecciona con `searchKey` y la regla decide en la API.
-- **`skipOverLimit`:** una variante que pasaría de 10 modelos queda como estaba y vuelve en `overLimit`. Se comprueba bajo el bloqueo `compatibility-v1`, no solo en el panel. Sin el campo, el cuerpo, su hash y la respuesta son los de I-10 (la ficha sigue sin tope).
+- **`skipOverLimit`:** una variante que pasaría de 10 modelos (30 desde I-14 ([9.22](#922-i-14-hasta-30-modelos-por-variante-también-en-la-ficha))) queda como estaba y vuelve en `overLimit`. Se comprueba bajo el bloqueo `compatibility-v1`, no solo en el panel. Sin el campo, el cuerpo, su hash y la respuesta son los de I-10 (la ficha sigue sin tope; desde I-14 la ficha rechaza el modelo 31 con `VARIANT_MODELS_FULL`).
 - Una variante ajena o borrada: 404 `VARIANT_NOT_FOUND` y no cambia nada de ese lote.
 
 #### Pantalla
@@ -1149,7 +1149,7 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 | Precio, Costo | Versión 1 de los términos | Versión nueva de los términos |
 | Stock mínimo | Se guarda | Se actualiza |
 | Stock inicial / Entrada | Entrada con su movimiento | Entrada: se suma, nunca reemplaza |
-| También sirve para | Hasta 10 modelos, verificados | Se agregan; no se quita ninguno |
+| También sirve para | Hasta 10 modelos, verificados (30 desde I-14) | Se agregan; no se quita ninguno |
 
 «Exportar mi inventario» usa el mismo formato y añade «Stock actual», solo informativa: al subir el archivo no se lee. Exporta los productos activos de la cuenta; si pasan de 2.000 variantes son varios archivos. Nunca lleva datos de clientes ni de otra cuenta.
 
@@ -1294,6 +1294,50 @@ El dueño fijó la regla y la migración el 18/12/2026. Runbook: [despliegue-i-1
 - **API nueva y panel anterior:** el panel anterior no ve las archivadas, porque `variants` solo trae las activas, ni tiene el botón. Si una venta o un movimiento la usa, recibe 409 `VARIANT_ARCHIVED` con el mensaje en español en `message`. Ventas y la conversión de pedidos muestran el genérico «No se pudo completar la acción…».
 - **Panel nuevo y API anterior:** la ficha no trae `archivedVariants`, así que el panel no muestra «Quitar variante» ni «Variantes quitadas». Si la vista previa respondiera 404 sin código, el diálogo dice «Esta acción todavía no está disponible…».
 - **API anterior con la base migrada** (`rehearse:previous-api`): no lee ni escribe las columnas nuevas, y toda variante está activa.
+
+### 9.22 I-14: hasta 30 modelos por variante, también en la ficha
+
+Rama `i-14` (22/12/2026), **sin migración**. Corrige el fallo de producción «no se pueden poner más de 10 compatibilidades a una variante».
+
+**Dónde estaba el 10.** Solo en el código; la base no cuenta compatibilidades por variante (`item_compatibilities` y `compatibility_sets` no tienen ni restricción ni trigger que las cuente, y `searchKey` es `TEXT` sin índice ni largo máximo):
+- API: `VARIANT_MODELS_MAX = 10` en `catalog-api/src/services/item-compatibilities.ts`, puesto en I-10b por decisión del dueño del 14/12/2026 (9.16) para el alta rápida y «Agregar variantes». Lo usan:
+  - el esquema de `compatibleModels` (`src/schemas/inventory-v2.schema.ts`);
+  - la ruta del alta rápida, antes de leer el cuerpo (`src/routes/inventory-v2.routes.ts`);
+  - el alta en el repositorio y las variantes de un Excel (`addModelsToVariants`), en `src/repositories/item-compatibilities.repository.ts`;
+  - «Compatibilidades por modelo» (`skipOverLimit`, I-10c, 9.17), en el mismo repositorio;
+  - el plan del Excel (`src/services/inventory-import-plan.ts`, I-11, 9.19).
+- Además, `POST /inventory/compatibilities/own-model-check` aceptaba como mucho 10 modelos (`max(10)` en el esquema): ahora usa el mismo tope.
+- Panel: `MODELS_MAX = 10` en `catalog-generator/lib/quick-models-ui.mjs` (alta rápida, «Agregar variantes» y «Compatibilidades por modelo»), el texto de `MODEL_LIMIT` en `lib/inventory-v2-ui.mjs` y un «el máximo es 10» escrito a mano en `ModelCompatibilityPage.tsx`.
+- El Excel del panel no tenía tope propio: lo decide la API.
+- La ficha («También sirve para» y «Agregar compatibilidad») no tenía tope.
+
+**Lo que cambia:**
+- **30 modelos por variante** en el alta rápida, «Agregar variantes», Excel y «Compatibilidades por modelo», contando los que ya tiene y los comunes. Una sola constante en la API (`VARIANT_MODELS_MAX`) y otra en el panel (`MODELS_MAX`).
+- **La ficha también tiene tope** (decisión del dueño del 22/12/2026). `POST /inventory/compatibilities` sin `skipOverLimit` responde 409 `VARIANT_MODELS_FULL` (`max: 30` e `itemIds`: las variantes llenas) si una variante elegida ya tiene 30 modelos y el modelo no es uno de ellos. Se comprueba bajo el mismo bloqueo, antes de escribir: no se crea nada, ni el modelo nuevo. Confirmar uno «sin confirmar» no cuenta como otro. En la ficha, con 30 modelos el campo «Agregar modelo» se cambia por «Máximo 30 modelos por variante. Esta ya tiene 30: quita uno para agregar otro.». Si la ficha está atrasada, el rechazo de la API se muestra junto al campo.
+- **Mensajes:** todos empiezan por «Máximo 30 modelos por variante». Alta rápida: «Máximo 30 modelos por variante: son 31, contando los que van para todas. Quita 1.». Excel: «quedaría con 31 modelos en «También sirve para». Máximo 30 modelos por variante». Por modelo: «… pasaría de 30 modelos en «También sirve para». Máximo 30 modelos por variante.».
+- **Cuerpo del alta rápida:** 1,5 MB en la API (antes 512 kB), para 100 filas de 30 modelos con nombres largos. El proxy del panel sigue en 64 kB (nota de T-3): con modelos que ya existen va el id, y unas 40 filas de 30 modelos caben.
+
+**Tiempo medido** (PostgreSQL 17 local, HTTP incluido):
+- el alta rápida de 100 variantes con 30 modelos (3.000 compatibilidades, 303 modelos nuevos) tarda **9,5 s** (4,6 s con 10);
+- una parte de Excel de 200 filas con 30 modelos cada una (6.000 compatibilidades) tarda **14,4 s**.
+
+Las dos transacciones tienen 30 s de límite. En producción, con la base por red, una parte así de llena puede acercarse a ese límite.
+
+**Despliegue simultáneo:**
+- **API nueva y panel anterior:** el panel anterior sigue frenando en 10 en el alta rápida, Excel no cambia (lo decide la API) y por modelo deja fuera a las de 10. En la ficha, el modelo 31 recibe `VARIANT_MODELS_FULL`, que el panel anterior no conoce: dice «No se pudo completar la acción. Revisa los datos e intenta de nuevo.» y no escribe nada. Como el despliegue es simultáneo, solo lo vería una pestaña abierta desde antes.
+- **Panel nuevo y API anterior:** el panel deja escribir hasta 30 y la API anterior responde `MODEL_LIMIT` con `max: 10`; el panel lee `max` y dice «Máximo 10 modelos por variante».
+
+**Pruebas:**
+- API, unitarias:
+  - `inventory-v2.routes.test.ts`: 30 llegan al repositorio, 31 dan `MODEL_LIMIT` con su mensaje;
+  - `inventory-import.test.ts`: 30 se aceptan y 31 se rechazan, contando el que ya tiene.
+- API, PostgreSQL:
+  - `test:simple-compatibilities-postgres`: ficha 30 sí y 31 no, también junto a otra variante, sin escribir nada; por modelo, la llena queda fuera; 100 × 30 en el alta rápida;
+  - `test:inventory-import-postgres`: Excel con 30 sí, 31 no, uno más a una variante con 30 no, y la parte de 200 × 30.
+- Panel:
+  - `verify-item-compatibilities-ui.mjs` y `verify-model-compatibility-ui.mjs` (30 y 31, y los textos);
+  - `test:inventory-browser`: el alta rápida con 31; en la ficha, el modelo 30 entra, el aviso reemplaza al campo y el rechazo de la API se ve junto al campo;
+  - `test:model-compatibility-browser`: la variante con 30 queda fuera.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

@@ -347,7 +347,7 @@ function changesOf(row: Parsed, groupKind: InventoryKind, part: boolean, state: 
         error(row, "models", "OWN_MODEL", `«${model.label}»: esta variante ya es de ese modelo; no hace falta agregarlo`);
     }
   }
-  if (plan.models.length && total > VARIANT_MODELS_MAX) error(row, "models", "MODEL_LIMIT", `quedaría con ${total} modelos en «También sirve para» y el máximo es ${VARIANT_MODELS_MAX}`);
+  if (plan.models.length && total > VARIANT_MODELS_MAX) error(row, "models", "MODEL_LIMIT", `quedaría con ${total} modelos en «También sirve para». Máximo ${VARIANT_MODELS_MAX} modelos por variante`);
   // Notes that do not stop the row.
   if (plan.price && item?.offerPrice && BigInt(plan.price.after) <= BigInt(item.offerPrice)) warning(row, "price", "OFFER_PAUSED", `el precio baja a ${pesos(plan.price.after)} y pausa la oferta de ${pesos(item.offerPrice)}`);
   if (!part && price !== null && cost !== null && (plan.price || plan.cost || plan.entry) && BigInt(cost) > BigInt(price)) warning(row, "cost", "COST_ABOVE_PRICE", `el costo (${pesos(cost)}) es mayor que el precio (${pesos(price)})`);

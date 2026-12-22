@@ -6,7 +6,7 @@ import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
 
 // Inventario I-10c (docs/inventory-v2-contract.md, 9.17): «Compatibilidades por modelo» in a real browser through the Next proxy, with the API
 // simulated on loopback. The whole flow at 1440 and 375 px: the model, the list with a product and two variants unticked, the filters, the
-// new model, the limit of 10, the summary and the result; then 250 variants in 3 batches with a reply lost, a reload and «Continuar».
+// new model, the limit of 30 (10 before I-14), the summary and the result; then 250 variants in 3 batches with a reply lost, a reload and «Continuar».
 // The rule that says which variants are of a model is checked in the API (model-match.test.ts). Screenshots: COMPAT_SCREENSHOTS=<folder outside the repo>.
 const checks = [], writes = [], unknown = [], receipts = new Map();
 let models, variants, dropNext = false, gone = null;
@@ -14,7 +14,7 @@ const forros = { id: randomUUID(), name: "Forros" }, vidrios = { id: randomUUID(
 const addModel = (brand, name) => { const model = { modelId: randomUUID(), name, brand }; models.push(model); return model; };
 function seed(many) {
   models = []; variants = []; receipts.clear(); writes.length = 0;
-  const a36 = addModel("Samsung", "A36"), a56 = addModel("Samsung", "A56"), others = Array.from({ length: 10 }, (_, n) => addModel("Motorola", `G${n}`));
+  const a36 = addModel("Samsung", "A36"), a56 = addModel("Samsung", "A56"), others = Array.from({ length: 30 }, (_, n) => addModel("Motorola", `G${n}`));
   const product = (name, category, values, fits = () => []) => { const id = randomUUID(); values.forEach((value, n) => variants.push({ id: randomUUID(), name: `${name} · ${value}`, sku: `${name.replace(/[^A-Za-z]/g, "").slice(0, 6).toUpperCase()}-${n}`, stock: 3,
     attributes: [{ name: "Modelo", value }], product: { id, name }, category, reasons: /A36 5G/i.test(value) ? ["NAME_5G"] : /A ?36/i.test(value) ? ["NAME"] : [], fits: fits(value, n) })); };
   if (many) for (let n = 0; n < 5; n++) product(`Forro diseño ${n + 1}`, forros, Array.from({ length: 50 }, (_, at) => `A36 Color ${at + 1}`));
@@ -67,7 +67,7 @@ function apply(body) {
   let model = body.model.modelId ? models.find(row => row.modelId === body.model.modelId) : models.find(row => row.brand === body.model.brandName && row.name === body.model.modelName); const created = !model;
   model ??= addModel(body.model.brandName, body.model.modelName);
   let added = 0, alreadyThere = 0; const overLimit = [];
-  for (const id of body.itemIds) { const v = variants.find(row => row.id === id); if (v.fits.some(fit => fit.modelId === model.modelId)) alreadyThere++; else if (v.fits.length >= 10) overLimit.push(id); else { v.fits.push(model); added++; } }
+  for (const id of body.itemIds) { const v = variants.find(row => row.id === id); if (v.fits.some(fit => fit.modelId === model.modelId)) alreadyThere++; else if (v.fits.length >= 30) overLimit.push(id); else { v.fits.push(model); added++; } }
   const result = { model: view(model), created: { brand: false, model: created }, added, alreadyThere, overLimit, variants: [] }; receipts.set(body.operationId, { hash, result });
   return { result, idempotent: false };
 }
@@ -127,10 +127,10 @@ try {
       await choose("[data-filter-category]", "Sin categoría"); await waitFor("document.querySelectorAll('[data-candidate]').length===1", "sin categoría"); await choose("[data-filter-category]", "Todas"); await choose("[data-filter-product]", "Forro MagSafe"); await waitFor("document.querySelectorAll('[data-candidate]').length===2", "por producto"); await choose("[data-filter-product]", "Todos");
       await shot(`${tag}-1-lista`);
 
-      // The model to add: one it has, one full (10 models), and a new one.
+      // The model to add: one it has, one full (30 models), and a new one.
       await fill("#target-models", "samsung a37"); await pick(`[data-model-option="${models.find(m => m.name === "A37").modelId}"]`, "Samsung A37");
-      await waitText("Se agregará Samsung A37 a 4 variantes de 4 productos. 1 ya lo tiene."); await waitText("1 variante queda fuera: con esto pasaría de 10 modelos");
-      assert.ok((await textOf('[data-candidate="Galaxy A36"]')).includes("Ya lo tiene") && (await textOf('[data-candidate="samsung a36"]')).includes("tendría 11 modelos y el máximo es 10"));
+      await waitText("Se agregará Samsung A37 a 4 variantes de 4 productos. 1 ya lo tiene."); await waitText("1 variante queda fuera: con esto pasaría de 30 modelos en «También sirve para». Máximo 30 modelos por variante.");
+      assert.ok((await textOf('[data-candidate="Galaxy A36"]')).includes("Ya lo tiene") && (await textOf('[data-candidate="samsung a36"]')).includes("Queda fuera: tendría 31 modelos. Máximo 30 modelos por variante."));
       await fill("#target-models", "Samsung A57"); await pick('[data-model-option="create"]', "Crear Samsung A57"); await click(one("[data-create-confirm]"), "Crear");
       await waitText("Se agregará Samsung A57 a 5 variantes de 4 productos."); await waitText("Modelo nuevo: Samsung A57.");
       await noOverflow(`${tag} summary`); await targets(`${tag} summary`); await shot(`${tag}-2-resumen`);

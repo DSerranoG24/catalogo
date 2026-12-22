@@ -99,7 +99,9 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   COMPATIBILITY_LIMIT: [400, `Puedes agregar o quitar un modelo en hasta ${COMPATIBILITY_VARIANTS_MAX} variantes a la vez.`],
   MODEL_NOT_FOUND: [404, "No encontramos ese modelo. Búscalo de nuevo."],
   DEVICE_RETIRED: [409, "Ese modelo o su marca ya no están en uso. Elige otro."],
-  MODEL_LIMIT: [400, `Cada variante puede tener hasta ${VARIANT_MODELS_MAX} modelos en «También sirve para», contando los que van para todas. No se creó nada: quita algunos.`],
+  MODEL_LIMIT: [400, `Máximo ${VARIANT_MODELS_MAX} modelos por variante en «También sirve para», contando los que van para todas. No se creó nada: quita algunos.`],
+  // I-14: from the ficha, a variant that already has the maximum (`itemIds`: the full ones).
+  VARIANT_MODELS_FULL: [409, `Máximo ${VARIANT_MODELS_MAX} modelos por variante. Esta variante ya tiene ${VARIANT_MODELS_MAX} en «También sirve para»: quita uno antes de agregar otro.`],
   COMPATIBILITY_NOT_FOUND: [404, "Esta variante no tiene ese modelo. Recarga la ficha."],
   // I-12 (contract 9.21).
   COMPATIBILITY_OWN_MODEL: [409, "Esta variante ya es de ese modelo; no hace falta agregarlo."],
@@ -182,8 +184,9 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
     if (variants.length > QUICK_VARIANTS_MAX) throw new InventoryV2Error("VARIANT_LIMIT", { max: QUICK_VARIANTS_MAX });
     if ([req.body.compatibleModelsForAll, ...variants.map(row => row?.compatibleModels)].some(list => Array.isArray(list) && list.length > VARIANT_MODELS_MAX)) throw new InventoryV2Error("MODEL_LIMIT", { max: VARIANT_MODELS_MAX });
   };
-  // 100 rows with VARIANT_MODELS_MAX models each, with long names, fit in 512 KB (256 KB before I-10b).
-  const quickBody = express.json({ limit: "512kb" });
+  // 100 rows with VARIANT_MODELS_MAX (30) models each, with long names, fit in 1.5 MB (512 KB with 10 models, 256 KB before I-10b). The panel's
+  // proxy still takes 64 KB: there, a model already known goes as its id.
+  const quickBody = express.json({ limit: "1536kb" });
   router.post("/products/quick", authentication, quickBody, route((owner, req) => { limit(req); noService(req.body?.product?.kind); return repository.quickCreateProduct(owner, quickCreateSchema.parse(req.body)); }));
   router.post("/skus/suggest", authentication, body, route((owner, req) => repository.suggestSkus(owner, skuSuggestSchema.parse(req.body))));
   router.post("/products/store-visibility", authentication, body, route((owner, req) => repository.setStoreVisibility(owner, storeVisibilitySchema.parse(req.body))));

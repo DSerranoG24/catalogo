@@ -89,10 +89,11 @@ assert.equal(newModelsText(summary.created), "2 modelos nuevos: Motorola G54, Xi
 assert.equal(modelsSummaryText(modelsSummary([[knownModel(samsung)]])), "1 compatibilidad con 1 modelo que ya tienes.");
 assert.equal(modelsSummaryText(modelsSummary([[]])), "");
 const some = (count, letter) => Array.from({ length: count }, (_, i) => namedModel("M", `${letter}${i}`));
-assert.equal(MODELS_MAX, 10);
-assert.equal(modelsProblem(some(7, "a"), some(5, "b")), "Son 12 modelos, contando los que van para todas, y el máximo es 10 por variante: quita 2.");
-assert.equal(modelsProblem(some(11, "a")), "Son 11 modelos y el máximo es 10 por variante: quita 1.");
-assert.deepEqual([modelsProblem(some(7, "a"), some(3, "b")), modelsProblem(some(10, "a"), some(10, "a"))], [null, null], "10, or the same ones in both places, fit");
+// I-14: 30 per variant (10 before).
+assert.equal(MODELS_MAX, 30);
+assert.equal(modelsProblem(some(27, "a"), some(5, "b")), "Máximo 30 modelos por variante: son 32, contando los que van para todas. Quita 2.");
+assert.equal(modelsProblem(some(31, "a")), "Máximo 30 modelos por variante: son 31. Quita 1.");
+assert.deepEqual([modelsProblem(some(27, "a"), some(3, "b")), modelsProblem(some(30, "a")), modelsProblem(some(30, "a"), some(30, "a"))], [null, null, null], "30, or the same ones in both places, fit");
 // The bodies: only what is used; what is missing stops the creation with its text in the row.
 const common = { price: "25.000", cost: "", minimumStock: "0", initialStock: "0", warrantyDays: "0", condition: "NEW" };
 const form = { mode: "new", kind: "QUANTITY", name: "Forro", attributeName: "Modelo", common };
@@ -109,5 +110,5 @@ assert.equal(blankRow(listRow(common, { models: ready })), false, "a row with on
 const combined = quickRequest({ mode: "add", kind: "QUANTITY", attributes: [], common, rows: [{ key: "k", attributes: [], price: "1.000", cost: "", minimumStock: "0", initialStock: "0", sku: "A", barcode: "", touched: [], skuEdited: true, skuState: null }], forAll: all });
 assert.deepEqual([combined.body.compatibleModelsForAll.length, "product" in combined.body], [2, false], "also with the combinations");
 assert.match(createdMessage("QUANTITY", { variants: 2, stock: 3 }, "new", { added: 8 }), /en existencia\. Quedaron 8 compatibilidades en «También sirve para»\.$/);
-assert.match(inventoryFailure({ status: 400, code: "MODEL_LIMIT" }).detail, /hasta 10 modelos.*contando/);
+assert.match(inventoryFailure({ status: 400, code: "MODEL_LIMIT" }).detail, /^Máximo 30 modelos por variante.*contando/);
 console.log("I-10b «También sirve para» al crear: ok");

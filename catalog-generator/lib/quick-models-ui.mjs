@@ -4,7 +4,7 @@
 import { createBody, modelLabel } from "./item-compatibilities-ui.mjs";
 
 /** The API's VARIANT_MODELS_MAX: models per variant, its own and those for all together. */
-export const MODELS_MAX = 10;
+export const MODELS_MAX = 30;
 /** The API's RESOLVE_NAMES_MAX: names per request. */
 export const RESOLVE_MAX = 200;
 
@@ -79,7 +79,7 @@ export function modelsProblem(own, forAll = []) {
   const noBrand = own.find(model => model.state === "noBrand");
   if (noBrand) return `Escribe la marca de «${noBrand.label}».`;
   const total = addModels(own, forAll).length;
-  if (total > MODELS_MAX) return `Son ${total} modelos${forAll.length ? ", contando los que van para todas," : ""} y el máximo es ${MODELS_MAX} por variante: quita ${total - MODELS_MAX}.`;
+  if (total > MODELS_MAX) return `Máximo ${MODELS_MAX} modelos por variante: son ${total}${forAll.length ? ", contando los que van para todas" : ""}. Quita ${total - MODELS_MAX}.`;
   return null;
 }
 /** The models as the API takes them. */

@@ -261,7 +261,7 @@ export const removeCompatibilitySchema = z.object({ ...operation, modelId: z.uui
 /** I-10d: one model out of 1 to 100 variants. */
 export const removeCompatibilitiesSchema = z.object({ ...operation, itemIds: z.array(z.uuid()).min(1).max(COMPATIBILITY_VARIANTS_MAX).refine(ids => new Set(ids).size === ids.length), modelId: z.uuid() }).strict();
 /** I-12: which of these variants are already of each model by their name (a read, for «Compatibilidades por modelo»). */
-export const ownModelCheckSchema = z.object({ itemIds: z.array(z.uuid()).min(1).max(2000).refine(ids => new Set(ids).size === ids.length), models: z.array(compatibleModelInput).min(1).max(10) }).strict();
+export const ownModelCheckSchema = z.object({ itemIds: z.array(z.uuid()).min(1).max(2000).refine(ids => new Set(ids).size === ids.length), models: z.array(compatibleModelInput).min(1).max(VARIANT_MODELS_MAX) }).strict();
 export const deviceSuggestSchema = z.object({ q: z.string().trim().min(1).max(160) }).strict();
 export const compatibilityHistorySchema = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
 export { COMPATIBILITY_VARIANTS_MAX };

@@ -406,10 +406,16 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
         const verified = verifiedBy(ownerId, new Date());
         let added = 0, already = 0;
         // I-10c: checked here, under the lock: another tab may have added models since the list was read.
-        const fits = input.skipOverLimit ? await compatibleModelsFor(tx, ownerId, input.itemIds) : null, overLimit: string[] = [];
+        const inUse = await compatibleModelsFor(tx, ownerId, input.itemIds), fits = input.skipOverLimit ? inUse : null, overLimit: string[] = [];
         // I-12: a variant that is of this model by its name is refused; «Compatibilidades por modelo» (skipOverLimit) leaves it as it was and names it.
         const hits = await ownModelPairs(tx, ownerId, input.itemIds.map(itemId => ({ itemId, modelId: model.modelId }))), own = new Set(hits.map(hit => hit.itemId)), ownModel: string[] = [];
         if (hits.length && !fits) failOwnModel(fail, hits);
+        // I-14: the ficha too (owner's decision of 22/12/2026; before, no limit there): a variant with VARIANT_MODELS_MAX models refuses one more and
+        // nothing is written. Confirming one it has («sin confirmar») is not one more. «Compatibilidades por modelo» (skipOverLimit) leaves it out instead.
+        if (!fits) {
+          const full = input.itemIds.filter(itemId => { const has = inUse.get(itemId) ?? []; return has.length >= VARIANT_MODELS_MAX && !has.some(row => row.modelId === model.modelId); });
+          if (full.length) fail("VARIANT_MODELS_FULL", { max: VARIANT_MODELS_MAX, itemIds: full });
+        }
         for (const itemId of input.itemIds) {
           if (own.has(itemId)) { ownModel.push(itemId); continue; }
           const has = fits?.get(itemId) ?? [];

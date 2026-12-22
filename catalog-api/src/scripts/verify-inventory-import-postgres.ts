@@ -114,6 +114,19 @@ async function main() {
     const kept = await counts(), wrong = await preview(sheet([{ product: "Bueno", price: "1" }, { product: "Malo", entry: "3", price: "5" }])); assert.deepEqual([wrong.status, wrong.importId, wrong.parts], ["ERRORS", null, []]); assert.equal(wrong.rows[1].errors[0].message, "falta el costo porque hay stock"); assert.deepEqual(await counts(), kept);
     passed.push("A file with an error keeps nothing");
 
+    // ---- I-14: at most 30 models per variant in «También sirve para» (10 before), counting the ones it already has; an account of its own ----
+    const thirtyOwner = await account("Treinta"), names = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `Samsung M${from + index}`).join(", ");
+    const limitOf = (view: { rows: { errors: { code: string; message: string }[] }[] }) => view.rows[0]!.errors.find(error => error.code === "MODEL_LIMIT")?.message ?? "";
+    const tooMany = await preview(sheet([{ product: "Forro treinta", sku: "T-30", price: "1000", models: names(0, 31) }]), thirtyOwner);
+    assert.deepEqual([tooMany.status, tooMany.importId], ["ERRORS", null]); assert.match(limitOf(tooMany), /quedaría con 31 modelos en «También sirve para»\. Máximo 30 modelos por variante/);
+    const thirty = await preview(sheet([{ product: "Forro treinta", sku: "T-30", price: "1000", models: names(0, 30) }]), thirtyOwner);
+    assert.equal(limitOf(thirty), ""); await applyAll(thirty, { user: thirtyOwner });
+    const verifiedOf = () => db.itemCompatibility.count({ where: { ownerId: thirtyOwner, status: "VERIFIED" } });
+    assert.equal(await verifiedOf(), 30, "30 models in one row");
+    const oneMore = await preview(sheet([{ product: "Forro treinta", sku: "T-30", models: names(30, 31) }]), thirtyOwner);
+    assert.equal(oneMore.status, "ERRORS"); assert.match(limitOf(oneMore), /quedaría con 31 modelos/); assert.equal(await verifiedOf(), 30, "the 31st is refused and nothing changes");
+    passed.push("I-14: a row with 30 models goes in; 31, or one more for a variant that has 30, is refused with «Máximo 30 modelos por variante»");
+
     // ---- Cut halfway: 450 rows, 3 parts ----
     const stocked = sheet(Array.from({ length: 450 }, (_, index) => ({ product: "Vidrio 9H", category: "Vidrios", variant: `Modelo ${index}`, sku: `VID-${index}`, price: "10000", cost: "3000", entry: "2" })));
     const cut = await preview(stocked); assert.deepEqual(cut.parts.map((part: { rows: number }) => part.rows), [200, 200, 50]); assert.equal((await apply(cut, 2)).body.error, "IMPORT_PART_ORDER"); assert.equal((await apply(cut, 1)).status, 200);
@@ -191,6 +204,16 @@ async function main() {
     const [total] = await db.$queryRaw<{ units: number }[]>`SELECT sum(stock)::int AS units FROM inventory_items WHERE "userId" = ${big}`; assert.equal(total!.units, 16000);
     for (const row of everything) Object.assign(row.values, { entry: "", brand: "Nueva", warrantyDays: "20", barcode: `88${row.row}` }); const ficha = await timed("preview2000DetailsMs", () => preview(everything, big, true)); assert.equal(ficha.summary.details, 2000); await timed("apply2000DetailsMs", () => applyAll(ficha, { user: big })); assert.equal(await db.inventoryItem.count({ where: { userId: big, warrantyDays: 20, product: { brand: "Nueva" } } }), 2000);
     passed.push("2,000 rows in 10 parts: new, unchanged and updated, with the ledger right");
+
+    // ---- I-14: the largest part with the new limit: 200 rows with 30 models each (6,000 compatibilities in one transaction of 30 s) ----
+    const fullPart = await account("Parte llena");
+    const crowded = sheet(Array.from({ length: 200 }, (_, index): Values => ({ product: `Forro ${Math.floor(index / 20)}`, kind: "Por cantidad", brand: "Genérico", variant: `Modelo ${index}`, sku: `PL-${index}`, price: "25000",
+      models: Array.from({ length: 30 }, (_, at) => `Samsung P${(index + at) % 300}`).join(", ") })));
+    const crowdedView = await timed("preview200x30Ms", () => preview(crowded, fullPart)); assert.deepEqual([crowdedView.status, crowdedView.parts.length, crowdedView.summary.compatibilities], ["READY", 1, 6000], JSON.stringify(crowdedView.summary));
+    await timed("apply200x30Ms", () => applyAll(crowdedView, { user: fullPart }));
+    assert.equal(await db.itemCompatibility.count({ where: { ownerId: fullPart, status: "VERIFIED" } }), 6000);
+    assert.ok(times.apply200x30Ms! < 20000, `a part of 200 rows with 30 models each: ${times.apply200x30Ms} ms`);
+    passed.push(`I-14: a part of 200 rows with 30 models each (6,000 compatibilities) in ${times.apply200x30Ms} ms`);
     console.log(JSON.stringify({ passed: passed.length, checks: passed, times, realPostgres: true, productionAccess: false }, null, 2));
   } finally { await stop(); await disconnect(); await close(); }
 }

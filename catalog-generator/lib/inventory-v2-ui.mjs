@@ -5,6 +5,7 @@ import { formatPesos } from "./pos-ui.mjs";
 import { formatCopCompact } from "./dashboard-ui.mjs";
 import { bogotaToday, formatDay, isCalendarDay } from "./fiado-ui.mjs";
 import { parseCompatibleModels, parseMatchedModels } from "./item-compatibilities-ui.mjs";
+import { MODELS_MAX } from "./quick-models-ui.mjs";
 
 const invalid = what => { throw new Error(`No se pudo validar ${what}.`); };
 const digits = value => typeof value === "string" && /^[0-9]+$/.test(value);
@@ -399,6 +400,11 @@ export function offerInput({ price, startsOn, endsOn, listPrice }, today = bogot
   return errors.length ? { errors, offer: null } : { errors, offer: { price: value.toString(), startsOn, endsOn } };
 }
 
+// I-14: the texts of the limit of models per variant («Máximo 30 modelos por variante»).
+const modelLimitDetail = max => `Máximo ${max} modelos por variante en «También sirve para», contando los de «Todas sirven también para». No se creó nada: quita algunos.`;
+const fullDetail = (max, count) => count > 1 ? `Máximo ${max} modelos por variante. ${count} de las variantes elegidas ya tienen ${max} en «También sirve para»: quita uno en cada una antes de agregar otro. No se agregó nada.`
+  : `Máximo ${max} modelos por variante. Esta variante ya tiene ${max} en «También sirve para»: quita uno antes de agregar otro.`;
+
 const ERRORS = {
   // C-5: offers.
   OFFER_LIST_PRICE_REQUIRED: { title: "La variante no tiene precio de lista", detail: "Ponle un precio de lista antes de crear la oferta.", action: "reload" },
@@ -464,7 +470,8 @@ const ERRORS = {
   COMPATIBILITY_LIMIT: { title: "Son demasiadas variantes", detail: "Puedes agregar un modelo a hasta 100 variantes a la vez. Quita algunas y agrega el resto después.", action: null },
   MODEL_NOT_FOUND: { title: "No encontramos ese modelo", detail: "Búscalo de nuevo en «Agregar modelo».", action: null },
   DEVICE_RETIRED: { title: "Ese modelo ya no está en uso", detail: "Elige otro modelo o créalo con otro nombre.", action: null },
-  MODEL_LIMIT: { title: "Son demasiados modelos", detail: "Cada variante puede tener hasta 10 modelos en «También sirve para», contando los de «Todas sirven también para». No se creó nada: quita algunos.", action: null },
+  MODEL_LIMIT: { title: "Son demasiados modelos", detail: modelLimitDetail(MODELS_MAX), action: null },
+  VARIANT_MODELS_FULL: { title: "Son demasiados modelos", detail: fullDetail(MODELS_MAX, 1), action: null },
   COMPATIBILITY_NOT_FOUND: { title: "La variante ya no tiene ese modelo", detail: "Recarga la ficha para ver la lista actual.", action: "reload" },
   // I-12 (contract 9.21): the detail names the variants when the API says them (ownModelDetail).
   COMPATIBILITY_OWN_MODEL: { title: "Esta variante ya es de ese modelo; no hace falta agregarlo", detail: "Quítalo de «También sirve para». No se guardó nada.", action: null },
@@ -518,6 +525,9 @@ export function inventoryFailure(error) {
   const max = error?.details?.max;
   if (status !== null && error.code === "VARIANT_LIMIT" && Number.isInteger(max)) return { ...ERRORS.VARIANT_LIMIT, detail: `Puedes crear hasta ${max} variantes a la vez. Quita filas o crea el resto después.` };
   if (status !== null && error.code === "COMPATIBILITY_OWN_MODEL") return { ...ERRORS.COMPATIBILITY_OWN_MODEL, detail: ownModelDetail(error.details) };
+  // I-14: the limit the API answers with (30; 10 before I-14), and from the ficha the variants that are full.
+  if (status !== null && error.code === "MODEL_LIMIT" && Number.isInteger(max)) return { ...ERRORS.MODEL_LIMIT, detail: modelLimitDetail(max) };
+  if (status !== null && error.code === "VARIANT_MODELS_FULL") return { ...ERRORS.VARIANT_MODELS_FULL, detail: fullDetail(Number.isInteger(max) ? max : MODELS_MAX, Array.isArray(error.details?.itemIds) ? error.details.itemIds.length : 1) };
   if (status !== null && ERRORS[error.code]) return { ...ERRORS[error.code] };
   if (status === 409 && !error.code) return { title: "El movimiento no cabe en las existencias", detail: "Una salida no puede dejar el stock por debajo de cero. Revisa la cantidad o recarga las existencias.", action: "reload" };
   if (status === 400) return { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null };

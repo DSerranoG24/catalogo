@@ -51,14 +51,16 @@ test("an existing variant: prices, cost, minimum, an entry that adds up, and not
   assert.equal(one({ product: "Samsung Galaxy A36", variant: "Blanco / 256 GB", price: "1" }).write!.variant!.warrantyDays, 180);
 });
 
-test("compatibilities: known by any name, new with brand and model, only what is missing, at most 10", () => {
+test("compatibilities: known by any name, new with brand and model, only what is missing, at most 30", () => {
   const result = one({ product: "Forro", sku: "FOR-A36", models: "a37, Samsung A56; SAMSUNG A37" });
   assert.deepEqual(result.actions, ["MODELS"]); assert.deepEqual(result.models.map(model => [model.label, "modelId" in model.input]), [["Samsung A37", true], ["Samsung A56", false]]);
   const withModel = state({ items: [item({ id: "i1", models: [{ modelId: "m37", pending: false }] })] });
   assert.deepEqual(one({ product: "Forro", sku: "FOR-A36", models: "Samsung A37" }, withModel).actions, []);
   assert.deepEqual(one({ product: "Forro", sku: "FOR-A36", models: "Samsung A37" }, state({ items: [item({ id: "i1", models: [{ modelId: "m37", pending: true }] })] })).actions, ["MODELS"], "a pending one is confirmed");
-  const ten = Array.from({ length: 10 }, (_, index) => `Samsung B${index}`).join(",");
-  assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: ten })), []); assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: ten }, withModel)), ["models:MODEL_LIMIT"]);
+  // I-14: 30 per variant (10 before): 30 new ones fit; with the one it already has, 31 are refused with the message of the limit.
+  const thirty = Array.from({ length: 30 }, (_, index) => `Samsung B${index}`).join(",");
+  assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: thirty })), []); assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: thirty }, withModel)), ["models:MODEL_LIMIT"]);
+  assert.match(one({ product: "Forro", sku: "FOR-A36", models: thirty }, withModel).errors.find(error => error.code === "MODEL_LIMIT")?.message ?? "", /quedaría con 31 modelos.*Máximo 30 modelos por variante/);
   assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: "Xyz" })), ["models:MODEL_NAME"]); assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: "Nokia 3310, Samsung S3" })), ["models:MODEL_RETIRED", "models:MODEL_RETIRED"]);
   // I-12: the model of the variant itself is not added to it, new or known, also by an alias.
   assert.deepEqual(codes(one({ product: "Forro", sku: "FOR-A36", models: "Samsung A36" })), ["models:OWN_MODEL"]);

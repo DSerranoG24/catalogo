@@ -40,6 +40,8 @@ async function main() {
     const add = (itemIds: string[], model: object, user = owner, operation = keys()) => call("POST", "/compatibilities", { ...operation, itemIds, model }, user);
     const remove = (itemId: string, modelId: string, user = owner, operation = keys()) => call("POST", `/variants/${itemId}/compatibilities/remove`, { ...operation, modelId }, user);
     const searchKey = async (id: string) => (await db.inventoryItem.findUniqueOrThrow({ where: { id }, select: { searchKey: true } })).searchKey ?? "";
+    /** I-14: the confirmed models of a variant («También sirve para»). */
+    const compatibleOf = (id: string) => db.itemCompatibility.count({ where: { status: "VERIFIED", set: { inventoryItemId: id, retiredAt: null } } });
     const counts = async () => ({ rows: await db.itemCompatibility.count({ where: { ownerId: owner } }), events: await db.compatibilityEvent.count({ where: { ownerId: owner } }),
       receipts: await db.compatibilityOperation.count({ where: { ownerId: owner } }), models: await db.deviceModel.count({ where: { ownerId: owner } }), brands: await db.deviceBrand.count({ where: { ownerId: owner } }) });
 
@@ -308,12 +310,13 @@ async function main() {
     reply = await create("No queda", [line("X-1", "Uno", [named("xiaomi", "redmi note 12"), named("Motorola", "G54")])]);
     assert.deepEqual([reply.status, reply.body.error], [409, "DEVICE_RETIRED"]);
     await db.deviceModel.update({ where: { id: made.compatibilities.createdModels[1].modelId }, data: { retiredAt: null } });
-    reply = await create("No queda", [line("X-1", "Uno", Array.from({ length: 7 }, (_, index) => named("Motorola", `G${index}`)))], { compatibleModelsForAll: Array.from({ length: 4 }, (_, index) => named("Motorola", `E${index}`)) });
-    assert.deepEqual([reply.status, reply.body.error, reply.body.max], [400, "MODEL_LIMIT", 10], "7 of the row and 4 of all of them");
+    reply = await create("No queda", [line("X-1", "Uno", Array.from({ length: 27 }, (_, index) => named("Motorola", `G${index}`)))], { compatibleModelsForAll: Array.from({ length: 4 }, (_, index) => named("Motorola", `E${index}`)) });
+    assert.deepEqual([reply.status, reply.body.error, reply.body.max], [400, "MODEL_LIMIT", 30], "27 of the row and 4 of all of them");
+    assert.match(reply.body.message, /^Máximo 30 modelos por variante/);
     reply = await create("No queda", [line("N-1", "Uno", [named("Motorola", "G54")])]);
     assert.deepEqual([reply.status, reply.body.error], [409, "SKU_TAKEN"]);
     assert.deepEqual(await state(), afterFirst, "nothing created: no product, variant, entry, brand nor model");
-    passed.push("I-10b: a model of another account, missing or retired, more than 10 models (own and common) or a taken SKU undo the whole creation, also the brands and models it created");
+    passed.push("I-10b: a model of another account, missing or retired, more than 30 models (own and common) or a taken SKU undo the whole creation, also the brands and models it created");
 
     // Existing models by id and by name; «Agregar variantes»; names pasted.
     const aliasBrand = (await db.deviceModel.findUniqueOrThrow({ where: { id: ownA37 } })).brandId;
@@ -329,8 +332,8 @@ async function main() {
     assert.ok(plain.status === 200 && !("compatibilities" in plain.body.result.result), "without models the answer is the earlier one");
     passed.push("I-10b: «Agregar variantes» reuses models by id, name, alias and without accents; the names pasted are recognised (only the account's own); without models the answer does not change");
 
-    // The limit: 100 variants with 10 models each (7 of their own), 303 new models. 101 refused.
-    const big = Array.from({ length: 100 }, (_, index) => line(`B-${index}`, `V${index}`, Array.from({ length: 7 }, (_, at) => (index * 7 + at) % 300).map(model => named(`Marca ${model % 10}`, `M${model}`)), { initialStock: 1 }));
+    // The limit: 100 variants with 30 models each (27 of their own and 3 common; 10 before I-14), 303 new models. 101 refused.
+    const big = Array.from({ length: 100 }, (_, index) => line(`B-${index}`, `V${index}`, Array.from({ length: 27 }, (_, at) => (index * 27 + at) % 300).map(model => named(`Marca ${model % 10}`, `M${model}`)), { initialStock: 1 }));
     const usual = Array.from({ length: 100 }, (_, index) => line(`U-${index}`, `V${index}`, Array.from({ length: 4 }, (_, at) => named("Usual", `M${(index + at) % 80}`)), { initialStock: 1 }));
     const usualStart = performance.now();
     reply = await create("Habitual", usual, { compatibleModelsForAll: [named("Usual", "Común")] });
@@ -340,13 +343,13 @@ async function main() {
     const begun = performance.now();
     reply = await create("Grande", big, { compatibleModelsForAll: bigCommon });
     timings.quickModelsMs = Math.round(performance.now() - begun);
-    assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added, reply.body.result?.result.compatibilities?.createdModels.length], [200, 1000, 303], JSON.stringify(reply.body).slice(0, 300));
-    assert.ok(timings.quickModelsMs < 20000, `100 variants with 1000 compatibilities: ${timings.quickModelsMs} ms`);
+    assert.deepEqual([reply.status, reply.body.result?.result.compatibilities?.added, reply.body.result?.result.compatibilities?.createdModels.length], [200, 3000, 303], JSON.stringify(reply.body).slice(0, 300));
+    assert.ok(timings.quickModelsMs < 20000, `100 variants with 3000 compatibilities: ${timings.quickModelsMs} ms`);
     const beforeMany = await state();
     reply = await create("Pasa", [...big, big[0]!]);
     assert.deepEqual([reply.status, reply.body.error], [400, "VARIANT_LIMIT"]);
     assert.deepEqual(await state(), beforeMany);
-    passed.push(`I-10b: 100 variants with 10 models each (1000 compatibilities, 303 new models) in one operation in ${timings.quickModelsMs} ms; 101 variants refused`);
+    passed.push(`I-10b: 100 variants with 30 models each (3000 compatibilities, 303 new models) in one operation in ${timings.quickModelsMs} ms; 101 variants refused`);
 
     // ---- I-10c (contract 9.17): one model to every variant of another, in every product. An account of its own. ----
     const shop = await account("Cuarta"), stranger = await account("Quinta");
@@ -446,11 +449,25 @@ async function main() {
     for (const id of unticked) assert.ok(!(await searchKey(id)).includes("a37"), "an unticked one does not have it");
     passed.push("I-10c: «A37» finds the 250 chosen variants and none of the unticked ones");
 
-    // The limit of 10 per variant, and another account's variant.
-    for (let n = 0; n < 8; n++) assert.equal((await add([silicone.ids[0]!], { brandName: "Motorola", modelName: `G${n}` }, shop)).status, 200);
-    assert.equal((await add([silicone.ids[0]!], { brandName: "Motorola", modelName: "G8" }, shop)).status, 200);
+    // I-14: the limit of 30 per variant (10 before, and none in the ficha): from the ficha the 30th fits and the 31st is refused with nothing
+    // written, also when it goes with another variant; «Compatibilidades por modelo» leaves the full one as it was. And another account's variant.
+    for (let n = 0; n < 28; n++) assert.equal((await add([silicone.ids[0]!], { brandName: "Motorola", modelName: `G${n}` }, shop)).status, 200);
+    reply = await add([silicone.ids[0]!], { brandName: "Motorola", modelName: "G28" }, shop);
+    assert.deepEqual([reply.status, reply.body.result.result.added], [200, 1], "the 30th model fits in the ficha");
+    assert.equal((await compatibleOf(silicone.ids[0]!)), 30);
+    const secondBefore = await compatibleOf(silicone.ids[2]!);
+    for (const itemIds of [[silicone.ids[0]!], [silicone.ids[2]!, silicone.ids[0]!]]) {
+      reply = await add(itemIds, { brandName: "Motorola", modelName: "G29" }, shop);
+      assert.deepEqual([reply.status, reply.body.error, reply.body.max, reply.body.itemIds], [409, "VARIANT_MODELS_FULL", 30, [silicone.ids[0]]], JSON.stringify(reply.body).slice(0, 300));
+      assert.match(reply.body.message, /^Máximo 30 modelos por variante\./);
+    }
+    assert.deepEqual([await compatibleOf(silicone.ids[0]!), await compatibleOf(silicone.ids[2]!)], [30, secondBefore], "the 31st is refused in the ficha and nothing is written");
+    assert.equal(await db.deviceModel.count({ where: { ownerId: shop, names: { some: { label: "G29" } } } }), 0, "not even the new model");
+    reply = await add([silicone.ids[0]!], { brandName: "Motorola", modelName: "G0" }, shop);
+    assert.deepEqual([reply.status, reply.body.result.result.alreadyThere], [200, 1], "one it already has is not one more");
     reply = await apply({ itemIds: [silicone.ids[0]!, silicone.ids[2]!, many[0]!], operation: keys() });
-    assert.deepEqual([reply.body.result.result.added, reply.body.result.result.alreadyThere, reply.body.result.result.overLimit], [1, 1, [silicone.ids[0]]], "one with 10 stays as it was");
+    assert.deepEqual([reply.body.result.result.added, reply.body.result.result.alreadyThere, reply.body.result.result.overLimit], [1, 1, [silicone.ids[0]]], "one with 30 stays as it was: the 31st is refused");
+    assert.equal((await compatibleOf(silicone.ids[0]!)), 30);
     reply = await call("POST", "/compatibilities", { ...keys(), itemIds: [silicone.ids[0]!], model: { modelId: a36Id }, skipOverLimit: true }, shop);
     // I-12: it is of the A36 by its name, so it is named in ownModel (before, «already there»); never «over the limit».
     assert.deepEqual([reply.body.result.result.alreadyThere, reply.body.result.result.overLimit, reply.body.result.result.ownModel], [0, [], [silicone.ids[0]]], "full, but it is of that model");
@@ -458,7 +475,8 @@ async function main() {
     reply = await apply({ itemIds: [silicone.ids[3]!, strange], operation: keys() });
     assert.deepEqual([reply.status, reply.body.error], [404, "VARIANT_NOT_FOUND"]);
     assert.deepEqual([await shopState(), await db.itemCompatibility.count({ where: { ownerId: stranger } })], [closed, 0], "nothing of that batch");
-    passed.push("I-10c: a variant with 10 models stays as it was and is named; one of another account refuses its whole batch with 404");
+    passed.push("I-14: from the ficha the 30th model fits and the 31st is refused with «Máximo 30 modelos por variante» and nothing written, also next to another variant");
+    passed.push("I-10c: a variant with 30 models stays as it was and is named; one of another account refuses its whole batch with 404");
 
     // ---- I-10d (contract 9.18): one model out of many variants. ----
     const holders = async (query: string, user = shop) => candidates(`${query}&having=true`, user), takeOut = (itemIds: string[], modelId: string, operation = keys(), user = shop) => call("POST", "/compatibilities/remove", { ...operation, requestId: randomUUID(), itemIds, modelId }, user);

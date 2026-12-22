@@ -6,7 +6,7 @@ import { ArrowLeft, CheckCircle2, ChevronDown, Link2 } from "lucide-react";
 import { apiRequest, useStoredSession } from "@/lib/api";
 import { inventoryFailure } from "@/lib/inventory-v2-ui.mjs";
 import { modelLabel } from "@/lib/item-compatibilities-ui.mjs";
-import { applyResolved, foldName, localProposal, modelsProblem, newModelsText, parseResolvedModels, pickedModel, replaceModel, textsToCheck, type FormModel, type ModelInput, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
+import { applyResolved, foldName, localProposal, MODELS_MAX, modelsProblem, newModelsText, parseResolvedModels, pickedModel, replaceModel, textsToCheck, type FormModel, type ModelInput, type ResolvedModels } from "@/lib/quick-models-ui.mjs";
 import { applySummary, batchBody, candidatesPath, categoriesOf, doubtful, filterRows, finished, groupByProduct, keepPlan, makeOwnModelPlan, makePlan, makeRemovalPlan, mergeCandidates, overLimitText, OWN_MODEL_PATH, ownCheckBody, ownModelsLine, parseBatch, parseCandidates, parseOwnCheck, parseOwnModels, parseRemoval, planDone, planResult, planSize, readPlan, REASONS,
   removalBody, removalLine, removedLine, removes, resultLine, rowState, summaryLine, withBatch, type Candidate, type OwnModelList, type OwnModels, type Plan, type ProductGroup } from "@/lib/model-compatibility-ui.mjs";
 import { AddModelField } from "./compatibility";
@@ -50,7 +50,7 @@ function Group({ group, off, models, own = null, taking = null, onToggle }: { gr
         <span className="min-w-0 flex-1 space-y-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-semibold wrap-anywhere">{row.label}</span>{taking ? row.models.some(model => model.modelId === taking && model.pending) && <Pill tone="muted">sin confirmar</Pill> : row.reasons.map(reason => <Pill key={reason} tone={reason === "COMPATIBLE" ? "ok" : "muted"}>{REASONS[reason]}</Pill>)}</span>
           <span className="block text-xs text-[var(--vy-text-muted)] wrap-anywhere">{row.sku}{row.models.length ? ` · Sirve para ${row.models.map(modelLabel).join(", ")}` : ""}</span>
-          {state?.overLimit ? <span data-over-limit className="block text-sm font-semibold text-[#B42318]">Queda fuera: tendría {state.total} modelos y el máximo es 10.</span>
+          {state?.overLimit ? <span data-over-limit className="block text-sm font-semibold text-[#B42318]">Queda fuera: tendría {state.total} modelos. Máximo {MODELS_MAX} modelos por variante.</span>
             : state && state.has.length > 0 && <span data-has className="block text-sm font-semibold text-[#067647]">{models.length === 1 ? "Ya lo tiene" : `Ya tiene ${state.has.map(model => model.label).join(", ")}`}</span>}
           {state && state.own.length > 0 && <span data-own-model className="block text-sm font-semibold text-[var(--vy-text-muted)]">Ya es de {state.own.map(model => model.label).join(", ")}: no se le agrega.</span>}
         </span>
