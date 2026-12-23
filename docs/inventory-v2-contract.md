@@ -1341,7 +1341,7 @@ Las dos transacciones tienen 30 s de límite. En producción, con la base por re
 
 ### 9.23 F2c-2b: las entradas con costo promedian
 
-Rama `f2c-2b` (23/12/2026), **sin publicar**, con la migración `20261223100000_entry_average_cost` sin aplicar en producción ([runbook](despliegue-f2c-2b.md)). La regla completa, los errores y la compatibilidad están en el [contrato de Compras, 20](purchases-contract.md#20-f2c-2b-toda-entrada-con-costo-promedia). En Inventario:
+**Publicada** el 23/12/2026 desde la rama `f2c-2b`, con la migración `20261223100000_entry_average_cost` aplicada en producción por el dueño ([runbook](despliegue-f2c-2b.md)). La regla completa, los errores y la compatibilidad están en el [contrato de Compras, 20](purchases-contract.md#20-f2c-2b-toda-entrada-con-costo-promedia). En Inventario:
 
 - **Ficha → Existencias → Entrada:** «Costo de cada uno (opcional)», con el costo antes y después mientras se escribe. Si el producto no tiene precio de venta, lo pide.
 - **Ficha → Movimientos:** cada entrada con costo muestra cuánto costó cada unidad y cómo quedó el costo.

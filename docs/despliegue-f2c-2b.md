@@ -4,7 +4,9 @@ Con F2c-2b, toda entrada de unidades con costo promedia el costo, igual que una 
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f2c-2b`, desde `main` (`dae2f59`) | `20261223100000_entry_average_cost` | **Sin aplicar en producción y sin publicar** |
+| En `main` por avance rápido de `f2c-2b`, autorizado por el dueño el 23/12/2026 | `20261223100000_entry_average_cost` | **Aplicada en producción por el dueño** (23/12/2026) y publicada |
+
+**Aviso para la próxima migración:** aplica siempre desde la rama de la fase. Desde otra rama (pasó con `f2c-1`), `migrate status` dice que todo está al día porque esa rama no conoce la migración. La consulta 1 debe pasar de 0 a 3 filas.
 
 ## Runbook
 
