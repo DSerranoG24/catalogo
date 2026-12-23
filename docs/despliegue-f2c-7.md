@@ -4,7 +4,7 @@ F2c-7 permite devolver mercancía al proveedor, con crédito o reembolso, y hace
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f2c-7`, sin publicar | `20261224100000_supplier_returns` | **Sin aplicar.** Espera al dueño |
+| En `main` por avance rápido de `f2c-7`, autorizado por el dueño el 23/12/2026 | `20261224100000_supplier_returns` | **Aplicada en producción por el dueño** (23/12/2026) y publicada |
 
 ## Runbook
 

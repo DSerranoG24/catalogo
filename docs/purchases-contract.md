@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). F2c-6 (Compras en Inicio, sin migración) está **publicada** el 23/12/2026: [sección 22](#22-f2c-6-compras-en-inicio). **F2c-7** (devoluciones al proveedor, saldo a favor y costo por equipo) está hecha en la rama `f2c-7`, sin publicar y con su migración sin aplicar: [sección 23](#23-f2c-7-devoluciones-al-proveedor-saldo-a-favor-y-costo-por-equipo). Con ella el módulo queda **cerrado**; los pendientes están en 23.9.
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). F2c-6 (Compras en Inicio, sin migración) está **publicada** el 23/12/2026: [sección 22](#22-f2c-6-compras-en-inicio). **F2c-7** (devoluciones al proveedor, saldo a favor y costo por equipo) está **publicada** el 23/12/2026, con su migración aplicada en producción por el dueño: [sección 23](#23-f2c-7-devoluciones-al-proveedor-saldo-a-favor-y-costo-por-equipo). Con ella el módulo queda **cerrado**; los pendientes están en 23.9.
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -1070,7 +1070,7 @@ Es una sentencia más, en la misma transacción de solo lectura, con el dueño c
 
 ## 23. F2c-7: devoluciones al proveedor, saldo a favor y costo por equipo
 
-Rama `f2c-7` (23/12/2026), con la migración aditiva `20261224100000_supplier_returns` **sin aplicar** ([runbook](despliegue-f2c-7.md)). Con esta fase, el módulo de Compras queda **cerrado**; lo que se deja para después está en 23.9.
+**Publicada** el 23/12/2026 desde la rama `f2c-7`. Lleva la migración aditiva `20261224100000_supplier_returns`, **aplicada en producción por el dueño** ([runbook](despliegue-f2c-7.md)). Con esta fase, el módulo de Compras queda **cerrado**; lo que se deja para después está en 23.9.
 
 ### 23.1 La devolución
 
@@ -1102,7 +1102,7 @@ Rama `f2c-7` (23/12/2026), con la migración aditiva `20261224100000_supplier_re
 - **Crédito:** paga primero lo que se debe de esa compra y después lo más antiguo de ese proveedor. Lo que sobra queda como **saldo a favor** con él.
 - **Saldo a favor:** se usa en la próxima compra (`payment.supplierCreditAmount`; pagado + fiado + saldo = total) o en un abono (`fromCredit: true`). Nunca más de lo que hay ni de lo que se debe.
 - **Reembolso:** el dinero que vuelve, con su medio y su referencia. No es una venta ni toca la deuda.
-- **Otro valor (`amount`, opcional):** el proveedor puede reconocer menos que el costo, hasta $ 0. *Decisión de implementación, sin pregunta al dueño:* la diferencia se ve en la devolución, pero **no** se resta de la utilidad ni es un gasto.
+- **Otro valor (`amount`, opcional):** el proveedor puede reconocer menos que el costo, hasta $ 0. Hoy la diferencia se ve en la devolución, pero **no** se resta de la utilidad. **Decisión del dueño (23/12/2026):** debe contar como pérdida el día de la devolución; se hará en F2c-8 (23.9).
 - El crédito aplicado se guarda como un `supplier_payment` con `fromCredit = true`. Así la deuda se calcula igual que antes, también con la API anterior.
 - Revertir un abono hecho con saldo a favor devuelve ese monto al saldo.
 
@@ -1159,8 +1159,13 @@ También cambian: la compra trae `returns`, `paidWithCredit` y `lines[].returned
 
 ### 23.9 Pendientes al cerrar el módulo
 
-- Volver a registrar el IMEI de un equipo devuelto al proveedor: hoy sigue ocupado. F2c-5b libera solo los de compras anuladas.
-- Decidir si la diferencia entre el costo y lo que reconoce el proveedor debe contar como pérdida (23.3).
+**F2c-8, sin empezar** (primera fase de la próxima ronda de mantenimiento, decisión del dueño del 23/12/2026):
+
+- Si el proveedor reconoce menos de lo que costó lo devuelto, la diferencia cuenta como pérdida en la utilidad del día de la devolución, igual que una baja.
+- Liberar el IMEI de un equipo devuelto al proveedor, igual que en F2c-5b. Hoy sigue ocupado: F2c-5b libera solo los de compras anuladas.
+
+**Otros:**
+
 - Notas crédito electrónicas de la DIAN (facturación) y reportes con exportación (Bloque B).
 - Un reembolso no se convierte en crédito, ni al revés: se revierte y se registra de nuevo.
 - Recordatorios a proveedores por WhatsApp y garantía del proveedor como trámite con seguimiento.
