@@ -713,7 +713,7 @@ Código: `src/services/inventory-sku.ts` (SKU automático), `src/schemas/invento
 - **Todo o nada.** Las dos rutas de creación hacen todo en una transacción con el orden de [Agents.md](../Agents.md): bloqueo de dinero de la cuenta, identidad, recibo (`INVENTORY_PRODUCT_QUICK_CREATE` o `INVENTORY_VARIANTS_QUICK_CREATE`), la referencia `FOR UPDATE` (al agregar) y las filas nuevas. Si una fila falla, no queda nada. Repetir la operación devuelve la respuesta guardada.
 - **El servidor recalcula.** Los precios y costos son enteros válidos; el costo necesita precio; el nombre de cada variante sale de la referencia y sus atributos, y dos variantes con el mismo nombre se rechazan, también frente a las que ya tiene la referencia. Las ofertas no se tocan.
 - **Por tipo.** `QUANTITY`: cada fila con `initialStock` > 0 crea un movimiento `IN` con motivo «Alta inicial» (uno por variante, con su clave). `UNIT`: sin stock inicial; los equipos se registran después con «Registrar IMEI» (9.5). `SERVICE`: sin stock ni mínimo. Lo contrario da `STOCK_NOT_ALLOWED`.
-- **Costo del stock inicial (decisión del dueño, opción A, 09/12/2026).** Sin migración: el costo es el de referencia de la variante (`item_commercial_terms.cost`) y el recibo guarda por entrada la cantidad y ese costo (`entries`). El movimiento no guarda costo: `inventory_movements` no tiene columna para eso y `lossUnitCost` está limitado a las bajas. Queda como deuda de F2c (ver [estado](estado.md)).
+- **Costo del stock inicial (decisión del dueño, opción A, 09/12/2026).** Sin migración: el costo es el de referencia de la variante (`item_commercial_terms.cost`) y el recibo guarda por entrada la cantidad y ese costo (`entries`). El movimiento no guarda costo: `inventory_movements` no tiene columna para eso y `lossUnitCost` está limitado a las bajas. Queda como deuda de F2c (ver [estado](estado.md)). **Resuelto en F2c-2b:** el movimiento guarda el costo de cada unidad, el total y el costo antes y después ([9.23](#923-f2c-2b-las-entradas-con-costo-promedian)).
 - **Edición masiva.** Cambiar precio, costo o ambos crea una versión nueva de los términos por variante (`termsVersion`), como el precio masivo de 9.2; el mínimo sube `dataVersion`. Con la versión vieja de alguna variante no se aplica nada. El aviso de ofertas en pausa (C-5, 9.10) sigue igual. Un cuerpo con solo `change` responde como antes.
 
 #### SKU automático
@@ -1146,7 +1146,7 @@ Una hoja «Inventario» con una fila por variante, e «Instrucciones» con un ej
 | Atributo, Variante | «Modelo» si está vacío; con dos, «Color / Capacidad» y «Negro / 128 GB» | La identifican |
 | Código (SKU) | Se crea solo si está vacío | La identifica |
 | Código de barras, Garantía (días), Condición | Se guardan | Solo con la casilla; si no, avisa |
-| Precio, Costo | Versión 1 de los términos | Versión nueva de los términos |
+| Precio, Costo | Versión 1 de los términos | Versión nueva de los términos. Desde F2c-2b, un costo con entrada se promedia; sin entrada, reemplaza ([9.23](#923-f2c-2b-las-entradas-con-costo-promedian)) |
 | Stock mínimo | Se guarda | Se actualiza |
 | Stock inicial / Entrada | Entrada con su movimiento | Entrada: se suma, nunca reemplaza |
 | También sirve para | Hasta 10 modelos, verificados (30 desde I-14) | Se agregan; no se quita ninguno |
@@ -1338,6 +1338,17 @@ Las dos transacciones tienen 30 s de límite. En producción, con la base por re
   - `verify-item-compatibilities-ui.mjs` y `verify-model-compatibility-ui.mjs` (30 y 31, y los textos);
   - `test:inventory-browser`: el alta rápida con 31; en la ficha, el modelo 30 entra, el aviso reemplaza al campo y el rechazo de la API se ve junto al campo;
   - `test:model-compatibility-browser`: la variante con 30 queda fuera.
+
+### 9.23 F2c-2b: las entradas con costo promedian
+
+Rama `f2c-2b` (23/12/2026), **sin publicar**, con la migración `20261223100000_entry_average_cost` sin aplicar en producción ([runbook](despliegue-f2c-2b.md)). La regla completa, los errores y la compatibilidad están en el [contrato de Compras, 20](purchases-contract.md#20-f2c-2b-toda-entrada-con-costo-promedia). En Inventario:
+
+- **Ficha → Existencias → Entrada:** «Costo de cada uno (opcional)», con el costo antes y después mientras se escribe. Si el producto no tiene precio de venta, lo pide.
+- **Ficha → Movimientos:** cada entrada con costo muestra cuánto costó cada unidad y cómo quedó el costo.
+- **Importar Excel:** la revisión muestra por fila el costo antes y después y por qué.
+- **Entrada de repuestos:** promedia en vez de reemplazar.
+- **Alta rápida y «Agregar variantes»:** el costo del stock inicial queda en su movimiento.
+- **«Editar costo» y la ficha:** siguen reemplazando.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

@@ -118,9 +118,9 @@ async function main() {
       await left(1); assert.deepEqual([await low(), await outOf()], [before, 1], "archived"); await left(0);
     });
 
-    await check("Entry with its cost: adds stock, its cost becomes the reference; only for parts", async () => {
+    await check("Entry with its cost: adds stock, averaged into the cost since F2c-2b; only for parts", async () => {
       const body = { ...op(), quantity: 2, unitCost: "100000", reason: "Compra de pantallas" }, entry = await ok("POST", `/inventory/variants/${screenItem}/part-entries`, body);
-      assert.deepEqual([entry.variant.stock, entry.variant.cost, entry.variant.price], [5, "100000", "0"]);
+      assert.deepEqual([entry.variant.stock, entry.variant.cost, entry.variant.price], [5, "97000", "0"]);
       assert.ok((await ok("POST", `/inventory/variants/${screenItem}/part-entries`, { ...body, requestId: randomUUID() })).idempotent); assert.equal(await stockOf(screenItem), 5);
       await refused(`/inventory/variants/${forro.variants[0].id}/part-entries`, { ...body, ...op() }, 409, "PART_REQUIRED"); await refused(`/inventory/variants/${screenItem}/part-entries`, { ...body, ...op() }, 404, "VARIANT_NOT_FOUND", other);
     });
@@ -132,7 +132,7 @@ async function main() {
 
     await check("Options of an order: without a text, what fits its model; with one, every part, the ones that fit first", async () => {
       const order = await newOrder(), options = async (q = "") => (await ok("GET", `/service-orders/${order.id}/part-options?q=${encodeURIComponent(q)}`)).parts;
-      assert.deepEqual((await options()).map((part: Json) => [part.name, part.fitsDevice, part.unitCost]), [["Pantalla · Samsung A36", "COMPATIBLE", "100000"]]);
+      assert.deepEqual((await options()).map((part: Json) => [part.name, part.fitsDevice, part.unitCost]), [["Pantalla · Samsung A36", "COMPATIBLE", "97000"]]);
       assert.deepEqual((await options("pantalla")).map((part: Json) => [part.name, part.fitsDevice]), [["Pantalla · Samsung A36", "COMPATIBLE"], ["Pantalla · iPhone 13", null]]);
       assert.deepEqual(await options("forro"), [], "a product of Inventario is not offered"); assert.equal((await call("GET", `/service-orders/${order.id}/part-options`, undefined, other)).status, 404);
     });
@@ -140,8 +140,8 @@ async function main() {
     await check("Use: takes the stock, its movement linked to the order, the cost copied; once per operation; version, stock, account and state", async () => {
       const order = await newOrder(), path = `/service-orders/${order.id}/parts`, body = { ...op(), expectedVersion: 1, itemId: screenItem, quantity: 2 };
       const used = (await ok("POST", path, body)).order; assert.equal(await stockOf(screenItem), 3);
-      assert.ok(used.version > 1, "another tab has to read it again"); assert.deepEqual(used.parts.map((part: Json) => [part.name, part.quantity, part.unitCost, part.amount, part.status]), [["Pantalla · Samsung A36", 2, "100000", "200000", "USED"]]);
-      assert.deepEqual([used.costs, used.provisionalProfit], [{ parts: "200000", products: "0", colleague: "0", total: "200000", withoutCost: 0 }, null], "without a price there is no profit yet");
+      assert.ok(used.version > 1, "another tab has to read it again"); assert.deepEqual(used.parts.map((part: Json) => [part.name, part.quantity, part.unitCost, part.amount, part.status]), [["Pantalla · Samsung A36", 2, "97000", "194000", "USED"]]);
+      assert.deepEqual([used.costs, used.provisionalProfit], [{ parts: "194000", products: "0", colleague: "0", total: "194000", withoutCost: 0 }, null], "without a price there is no profit yet");
       const movement = await db.inventoryMovement.findFirstOrThrow({ where: { serviceOrderId: order.id } }); assert.deepEqual([movement.type, movement.delta, movement.origin, movement.serviceOrderCostId, movement.reason], ["OUT", -2, "SERVICE_ORDER", used.parts[0].id, `Repuesto usado en ${order.code}`]);
       const again = await ok("POST", path, { ...body, requestId: randomUUID() }); assert.ok(again.idempotent); assert.equal(await stockOf(screenItem), 3);
       await refused(path, { ...body, quantity: 1 }, 409, "IDEMPOTENCY_CONFLICT"); await refused(path, { ...body, ...op() }, 409, "SERVICE_VERSION_CONFLICT");
@@ -151,7 +151,7 @@ async function main() {
       await refused(path, { ...op(), expectedVersion, itemId: screenItem, quantity: 1 }, 404, "SERVICE_ORDER_NOT_FOUND", other);
       // The cost of the day: a later change of the reference does not touch it. The profit follows the price.
       await ok("POST", `/inventory/variants/${screenItem}/part-entries`, { ...op(), quantity: 1, unitCost: "120000", reason: "Otra compra" });
-      await step(order.id, "diagnose"); const quoted = await step(order.id, "quote", { repairPrice: "350000" }); assert.deepEqual([quoted.costs.total, quoted.provisionalProfit], ["200000", "150000"]);
+      await step(order.id, "diagnose"); const quoted = await step(order.id, "quote", { repairPrice: "350000" }); assert.deepEqual([quoted.costs.total, quoted.provisionalProfit], ["194000", "156000"]);
       await step(order.id, "approve", { method: "CALL" }); await step(order.id, "start"); await step(order.id, "ready");
       await refused(path, { ...op(), expectedVersion: await orderVersion(order.id), itemId: screenItem, quantity: 1 }, 409, "SERVICE_PART_READY");
       const receipts = JSON.stringify(await db.compatibilityOperation.findMany({ where: { ownerId: owner.id } })); assert.ok(!/Ana|300123|enciende/.test(receipts)); await ledger();
@@ -161,7 +161,7 @@ async function main() {
       const order = await newOrder(), before = await stockOf(screenItem), used = await use(order.id, screenItem, 1), costId = used.parts[0].id;
       const path = `/service-orders/${order.id}/parts/${costId}/return`, body = { ...op(), expectedVersion: used.version, reason: "No era la pantalla" };
       const back = (await ok("POST", path, body)).order; assert.equal(await stockOf(screenItem), before);
-      assert.deepEqual([back.parts[0].status, back.parts[0].returnReason, back.parts[0].amount, back.costs.total], ["RETURNED", "No era la pantalla", "120000", "0"]);
+      assert.deepEqual([back.parts[0].status, back.parts[0].returnReason, back.parts[0].amount, back.costs.total], ["RETURNED", "No era la pantalla", "102750", "0"]);
       const moves = await db.inventoryMovement.findMany({ where: { serviceOrderCostId: costId }, orderBy: { createdAt: "asc" } }); assert.deepEqual(moves.map(entry => [entry.type, entry.delta, entry.serviceOrderId]), [["OUT", -1, order.id], ["IN", 1, order.id]]);
       assert.ok((await ok("POST", path, { ...body, requestId: randomUUID() })).idempotent); await refused(path, { ...body, ...op(), expectedVersion: back.version }, 409, "SERVICE_PART_RETURNED");
       await refused(`/service-orders/${order.id}/parts/${randomUUID()}/return`, { ...body, ...op(), expectedVersion: back.version }, 404, "SERVICE_PART_NOT_FOUND");
@@ -175,7 +175,7 @@ async function main() {
       await refused(path, { ...op(), expectedVersion: version, reason: "Se arrepintió", parts: [{ costId: first.id, decision: "RETURN" }] }, 409, "SERVICE_PARTS_PENDING"); assert.equal(await stockOf(screenItem), before);
       await refused(path, { ...op(), expectedVersion: version, reason: "Se arrepintió", parts: [{ costId: randomUUID(), decision: "RETURN" }] }, 409, "SERVICE_PARTS_CHANGED");
       const ended = await step(order.id, "cancel", { reason: "Se arrepintió", parts: [{ costId: first.id, decision: "INSTALLED" }, { costId: second.id, decision: "RETURN" }] });
-      assert.deepEqual([ended.status, ended.parts.map((part: Json) => part.status), ended.costs.total, await stockOf(screenItem)], ["CANCELLED", ["INSTALLED", "RETURNED"], "120000", before + 2]);
+      assert.deepEqual([ended.status, ended.parts.map((part: Json) => part.status), ended.costs.total, await stockOf(screenItem)], ["CANCELLED", ["INSTALLED", "RETURNED"], "102750", before + 2]);
       const rejected = await newOrder({ diagnosticPrice: "20000" }); await step(rejected.id, "diagnose"); await step(rejected.id, "quote", { repairPrice: "300000" }); const withPart = await use(rejected.id, screenItem, 1);
       await refused(`/service-orders/${rejected.id}/reject`, { ...op(), expectedVersion: withPart.version }, 409, "SERVICE_PARTS_PENDING");
       const after = await step(rejected.id, "reject", { parts: [{ costId: withPart.parts[0].id, decision: "RETURN" }] }); assert.deepEqual([after.status, after.costs.total, after.provisionalProfit], ["REJECTED", "0", "20000"]); await ledger();

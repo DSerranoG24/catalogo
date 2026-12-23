@@ -95,6 +95,12 @@ const history = movementsOf({ result: { total: 5, movements: [
 assert.deepEqual(movementLines(history).map(line => [line.title, line.detail.replace(/ /g, " "), line.loss, Boolean(line.writeOffWithoutCost)]), [
   ["Marcado como averiado", "Disponible → Averiado", null, false], ["Dado de baja", "Averiado · 3 → 1", "24000", false], ["Baja (proveedor)", "En proveedor · 1 → 0", null, true], ["Devolución dañada", "Averiado · 1 → 2", null, false]]);
 assert.throws(() => movementsOf({ result: { total: 1, movements: [{ id: "x", type: "TRANSFER", bucket: "BROKEN", quantity: 1, previousStock: 0, resultingStock: 1, reason: "x", createdAt: at }] } }));
+// F2c-2b: an entry with its cost says how it moved the one of the variant; a purchase, or an API before it, only what it cost.
+{
+  const move = extra => movementLines(movementsOf({ result: { total: 1, movements: [{ id: "x", type: "IN", quantity: 5, previousStock: 10, resultingStock: 15, reason: "Llegó", createdAt: at, ...extra }] } }).movements)[0].cost?.replace(/\s/g, " ") ?? null;
+  assert.equal(move({ unitCost: "9500", costTotal: "47500", costBefore: "9000", costAfter: "9167" }), "A $ 9.500 c/u · costo $ 9.000 → $ 9.167"); assert.equal(move({ unitCost: "9500", costBefore: null, costAfter: "9500" }), "A $ 9.500 c/u · sin costo → $ 9.500");
+  assert.equal(move({ unitCost: "9500", costBefore: null, costAfter: null }), "A $ 9.500 c/u"); assert.equal(move({}), null); assert.equal(move({ type: "OUT", unitCost: "9500" }), null); assert.throws(() => move({ costAfter: 9167 }));
+}
 console.log("PASS buckets: available per action, loss preview, older APIs, history with transfers and write-offs");
 
 // C-5: the store and the offers.

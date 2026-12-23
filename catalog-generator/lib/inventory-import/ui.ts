@@ -9,7 +9,7 @@ export type Action = "CREATE_PRODUCT" | "ADD_VARIANT" | "UPDATE" | "DETAILS" | "
 export type Detail = { field: Field; before: string | null; after: string };
 export type Row = { row: number; product: string; variant: string; sku: string; actions: Action[]; errors: Issue[]; warnings: Issue[]; repeat: boolean; part: number | null; done: boolean; isNew: boolean;
   price: { before: string | null; after: string } | null; cost: { before: string | null; after: string } | null; minimumStock: { before: number | null; after: number } | null;
-  entry: { quantity: number; unitCost: string; stockBefore: number } | null; models: { label: string; isNew: boolean }[]; details: Detail[]; /** F4-3: between Inventario and Repuestos; absent with an API before it. */ section?: { before: string; after: string } | null };
+  entry: { quantity: number; unitCost: string; stockBefore: number; /** F2c-2b: how the entry averages the cost; null without «Costo», absent with an API before it. */ average?: { stock: number; costBefore: string | null; costAfter: string } | null } | null; models: { label: string; isNew: boolean }[]; details: Detail[]; /** F4-3: between Inventario and Repuestos; absent with an API before it. */ section?: { before: string; after: string } | null };
 export type Counts = { products: number; variants: number; updates: number; details: number; entries: number; units: number; compatibilities: number; moves?: number };
 export type Summary = { rows: number; withErrors: number; withWarnings: number; unchanged: number; newProducts: number; newVariants: number; updates: number; details: number; moves?: number; entries: number; units: number; valueAtCost: string; compatibilities: number; newModels: string[]; newCategories: string[]; repeatedEntries: number };
 export type View = { importId: string | null; status: "ERRORS" | "NOTHING" | "READY" | "PARTIAL" | "APPLIED"; rows: Row[]; summary: Summary; updateDetails: boolean; moveSections?: boolean; repeatedFile: { appliedAt: string } | null; needsRepeatConfirmation: boolean;
@@ -61,10 +61,21 @@ export function rowActions(row: Row): { text: string; tone: "ok" | "low" | "out"
 export function rowChanges(row: Row): string[] {
   if (row.errors.length) return [];
   const change = (name: string, before: string | null, after: string) => row.isNew ? `${name} ${after}` : `${name} ${before} → ${after}`;
-  return [row.section && `De ${row.section.before} a ${row.section.after} (todo el producto)`, row.price && change("Precio", price(row.price.before), price(row.price.after)), row.cost && change("Costo", price(row.cost.before), price(row.cost.after)),
+  return [row.section && `De ${row.section.before} a ${row.section.after} (todo el producto)`, row.price && change("Precio", price(row.price.before), price(row.price.after)), row.cost && !rowCost(row) && change("Costo", price(row.cost.before), price(row.cost.after)) + (row.entry || row.cost.before === null ? "" : " (lo reemplaza)"),
     row.minimumStock && change("Stock mínimo", number(row.minimumStock.before ?? 0), number(row.minimumStock.after)),
     row.entry && `Entran ${number(row.entry.quantity)} a ${price(row.entry.unitCost)} c/u${row.isNew ? "" : `: de ${number(row.entry.stockBefore)} a ${number(row.entry.stockBefore + row.entry.quantity)}`}`,
     row.models.length && `También sirve para ${row.models.map(model => `${model.label}${model.isNew ? " (modelo nuevo)" : ""}`).join(", ")}`].filter((text): text is string => Boolean(text));
+}
+/**
+ * F2c-2b: why the cost ends as it does, in a row with an entry. «Costo $ 9.000 → $ 9.167: promedio de 10 unidades a $ 9.000 y 5 que entran a
+ * $ 9.500». Null when the plain change says it all (a new variant, a row without an entry, an API before it).
+ */
+export function rowCost(row: Row): { before: string; after: string; why: string } | null {
+  const { entry } = row;
+  if (row.errors.length || row.isNew || !entry || entry.average === undefined) return null;
+  if (entry.average === null) return { before: price(entry.unitCost), after: price(entry.unitCost), why: "no cambia, porque la entrada no trae costo" };
+  const { stock, costBefore, costAfter } = entry.average, enters = `${plural(entry.quantity, "unidad que entra", "unidades que entran")} a ${price(entry.unitCost)}`;
+  return { before: costBefore === null ? "sin costo" : price(costBefore), after: price(costAfter), why: costBefore === null ? `no tenía costo: queda el de ${enters}` : stock <= 0 ? `no quedaban unidades: queda el de ${enters}` : `promedio de ${plural(stock, "unidad", "unidades")} a ${price(costBefore)} y ${enters}` };
 }
 /** The changes of the ficha: «Marca (todo el producto): Acme → Samsung». */
 export function rowDetails(row: Row): { name: string; before: string; after: string }[] {

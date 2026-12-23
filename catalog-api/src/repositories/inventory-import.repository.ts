@@ -8,8 +8,10 @@ import { bogotaToday } from "../services/expense-dates";
 import { inventoryHash } from "../services/inventory-batch-plan";
 import { categoryOf, importSummary, planImport, type ImportState, type ImportSummary, type PlanRow } from "../services/inventory-import-plan";
 import { exportFiles, exportXlsx, pendingXlsx, previousSheetXlsx, type ExportProduct } from "../services/inventory-import-sheet";
+import { keepDraftsOnCostChange, lockDraftSales, onlyCostChanged } from "../services/draft-cost";
 import { attributeColumns, attributesOf } from "../services/inventory-v2";
 import { deviceNameFold } from "../services/item-compatibilities";
+import { entryAverage, type EntryAverage } from "../services/purchases";
 import { lockInventoryOwner } from "./account-lock";
 import { applyInventoryBatchMovements } from "./inventory.repository";
 import { InventoryV2Error, lockInventoryWrite } from "./inventory-v2.repository";
@@ -51,7 +53,7 @@ export function makeInventoryImportRepository(database = prisma) {
       products: products.map(product => ({ id: product.id, name: product.name, kind: product.kind, archived: product.status === "ARCHIVED", category: product.category?.name ?? null, brand: product.brand, description: product.description, internalUse: product.internalUse, sold: sold.has(product.id) })),
       items: items.map(item => {
         const terms = item.commercialTerms, offer = terms ? precioVigente(terms, day).offer : null;
-        return { id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition, warrantyDays: item.warrantyDays, minimumStock: item.minimumStock, stock: item.stock, dataVersion: item.dataVersion,
+        return { id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition, warrantyDays: item.warrantyDays, minimumStock: item.minimumStock, stock: item.stock, otherStock: item.damagedStock + item.atSupplierStock, dataVersion: item.dataVersion,
           price: terms?.unitSalePrice.toString() ?? null, cost: terms?.referenceUnitCost?.toString() ?? null, termsVersion: terms?.version ?? null, offerPrice: offer && (offer.status === "ACTIVE" || offer.status === "SCHEDULED") ? offer.price.toString() : null,
           models: (fits.get(item.id) ?? []).map(model => ({ modelId: model.modelId, pending: model.pending })), archived: item.archivedAt !== null };
       }),
@@ -146,7 +148,8 @@ export function makeInventoryImportRepository(database = prisma) {
 
     /**
      * One part: account money lock → users → identity → models (lockInventoryWrite), the batch (its receipt), then references and variants
-     * FOR UPDATE by id. Whatever changed since the preview refuses the whole part (IMPORT_STALE); the stock does not, because it is added.
+     * FOR UPDATE by id. Whatever changed since the preview refuses the whole part (IMPORT_STALE); the stock does not, because it is added, unless the
+     * average cost that the owner confirmed would be another one (F2c-2b).
      */
     async apply(userId: string, importId: string, part: number, input: { planHash: string; acceptRepeat: boolean }) {
       try {
@@ -154,6 +157,8 @@ export function makeInventoryImportRepository(database = prisma) {
           await lockInventoryWrite(tx, userId, "money-group");
           const batches = await batchesOf(tx, userId, importId), batch = batches.find(row => planOf(row).part === part);
           if (!batch) fail("IMPORT_NOT_FOUND");
+          // F2c-2b: a new cost keeps the sales in draft. They go before the batch and the variants (Agents.md, lock order).
+          const drafts = batch!.status === "READY" ? await lockDraftSales(tx, userId, planOf(batch!).rows.flatMap(row => row.write?.terms && !row.write.variant ? [row.write.itemId] : [])) : [];
           await tx.$queryRaw`SELECT id FROM inventory_batches WHERE id = ${batch!.id} AND "userId" = ${userId} FOR UPDATE`;
           const answer = (receipt: unknown, idempotent: boolean) => ({ importId, part, parts: batches.length, ...receiptSchema.parse(receipt), idempotent, finished: batches.every(row => row.id === batch!.id || row.status === "APPLIED") });
           if (batch!.status === "APPLIED") return answer(batch!.receipt, true);
@@ -162,7 +167,7 @@ export function makeInventoryImportRepository(database = prisma) {
           if (batch!.status !== "READY" || batch!.planHash !== input.planHash) fail("IMPORT_STALE");
           const plan = planOf(batch!);
           if (needsAccept(plan) && !input.acceptRepeat) fail("IMPORT_REPEATED");
-          const receipt = await writePart(tx, userId, batch!, plan);
+          const receipt = await writePart(tx, userId, batch!, plan, drafts);
           await tx.inventoryBatch.update({ where: { id: batch!.id }, data: { status: "APPLIED", receipt: asJson(receipt) } });
           return answer(receipt, false);
         });
@@ -227,7 +232,7 @@ export function makeInventoryImportRepository(database = prisma) {
   };
 
   /** The writes of a part, in sets and not row by row. The caller holds every lock. */
-  async function writePart(tx: Tx, userId: string, batch: Batch, plan: Plan) {
+  async function writePart(tx: Tx, userId: string, batch: Batch, plan: Plan, drafts: string[]) {
     const stale = (): never => fail("IMPORT_STALE"), rows = plan.rows.flatMap(row => row.write ? [{ ...row, write: row.write }] : []);
     const fresh = rows.filter(row => row.write.variant), known = rows.filter(row => !row.write.variant), newProducts = fresh.flatMap(row => row.write.product ? [{ id: row.write.productId, ...row.write.product }] : []);
     const createdHere = new Set(newProducts.map(product => product.id)), productIds = [...new Set(rows.map(row => row.write.productId))].filter(id => !createdHere.has(id)).sort(), itemIds = known.map(row => row.write.itemId).sort();
@@ -236,6 +241,15 @@ export function makeInventoryImportRepository(database = prisma) {
     const items = itemIds.length ? await tx.$queryRaw<{ id: string; productId: string; dataVersion: number; archived: boolean }[]>`SELECT id, "productId", "dataVersion", "archivedAt" IS NOT NULL AS archived FROM inventory_items WHERE "userId" = ${userId} AND id = ANY(${itemIds}) ORDER BY id FOR UPDATE` : [];
     // I-12: a variant archived with «Quitar variante» since the preview.
     if (items.some(item => item.archived)) stale();
+    // F2c-2b: the entries with a cost, averaged again under the locks: what is written is what the preview showed. A preview of the API before has no average.
+    const averages = new Map<string, EntryAverage>(), current = new Map((await tx.inventoryItem.findMany({ where: { userId, id: { in: itemIds } }, include: { commercialTerms: { select: { referenceUnitCost: true } } } })).map(item => [item.id, item]));
+    for (const row of rows) if (row.entry) {
+      if (row.entry.average === undefined) stale();
+      if (row.entry.average === null) continue;
+      const item = current.get(row.write.itemId), average = entryAverage(item ? item.stock + item.damagedStock + item.atSupplierStock : 0, item?.commercialTerms?.referenceUnitCost ?? null, BigInt(row.entry.unitCost), row.entry.quantity);
+      if (!average || average.costAfter.toString() !== row.entry.average.costAfter || (average.costBefore?.toString() ?? null) !== row.entry.average.costBefore) stale();
+      averages.set(row.write.itemId, average!);
+    }
     const itemById = new Map(items.map(item => [item.id, item])), versions = new Map((await tx.itemCommercialTerms.findMany({ where: { userId, itemId: { in: itemIds } }, select: { itemId: true, version: true } })).map(row => [row.itemId, row.version]));
     for (const { write } of known) {
       const item = itemById.get(write.itemId);
@@ -294,11 +308,17 @@ export function makeInventoryImportRepository(database = prisma) {
     if (minimums.length) await tx.$executeRaw`UPDATE inventory_items i SET "minimumStock" = x.minimum, "updatedAt" = CURRENT_TIMESTAMP FROM jsonb_to_recordset(${JSON.stringify(minimums)}::jsonb) AS x(id text, minimum integer) WHERE i.id = x.id AND i."userId" = ${userId}`;
     // Prices and costs: a new version of the terms (trigger inventory_terms_version); an offer stays and the one price function pauses it.
     const terms = rows.flatMap(({ write }) => write.terms ? [{ itemId: write.itemId, price: write.terms.price, cost: write.terms.cost }] : []);
+    const oldTerms = drafts.length ? new Map((await tx.itemCommercialTerms.findMany({ where: { userId, itemId: { in: terms.map(row => row.itemId) } } })).map(row => [row.itemId, row])) : new Map<string, never>();
     if (terms.length) await tx.$executeRaw`INSERT INTO item_commercial_terms ("itemId", "userId", "unitSalePrice", "referenceUnitCost", "updatedAt") SELECT x."itemId", ${userId}, x.price, x.cost, CURRENT_TIMESTAMP FROM jsonb_to_recordset(${JSON.stringify(terms)}::jsonb) AS x("itemId" text, price bigint, cost bigint)
       ON CONFLICT ("itemId") DO UPDATE SET "unitSalePrice" = EXCLUDED."unitSalePrice", "referenceUnitCost" = EXCLUDED."referenceUnitCost", "updatedAt" = CURRENT_TIMESTAMP`;
+    // Section 18 of the contract of Ventas: a change of only the cost keeps the sales in draft.
+    if (oldTerms.size) for (const saved of await tx.itemCommercialTerms.findMany({ where: { userId, itemId: { in: [...oldTerms.keys()] } } })) {
+      const old = oldTerms.get(saved.itemId)!;
+      if (onlyCostChanged(old, saved)) await keepDraftsOnCostChange(tx, drafts, saved.itemId, old.version, saved.version, saved.referenceUnitCost);
+    }
     // The stock: always an entry, never a value.
     const operationId = batch.applyOperationId!, [, month, day] = bogotaToday().split("-"), reason = `Importación del ${day}/${month}`;
-    const entries = rows.flatMap(row => row.entry ? [{ itemId: row.write.itemId, input: { key: operationId, type: "IN" as const, quantity: row.entry.quantity, reason }, batch: { id: batch.id, rowId: row.rowId, operationId } }] : []);
+    const entries = rows.flatMap(row => row.entry ? [{ itemId: row.write.itemId, input: { key: operationId, type: "IN" as const, quantity: row.entry.quantity, reason }, batch: { id: batch.id, rowId: row.rowId, operationId }, average: averages.get(row.write.itemId) }] : []);
     const movements = new Map((await applyInventoryBatchMovements(tx, userId, entries)).map(movement => [movement.itemId, movement.id]));
     // «También sirve para», with its receipt and its events.
     const withModels = rows.filter(row => row.models.length); let compatibilities = 0;

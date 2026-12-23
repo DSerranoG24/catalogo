@@ -40,7 +40,7 @@ await lightPhotosStack(async ({ db, owner, folder, evaluate, poll, viewport, go,
   // 2. The entry with its cost.
   await press("#tab-stock"); await poll(() => has("#movement-cost")); assert.equal(await evaluate("document.querySelector('#movement-cost').value"), "95.000");
   await type("#movement-quantity", "2"); await type("#movement-cost", "110000"); await type("#movement-reason", "Compra de pantallas"); await shot("1440-entrada"); await press("[data-submit-movement]"); await poll(async () => (await text()).includes("Entrada registrada con su costo."), 20000, "entry");
-  const after = (await rowOf("Pantalla Samsung")).variants[0]; assert.deepEqual([after.stock, after.commercialTerms.referenceUnitCost], [5, 110000n]);
+  const after = (await rowOf("Pantalla Samsung")).variants[0]; assert.deepEqual([after.stock, after.commercialTerms.referenceUnitCost], [5, 101000n]);
   await press("#tab-card"); await poll(() => has("[data-variant-card]")); assert.ok(!(await has("#card-price")) && !(await has("[data-open-convert]"))); await type("#card-cost", "112000"); await press("[data-save-variant]"); await poll(async () => (await rowOf("Pantalla Samsung")).variants[0].commercialTerms.referenceUnitCost === 112000n, 20000, "cost");
   passed.push("entrada de stock con costo, y costo corregido desde la ficha, sin precio a la vista");
 

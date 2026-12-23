@@ -19,6 +19,19 @@ export function averageCost(stock: bigint, cost: bigint | null, landed: bigint, 
   return roundHalfUp(stock * cost + landed, stock + quantity);
 }
 
+/** The most an entry may cost in total, also a line of a purchase (CHECK inventory_movements_cost_check). */
+export const ENTRY_AMOUNT_MAX = 1000000000000000n;
+
+/**
+ * F2c-2b (decision 2A): an entry of `quantity` units at `unitCost` that is not a purchase, with the same formula and rounding. `stock` is the
+ * one of before in the three buckets. What the movement keeps, or null when the total is over the limit.
+ */
+export function entryAverage(stock: number, costBefore: bigint | null, unitCost: bigint, quantity: number) {
+  const costTotal = unitCost * BigInt(quantity);
+  return costTotal > ENTRY_AMOUNT_MAX ? null : { unitCost, costTotal, costBefore, costAfter: averageCost(BigInt(stock), costBefore, costTotal, BigInt(quantity)) };
+}
+export type EntryAverage = NonNullable<ReturnType<typeof entryAverage>>;
+
 /**
  * The freight of D2 (contract 6.2), in line order: each line but the last gets floor(F × value / V) and the last the rest, so the parts
  * always add up to F. With every line at $0 (V = 0) it is shared by quantity, with the same rule.

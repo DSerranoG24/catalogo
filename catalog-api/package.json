@@ -69,6 +69,8 @@
     "test:purchases-postgres": "node dist/scripts/verify-purchases-postgres.js",
     "test:payables-postgres": "node dist/scripts/verify-payables-postgres.js",
     "test:purchase-void-postgres": "node dist/scripts/verify-purchase-void-postgres.js",
+    "test:f2c-2b-migration-postgres": "node dist/scripts/verify-f2c-2b-migration-postgres.js",
+    "test:entry-cost-postgres": "node dist/scripts/verify-entry-cost-postgres.js",
     "test:backup-postgres": "node dist/scripts/verify-backup-postgres.js",
     "test:connection-recovery-postgres": "node dist/scripts/verify-connection-recovery-postgres.js",
     "rehearse:previous-api": "node scripts/rehearse-previous-api.mjs",

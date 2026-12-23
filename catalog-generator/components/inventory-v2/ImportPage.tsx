@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNod
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import type { ReadFile } from "@/lib/inventory-import/reader";
-import { FILTERS, importFailure, issueText, namesText, parseApplied, parseOverview, parsePreview, plural, progress, resultLines, rowActions, rowChanges, rowDetails, rowsText, summaryCards, totals, withApplied, type Filter, type Overview, type Row, type View } from "@/lib/inventory-import/ui";
+import { FILTERS, importFailure, issueText, namesText, parseApplied, parseOverview, parsePreview, plural, progress, resultLines, rowActions, rowChanges, rowCost, rowDetails, rowsText, summaryCards, totals, withApplied, type Filter, type Overview, type Row, type View } from "@/lib/inventory-import/ui";
 import { focus, ghost, Notice, Pill, primary, secondary } from "./shared";
 
 const PAGE = 50;
@@ -56,13 +56,14 @@ function SectionsBox({ checked, disabled, onChange }: { checked: boolean; disabl
     <span className="min-w-0"><span className="block font-semibold">Permitir pasar productos entre Inventario y Repuestos</span><span className="block text-sm text-[var(--vy-text-muted)]">Según la columna «Sección». Un repuesto no se vende ni sale en tu tienda. Sin marcar, una fila con otra sección es un error y no cambia nada.</span></span></label>;
 }
 function ReviewRow({ row }: { row: Row }) {
-  const changes = rowChanges(row), details = rowDetails(row);
+  const changes = rowChanges(row), cost = rowCost(row), details = rowDetails(row);
   return <li data-import-row={row.row} data-state={row.errors.length ? "error" : row.done ? "done" : "ok"} className={`grid gap-x-4 gap-y-2 border-b border-[var(--vy-border)] px-3 py-3 last:border-0 sm:px-4 lg:grid-cols-[4rem_minmax(0,1fr)_minmax(0,1.6fr)] ${row.errors.length ? "bg-[#FFFBFA]" : ""}`}>
     <span className="text-sm font-semibold text-[var(--vy-text-muted)]">Fila {row.row}</span>
     <div className="min-w-0"><p className="font-semibold break-words">{row.product || "Sin producto"}{row.variant && <span className="font-normal text-[var(--vy-text-muted)]"> · {row.variant}</span>}</p>{row.sku && <p className="text-sm break-all text-[var(--vy-text-muted)]">SKU {row.sku}</p>}</div>
     <div className="min-w-0 space-y-1.5">
       <p className="flex flex-wrap gap-1.5">{row.done && <Pill tone="muted">Ya aplicada</Pill>}{rowActions(row).map(action => <Pill key={action.text} tone={action.tone}>{action.text}</Pill>)}</p>
       {changes.length > 0 && <p className="text-sm break-words">{changes.join(" · ")}</p>}
+      {cost && <p data-import-cost className="text-sm break-words"><strong>Costo {cost.before} → {cost.after}</strong> <span className="text-[var(--vy-text-muted)]">({cost.why})</span></p>}
       {details.length > 0 && <ul data-import-details className="space-y-1 text-sm">{details.map(change => <li key={change.name} className="break-words whitespace-pre-line"><strong>{change.name}:</strong> <span className="text-[var(--vy-text-muted)]">{change.before}</span> → {change.after}</li>)}</ul>}
       {row.errors.map((issue, index) => <p key={`e${index}`} data-import-error className="text-sm font-semibold break-words text-[#B42318]">{issueText(row.row, issue)}</p>)}
       {row.warnings.map((issue, index) => <p key={`w${index}`} data-import-warning className="flex gap-1.5 text-sm break-words text-[#93370D]"><AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span className="min-w-0">{issueText(row.row, issue)}</span></p>)}

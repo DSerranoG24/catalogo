@@ -35,7 +35,7 @@ test("rows that share «Producto» are one new reference with its variants, its 
   assert.deepEqual(result[0]!.write!.product, { name: "Vidrio 9H", kind: "QUANTITY", category: "Vidrios", brand: "Acme", description: null, internalUse: false });
   assert.equal(result[0]!.write!.productId, result[2]!.write!.productId); assert.notEqual(result[0]!.write!.productId, result[1]!.write!.productId);
   assert.deepEqual(result[2]!.write!.variant, { name: "Vidrio 9H · iPhone 13", sku: "VID9H-IPH13", barcode: null, attributes: [{ name: "Modelo", value: "iPhone 13" }], condition: "NEW", warrantyDays: 0, minimumStock: 0 });
-  assert.deepEqual(result[0]!.entry, { quantity: 10, unitCost: "4000", stockBefore: 0 }); assert.deepEqual(result[1]!.write!.variant!.attributes, []); assert.deepEqual(notes(result[1]!), ["price:WITHOUT_PRICE"]);
+  assert.deepEqual(result[0]!.entry, { quantity: 10, unitCost: "4000", stockBefore: 0, average: { stock: 0, costBefore: null, costAfter: "4000" } }); assert.deepEqual(result[1]!.write!.variant!.attributes, []); assert.deepEqual(notes(result[1]!), ["price:WITHOUT_PRICE"]);
   assert.deepEqual(importSummary(result, ["Forros"]), { rows: 3, withErrors: 0, withWarnings: 1, unchanged: 0, newProducts: 2, newVariants: 3, updates: 0, details: 0, moves: 0, entries: 1, units: 10, valueAtCost: "40000", compatibilities: 0, newModels: [], newCategories: ["Vidrios"], repeatedEntries: 0 });
 });
 
@@ -44,11 +44,26 @@ test("an existing variant: prices, cost, minimum, an entry that adds up, and not
   assert.deepEqual([same.actions, same.write, same.errors, same.warnings], [[], null, [], []]);
   const byName = one({ product: "FORRO", variant: "Samsung A36", price: "27000", minimumStock: "0" });
   assert.deepEqual(byName.actions, ["UPDATE"]); assert.deepEqual(byName.write!.terms, { price: "27000", cost: "9000", expectedVersion: 2 }); assert.deepEqual(byName.write!.minimumStock, { value: 0, expectedDataVersion: 3 }); assert.equal(byName.sku, "FOR-A36");
-  const entry = one({ product: "Forro", sku: "FOR-A36", entry: "6" }); assert.deepEqual(entry.actions, ["STOCK"]); assert.deepEqual(entry.entry, { quantity: 6, unitCost: "9000", stockBefore: 4 }); assert.equal(entry.write!.terms, null);
+  const entry = one({ product: "Forro", sku: "FOR-A36", entry: "6" }); assert.deepEqual(entry.actions, ["STOCK"]); assert.deepEqual(entry.entry, { quantity: 6, unitCost: "9000", stockBefore: 4, average: null }); assert.equal(entry.write!.terms, null);
   assert.deepEqual(one({ product: "Forro", variant: "iPhone 13", price: "30000" }).write!.terms, { price: "30000", cost: null, expectedVersion: null });
   assert.deepEqual(one({ product: "Forro", variant: "Samsung A37" }).actions, ["ADD_VARIANT"]);
   assert.deepEqual(one({ product: "Samsung Galaxy A36", variant: "Blanco / 256 GB", price: "1" }).write!.variant!.attributes, [{ name: "Color", value: "Blanco" }, { name: "Capacidad", value: "256 GB" }], "the attributes of its sisters");
   assert.equal(one({ product: "Samsung Galaxy A36", variant: "Blanco / 256 GB", price: "1" }).write!.variant!.warrantyDays, 180);
+});
+
+test("F2c-2b: «Costo» with an entry is averaged; without an entry it replaces; an entry without it leaves the cost", () => {
+  const ten = (changes: Partial<StateItem> = {}) => state({ items: [item({ id: "i1", stock: 10, ...changes })] }), row = (values: Values, changes?: Partial<StateItem>) => one({ product: "Forro", sku: "FOR-A36", ...values }, ten(changes));
+  const both = row({ cost: "9500", entry: "5" });
+  assert.deepEqual(both.cost, { before: "9000", after: "9167" }); assert.deepEqual(both.entry, { quantity: 5, unitCost: "9500", stockBefore: 10, average: { stock: 10, costBefore: "9000", costAfter: "9167" } });
+  assert.deepEqual(both.write!.terms, { price: "25000", cost: "9167", expectedVersion: 2 }); assert.deepEqual(both.actions, ["UPDATE", "STOCK"]);
+  assert.deepEqual(row({ cost: "9500" }).cost, { before: "9000", after: "9500" }, "without an entry it replaces"); assert.equal(row({ cost: "9500" }).entry, null); assert.deepEqual(row({ cost: "9500", entry: "0" }).cost, { before: "9000", after: "9500" }, "an entry of 0 is no entry");
+  const plain = row({ entry: "5" }); assert.deepEqual([plain.cost, plain.entry!.average, plain.write!.terms], [null, null, null]);
+  assert.deepEqual(row({ cost: "9500", entry: "5" }, { otherStock: 5 }).entry!.average, { stock: 15, costBefore: "9000", costAfter: "9125" }, "damaged and at the supplier count too");
+  assert.deepEqual(row({ cost: "9500", entry: "5" }, { cost: null }).cost, { before: null, after: "9500" }); assert.deepEqual(row({ cost: "9500", entry: "5" }, { stock: 0 }).cost, { before: "9000", after: "9500" });
+  const equal = row({ cost: "9000", entry: "5" }); assert.deepEqual([equal.cost, equal.write!.terms, equal.entry!.average!.costAfter, equal.actions], [null, null, "9000", ["STOCK"]], "the same cost: nothing to write");
+  assert.deepEqual(codes(row({ cost: "1000000000000000", entry: "5" })), ["cost:NUMBER_TOO_BIG"]);
+  assert.match(row({ cost: "26000", entry: "5" }).warnings.find(issue => issue.code === "COST_ABOVE_PRICE")!.message, /26\.000/, "the cell to look at"); assert.deepEqual(notes(row({ cost: "24000", entry: "5" })), []);
+  assert.equal(importSummary([both], []).valueAtCost, "47500", "what came in, at its own cost");
 });
 
 test("compatibilities: known by any name, new with brand and model, only what is missing, at most 30", () => {
@@ -136,7 +151,7 @@ function unzip(bytes: Buffer) {
 test("the template: the 17 columns, the second sheet with the real example, and the example itself imports without errors", () => {
   const files = unzip(templateXlsx()), sheet = files.get("xl/worksheets/sheet1.xml")!, help = files.get("xl/worksheets/sheet2.xml")!;
   assert.deepEqual([...sheet.matchAll(/<t [^>]*>([^<]*)<\/t>/g)].map(match => match[1]), ["Producto", "Sección", "Tipo", "Categoría", "Marca", "Descripción", "Atributo", "Variante", "Código (SKU)", "Código de barras", "Precio", "Costo", "Stock mínimo", "Garantía (días)", "Condición", "Stock inicial / Entrada", "También sirve para"]);
-  assert.match(files.get("xl/workbook.xml")!, /name="Inventario".*name="Instrucciones"/); for (const text of ["Forro silicona mate", "Xiaomi Redmi Note 13", "Samsung Galaxy A36", "Negro / 128 GB"]) assert.ok(help.includes(text), text);
+  assert.match(files.get("xl/workbook.xml")!, /name="Inventario".*name="Instrucciones"/); for (const text of ["Forro silicona mate", "Xiaomi Redmi Note 13", "Samsung Galaxy A36", "Negro / 128 GB", "Si una fila trae costo y entrada, el costo se promedia"]) assert.ok(help.includes(text), text);
   assert.ok(![...files.values()].some(content => /<f>|TargetMode|<!DOCTYPE/.test(content)));
   const example = plan(EXAMPLE_ROWS.map((row, index) => ({ row: index + 2, values: Object.fromEntries(Object.entries(row).map(([field, value]) => [field, String(value)])) })), state({ products: [], items: [] }));
   assert.deepEqual(example.map(row => [row.errors, row.warnings]), EXAMPLE_ROWS.map(() => [[], []])); assert.equal(new Set(example.slice(0, 5).map(row => row.write!.productId)).size, 1); assert.deepEqual(example[5]!.actions, ["CREATE_PRODUCT"]);

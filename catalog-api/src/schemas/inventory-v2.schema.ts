@@ -143,7 +143,7 @@ const section = z.enum(["inventory", "parts"]).default("inventory");
 export const summaryQuerySchema = z.object({ section }).strict();
 /** «Pasar a Repuestos» and back. `accept`: the owner read what changes for a product with history (PRODUCT_MOVE_CONFIRM). */
 export const internalUseSchema = z.object({ ...operation, expectedVersion: version, internalUse: z.boolean(), accept: z.literal(true).optional() }).strict();
-/** Parts that come in with what each one cost: the cost of the variant becomes this one. */
+/** Parts that come in with what each one cost: averaged into the cost of the variant (F2c-2b). */
 export const partEntrySchema = z.object({ ...operation, quantity: z.number().int().min(1).max(2147483647), unitCost: money, reason: z.string().trim().min(3).max(300) }).strict();
 
 const flag = z.enum(["true", "false"]).transform(value => value === "true").optional();

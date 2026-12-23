@@ -88,6 +88,8 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   COST_NEEDS_PRICE: [409, "Algunas variantes no tienen precio: el costo necesita un precio de venta. No se aplicó ningún cambio."],
   // I-8c: initial stock needs its cost.
   COST_REQUIRED: [400, "Las variantes con stock inicial necesitan su costo. Escríbelo (puede ser 0) o deja el stock inicial en 0."],
+  // F2c-2b: an entry with its cost.
+  ENTRY_AMOUNT_TOO_LARGE: [409, "El valor de una entrada supera el límite permitido. Revisa el costo y la cantidad."],
   // I-8a: photos (contract 9.12).
   IMAGE_LIMIT: [409, "El producto ya tiene 8 fotos para todas las variantes. Quita una antes de agregar otra."],
   IMAGE_LIST_CHANGED: [409, "Las fotos cambiaron. Recarga la ficha antes de ordenarlas."],

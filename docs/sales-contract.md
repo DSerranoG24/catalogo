@@ -312,8 +312,9 @@ Decisión del dueño del 22/12/2026, implementada en la rama `f2c-2` sin migraci
 - Registrar una compra (`POST /api/purchases`), que promedia el costo ([contrato de Compras](purchases-contract.md)).
 - «Editar costo» en bloque (`POST /api/inventory/prices` con `cost` y sin `change`).
 - La ficha de la variante (`PATCH /api/inventory/variants/:id` con `terms`) cuando solo cambia el costo.
+- Desde F2c-2b (rama `f2c-2b`, sin publicar): la importación de Excel si no cambia el precio, la entrada a mano con costo y la entrada de repuestos ([contrato de Compras, 20](purchases-contract.md#20-f2c-2b-toda-entrada-con-costo-promedia)).
 
-Las demás escrituras de costo siguen invalidando el borrador como antes, porque suben la versión de la ficha sin esta corrección: la importación de Excel, la entrada de repuestos y las rutas anteriores de Inventario. Se pueden sumar cuando el dueño lo pida (F2c-2b toca las entradas manuales).
+Las rutas anteriores de Inventario siguen invalidando el borrador como antes, porque suben la versión de la ficha sin esta corrección.
 
 **Cómo funciona, sin migración:** el trigger `inventory_terms_version` sigue subiendo la versión de la ficha con cualquier cambio, también el de costo. La escritura que cambia solo el costo hace esto en su misma transacción:
 1. Bloquea con `FOR UPDATE` las ventas `DRAFT` de la cuenta que tienen esa variante, por `id`, **antes** de las variantes (orden de `Agents.md`: venta antes que artículos de inventario).

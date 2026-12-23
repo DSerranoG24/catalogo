@@ -1,6 +1,7 @@
 // Repuestos F4-3 (docs/service-contract.md, 19): the pure rules of the section, without a browser.
 import assert from "node:assert/strict";
 import { costRange, moveNotice, partEntryInput, sectionUnavailable } from "../lib/spare-parts-ui.mjs";
+import { entryCostMove, entryInput } from "../lib/entry-cost-ui.mjs";
 import { bulkEditRequest, createdMessage, listRequest, listRow, quickRequest } from "../lib/inventory-quick-ui.mjs";
 import { inventoryFailure, parseProduct, productStatus, storeTag } from "../lib/inventory-v2-ui.mjs";
 import { describeFailure } from "../lib/sales-ui.mjs";
@@ -50,7 +51,18 @@ const raw = { id: "p", name: "Pantalla", kind: "QUANTITY", status: "ACTIVE", ver
 const parsed = parseProduct(raw); assert.deepEqual([parsed.internalUse, productStatus(parsed).label, storeTag(parsed), parsed.store.reasons], [true, "Disponible", null, ["INTERNAL_USE"]]);
 assert.equal(parseProduct({ ...raw, internalUse: undefined }).internalUse, null, "an API before F4-3: «Pasar a Repuestos» does not show");
 
+// F2c-2b: an entry with its cost in «Existencias», the same average as a purchase.
+{
+  const input = (data, needsPrice = false) => entryInput({ quantity: "5", cost: "", price: "", reason: "Llegaron", ...data }, needsPrice, parseAmountText), variant = { stock: 8, damagedStock: 1, atSupplierStock: 1, cost: "9000" };
+  assert.deepEqual(input({}).body, { type: "IN", quantity: 5, reason: "Llegaron" }); assert.deepEqual(input({}, true).errors, [], "without a cost it does not ask for the price");
+  assert.deepEqual(input({ cost: "9.500" }).body, { type: "IN", quantity: 5, reason: "Llegaron", unitCost: "9500" }); assert.deepEqual(input({ cost: "0" }).body.unitCost, "0");
+  assert.match(input({ cost: "9.500" }, true).errors[0], /precio de venta/); assert.equal(input({ cost: "9.500", price: "20.000" }, true).body.newSalePrice, "20000"); assert.equal(input({ cost: "9.500", price: "20.000" }).body.newSalePrice, undefined);
+  assert.equal(input({ quantity: "0", cost: "x", reason: "a" }).errors.length, 3);
+  assert.deepEqual(entryCostMove(variant, "5", "9.500", parseAmountText), { before: "9000", after: "9167" }); assert.deepEqual(entryCostMove({ ...variant, cost: null }, "5", "9.500", parseAmountText), { before: null, after: "9500" });
+  for (const [quantity, cost] of [["0", "9500"], ["5", ""], ["", "9500"], ["5", "x"]]) assert.equal(entryCostMove(variant, quantity, cost, parseAmountText), null);
+}
+
 // Never a raw code.
-for (const code of ["SECTION_MISMATCH", "SECTION_SAME", "PART_KIND", "PART_REQUIRED", "PRODUCT_MOVE_CONFIRM"]) { const failure = inventoryFailure({ status: 409, code }); assert.ok(/ /.test(failure.title) && !/_/.test(failure.title + failure.detail), code); }
+for (const code of ["ENTRY_PRICE_REQUIRED", "ENTRY_PRICE_ALREADY_SET", "ENTRY_AMOUNT_TOO_LARGE", "SECTION_MISMATCH", "SECTION_SAME", "PART_KIND", "PART_REQUIRED", "PRODUCT_MOVE_CONFIRM"]) { const failure = inventoryFailure({ status: 409, code }); assert.ok(/ /.test(failure.title) && !/_/.test(failure.title + failure.detail), code); }
 assert.match(describeFailure({ status: 409, code: "PART_NOT_SELLABLE" }).title, /repuesto/);
 console.log("Repuestos: alta sin precio, entrada con costo, aviso al cambiar de sección, estados y textos OK.");

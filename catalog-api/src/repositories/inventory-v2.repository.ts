@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { readRetryFor } from "../config/database-recovery";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
-import { applyInventoryMovement, lockInventoryIdentity } from "./inventory.repository";
+import { applyInventoryMovement, lockInventoryIdentity, type EntryCost } from "./inventory.repository";
 import { keepDraftsOnCostChange, lockDraftSales, onlyCostChanged } from "../services/draft-cost";
 import { isReceiptRef, receiptRef, refText, type ReceiptRef } from "../services/receipt-ref";
 import { skuBases, suggestSkus } from "../services/inventory-sku";
@@ -527,6 +527,14 @@ export function makeInventoryV2Repository(database = prisma) {
     return item.id;
   }
 
+  /** F2c-2b (docs/purchases-contract.md, 20): an entry with its cost, which is averaged into the cost of the variant. */
+  async function costEntry(tx: Tx, ownerId: string, itemId: string, input: { key: string; quantity: number; reason: string }, cost: EntryCost) {
+    try { return await applyInventoryMovement(tx, ownerId, itemId, { ...input, type: "IN" }, undefined, cost); } catch (error) {
+      if (error instanceof Error && error.message === "ENTRY_AMOUNT_TOO_LARGE") return fail("ENTRY_AMOUNT_TOO_LARGE");
+      throw error;
+    }
+  }
+
   /**
    * I-8b: the rows of a quick creation (contract 9.11), all or none. Checks the whole list before writing: stock by kind, names, SKUs
    * and barcodes repeated in the list or taken in the account (with every offender, so the form marks each row). Then each variant
@@ -565,10 +573,11 @@ export function makeInventoryV2Repository(database = prisma) {
         userId: ownerId, productId: product.id, name: names[index]!, sku: row.sku, barcode: row.barcode ?? null, minimumStock: row.minimumStock, condition: row.condition,
         warrantyDays: row.warrantyDays ?? defaultWarrantyDays(product.kind as InventoryKind, row.condition), ...attributeColumns(row.attributes),
       } });
-      if (row.price != null) await tx.itemCommercialTerms.create({ data: { itemId: item.id, userId: ownerId, unitSalePrice: BigInt(row.price), referenceUnitCost: row.cost == null ? null : BigInt(row.cost) } });
+      // F2c-2b: with initial stock, its entry leaves the terms (the first cost of the variant is the one of the entry). A cost always comes with its price (schema).
+      if (row.price != null && row.initialStock === 0) await tx.itemCommercialTerms.create({ data: { itemId: item.id, userId: ownerId, unitSalePrice: BigInt(row.price), referenceUnitCost: row.cost == null ? null : BigInt(row.cost) } });
       variantIds.push(item.id);
       if (row.initialStock > 0) {
-        await applyInventoryMovement(tx, ownerId, item.id, { key: randomUUID(), type: "IN", quantity: row.initialStock, reason: INITIAL_ENTRY_REASON });
+        await costEntry(tx, ownerId, item.id, { key: randomUUID(), quantity: row.initialStock, reason: INITIAL_ENTRY_REASON }, { unitCost: BigInt(row.cost!), newSalePrice: BigInt(row.price!), drafts: [] });
         entries.push({ variantId: item.id, sku: item.sku, quantity: row.initialStock, unitCost: row.cost ?? null });
       }
     }
@@ -1168,9 +1177,10 @@ export function makeInventoryV2Repository(database = prisma) {
         return { result: { product: await productResult(tx, ownerId, productId), impact } };
       });
     },
-    /** Parts that come in with their cost: one entry, and the cost of the variant becomes the one of this purchase (the orders keep the one they copied). */
+    /** Parts that come in with their cost: one entry, averaged into the cost of the variant since F2c-2b (the orders keep the one they copied). */
     partEntry(ownerId: string, itemId: string, input: z.infer<typeof partEntrySchema>) {
       return write(ownerId, input.operationId, "INVENTORY_PART_ENTRY", itemId, input, "money", async tx => {
+        const drafts = await lockDraftSales(tx, ownerId, [itemId]); // A product that was sold before it became a part.
         const [locked] = await lockItems(tx, ownerId, [itemId]);
         if (!locked) return fail("VARIANT_NOT_FOUND");
         activeOnly([locked]);
@@ -1178,10 +1188,8 @@ export function makeInventoryV2Repository(database = prisma) {
         if (!product.internalUse) fail("PART_REQUIRED");
         if (product.status === "ARCHIVED") fail("PRODUCT_ARCHIVED");
         if (locked.stock + input.quantity > 2147483647) fail("BUCKET_LIMIT");
-        const movement = await applyInventoryMovement(tx, ownerId, itemId, { key: input.operationId, type: "IN", quantity: input.quantity, reason: input.reason });
-        const cost = BigInt(input.unitCost);
-        await tx.itemCommercialTerms.upsert({ where: { itemId }, create: { itemId, userId: ownerId, unitSalePrice: 0n, referenceUnitCost: cost }, update: { referenceUnitCost: cost } });
-        return { result: { variant: await viewVariant(tx, ownerId, itemId), movement: movementView(movement) } };
+        const movement = await costEntry(tx, ownerId, itemId, { key: input.operationId, quantity: input.quantity, reason: input.reason }, { unitCost: BigInt(input.unitCost), drafts });
+        return { result: { variant: await viewVariant(tx, ownerId, itemId), movement: movementView(movement), cost: { before: movement.costBefore?.toString() ?? null, after: movement.costAfter!.toString() } } };
       });
     },
 

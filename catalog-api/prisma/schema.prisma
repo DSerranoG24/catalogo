@@ -478,6 +478,10 @@ model InventoryMovement {
   /// origin PURCHASE), in COP: costTotal is exact and unitCost = costTotal ÷ quantity rounded half up (CHECK inventory_movements_cost_check).
   unitCost BigInt?
   costTotal BigInt?
+  /// F2c-2b (migration 20261223100000_entry_average_cost): the cost of the variant before (null: it had none) and after an entry with a cost
+  /// that is not a purchase (a purchase keeps them in its line). CHECK inventory_movements_cost_average_check: only on an IN with unitCost.
+  costBefore BigInt?
+  costAfter BigInt?
   /// F2c-1: origin PURCHASE, the purchase and its line (same item); the other origins never carry them.
   purchaseId String?
   purchaseLineId String?

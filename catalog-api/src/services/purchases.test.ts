@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { averageCost, goneMessage, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, undoAverage, unitCosts, voidExits } from "./purchases";
+import { averageCost, entryAverage, ENTRY_AMOUNT_MAX, goneMessage, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, undoAverage, unitCosts, voidExits } from "./purchases";
 
 test("F2c-2 average cost (D1): the contract's examples, stock at 0, a variant without cost and rounding half up", () => {
   assert.equal(averageCost(10n, 9000n, 47500n, 5n), 9167n, "10 at 9.000 + 5 at 9.500 → 9.166,67 → 9.167");
@@ -68,4 +68,11 @@ test("F2c-5 why a line cannot be voided, in the owner's words", () => {
   assert.equal(goneMessage({ ...line, sold: 1 }), "Ya no están en existencias 3 de las 10 unidades de Cargador.");
   assert.equal(goneMessage({ ...line, quantity: 1, missing: 1 }), "Ya vendiste la unidad de Cargador.");
   assert.equal(goneMessage({ ...line, units: [{ imei1: "356938035643809", status: "SOLD" }, { imei1: "2", status: "RESERVED" }] }), "Cargador: el 356938035643809 ya se vendió; el 2 está apartado.");
+});
+
+test("F2c-2b an entry that is not a purchase: the same average as a purchase, over the three buckets, and its limit", () => {
+  assert.deepEqual(entryAverage(10, 9000n, 9500n, 5), { unitCost: 9500n, costTotal: 47500n, costBefore: 9000n, costAfter: 9167n });
+  assert.equal(entryAverage(10, 9000n, 9500n, 5)!.costAfter, averageCost(10n, 9000n, 47500n, 5n), "a purchase with the same data");
+  assert.equal(entryAverage(4, null, 9500n, 5)!.costAfter, 9500n); assert.equal(entryAverage(0, 9000n, 9500n, 5)!.costAfter, 9500n); assert.equal(entryAverage(10, 9000n, 0n, 5)!.costAfter, 6000n, "0 is a cost");
+  assert.equal(entryAverage(1, 1n, ENTRY_AMOUNT_MAX, 1)!.costTotal, ENTRY_AMOUNT_MAX); assert.equal(entryAverage(1, 1n, ENTRY_AMOUNT_MAX, 2), null);
 });

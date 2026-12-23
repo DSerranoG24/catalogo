@@ -15,6 +15,7 @@ import { Notice, Pill, Thumb, field, focus, ghost, label, primary, secondary, us
 import { ConvertDialog, UnitsTab } from "./units";
 import { MoveSection } from "./parts";
 import { partEntryInput } from "@/lib/spare-parts-ui.mjs";
+import { entryCostMove, entryInput } from "@/lib/entry-cost-ui.mjs";
 import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
 import VariantSuppliers from "@/components/purchases/VariantSuppliers";
 
@@ -50,6 +51,7 @@ function MovementList({ itemId, revision, limit }: { itemId: string; revision: n
       <li key={row.id} className="flex items-start justify-between gap-3 p-3 text-sm">
         <span className="min-w-0"><span className="block font-semibold">{row.title}</span>
           <span className="block break-words text-[var(--vy-text-muted)]">{row.reason}{row.supplierName ? ` · ${row.supplierName}` : ""}</span>
+          {row.cost && <span data-movement-cost className="block text-[var(--vy-text-muted)]">{row.cost}</span>}
           {row.loss && <span className="block font-semibold text-[#B42318]">Pérdida {formatPesos(row.loss)}</span>}
           {row.writeOffWithoutCost && <span className="block text-[var(--vy-text-muted)]">Baja sin costo</span>}
           <time className="block text-xs text-[var(--vy-text-muted)]" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" })}</time></span>
@@ -83,7 +85,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const [bulk, setBulk] = useState(false), [fits, setFits] = useState<number | null>(null);
   const [quick, setQuick] = useState<{ variant: Variant; direction: "IN" | "OUT"; nonce: number } | null>(null);
   const [bucket, setBucket] = useState<{ variant: Variant; action: BucketAction; nonce: number } | null>(null);
-  const [movement, setMovement] = useState<{ type: string; quantity: string; reason: string; cost: string | null }>({ type: "IN", quantity: "1", reason: "", cost: null });
+  const [movement, setMovement] = useState<{ type: string; quantity: string; reason: string; cost: string | null; price?: string }>({ type: "IN", quantity: "1", reason: "", cost: null });
   const [convert, setConvert] = useState<number | null>(null);
   // I-12: «Quitar variante», a key per opening.
   const [removing, setRemoving] = useState<{ variant: Variant; nonce: number } | null>(null);
@@ -115,7 +117,9 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const service = product.kind === "SERVICE";
   // F4-3: a spare part: no price, offer nor store; its entries bring their cost (the last one is proposed).
   const part = Boolean(product.internalUse), partEntry = part && movement.type === "IN";
-  const entryCost = movement.cost ?? (variant?.cost ? amountText(variant.cost) : "");
+  // F2c-2b: any entry may bring its cost, which is averaged; optional in a product, which also needs a sale price to keep it.
+  const entry = movement.type === "IN", entryCost = movement.cost ?? (part && variant?.cost ? amountText(variant.cost) : ""), needsPrice = !part && variant?.price === null;
+  const costMove = entry && variant ? entryCostMove(variant, movement.quantity, entryCost, parseAmountText) : null;
   const TABS = unitKind ? TAB_SETS.UNIT : service ? TAB_SETS.SERVICE : TAB_SETS.QUANTITY;
   function onTabKey(event: KeyboardEvent, index: number) {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : null;
@@ -127,10 +131,17 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   function saveMovement() {
     if (!variant) return;
     if (partEntry) {
-      const entry = partEntryInput({ quantity: movement.quantity, cost: entryCost, reason: movement.reason }, parseAmountText);
-      setErrors(entry.errors);
-      if (entry.body) void command.send({ action: "partEntry", resourceId: variant.id, path: `/inventory/variants/${variant.id}/part-entries`, label: "Guardando entrada…", body: entry.body },
+      const input = partEntryInput({ quantity: movement.quantity, cost: entryCost, reason: movement.reason }, parseAmountText);
+      setErrors(input.errors);
+      if (input.body) void command.send({ action: "partEntry", resourceId: variant.id, path: `/inventory/variants/${variant.id}/part-entries`, label: "Guardando entrada…", body: input.body },
         () => { setMovement({ type: "IN", quantity: "1", reason: "", cost: null }); changed("Entrada registrada con su costo."); });
+      return;
+    }
+    if (entry) {
+      const input = entryInput({ quantity: movement.quantity, cost: entryCost, price: movement.price ?? "", reason: movement.reason }, needsPrice, parseAmountText);
+      setErrors(input.errors);
+      if (input.body) void command.send({ action: "movement", resourceId: variant.id, path: `/inventory/items/${variant.id}/movements`, keyField: "key", withRequestId: false, label: "Guardando movimiento…", body: input.body },
+        () => { setMovement({ type: "IN", quantity: "1", reason: "", cost: null }); changed(input.body!.unitCost === undefined ? "Movimiento registrado." : "Entrada registrada con su costo."); });
       return;
     }
     const quantity = Number(movement.quantity);
@@ -217,7 +228,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
       <p className="text-[var(--vy-text-muted)]">No se agota ni registra entradas, salidas o ajustes. En Vender se cobra en cualquier cantidad y su precio de lista se puede cambiar en cada venta.</p>
     </div>}
     {tab === "stock" && variant && !unitKind && !service && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
-      {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => { setCurrentId(e.target.value); setMovement(current => ({ ...current, cost: null })); }} className={panelSelect}>
+      {product.variants.length > 1 && <label htmlFor="stock-variant" className={label}>Variante<select id="stock-variant" value={variant.id} onChange={e => { setCurrentId(e.target.value); setMovement(current => ({ ...current, cost: null, price: undefined })); }} className={panelSelect}>
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#ECFDF3] p-4">
         <div><p data-stock-now className={`text-4xl font-bold ${toneText[stockTone(variant)]}`}>{variant.stock}</p><p className="text-sm text-[var(--vy-text-muted)]">Disponibles · mínimo {variant.minimumStock}</p></div>
@@ -241,8 +252,11 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         <label htmlFor="movement-type" className={label}>Tipo<select id="movement-type" value={movement.type} onChange={e => setMovement(current => ({ ...current, type: e.target.value }))} className={panelSelect}>
           <option value="IN">Entrada</option><option value="OUT">Salida</option><option value="ADJUSTMENT">Ajuste (conteo)</option></select></label>
         <label htmlFor="movement-quantity" className={label}>{movement.type === "ADJUSTMENT" ? "Existencia contada" : "Cantidad"}<input id="movement-quantity" inputMode="numeric" maxLength={9} value={movement.quantity} onChange={e => setMovement(current => ({ ...current, quantity: e.target.value }))} className={field} /></label>
-        {partEntry && <label htmlFor="movement-cost" className={`${label} sm:col-span-2`}>Costo de cada uno<AmountInput id="movement-cost" value={entryCost} onChange={value => setMovement(current => ({ ...current, cost: value }))} placeholder="95.000" />
-          <span className="text-sm font-normal text-[var(--vy-text-muted)]">Queda como costo de este repuesto. Las órdenes donde ya lo usaste conservan el que tenían.</span></label>}
+        {entry && <label htmlFor="movement-cost" className={`${label} sm:col-span-2`}>Costo de cada uno{part ? "" : " (opcional)"}<AmountInput id="movement-cost" value={entryCost} onChange={value => setMovement(current => ({ ...current, cost: value }))} placeholder={part ? "95.000" : "9.500"} />
+          <span className="text-sm font-normal text-[var(--vy-text-muted)]">{part ? "Se promedia con lo que ya tienes. Las órdenes donde ya lo usaste conservan el que tenían." : "Con costo, se promedia con lo que ya tienes. Vacío, el costo no cambia."}</span></label>}
+        {entry && needsPrice && entryCost.trim() !== "" && <label htmlFor="movement-price" className={`${label} sm:col-span-2`}>Precio de venta<AmountInput id="movement-price" value={movement.price ?? ""} onChange={value => setMovement(current => ({ ...current, price: value }))} placeholder="20.000" />
+          <span className="text-sm font-normal text-[var(--vy-text-muted)]">Este producto no tiene precio: el costo se guarda junto con él.</span></label>}
+        {costMove && <p data-cost-move role="status" className="rounded-2xl bg-[var(--vy-surface-soft)] p-3 text-sm font-semibold sm:col-span-2">Costo: {costMove.before === null ? "sin costo" : formatPesos(costMove.before)} → {formatPesos(costMove.after)}</p>}
         <label htmlFor="movement-reason" className={`${label} sm:col-span-2`}>Motivo (obligatorio)<input id="movement-reason" maxLength={300} value={movement.reason} onChange={e => setMovement(current => ({ ...current, reason: e.target.value }))} placeholder="Compra al proveedor" className={field} /></label>
         {movement.type === "ADJUSTMENT" && <p className="text-sm text-[var(--vy-text-muted)] sm:col-span-2">El ajuste reemplaza las existencias por la cantidad contada.</p>}
         {errors.length > 0 && <ul role="alert" className="text-sm text-[#B42318] sm:col-span-2">{errors.map(error => <li key={error}>{error}</li>)}</ul>}

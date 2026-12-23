@@ -273,9 +273,12 @@ export function parseMovements(value) {
   if (!object(result) || !Array.isArray(result.movements) || !int(result.total)) invalid("los movimientos");
   return { total: result.total, movements: result.movements.map(row => {
     if (!object(row) || !text(row.id) || !(row.type in MOVEMENT_LABELS) || !int(row.quantity) || !int(row.previousStock) || !int(row.resultingStock) || !text(row.reason) || !text(row.createdAt)
+      || ![row.unitCost, row.costBefore, row.costAfter].every(value => value === undefined || nullable(value, digits))
       || !(row.bucket === undefined || row.bucket in BUCKETS) || !(row.lossTotal === undefined || nullable(row.lossTotal, digits))) invalid("un movimiento");
     return { id: row.id, type: row.type, quantity: row.quantity, previousStock: row.previousStock, resultingStock: row.resultingStock, reason: row.reason, createdAt: row.createdAt,
       bucket: row.bucket ?? "AVAILABLE", transferId: text(row.transferId) ? row.transferId : null, lossTotal: row.lossTotal ?? null, supplierName: text(row.supplierName) ? row.supplierName : null,
+      // The cost of an entry (F2c-2) and, since F2c-2b, how it moved the one of the variant; absent with an API before them.
+      unitCost: row.unitCost ?? null, costBefore: row.costBefore ?? null, costAfter: row.costAfter ?? null,
       saleMovementRole: text(row.saleMovementRole) ? row.saleMovementRole : null };
   }) };
 }
@@ -300,6 +303,12 @@ export function lossPreview(cost, quantity) {
  * History rows: the two rows of a transfer (same transferId) become one line «Disponible → Averiado»; a write-off shows its loss;
  * a damaged sale return says so. Unpaired transfer rows (a page boundary) stay as they are.
  */
+/** «A $ 9.500 c/u · costo $ 9.000 → $ 9.167» of an entry with its cost. A purchase keeps before and after in its own page. */
+function entryCostText(row) {
+  if (row.type !== "IN" || !digits(row.unitCost)) return null;
+  const each = `A ${formatPesos(row.unitCost)} c/u`;
+  return !digits(row.costAfter) ? each : `${each} · ${digits(row.costBefore) ? `costo ${formatPesos(row.costBefore)}` : "sin costo"} → ${formatPesos(row.costAfter)}`;
+}
 export function movementLines(movements) {
   const lines = [], seen = new Set();
   for (const row of movements) {
@@ -318,7 +327,7 @@ export function movementLines(movements) {
     const writeOff = row.type === "OUT" && row.bucket !== "AVAILABLE";
     const title = writeOff ? (row.bucket === "AT_SUPPLIER" ? "Baja (proveedor)" : "Dado de baja") : row.saleMovementRole === "SALE_RETURN_DAMAGED" ? "Devolución dañada" : row.type === "TRANSFER" ? "Traslado" : MOVEMENT_LABELS[row.type];
     lines.push({ id: row.id, title: row.type === "ADJUSTMENT" ? `Ajuste · conteo ${row.quantity}` : title, detail: `${row.bucket === "AVAILABLE" ? "" : `${BUCKETS[row.bucket]} · `}${row.previousStock} → ${row.resultingStock}`,
-      delta: Math.abs(delta), sign: delta >= 0 ? "in" : "out", reason: row.reason, createdAt: row.createdAt, loss: writeOff ? row.lossTotal : null, writeOffWithoutCost: writeOff && row.lossTotal === null, supplierName: row.supplierName });
+      delta: Math.abs(delta), sign: delta >= 0 ? "in" : "out", reason: row.reason, createdAt: row.createdAt, loss: writeOff ? row.lossTotal : null, writeOffWithoutCost: writeOff && row.lossTotal === null, supplierName: row.supplierName, cost: entryCostText(row) });
   }
   return lines;
 }
@@ -435,6 +444,10 @@ const ERRORS = {
   PRICE_OUT_OF_RANGE: { title: "El ajuste deja algún precio por debajo de cero", detail: "Revisa el ajuste. No se aplicó ningún cambio.", action: null },
   PRODUCT_ARCHIVED: { title: "El producto está archivado", detail: "Ya no admite cambios.", action: "reload" },
   PRODUCT_HAS_STOCK: { title: "El producto tiene existencias", detail: "Déjalas en cero (disponibles, averiadas y en el proveedor) antes de archivarlo.", action: null },
+  // F2c-2b: an entry with its cost.
+  ENTRY_PRICE_REQUIRED: { title: "Falta el precio de venta", detail: "Este producto no tiene precio. Escríbelo en la entrada: el costo se guarda junto con él. No se registró nada.", action: "reload" },
+  ENTRY_PRICE_ALREADY_SET: { title: "Ya tiene precio de venta", detail: "Recarga el producto y registra la entrada solo con su costo. El precio se cambia en la ficha.", action: "reload" },
+  ENTRY_AMOUNT_TOO_LARGE: { title: "El valor de la entrada es demasiado grande", detail: "Revisa el costo y la cantidad, o divídela en varias entradas.", action: null },
   // I-12: «Quitar variante» and «Reactivar».
   VARIANT_ARCHIVED: { title: "Esta variante está quitada", detail: "Está archivada: reactívala en «Variantes quitadas» de su producto para cambiarla o venderla.", action: "reload" },
   VARIANT_NOT_ARCHIVED: { title: "Esta variante ya está activa", detail: "Recarga el producto.", action: "reload" },

@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, **con migración**) está en la rama `f2c-2b`, sin publicar: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -37,7 +37,7 @@ Sirve para cualquier negocio que compre mercancía para revender. Lo único prop
 | # | Decisión |
 |---|---|
 | 1A | Una compra solo se anula si lo comprado sigue en existencias (regla 6.5). |
-| 2A | Toda entrada de unidades con costo promedia; editar el costo en la ficha lo reemplaza. |
+| 2A | Toda entrada de unidades con costo promedia; editar el costo en la ficha lo reemplaza. Implementada en F2c-2b (sección 20). |
 | 3A | Cada celular vendido usa su propio costo. Ese cambio en Ventas va al final de F2c; mientras tanto, se usa el promedio. |
 
 También aprobó las propuestas de los choques C1 a C8 (sección 3.4): pedir el precio al comprar algo vendible que no lo tenga, añadir el costo a los movimientos, el orden de bloqueos, la huella compatible con las copias anteriores y el aviso de deuda con proveedores al cerrar la cuenta.
@@ -91,7 +91,7 @@ Aun así, el dueño pudo registrarlas, sobre todo en «Otros gastos» o «Papele
 | # | Choque | Propuesta |
 |---|---|---|
 | C1 | **El costo necesita un precio.** La ficha comercial exige precio de venta. Una variante sin precio no tiene ficha, así que no puede guardar costo. La entrada de repuestos lo resuelve con precio 0, pero en un producto vendible eso lo dejaría en Vender y en la tienda a $0. | Una compra de una variante **vendible** sin precio pide el precio de venta en la misma línea. Los repuestos siguen como hoy (precio 0, nunca se venden). Regla 6.7. |
-| C2 | **La importación, la entrada de repuestos y la ficha reemplazan el costo** en vez de promediarlo. Con D1 conviven dos reglas. | Pregunta 2. |
+| C2 | **La importación, la entrada de repuestos y la ficha reemplazan el costo** en vez de promediarlo. Con D1 conviven dos reglas. | Pregunta 2. Resuelto en F2c-2b (sección 20). |
 | C3 | **El libro no guarda el costo de la entrada.** Sin él no se puede anular una compra ni explicar un promedio. | Columnas nuevas en `inventory_movements` (sección 4.8), como pedía la deuda del 09/12/2026. |
 | C4 | **Equipos:** la utilidad usa el costo de referencia de la línea, no el de cada equipo. Con D1, un equipo comprado a $500.000 y otro a $700.000 cuentan ambos $600.000 al venderse. | Pregunta 3. |
 | C5 | **Orden de bloqueo:** no incluye proveedor ni compra. | Se añaden entre la orden de servicio y los gastos (sección 8). Hay que actualizar `Agents.md` en F2c-1. |
@@ -435,7 +435,7 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 |---|---|---|
 | **F2c-1: esquema** | Las tablas de la sección 4, las columnas de los movimientos, el origen `PURCHASE`, los triggers de inmutabilidad y privacidad, el *fixture* de privacidad, el orden de bloqueo en `Agents.md` y la prueba de bloqueos. Además, la huella de B-1 (9.6). Ningún código escribe todavía. | Sí, aditiva |
 | **F2c-2: API de proveedores y compras de contado** | Proveedores (crear, editar, inactivar y reactivar), proveedor ↔ variante, registrar una compra de contado con `expectedTotal`, promedio, flete, precio de una variante sin precio, equipos con IMEI, idempotencia, lista y detalle. Un cambio solo de costo no invalida los borradores de Ventas. Lo que se movió: sección 16. | No |
-| **F2c-2b: entradas que promedian** | `unitCost` en las entradas que ya existen (deuda del 09/12) y el promedio en la importación de Excel y las entradas manuales (2A), con la función de F2c-2. | No |
+| **F2c-2b: entradas que promedian** | `unitCost` en las entradas que ya existen (deuda del 09/12) y el promedio en la importación de Excel y las entradas manuales (2A), con la función de F2c-2. Hecha, sin publicar: sección 20. El costo antes y después de cada entrada pidió dos columnas (decisión del dueño, 23/12/2026). | Sí, aditiva |
 | **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1 (1A), con vista previa, y anular una deuda inicial. Hecha: sección 19. «Anular y copiar en una nueva» quedó fuera del alcance de esta fase. | No |
@@ -616,7 +616,7 @@ Cada uno lleva una frase en español, sin códigos crudos; los que señalan lín
 - **Borrar un proveedor sin historial:** no entra. El alcance de F2c-2 pide inactivar y reactivar; borrar queda para cuando el dueño lo pida.
 - **Vista previa:** no hay un endpoint aparte. El panel calcula y manda `expectedTotal`; si no coincide, `TOTAL_CHANGED` con el total del servidor. El costo antes → después se lee en la respuesta.
 - **Pago parcial:** no entra. F2c-2 es solo de contado; crédito y pagos parciales van en F2c-4 (sección 18).
-- **`unitCost` en las entradas que ya existen y el promedio en Excel y entradas manuales:** pasan a F2c-2b (decisión 2A). La función `averageCost` queda lista para reutilizarla.
+- **`unitCost` en las entradas que ya existen y el promedio en Excel y entradas manuales:** pasan a F2c-2b (decisión 2A). La función `averageCost` queda lista para reutilizarla. Hecho: sección 20.
 - **El costo de cada equipo en Ventas (3A):** al final de F2c.
 
 ### 16.5 Decisiones de la implementación
@@ -858,6 +858,79 @@ Se anula entera, con motivo, mientras no tenga abonos netos. Sale de «Lo que de
 - `test:purchase-void-postgres` (13 comprobaciones): compra intacta, producto nuevo, los cuatro casos del costo, los tres cubos, unidades vendidas, equipos, abonos, vista previa vieja, idempotencia, borradores, anular a la vez que se vende, deuda inicial, otra cuenta y huella de B-1.
 - `scripts/verify-purchases-ui.mjs` (13 comprobaciones), en `npm test` del panel.
 - `test:purchase-void-browser` (8 comprobaciones), con la pila real a 1440 y 375 px.
+
+## 20. F2c-2b: toda entrada con costo promedia
+
+Rama `f2c-2b`, preparada el 23/12/2026, **sin publicar**. Lleva la migración aditiva `20261223100000_entry_average_cost`, **sin aplicar en producción** ([runbook](despliegue-f2c-2b.md)). Aplica la decisión 2A: el costo de una variante sale igual por una compra, un Excel o una entrada a mano.
+
+### 20.1 La regla
+
+| Qué se hace | Qué pasa con el costo |
+|---|---|
+| Entran unidades **con** costo | Se promedia con lo que hay: `(existencias × costo actual + cantidad × costo) ÷ (existencias + cantidad)`, con el redondeo de la sección 6.1. Las existencias son los tres cubos: disponibles, averiadas y en proveedor |
+| No había existencias, o la variante no tenía costo | Queda el costo de la entrada |
+| Entran unidades **sin** costo | No cambia |
+| Se edita el costo (ficha, «Editar costo» o Excel sin entrada) | Lo reemplaza |
+
+**Ejemplo.** 10 cargadores a $9.000 y entran 5 a $9.500: (90.000 + 47.500) ÷ 15 = **$9.167**. El mismo Excel sin las 5 unidades deja el costo en $9.500.
+
+La cuenta la hace siempre el servidor con `entryAverage` ([purchases.ts](../catalog-api/src/services/purchases.ts)), que usa la misma `averageCost` de las compras. Lo que muestra el panel es una vista previa.
+
+### 20.2 Caminos
+
+| Camino | Ruta | Qué cambia |
+|---|---|---|
+| Entrada a mano en Existencias | `POST /api/inventory/items/:id/movements` | `unitCost` opcional, solo con `IN`. Antes no aceptaba costo |
+| Excel con «Stock inicial / Entrada» | `POST /api/inventory/imports` y su confirmación | Costo y entrada en la misma fila promedian. Antes el costo reemplazaba |
+| Entrada de repuestos | `POST /api/inventory/variants/:id/part-entries` | Promedia. Antes reemplazaba |
+| Alta rápida y «Agregar variantes» | `POST /api/inventory/products/quick` y la de variantes ([I-8b](inventory-v2-contract.md)) | El costo no cambia de regla (no había nada que promediar), pero queda en el movimiento |
+
+**Precio que falta.** El costo vive en la ficha comercial, que exige precio (6.7). Si una variante que se vende no lo tiene, la entrada con costo pide el precio de venta en `newSalePrice`. Un repuesto queda con precio 0, como siempre. Una entrada sin costo nunca pide precio.
+
+### 20.3 Qué queda guardado
+
+La entrada con costo guarda en `inventory_movements` el costo de cada unidad y el total (`unitCost` y `costTotal`, de F2c-1) y el costo de la variante **antes y después** (`costBefore` y `costAfter`, nuevas). `costBefore` vacío con `costAfter` puesto quiere decir «no tenía costo». La regla `inventory_movements_cost_average_check` solo los admite en una entrada con costo.
+
+- **Las compras no los llenan:** ya guardan los suyos en `purchase_lines`.
+- **El historial no se toca:** los movimientos anteriores los tienen vacíos y no se recalcula ningún costo.
+- No son datos personales: no cambian la limpieza de privacidad.
+
+### 20.4 Excel
+
+- La vista previa muestra por fila el costo antes y después y por qué: «Costo $ 9.000 → $ 9.167 (promedio de 10 unidades a $ 9.000 y 5 unidades que entran a $ 9.500)», «(lo reemplaza)» o «(no cambia, porque la entrada no trae costo)».
+- El promedio se vuelve a calcular al confirmar, con las filas bloqueadas. Si una venta, una compra u otra entrada cambió las existencias o el costo y el resultado sería otro, no se guarda nada de esa parte (`IMPORT_STALE`) y se revisa de nuevo.
+- «Instrucciones» del archivo explica la regla en una línea.
+- Una entrada sin Costo en una variante que no tiene costo sigue siendo un error (`COST_REQUIRED`, I-8c).
+
+### 20.5 Ventas en borrador
+
+Ninguna de estas entradas invalida un borrador si el precio no cambia: toma el costo nuevo ([contrato de Ventas, 18](sales-contract.md#18-un-cambio-solo-de-costo-no-invalida-el-borrador-f2c-2)). Las ventas en borrador se bloquean antes que los artículos (sección 8).
+
+### 20.6 Errores nuevos
+
+| Código | Estado | Cuándo |
+|---|---|---|
+| `ENTRY_PRICE_REQUIRED` | 409 | Entrada con costo en una variante que se vende y no tiene precio |
+| `ENTRY_PRICE_ALREADY_SET` | 409 | Se mandó un precio y la variante ya tiene uno |
+| `ENTRY_AMOUNT_TOO_LARGE` | 409 | El valor de la entrada pasa de 1e15 |
+
+### 20.7 Compatibilidad
+
+- **Panel publicado con la API nueva:** funciona. La entrada a mano va sin costo, como antes. Su vista previa del Excel muestra el costo ya promediado, sin la explicación.
+- **Panel nuevo con la API publicada:** una entrada a mano **con costo** se rechaza (400) y no guarda nada; sin costo funciona. El Excel sigue reemplazando el costo, y así lo muestra.
+- **Vista previa abierta durante el despliegue:** se rechaza con `IMPORT_STALE` y se revisa de nuevo.
+- **La migración va antes del código.** La API publicada (`dae2f59`) funciona con ella aplicada.
+
+### 20.8 Fuera
+
+Salidas y ajustes negativos; Inicio (F2c-6); devoluciones al proveedor y costo por equipo con IMEI (F2c-7); liberar IMEI (F2c-5b). Los equipos con IMEI recibidos fuera de Compras y la conversión a unidades no cambian.
+
+### 20.9 Pruebas
+
+- Unitarias: `purchases.test.ts`, `inventory.test.ts` e `inventory-import.test.ts`.
+- `test:entry-cost-postgres` (12 comprobaciones por HTTP): cada camino, la misma compra y entrada a mano dejan el mismo costo, también con averiadas; idempotencia; otra cuenta; vista previa vieja; borradores; entradas, compra, importación y ventas a la vez.
+- `test:f2c-2b-migration-postgres` (5 comprobaciones): la consulta previa antes y después, filas intactas y los casos inválidos de la regla.
+- Panel: `verify-inventory-v2-ui.mjs`, `verify-inventory-import.mjs` y `verify-spare-parts-ui.mjs`, en `npm test`; `test:entry-cost-browser` (4 comprobaciones), con la pila real a 1440 y 375 px.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

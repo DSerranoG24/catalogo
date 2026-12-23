@@ -39,6 +39,10 @@ for (const operation of ["list", "create", "history", "move"] as const) {
       if (error instanceof Error && error.message === "UNIT_TRACKED") return res.status(409).json({ code: "UNIT_TRACKED", message: "Este producto se maneja por unidad (IMEI): sus existencias cambian al registrar, vender o marcar equipos, no con entradas o salidas." });
       if (error instanceof Error && error.message === "SERVICE_NO_STOCK") return res.status(409).json({ code: "SERVICE_NO_STOCK", message: "Un servicio no tiene existencias: no lleva entradas, salidas ni ajustes." });
       if (error instanceof Error && error.message === "VARIANT_ARCHIVED") return res.status(409).json({ code: "VARIANT_ARCHIVED", message: "Esta variante se quitó del inventario (está archivada). Reactívala en su ficha para moverla." });
+      // F2c-2b: an entry with its cost.
+      if (error instanceof Error && error.message === "ENTRY_PRICE_REQUIRED") return res.status(409).json({ code: "ENTRY_PRICE_REQUIRED", message: "Este producto no tiene precio de venta. Escríbelo en la entrada para guardar su costo." });
+      if (error instanceof Error && error.message === "ENTRY_PRICE_ALREADY_SET") return res.status(409).json({ code: "ENTRY_PRICE_ALREADY_SET", message: "Este producto ya tiene precio de venta. Para cambiarlo, edítalo en la ficha; la entrada solo registra el costo." });
+      if (error instanceof Error && error.message === "ENTRY_AMOUNT_TOO_LARGE") return res.status(409).json({ code: "ENTRY_AMOUNT_TOO_LARGE", message: "El valor de la entrada supera el límite permitido. Divídela en varias." });
       if (error instanceof Error && error.message === "INVALID_STOCK") return res.status(409).json({ message: "El movimiento excede las existencias o el límite permitido." });
       if ((error instanceof Error && error.message === "KEY_CONFLICT") || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) return res.status(409).json({ message: "El SKU o identificador ya está en uso. Revisa el inventario antes de reintentar." });
       return res.status(500).json({ message: "No se pudo completar la operación de inventario. Puedes reintentar." });

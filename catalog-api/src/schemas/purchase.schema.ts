@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isoDate, PAYMENT_METHODS, text, uuid, version } from "./expense.schema";
 import { customerPhoneSchema } from "./customer.schema";
+import { ENTRY_AMOUNT_MAX } from "../services/purchases";
 import { conditionSchema, imeiSchema, serialSchema } from "./inventory-v2.schema";
 
 // Compras F2c-2 (docs/purchases-contract.md, 4 and 6). Strict schemas: ownerId, totals, numbers, costs after the average or a status
@@ -9,7 +10,7 @@ export const PURCHASE_LINES_MAX = 200;
 export const PURCHASE_UNITS_MAX = 500;
 export const PURCHASE_LINE_QUANTITY_MAX = 100000;
 /** Contract 4.4: amounts of a purchase up to 1e15 (the database checks the same). */
-export const PURCHASE_AMOUNT_MAX = 1000000000000000n;
+export const PURCHASE_AMOUNT_MAX = ENTRY_AMOUNT_MAX;
 
 const keys = { operationId: uuid, requestId: uuid };
 /** COP as a string of digits, 0 to 1e15. Never a JSON number. */

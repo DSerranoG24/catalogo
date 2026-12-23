@@ -6,6 +6,7 @@ import type { ImportField, ImportRow } from "../schemas/inventory-import.schema"
 import { deviceNameFold as fold, resolveDeviceNames, VARIANT_MODELS_MAX, type KnownModel } from "./item-compatibilities";
 import { freeSku, skuBase } from "./inventory-sku";
 import { ownModelRule } from "./model-match";
+import { entryAverage } from "./purchases";
 import { defaultWarrantyDays, variantName, VARIANT_NAME_MAX, type InventoryCondition, type InventoryKind, type VariantAttribute } from "./inventory-v2";
 
 /** «Color / Capacidad» and «Negro / 128 GB»: a variant with more than one attribute in one cell. */
@@ -23,7 +24,7 @@ export type StateProduct = { id: string; name: string; kind: InventoryKind; arch
   /** F4-3: a spare part; and, whether it has sales (only asked when the file may move products). */ internalUse: boolean; sold?: boolean };
 export type StateItem = {
   id: string; productId: string; name: string; sku: string; barcode: string | null; attributes: VariantAttribute[]; condition: InventoryCondition; warrantyDays: number; minimumStock: number;
-  stock: number; dataVersion: number; price: string | null; cost: string | null; termsVersion: number | null;
+  stock: number; /** F2c-2b: damaged and at the supplier: they also count for the average cost. */ otherStock?: number; dataVersion: number; price: string | null; cost: string | null; termsVersion: number | null;
   /** The price of an offer in force or to come. */
   offerPrice: string | null;
   /** Its models in use. One not confirmed yet (PENDING) counts for the limit, and the file confirms it. */
@@ -61,7 +62,9 @@ export type PlanRow = {
   row: number; product: string; variant: string; sku: string; actions: RowAction[]; errors: Issue[]; warnings: Issue[]; repeat: boolean;
   /** What the panel shows: before and after of what changes. */
   price: { before: string | null; after: string } | null; cost: { before: string | null; after: string } | null; minimumStock: { before: number | null; after: number } | null;
-  entry: { quantity: number; unitCost: string; stockBefore: number } | null; models: PlanModel[]; details: DetailChange[]; section: { before: string; after: string } | null;
+  entry: { quantity: number; unitCost: string; stockBefore: number;
+    /** F2c-2b (decision 2A): an entry with «Costo» averages it into the cost of the variant, over `stock` units (the three buckets). Null: the entry has no cost and the one of the variant stays. */
+    average: { stock: number; costBefore: string | null; costAfter: string } | null } | null; models: PlanModel[]; details: DetailChange[]; section: { before: string; after: string } | null;
   /** What is written. Null when the row has errors or changes nothing. */
   write: RowWrite | null;
 };
@@ -306,10 +309,15 @@ function changesOf(row: Parsed, groupKind: InventoryKind, part: boolean, state: 
   // Price, cost and minimum.
   // F4-3: a spare part has no sale price: its cost is kept with the one it had, or 0.
   if (part && row.price !== null) { if (row.price !== "0") warning(row, "price", "IGNORED", "un repuesto no lleva precio de venta. No se guarda"); row.price = null; }
-  const price = row.price ?? item?.price ?? (part && row.cost !== null ? "0" : null), cost = row.cost ?? item?.cost ?? null;
+  const price = row.price ?? item?.price ?? (part && row.cost !== null ? "0" : null), unitCost = row.cost ?? item?.cost ?? null;
+  // F2c-2b (decision 2A): «Costo» with an entry is what the units that come in cost, and is averaged; without one it replaces the cost.
+  const enters = kind === "QUANTITY" && Boolean(row.entry) && row.cost !== null, stock = (item?.stock ?? 0) + (item?.otherStock ?? 0), costBefore = item?.cost ?? null;
+  const average = enters ? entryAverage(stock, costBefore === null ? null : BigInt(costBefore), BigInt(row.cost!), row.entry!) : null;
+  if (enters && !average) error(row, "cost", "NUMBER_TOO_BIG", "el costo por las unidades que entran pasa del máximo permitido");
+  const costAfter = average ? average.costAfter.toString() : row.cost, cost = costAfter ?? costBefore;
   if (row.cost !== null && price === null && !failedIn(row, "price")) error(row, "price", "PRICE_REQUIRED", "falta el precio: el costo se guarda junto con el precio de venta");
   if (row.price !== null && row.price !== (item?.price ?? null)) plan.price = { before: item?.price ?? null, after: row.price };
-  if (row.cost !== null && row.cost !== (item?.cost ?? null)) plan.cost = { before: item?.cost ?? null, after: row.cost };
+  if (costAfter !== null && costAfter !== costBefore) plan.cost = { before: costBefore, after: costAfter };
   if (row.minimumStock !== null && row.minimumStock !== (item?.minimumStock ?? 0)) plan.minimumStock = { before: item?.minimumStock ?? null, after: row.minimumStock };
   // The stock that comes in.
   if (kind === "SERVICE") {
@@ -319,7 +327,7 @@ function changesOf(row: Parsed, groupKind: InventoryKind, part: boolean, state: 
   else if (row.entry && cost === null) { if (!failedIn(row, "cost")) error(row, "cost", "COST_REQUIRED", "falta el costo porque hay stock"); }
   else if (row.entry && cost !== null) {
     if ((item?.stock ?? 0) + row.entry > INT_MAX) error(row, "entry", "NUMBER_TOO_BIG", "con esta entrada las existencias pasan del máximo permitido");
-    plan.entry = { quantity: row.entry, unitCost: cost, stockBefore: item?.stock ?? 0 };
+    plan.entry = { quantity: row.entry, unitCost: unitCost!, stockBefore: item?.stock ?? 0, average: average && { stock, costBefore, costAfter: cost! } };
     if (item && state.recentEntries.has(`${item.id}|${row.entry}`)) { plan.repeat = true; warning(row, "entry", "ENTRY_REPEATED", `ya entraron ${row.entry} de esta variante por Excel en las últimas 24 horas. Confirma solo si es mercancía nueva`); }
   }
   // «También sirve para».
@@ -350,7 +358,9 @@ function changesOf(row: Parsed, groupKind: InventoryKind, part: boolean, state: 
   if (plan.models.length && total > VARIANT_MODELS_MAX) error(row, "models", "MODEL_LIMIT", `quedaría con ${total} modelos en «También sirve para». Máximo ${VARIANT_MODELS_MAX} modelos por variante`);
   // Notes that do not stop the row.
   if (plan.price && item?.offerPrice && BigInt(plan.price.after) <= BigInt(item.offerPrice)) warning(row, "price", "OFFER_PAUSED", `el precio baja a ${pesos(plan.price.after)} y pausa la oferta de ${pesos(item.offerPrice)}`);
-  if (!part && price !== null && cost !== null && (plan.price || plan.cost || plan.entry) && BigInt(cost) > BigInt(price)) warning(row, "cost", "COST_ABOVE_PRICE", `el costo (${pesos(cost)}) es mayor que el precio (${pesos(price)})`);
+  // With an entry, the cost of its units is said first (the cell to look at); then the one of the average.
+  const above = price === null ? undefined : [unitCost, cost].find(value => value !== null && BigInt(value) > BigInt(price));
+  if (!part && price !== null && above && (plan.price || plan.cost || plan.entry)) warning(row, "cost", "COST_ABOVE_PRICE", `el costo (${pesos(above)}) es mayor que el precio (${pesos(price)})`);
   if (!part && !item && plan.write && price === null && !plan.errors.length) warning(row, "price", "WITHOUT_PRICE", "queda sin precio: no se podrá vender ni se verá en tu tienda");
 
   if (plan.errors.length || !plan.write) { plan.write = null; return; }

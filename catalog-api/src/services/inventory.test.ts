@@ -32,6 +32,12 @@ test("inventory validates external quantities, identifiers and owner fields", ()
   assert.equal(inventoryTermsSchema.parse({ expectedVersion: null, unitSalePrice: "9007199254740993", referenceUnitCost: null }).unitSalePrice, "9007199254740993");
 });
 
+test("F2c-2b: only an entry takes a cost, and a price only goes with it", () => {
+  const entry = { key: "33333333-3333-4333-8333-333333333333", type: "IN", quantity: 5, reason: "Llegaron" }, valid = (extra: object) => inventoryMovementSchema.safeParse({ ...entry, ...extra }).success;
+  assert.ok(valid({}) && valid({ unitCost: "9500" }) && valid({ unitCost: "0" }) && valid({ unitCost: "9500", newSalePrice: "20000" }));
+  for (const extra of [{ unitCost: 9500 }, { unitCost: "-1" }, { unitCost: "9500.5" }, { unitCost: "1000000000000001" }, { unitCost: "9500", type: "OUT" }, { unitCost: "9500", type: "ADJUSTMENT" }, { newSalePrice: "20000" }, { costAfter: "1" }]) assert.ok(!valid(extra), JSON.stringify(extra));
+});
+
 test("inventory creation replays by owned ID and rejects duplicate SKU only inside its owner", async () => {
   const rows: { id: string; userId: string; name: string; sku: string; minimumStock: number }[] = [];
   const db = new Proxy(prisma, { get(_target, key) {
