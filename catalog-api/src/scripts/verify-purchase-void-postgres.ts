@@ -149,7 +149,6 @@ async function main() {
       const ids = done.lines[0].units.map((u: Json) => u.unitId);
       assert.deepEqual((await db.inventoryUnitEvent.findMany({ where: { unitId: { in: ids }, action: "PURCHASE_VOIDED" } })).map(e => [e.fromStatus, e.toStatus]), Array(3).fill(["AVAILABLE", "WRITTEN_OFF"]));
       assert.deepEqual((await db.inventoryMovement.findMany({ where: { purchaseId: p.id, type: "OUT" } })).map(m => m.costTotal).sort(), [333333n, 333333n, 333334n]);
-      await refused("POST", "/purchases", { ...op(), supplierId: sur, purchasedOn: today, payment: { method: "CASH" }, lines: [line(phone, 1, 1, { units: units(1, 1) })] }, 409, "IMEI_TAKEN");
       const q = await buy([line(phone, 3, 300000, { units: units(10, 3) })]), [u1, u2] = q.lines[0].units.map((u: Json) => u.unitId);
       const sale = await sell(phone, 1, { units: [{ inventoryItemId: phone, unitIds: [u1] }] });
       const taken = (await preview(q.id)).blockers; assert.equal(taken.length, 1); assert.match(taken[0].message, new RegExp(`^Galaxy A15: el ${imei(10)} `)); observations.apartado = taken[0].message;

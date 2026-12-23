@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity`) está en la rama `f2c-5b`, **sin aplicar ni publicar**: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -439,7 +439,7 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1 (1A), con vista previa, y anular una deuda inicial. Hecha: sección 19. «Anular y copiar en una nueva» quedó fuera del alcance de esta fase. | No |
-| **F2c-5b: liberar IMEI (pendiente)** | Liberar los IMEI de una compra anulada para poder registrarlos otra vez (19.5). | Sí |
+| **F2c-5b: liberar IMEI** | Volver a registrar los IMEI de una compra anulada, como equipos nuevos. Hecha en la rama `f2c-5b`, sin publicar: sección 21. | Sí, sin reescribir filas |
 | **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio. Aviso en Gastos con enlace. Elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
 | **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
 
@@ -831,7 +831,7 @@ Un proveedor inactivo no impide anular. No se puede deshacer una anulación.
 
 ### 19.5 IMEI de una compra anulada
 
-El equipo dado de baja conserva su IMEI y la base no admite otro igual en la cuenta. **Decidido por el dueño (23/12/2026):** se anula igual y la pantalla avisa antes de confirmar de que esos IMEI no se podrán volver a registrar. **Pendiente, F2c-5b (con migración):** liberar los IMEI de una compra anulada.
+El equipo dado de baja conserva su IMEI y la base no admite otro igual en la cuenta. **Decidido por el dueño (23/12/2026):** se anula igual y la pantalla avisa antes de confirmar de que esos IMEI no se podrán volver a registrar. **Cambia con F2c-5b:** esos IMEI se pueden volver a registrar como equipos nuevos (sección 21).
 
 ### 19.6 Deuda inicial
 
@@ -923,7 +923,7 @@ Ninguna de estas entradas invalida un borrador si el precio no cambia: toma el c
 
 ### 20.8 Fuera
 
-Salidas y ajustes negativos; Inicio (F2c-6); devoluciones al proveedor y costo por equipo con IMEI (F2c-7); liberar IMEI (F2c-5b). Los equipos con IMEI recibidos fuera de Compras y la conversión a unidades no cambian.
+Salidas y ajustes negativos; Inicio (F2c-6); devoluciones al proveedor y costo por equipo con IMEI (F2c-7); liberar IMEI (F2c-5b, sección 21). Los equipos con IMEI recibidos fuera de Compras y la conversión a unidades no cambian.
 
 ### 20.9 Pruebas
 
@@ -931,6 +931,77 @@ Salidas y ajustes negativos; Inicio (F2c-6); devoluciones al proveedor y costo p
 - `test:entry-cost-postgres` (12 comprobaciones por HTTP): cada camino, la misma compra y entrada a mano dejan el mismo costo, también con averiadas; idempotencia; otra cuenta; vista previa vieja; borradores; entradas, compra, importación y ventas a la vez.
 - `test:f2c-2b-migration-postgres` (5 comprobaciones): la consulta previa antes y después, filas intactas y los casos inválidos de la regla.
 - Panel: `verify-inventory-v2-ui.mjs`, `verify-inventory-import.mjs` y `verify-spare-parts-ui.mjs`, en `npm test`; `test:entry-cost-browser` (4 comprobaciones), con la pila real a 1440 y 375 px.
+
+## 21. F2c-5b: el IMEI de una compra anulada se puede volver a registrar
+
+Rama `f2c-5b`, **sin publicar**. Lleva la migración `20261223200000_release_voided_identity`, **sin aplicar** ([runbook](despliegue-f2c-5b.md)).
+
+### 21.1 La regla
+
+- Un IMEI es único entre los equipos que lo **ocupan** en la cuenta. Lo ocupa cualquiera, en cualquier estado, menos el que salió porque se anuló su compra.
+- Al registrar otra vez ese IMEI se crea un equipo **nuevo**. El anulado no revive: conserva su IMEI, su serial, sus eventos y su lugar en el detalle de la compra anulada.
+- El serial sigue la misma regla: si no, un equipo con serial seguiría sin poder registrarse.
+- Un equipo dado de baja por **otra causa** (averiado, el proveedor no respondió) sigue ocupando su IMEI, como antes.
+- Otra cuenta puede usar el mismo IMEI, como antes.
+
+### 21.2 El esquema
+
+| Objeto | Cambio |
+| --- | --- |
+| `inventory_units."identityReleasedAt"` | Columna vacía: cuándo dejó de ocupar su IMEI y su serial. No es un dato personal. |
+| `inventory_units_identity_released_check` | Solo puede tenerla un equipo dado de baja. |
+| `inventory_units_live_{imei1,imei2,serial}_key` | Índices únicos **parciales**, solo entre los equipos que ocupan su identidad. Sustituyen a los tres únicos de I-5a. |
+| `inventory_units_ownerId_{imei1,imei2,serial}_idx` | Índices normales: los parciales no sirven para buscar entre todos los equipos. |
+| `inventory_unit_guard` | Al entrar un equipo, pone la fecha a los de compras anuladas que tengan ese IMEI (en cualquiera de los dos huecos) o ese serial. La fecha se pone una sola vez, solo con el evento `PURCHASE_VOIDED`, y no se quita. |
+
+**No se reescribe ninguna fila.** Las compras anuladas antes de la migración quedan cubiertas porque la base mira el evento al registrar el IMEI, no al migrar.
+
+Un índice parcial por `status` no bastaba: también liberaría las bajas por otra causa, y PostgreSQL no admite mirar los eventos en la condición de un índice.
+
+### 21.3 Caminos
+
+| Camino | Control |
+| --- | --- |
+| Compras, «Registrar equipos» (entradas), «Convertir a por unidad», equipo de reposición del proveedor y devolución de una venta sin IMEI | `identifierTaken`, el mismo para todos, dentro de la transacción y bajo el bloqueo de la cuenta. |
+| Servicio técnico: pasar a inventario un equipo abandonado | Ya no toma por suyo el equipo de una compra anulada: entra como nuevo. |
+| Alta rápida | No recibe IMEI: crea la referencia y los equipos entran por compra o por «Registrar equipos». |
+| Excel | No da entrada a equipos con IMEI. Sin cambios. |
+
+La respuesta a un IMEI ocupado no cambia: `IMEI_TAKEN` o `SERIAL_TAKEN`, con el producto que lo tiene. Si dos compras registran a la vez el mismo IMEI liberado, entra una y la otra recibe `IMEI_TAKEN`.
+
+### 21.4 Búsqueda
+
+- Por IMEI o serial sale primero el equipo que lo ocupa. Si solo queda el anulado, sale ese.
+- `GET /inventory/units/lookup` añade `voidedPurchases`: `[{ id, label }]`, las compras anuladas donde estuvo.
+- El panel lo dice aparte, con enlace: «También estuvo en la compra anulada CP-000N». Si solo queda el anulado: «Es de la compra anulada CP-000N. Puedes volver a registrar este IMEI.» En el teléfono va dentro de la ficha, que tapa la página.
+- El historial del equipo anulado dice «Baja por anular su compra» (antes salía el código `PURCHASE_VOIDED`).
+
+### 21.5 Anular una compra
+
+El aviso «no se podrán volver a registrar» (19.5) se quita. Ahora: «Los N equipos se dan de baja. Si los compras de nuevo, registra sus IMEI otra vez: entran como equipos nuevos.»
+
+### 21.6 Privacidad y copia de seguridad
+
+Sin cambios. El cierre de cuenta anonimiza los dos equipos y cada uno recibe su propio código. La huella B-1 no añade cifras.
+
+### 21.7 Compatibilidad
+
+| Combinación | Qué pasa |
+| --- | --- |
+| Migración aplicada + API anterior | Funciona como antes: sigue rechazando el IMEI de una compra anulada. |
+| API nueva sin la migración | **No debe pasar:** falla todo lo que lee equipos. La migración va primero. |
+| Panel nuevo + API anterior | El aviso dice que se puede volver a registrar, pero la API responde `IMEI_TAKEN` hasta que termine su despliegue. No guarda nada; se repite después. |
+| Panel anterior + API nueva | Se puede volver a registrar, aunque al anular aún salga el aviso viejo. |
+
+### 21.8 Pruebas
+
+- `test:release-imei-postgres` (7 comprobaciones por HTTP): anular con 2 IMEI y registrarlos en otra compra; búsqueda; cada camino; todos los estados que siguen ocupando, también en la base; dos compras a la vez, 8 rondas; otra cuenta; cierre y huella de B-1.
+- `test:f2c-5b-migration-postgres` (6 comprobaciones, con 20.005 equipos): la consulta previa antes y después, filas sin tocar ni reescribir, búsquedas con índice, equipos anulados antes de migrar y casos inválidos.
+- Panel: `verify-inventory-units-ui.mjs`, en `npm test`; `test:release-imei-browser` (pila real, a 1440 y 375 px).
+
+### 21.9 Fuera
+
+Devoluciones al proveedor y costo por equipo en Ventas (F2c-7), Inicio (F2c-6) y la forma de anonimizar.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

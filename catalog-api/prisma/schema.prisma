@@ -543,6 +543,8 @@ model InventoryUnit {
   version Int @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// F2c-5b: when it left its IMEI and serial free for a new unit. Only a unit whose purchase was voided; set by inventory_unit_guard.
+  identityReleasedAt DateTime?
   owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   events InventoryUnitEvent[]
@@ -557,9 +559,10 @@ model InventoryUnit {
 
   @@unique([id, ownerId])
   @@unique([id, itemId])
-  @@unique([ownerId, imei1])
-  @@unique([ownerId, imei2])
-  @@unique([ownerId, serial])
+  /// Unique per owner only while "identityReleasedAt" is null: partial indexes inventory_units_live_*_key (migration of F2c-5b).
+  @@index([ownerId, imei1])
+  @@index([ownerId, imei2])
+  @@index([ownerId, serial])
   @@index([itemId, status])
   @@map("inventory_units")
 }

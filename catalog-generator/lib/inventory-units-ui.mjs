@@ -23,7 +23,7 @@ export const UNIT_EVENTS = {
   SALE_RESERVED: "Apartado en una venta", SALE_SOLD: "Vendido", SALE_DELIVERED: "Entregado", SALE_CANCELLED: "Venta cancelada: vuelve a disponible",
   SALE_RETURN_RESELLABLE: "Devuelto, revendible", SALE_RETURN_DAMAGED: "Devuelto dañado", DAMAGE: "Marcado como averiado", REPAIR: "Reparado",
   SEND_TO_SUPPLIER: "Enviado al proveedor", RETURN_FROM_SUPPLIER: "Volvió del proveedor", SUPPLIER_WRITE_OFF: "Baja (proveedor no respondió)", WRITE_OFF: "Dado de baja",
-  REPLACED_BY_SUPPLIER: "Reemplazado por el proveedor",
+  REPLACED_BY_SUPPLIER: "Reemplazado por el proveedor", PURCHASE_VOIDED: "Baja por anular su compra",
   SEND_TO_SERVICE: "Entró a servicio técnico por garantía", RETURN_FROM_SERVICE: "Salió de servicio técnico", SERVICE_REENTRY: "Volvió a ingresar: lo abandonaron en el taller",
 };
 
@@ -125,7 +125,19 @@ export function parseLookup(value) {
   const w = r.unit.warranty;
   const warranty = object(w) && text(w.saleId) && text(w.endsOn) ? { saleId: w.saleId, endsOn: w.endsOn.slice(0, 10), inWarranty: w.inWarranty === true } : null;
   return { ...unit, matchedBy: r.unit.matchedBy, variant: { id: r.unit.variant.id, name: r.unit.variant.name, sku: r.unit.variant.sku }, product: { id: r.unit.product.id, name: r.unit.product.name, kind: r.unit.product.kind },
-    saleId: text(r.unit.saleId) ? r.unit.saleId : warranty?.saleId ?? null, warranty };
+    saleId: text(r.unit.saleId) ? r.unit.saleId : warranty?.saleId ?? null, warranty,
+    // F2c-5b: the voided purchases where a phone with this IMEI was (none with an API before it).
+    voidedPurchases: Array.isArray(r.unit.voidedPurchases) ? r.unit.voidedPurchases.filter(row => object(row) && text(row.id) && text(row.label)).map(row => ({ id: row.id, label: row.label })) : [] };
+}
+/**
+ * F2c-5b: what a search by IMEI says about its voided purchases, before their links. The phone that takes the IMEI now goes first; when only the one of
+ * the voided purchase is left, its IMEI is free.
+ */
+export function voidedText(unit) {
+  if (!unit.voidedPurchases.length) return null;
+  const many = unit.voidedPurchases.length > 1;
+  return unit.status === "WRITTEN_OFF" ? { before: many ? "Estuvo en las compras anuladas" : "Es de la compra anulada", after: "Puedes volver a registrar este IMEI." }
+    : { before: many ? "También estuvo en las compras anuladas" : "También estuvo en la compra anulada", after: "" };
 }
 /** «Negro · Nuevo · 128 GB…»: the line of a unit in a selector. */
 export const unitLine = (unit, conditions) => [unit.imei1, conditions[unit.condition] ?? unit.condition, unit.serial ? `Serial ${unit.serial}` : null].filter(Boolean).join(" · ");

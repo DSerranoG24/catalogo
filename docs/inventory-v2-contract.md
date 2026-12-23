@@ -433,7 +433,7 @@ Código: `src/services/inventory-units.ts` (reglas puras: Luhn, identificadores 
 | Objeto | Qué hace |
 | --- | --- |
 | Tipo `InventoryUnitStatus` | `AVAILABLE`, `RESERVED`, `SOLD`, `DAMAGED`, `IN_REPAIR`, `AT_SUPPLIER`, `WRITTEN_OFF`. |
-| `inventory_units` | Un equipo: dueño, variante, IMEI 1 (14 a 16 dígitos), IMEI 2 y serial opcionales, condición, costo de compra opcional (BigInt), nota, estado y `version`. Únicos por dueño: IMEI 1, IMEI 2 y serial (índices) y un IMEI contra el otro hueco (trigger). FK `(itemId, ownerId)` → `inventory_items(id, userId)`; `UNIQUE (id, ownerId)` e `(id, itemId)` para las FK de los demás. |
+| `inventory_units` | Un equipo: dueño, variante, IMEI 1 (14 a 16 dígitos), IMEI 2 y serial opcionales, condición, costo de compra opcional (BigInt), nota, estado y `version`. Únicos por dueño: IMEI 1, IMEI 2 y serial (índices) y un IMEI contra el otro hueco (trigger); desde F2c-5b no cuenta el equipo de una compra anulada ([9.24](#924-f2c-5b-el-imei-de-una-compra-anulada)). FK `(itemId, ownerId)` → `inventory_items(id, userId)`; `UNIQUE (id, ownerId)` e `(id, itemId)` para las FK de los demás. |
 | `inventory_unit_events` | Historial inmutable: `unitVersion` (sin huecos, único por unidad), acción, de qué estado a cuál, motivo, `operationId`, venta y actor. FK `(unitId, ownerId)` y `(saleId, ownerId)` → `"Sale"(id, userId)`. |
 | `sale_line_units` | Qué unidades lleva cada línea de venta, con copia de IMEI, serial y costo de la unidad; abierta hasta la cancelación o la devolución (`releasedAt`, `releaseKind`, `returnId`, una sola vez). FK `(saleId, ownerId)`, `saleLineId`, `(saleId, itemId)` → `"SaleLine"(saleId, inventoryItemId)`, `(unitId, ownerId)`, `(unitId, itemId)` y `returnId`. Índice único parcial: una unidad en una sola línea abierta. |
 | `inventory_movements.unitId` | FK `(unitId, itemId)` → `inventory_units(id, itemId)` (diagnóstico 3.10). CHECK: con unidad, cantidad 1 y tipo `IN`, `OUT` o `TRANSFER`. |
@@ -1349,6 +1349,14 @@ Las dos transacciones tienen 30 s de límite. En producción, con la base por re
 - **Entrada de repuestos:** promedia en vez de reemplazar.
 - **Alta rápida y «Agregar variantes»:** el costo del stock inicial queda en su movimiento.
 - **«Editar costo» y la ficha:** siguen reemplazando.
+
+### 9.24 F2c-5b: el IMEI de una compra anulada
+
+Rama `f2c-5b`, **sin publicar**, con la migración `20261223200000_release_voided_identity` **sin aplicar** ([runbook](despliegue-f2c-5b.md)). La regla completa está en el [contrato de Compras, 21](purchases-contract.md#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). En Inventario:
+
+- El IMEI y el serial son únicos entre los equipos que los ocupan. No los ocupa el que salió porque se anuló su compra; una baja por otra causa, sí.
+- Volver a registrarlo crea un equipo nuevo. El anulado conserva su IMEI y su historial.
+- La búsqueda abre el equipo que lo ocupa y dice aparte en qué compras anuladas estuvo.
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

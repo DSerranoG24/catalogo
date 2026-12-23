@@ -74,9 +74,9 @@ await lightPhotosStack(async ({ db, owner, evaluate, poll, viewport, go, command
 
   // 5. Phones: the notice about the IMEI.
   const phone = await variant("Galaxy A15", { price: "700000", cost: undefined, initialStock: 0 }, { kind: "UNIT" }), phones = await buy(sur.id, [{ itemId: phone, quantity: 2, unitCost: "330000", units: [{ imei1: "356938035643809" }, { imei1: "490154203237518" }] }]);
-  await detail(phones.id); await press("[data-open-void]"); await see("Los 2 equipos se dan de baja y sus IMEI no se podrán volver a registrar"); await see("vuelve a quedar sin costo"); await top("[data-void-purchase]"); await shot("1440-anular-imei");
+  await detail(phones.id); await press("[data-open-void]"); await see("Los 2 equipos se dan de baja. Si los compras de nuevo, registra sus IMEI otra vez: entra"); await see("vuelve a quedar sin costo"); await top("[data-void-purchase]"); await shot("1440-anular-imei");
   await type("#void-reason", "Eran de otro pedido"); await press("[data-submit-void]"); await see("anulada."); assert.deepEqual((await db.inventoryUnit.findMany({ where: { itemId: phone } })).map(u => u.status), ["WRITTEN_OFF", "WRITTEN_OFF"]); assert.deepEqual(await stock(phone), [0, null]);
-  passed.push("compra con equipos: avisa que esos IMEI no se podrán volver a registrar, y al anular salen del inventario");
+  passed.push("compra con equipos: dice que se dan de baja y que al comprarlos de nuevo se registra su IMEI, y al anular salen del inventario");
 
   // 6. An opening debt: with abonos it says so; without, reason, double click and marked.
   const debt = (await post(`/suppliers/${sur.id}/opening-debts`, { amount: "400000", note: "Del cuaderno" })).openingDebt, part = (await post(`/suppliers/${sur.id}/payments`, { amount: "1000", method: "CASH", openingDebtId: debt.id })).payment;

@@ -5372,10 +5372,10 @@
             }
           }
         ],
-        "description": "Solo lectura, solo en la cuenta propia: nunca revela unidades de otras cuentas. Coincidencia exacta con IMEI 1 o IMEI 2 (sin espacios ni guiones) o con el serial tal como se escribe. I-6: unit.warranty {saleId, days, startsOn, endsOn, inWarranty, today} o null.",
+        "description": "Solo lectura, solo en la cuenta propia: nunca revela unidades de otras cuentas. Coincidencia exacta con IMEI 1 o IMEI 2 (sin espacios ni guiones) o con el serial tal como se escribe. I-6: unit.warranty {saleId, days, startsOn, endsOn, inWarranty, today} o null. F2c-5b: si varios equipos tienen ese IMEI, unit es el que lo ocupa hoy; unit.voidedPurchases [{id, label}] son las compras anuladas donde estuvo.",
         "responses": {
           "200": {
-            "description": "{result:{unit: {…, matchedBy: IMEI|SERIAL, saleId, variant, product} | null}}"
+            "description": "{result:{unit: {…, matchedBy: IMEI|SERIAL, saleId, variant, product, voidedPurchases} | null}}"
           },
           "400": {
             "description": "INVALID_INVENTORY_QUERY"

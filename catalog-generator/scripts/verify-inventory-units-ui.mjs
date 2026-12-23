@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { addScan, checkUnitRows, dropUnits, inBusiness, isImei, legacyReturnLine, linesNeedingUnits, luhnValid, normalizeImei, parseLookup, parseUnitList, saleUnitsBody,
-  unitReturnLine, unitsBody, unitWarranty, UNIT_ACTION_FROM, UNIT_STATUS } from "../lib/inventory-units-ui.mjs";
+  unitReturnLine, unitsBody, unitWarranty, UNIT_ACTION_FROM, UNIT_EVENTS, UNIT_STATUS, voidedText } from "../lib/inventory-units-ui.mjs";
 import { inventoryFailure, parseProductPage } from "../lib/inventory-v2-ui.mjs";
 import { describeFailure } from "../lib/sales-ui.mjs";
 import { conversionFailure, convertOrder, ConversionKeys } from "../lib/order-conversion.mjs";
@@ -32,6 +32,15 @@ assert.equal(list.units[0].purchaseCost, "1900000");
 assert.throws(() => parseUnitList({ result: { variant: {}, counts: {}, units: [{ id: "u", status: "LOST" }], hasMore: false } }), /No se pudo validar/);
 assert.equal(parseLookup({ result: { unit: null } }), null);
 assert.equal(parseLookup({ result: { unit: { ...list.units[0], matchedBy: "IMEI", variant: { id: "v", name: "iPhone 13", sku: "IP13" }, product: { id: "p", name: "iPhone 13", kind: "UNIT" } } } }).variant.sku, "IP13");
+// F2c-5b: the voided purchases of an IMEI (docs/purchases-contract.md, 21); an API before it sends none.
+const found = extra => parseLookup({ result: { unit: { ...list.units[0], matchedBy: "IMEI", variant: { id: "v", name: "iPhone 13", sku: "IP13" }, product: { id: "p", name: "iPhone 13", kind: "UNIT" }, ...extra } } });
+const cp = n => ({ id: `c${n}`, label: `CP-000${n}` });
+assert.deepEqual(found({}).voidedPurchases, []); assert.equal(voidedText(found({})), null);
+assert.deepEqual(found({ voidedPurchases: [cp(1), { id: 3 }, null] }).voidedPurchases, [cp(1)]);
+assert.deepEqual(voidedText(found({ status: "AVAILABLE", voidedPurchases: [cp(1)] })), { before: "También estuvo en la compra anulada", after: "" });
+assert.equal(voidedText(found({ status: "SOLD", voidedPurchases: [cp(1), cp(2)] })).before, "También estuvo en las compras anuladas");
+assert.deepEqual(voidedText(found({ status: "WRITTEN_OFF", voidedPurchases: [cp(1)] })), { before: "Es de la compra anulada", after: "Puedes volver a registrar este IMEI." });
+assert.equal(UNIT_EVENTS.PURCHASE_VOIDED, "Baja por anular su compra");
 assert.deepEqual(Object.keys(UNIT_STATUS).map(status => UNIT_STATUS[status].label), ["Disponible", "Apartado", "Vendido", "Averiado", "En reparación", "En proveedor", "Dado de baja", "En servicio técnico"]);
 assert.deepEqual(UNIT_ACTION_FROM.WRITE_OFF, ["DAMAGED", "IN_REPAIR"]);
 assert.equal(inBusiness({ available: 4, reserved: 1, sold: 3, damaged: 1, inRepair: 0, atSupplier: 1, writtenOff: 2 }), 7);

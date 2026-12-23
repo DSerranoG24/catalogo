@@ -10,7 +10,7 @@ import FitAmount from "@/components/common/FitAmount";
 import { useMediaQuery } from "@/components/history/useMediaQuery";
 import { CONDITIONS, KINDS, inventoryFailure, marginRange, parseCategories, parseInventorySummary, parseProductPage, parseSearch, parseStoreVisibility, priceRange, productStatus, shortPesos, stockBar, stockTone, variantLabel, visibilityMessage,
   cardPhoto, type Category, type InventorySummary, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
-import { inBusiness, parseLookup, UNIT_STATUS } from "@/lib/inventory-units-ui.mjs";
+import { inBusiness, parseLookup, UNIT_STATUS, voidedText } from "@/lib/inventory-units-ui.mjs";
 import { formatDay } from "@/lib/fiado-ui.mjs";
 import ProductPanel from "./ProductPanel";
 import { CategoriesDialog, GroupDialog, QuickAdjustDialog } from "./dialogs";
@@ -119,6 +119,9 @@ export default function InventoryPage({ section = "inventory" }: { section?: "in
   }, [params, pathname, router]);
   const open = (productId: string | null, variantId: string | null = null, unitId: string | null = null) => navigate({ producto: productId, variante: variantId, equipo: unitId });
 
+  // F2c-5b: a phone found by IMEI that was also in a voided purchase.
+  const [voided, setVoided] = useState<{ unitId: string; text: { before: string; after: string }; purchases: { id: string; label: string }[] } | null>(null);
+
   /** Enter (also what a barcode reader sends): an exact SKU or barcode opens that variant; otherwise the list filters now. */
   async function submitSearch() {
     const text = query.trim();
@@ -127,10 +130,11 @@ export default function InventoryPage({ section = "inventory" }: { section?: "in
     try {
       const found = parseSearch(await apiRequest<unknown>(`/inventory/search?${new URLSearchParams({ q: text, limit: "5", ...(parts ? { section } : {}) })}`));
       // I-5b: an exact IMEI or serial opens the ficha on that phone («Equipos», with its history).
-      setSold(null);
+      setSold(null); setVoided(null);
       if (found.exact) { open(found.exact.productId, found.exact.variantId, found.exact.unitId); setNotice({ BARCODE: "Código de barras encontrado.", SKU: "SKU encontrado.", IMEI: "IMEI encontrado.", SERIAL: "Serial encontrado." }[found.exact.matchedBy]);
         if (found.exact.unitId) { const unit = await apiRequest<unknown>(`/inventory/units/lookup?q=${encodeURIComponent(text)}`).then(parseLookup).catch(() => null);
-          if (unit && (unit.saleId || unit.warranty)) setSold({ imei: unit.imei1, status: unit.status, saleId: unit.saleId, warranty: unit.warranty }); } }
+          if (unit && (unit.saleId || unit.warranty)) setSold({ imei: unit.imei1, status: unit.status, saleId: unit.saleId, warranty: unit.warranty });
+          const note = unit && voidedText(unit); if (unit && note) setVoided({ unitId: unit.id, text: note, purchases: unit.voidedPurchases }); } }
       else setNotice(found.count ? "" : parts ? "Ningún repuesto coincide con esa búsqueda." : "Ningún producto coincide con esa búsqueda.");
     } catch (cause) { const failure = inventoryFailure(cause); setNotice(`${failure.title}. ${failure.detail}`); }
   }
@@ -153,6 +157,9 @@ export default function InventoryPage({ section = "inventory" }: { section?: "in
   const products = current?.products ?? list?.products ?? [];
   const loading = !current;
   const filtered = Boolean(q || categoryId || chip !== "all");
+  // On the phone the ficha covers the page: there it goes inside.
+  const voidedNotice = voided && voided.unitId === openUnit ? <p data-voided-unit className="mb-4 rounded-2xl border border-[var(--vy-border)] bg-white px-4 py-3 text-sm">{voided.text.before}{" "}
+    {voided.purchases.map((purchase, index) => <span key={purchase.id}>{index ? ", " : ""}<Link href={`/dashboard/compras?compra=${purchase.id}`} className={`whitespace-nowrap font-semibold text-[var(--vy-blue-600)] underline ${focus}`}>{purchase.label}</Link></span>)}. {voided.text.after}</p> : null;
   const panel = openId ? <ProductPanel key={`${openId}:${openVariant ?? ""}:${openUnit ?? ""}`} productId={openId} variantId={openVariant} unitId={openUnit} categories={categories} onClose={() => open(null)} onChanged={changed} onMoved={message => { open(null); changed(message); }} inSheet={!desktop} refreshKey={panelRefresh} /> : null;
 
   const header = <div className="flex min-w-0 items-center gap-4">
@@ -176,6 +183,7 @@ export default function InventoryPage({ section = "inventory" }: { section?: "in
       </div>
     </div>
     <p role="status" data-inventory-notice className="text-sm font-medium text-[var(--vy-blue-700)] empty:hidden">{notice}</p>
+    {desktop && voidedNotice}
     {sold && <div data-sold-unit className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--vy-border)] bg-white px-4 py-3 text-sm">
       <span><strong className="font-mono">{sold.imei}</strong> · {UNIT_STATUS[sold.status as keyof typeof UNIT_STATUS]?.label ?? sold.status}
         {sold.warranty ? <span className={sold.warranty.inWarranty ? "font-semibold text-[#067647]" : "font-semibold text-[#B42318]"}> · {sold.warranty.inWarranty ? `En garantía hasta ${formatDay(sold.warranty.endsOn)}` : `Garantía vencida (${formatDay(sold.warranty.endsOn)})`}</span> : <span className="text-[var(--vy-text-muted)]"> · Sin garantía registrada</span>}</span>
@@ -303,7 +311,7 @@ export default function InventoryPage({ section = "inventory" }: { section?: "in
       {storeResult && <button type="button" aria-label="Cerrar el aviso" onClick={() => setStoreResult("")} className={`grid size-11 shrink-0 place-items-center rounded-xl hover:bg-[var(--vy-surface-soft)] ${focus}`}><X aria-hidden="true" className="size-5" /></button>}
     </div>
 
-    <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title={parts ? "Ficha del repuesto" : "Ficha del producto"}>{!desktop && panel}</Sheet>
+    <Sheet open={Boolean(panel) && !desktop} onOpenChange={value => { if (!value) open(null); }} title={parts ? "Ficha del repuesto" : "Ficha del producto"}>{!desktop && <>{voidedNotice}{panel}</>}</Sheet>
     {/* I-8b: «Nuevo producto» with quick variants. A UNIT product opens on its first variant, where «Registrar IMEI» loads the phones. */}
     {dialog === "new" && <QuickProductSheet part={parts} open onOpenChange={value => setDialog(value ? "new" : null)} categories={categories}
       onDone={(id, kind, message, firstVariantId) => { setDialog(null); changed(message); open(id, kind === "UNIT" ? firstVariantId : null); }} />}

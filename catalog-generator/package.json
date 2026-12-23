@@ -39,6 +39,7 @@
     "test:purchases-browser": "node scripts/verify-purchases-browser.mjs",
     "test:payables-browser": "node scripts/verify-payables-browser.mjs",
     "test:purchase-void-browser": "node scripts/verify-purchase-void-browser.mjs",
+    "test:release-imei-browser": "node scripts/verify-release-imei-browser.mjs",
     "test:entry-cost-browser": "node scripts/verify-entry-cost-browser.mjs",
     "test:login-browser": "node scripts/verify-login-browser.mjs",
     "test:catalog-deletion-browser": "node scripts/verify-catalog-deletion-browser.mjs",

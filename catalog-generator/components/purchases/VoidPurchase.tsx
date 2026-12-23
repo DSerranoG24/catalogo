@@ -74,7 +74,7 @@ export default function VoidPurchase({ purchaseId, onVoided, onStale, onCancel }
         {p.creditAmount !== "0" && <li>Dejas de deberle {formatCop(p.creditAmount)} a {p.supplier.name}.</li>}
         <li>La compra no se borra: queda marcada como «Anulada», con su motivo. No se puede deshacer.</li>
       </ul>
-      {phones > 0 && <p data-void-imei className="rounded-xl border border-[#F9DBAF] bg-[#FFF6ED] p-3 text-sm font-semibold text-[#7A2E0E]">{phones === 1 ? "El equipo se da de baja y su IMEI no se podrá volver a registrar" : `Los ${phones} equipos se dan de baja y sus IMEI no se podrán volver a registrar`} en tu inventario. Si solo te equivocaste en el costo, edítalo en la ficha en lugar de anular.</p>}
+      {phones > 0 && <p data-void-imei className="text-sm">{phones === 1 ? "El equipo se da de baja. Si lo compras de nuevo, registra su IMEI otra vez: entra como un equipo nuevo." : `Los ${phones} equipos se dan de baja. Si los compras de nuevo, registra sus IMEI otra vez: entran como equipos nuevos.`}</p>}
       <label htmlFor="void-reason" className="grid gap-1 text-sm font-medium">Motivo (obligatorio)
         <textarea id="void-reason" rows={2} maxLength={300} disabled={busy} value={reason} onChange={e => { setReason(e.target.value); setProblem(null); }} aria-invalid={problem ? true : undefined} aria-describedby={problem ? "void-reason-error" : undefined} className={`${panelSelect} py-2`} placeholder="Ej.: la registré dos veces" /></label>
       {problem && <p id="void-reason-error" role="alert" className="text-sm text-[#B42318]">{problem}</p>}

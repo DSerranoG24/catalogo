@@ -13,7 +13,8 @@ import {
   type BucketAction, type CompatibilityRow, type InventoryKind, type PriceChange, type VariantAttribute,
 } from "../services/inventory-v2";
 import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
-import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
+import { purchaseLabel } from "../services/purchases";
+import { currentUnitFirst, identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
 import { ONLY_PARTS, sectionSql } from "../services/spare-parts";
 import { currentPriceView, precioVigente } from "../services/current-price";
 import { eligibleVariants, photoRemovalImpact, storeFilterWhere, storeState } from "../services/store-eligibility";
@@ -411,11 +412,11 @@ export function makeInventoryV2Repository(database = prisma) {
   // ---- S-2: receipts with units keep their ids; IMEI, serial and note are read again from the unit ----
   type UnitAnswer = ReturnType<typeof unitView>;
   type Warning = { imei: string; code: "IMEI_CHECK_DIGIT" };
-  /** A check-digit warning as the unit and slot of its IMEI (IMEI are unique per account). */
+  /** A check-digit warning as the unit and slot of its IMEI (IMEI are unique per account among the units that take theirs). */
   async function warningRefs(tx: Tx, ownerId: string, warnings: Warning[]) {
     if (!warnings.length) return [];
     const imeis = [...new Set(warnings.map(warning => warning.imei))];
-    const units = await tx.inventoryUnit.findMany({ where: { ownerId, OR: [{ imei1: { in: imeis } }, { imei2: { in: imeis } }] }, select: { id: true, imei1: true, imei2: true } });
+    const units = await tx.inventoryUnit.findMany({ where: { ownerId, identityReleasedAt: null, OR: [{ imei1: { in: imeis } }, { imei2: { in: imeis } }] }, select: { id: true, imei1: true, imei2: true } });
     return warnings.map(warning => {
       const unit = units.find(row => row.imei1 === warning.imei || row.imei2 === warning.imei);
       if (!unit) throw new Error("RECEIPT_UNIT_MISSING");
@@ -1120,7 +1121,7 @@ export function makeInventoryV2Repository(database = prisma) {
         // I-5a (contract 6): an exact IMEI or serial of one of the owner's units goes straight to its variant and unit.
         const serial = q.trim(), code = serial.replace(/[\s-]/g, "");
         const unit = serial && !parts ? await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: code }, { imei2: code }, { serial }], item: { archivedAt: null, product: { status: "ACTIVE" } } },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, imei1: true, imei2: true, status: true, item: { select: { productId: true, stock: true } } } }) : null;
+          orderBy: currentUnitFirst, select: { id: true, itemId: true, imei1: true, imei2: true, status: true, item: { select: { productId: true, stock: true } } } }) : null;
         if (unit) {
           const hit = hits.find(entry => entry.productId === unit.item.productId);
           if (hit) { hit.exact = true; hit.variantIds = [unit.itemId, ...hit.variantIds.filter(id => id !== unit.itemId)]; hits.splice(hits.indexOf(hit), 1); hits.unshift(hit); }
@@ -1340,12 +1341,15 @@ export function makeInventoryV2Repository(database = prisma) {
     lookupUnit(ownerId: string, q: string) {
       return read(async tx => {
         const imei = q.replace(/[\s-]/g, "");
-        const row = await tx.inventoryUnit.findFirst({ where: { ownerId, OR: [{ imei1: imei }, { imei2: imei }, { serial: q }] }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        const same = { ownerId, OR: [{ imei1: imei }, { imei2: imei }, { serial: q }] };
+        const row = await tx.inventoryUnit.findFirst({ where: same, orderBy: currentUnitFirst,
           include: { item: { select: { id: true, name: true, sku: true, product: { select: { id: true, name: true, kind: true } } } }, saleLines: { where: { releasedAt: null }, select: { saleId: true } } } });
         if (!row) return { unit: null };
         // I-6: a sold phone also brings its sale and its warranty (end and whether it is still in force, Bogotá day).
         const warranty = await unitWarranty(tx, ownerId, row.id);
-        return { unit: { ...unitView(row), matchedBy: row.imei1 === imei || row.imei2 === imei ? "IMEI" : "SERIAL", saleId: row.saleLines[0]?.saleId ?? null, warranty,
+        // F2c-5b: the voided purchases where a phone with this IMEI or serial was, also when it is the one of the answer.
+        const voided = await tx.purchase.findMany({ where: { ownerId, status: "VOIDED", lines: { some: { units: { some: { unit: same } } } } }, orderBy: { number: "asc" }, select: { id: true, number: true } });
+        return { unit: { ...unitView(row), matchedBy: row.imei1 === imei || row.imei2 === imei ? "IMEI" : "SERIAL", saleId: row.saleLines[0]?.saleId ?? null, warranty, voidedPurchases: voided.map(purchase => ({ id: purchase.id, label: purchaseLabel(purchase.number) })),
           variant: { id: row.item.id, name: row.item.name, sku: row.item.sku }, product: row.item.product } };
       });
     },
