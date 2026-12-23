@@ -6,10 +6,11 @@ import { authenticate } from "../middlewares/auth.middleware";
 import { routeOf } from "../utils/safe-log";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { makePurchaseRepository, PurchaseError, type PurchaseRepository } from "../repositories/purchase.repository";
+import { makePayablesRepository, type PayablesRepository } from "../repositories/payables.repository";
 import { UnitOperationError } from "../repositories/inventory-units";
 
 /**
- * Compras F2c-2 (docs/purchases-contract.md): suppliers, cash purchases and «a quién le compro esto». Every error answers its stable code
+ * Compras F2c-2 and F2c-4 (docs/purchases-contract.md): suppliers, purchases, «a quién le compro esto» and «Lo que debo». Every error answers its stable code
  * (`error`) and a sentence in Spanish (`message`); a raw database error never reaches the panel, and no log carries a name, phone or note.
  */
 export const PURCHASE_ERRORS: Record<string, [number, string]> = {
@@ -39,14 +40,28 @@ export const PURCHASE_ERRORS: Record<string, [number, string]> = {
   SERIAL_TAKEN: [409, "Ese serial ya está registrado en tu inventario."],
   BUCKET_LIMIT: [409, "La cantidad supera el límite de existencias permitido."],
   TOTAL_CHANGED: [409, "El total cambió desde que lo revisaste. Revisa la compra antes de registrarla."],
+  // F2c-4: credit, abonos and «Lo que debo».
+  INVALID_DEBT_INPUT: [400, "Revisa los datos: el monto va en pesos, mayor que 0 y sin decimales, y «Otro» necesita decir cuál medio."],
+  INVALID_REVERSAL_INPUT: [400, "Escribe el motivo del reverso (3 a 300 caracteres)."],
+  INVALID_DUE_DATE: [400, "El vencimiento no puede ser anterior a la fecha de la compra."],
+  INVALID_PAYMENT_DATE: [400, "La fecha del abono no puede ser futura."],
+  PAYMENT_NOT_FOUND: [404, "No encontramos ese abono en tu cuenta."],
+  OPENING_DEBT_NOT_FOUND: [404, "No encontramos esa deuda inicial en tu cuenta."],
+  PAYMENT_EXCEEDS_TOTAL: [409, "Lo que pagaste supera el total de la compra. Revisa el monto pagado."],
+  CREDIT_AMOUNT_MISMATCH: [409, "Lo pagado más lo fiado debe sumar el total de la compra. Revisa los montos."],
+  PAYMENT_EXCEEDS_DEBT: [409, "El abono supera lo que le debes. Puedes abonar el total."],
+  NO_OPEN_DEBT: [409, "No le debes nada en ese documento: no hay abono que registrar."],
+  BALANCE_CHANGED: [409, "La deuda cambió mientras registrabas el abono. Revisa las cifras y vuelve a intentarlo."],
+  ALREADY_REVERSED: [409, "Ese abono ya se había revertido. Recarga para verlo."],
+  PAYMENT_NOT_REVERSIBLE: [409, "Un reverso no se revierte. Si hace falta, registra el abono de nuevo."],
   IDEMPOTENCY_CONFLICT: [409, "Esta operación ya se registró con otros datos. Recarga antes de repetirla."],
 };
 /** The rules that the database also checks: if one ever answers first, its code (never its text) maps to the same message. */
-const DATABASE_RULES = ["SUPPLIER_INACTIVE", "INVALID_PURCHASE_DATE", "VARIANT_ARCHIVED"];
+const DATABASE_RULES = ["SUPPLIER_INACTIVE", "INVALID_PURCHASE_DATE", "VARIANT_ARCHIVED", "INVALID_PAYMENT_DATE"];
 
 const id = (req: AuthenticatedRequest) => String(req.params.id);
 
-export function makePurchaseRouter(repository: PurchaseRepository = makePurchaseRepository(), authentication = authenticate) {
+export function makePurchaseRouter(repository: PurchaseRepository = makePurchaseRepository(), authentication = authenticate, payables: PayablesRepository = makePayablesRepository()) {
   const router = Router();
   // A purchase of 200 lines with up to 500 phones: its own limit, before the global 32 KiB parser.
   const body = express.json({ limit: "256kb" });
@@ -56,7 +71,7 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
     const started = Date.now();
     const answer = (status: number, code: string, details?: Record<string, unknown>) => res.status(status).json({ error: code, message: PURCHASE_ERRORS[code]![1], ...(details ? { details } : {}) });
     try {
-      if (req.params.id !== undefined) z.uuid().parse(req.params.id);
+      for (const key of ["id", "paymentId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
       const result = await work(req.user.id, req);
       const created = typeof result === "object" && result !== null && (result as { idempotent?: unknown }).idempotent === false;
       return res.status(created && req.method === "POST" ? 201 : 200).json({ result });
@@ -67,7 +82,7 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
       if (code && PURCHASE_ERRORS[code]) return answer(PURCHASE_ERRORS[code]![0], code, error instanceof PurchaseError ? error.details : (error as UnitOperationError).details);
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         const target = JSON.stringify(error.meta ?? {});
-        const known = target.includes("normalizedKey") ? "SUPPLIER_DUPLICATE" : target.includes("imei") ? "IMEI_TAKEN" : target.includes("serial") ? "SERIAL_TAKEN" : "IDEMPOTENCY_CONFLICT";
+        const known = target.includes("normalizedKey") ? "SUPPLIER_DUPLICATE" : target.includes("imei") ? "IMEI_TAKEN" : target.includes("serial") ? "SERIAL_TAKEN" : target.includes("reversesPaymentId") ? "ALREADY_REVERSED" : "IDEMPOTENCY_CONFLICT";
         return answer(409, known);
       }
       const rule = error instanceof Error ? DATABASE_RULES.find(name => error.message.includes(name)) : undefined;
@@ -83,6 +98,12 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
   router.patch("/suppliers/:id", authentication, body, route((owner, req) => repository.updateSupplier(owner, id(req), req.body), "INVALID_SUPPLIER_INPUT"));
   router.post("/suppliers/:id/deactivate", authentication, body, route((owner, req) => repository.setSupplierActive(owner, id(req), false, req.body), "INVALID_SUPPLIER_INPUT"));
   router.post("/suppliers/:id/reactivate", authentication, body, route((owner, req) => repository.setSupplierActive(owner, id(req), true, req.body), "INVALID_SUPPLIER_INPUT"));
+  // F2c-4, the mirror of Cartera: /receivables -> /payables, /customers/:id/receivables -> /suppliers/:id/payables, receipts -> payments.
+  router.get("/payables", authentication, route((owner, req) => payables.list(owner, req.query), "INVALID_PURCHASE_QUERY"));
+  router.get("/suppliers/:id/payables", authentication, route((owner, req) => payables.statement(owner, id(req))));
+  router.post("/suppliers/:id/opening-debts", authentication, body, route((owner, req) => payables.createOpeningDebt(owner, id(req), req.body), "INVALID_DEBT_INPUT"));
+  router.post("/suppliers/:id/payments", authentication, body, route((owner, req) => payables.pay(owner, id(req), req.body), "INVALID_DEBT_INPUT"));
+  router.post("/suppliers/:id/payments/:paymentId/reverse", authentication, body, route((owner, req) => payables.reverse(owner, id(req), String(req.params.paymentId), req.body), "INVALID_REVERSAL_INPUT"));
   router.get("/purchases", authentication, route((owner, req) => repository.listPurchases(owner, req.query), "INVALID_PURCHASE_QUERY"));
   router.post("/purchases", authentication, body, route((owner, req) => repository.registerPurchase(owner, req.body)));
   router.get("/purchases/:id", authentication, route((owner, req) => repository.getPurchase(owner, id(req))));

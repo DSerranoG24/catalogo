@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { apiRequest, ApiError, clearSession } from "@/lib/api";
-import { closureNoticeRows, parseClosurePreview, type ClosurePreview } from "@/lib/account-closure-ui.mjs";
+import { closureNoticeRows, parseClosurePreview, supplierDebtNotice, type ClosurePreview } from "@/lib/account-closure-ui.mjs";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { Button } from "@/components/ui/Button";
 import GoogleSignInButton from "./GoogleSignInButton";
@@ -24,6 +24,7 @@ export default function CloseAccountForm() {
     apiRequest<unknown>("/auth/close/preview").then(parseClosurePreview).then(value => { if (active) setPreview(value); }, () => { if (active) setPreviewError(true); });
     return () => { active = false; };
   }, []);
+  const supplierDebt = preview && supplierDebtNotice(preview, formatPesos);
   const needsConfirmation = preview?.requiresConfirmation === true;
   useEffect(() => {
     let active = true;
@@ -69,6 +70,7 @@ export default function CloseAccountForm() {
       <label className="flex min-h-11 items-start gap-2"><input className="mt-1" type="checkbox" disabled={busy} checked={acceptOpen} onChange={e => setAcceptOpen(e.target.checked)} /><span>Revisé lo que queda abierto y quiero cerrar la cuenta igualmente.</span></label>
     </section>}
     {preview && preview.unresolvedOrders > 0 && <p role="status" data-closure-orders className="rounded-xl border border-[#ecd3a3] bg-[#fdf5e6] p-3 text-[#5b3a07]">Tienes {preview.unresolvedOrders === 1 ? "1 pedido" : `${preview.unresolvedOrders} pedidos`} por resolver o anonimizar: hay que resolverlos antes de cerrar.</p>}
+    {supplierDebt && <p role="status" data-closure-supplier-debts className="rounded-xl border border-[#ecd3a3] bg-[#fdf5e6] p-3 text-[#5b3a07]">{supplierDebt}</p>}
     {previewError && <p role="status" className="text-[#52675b]">No se pudo leer el resumen de lo que queda abierto. Si hay dinero o entregas pendientes, te lo mostraremos al intentar cerrar.</p>}
     {hasPassword === null ? <p role="status">Verificando el método de acceso…</p> : hasPassword ? <label className="block">Contraseña actual<input required disabled={busy} type="password" autoComplete="current-password" maxLength={128} value={password} onChange={e => setPassword(e.target.value)} className="mt-1 block min-h-11 w-full rounded border border-[#68756e] px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#166534]" /></label> : <div><p>Verifica de nuevo tu identidad con Google. La verificación debe haberse realizado en los últimos cinco minutos.</p><GoogleSignInButton onCredential={credential => { if (!busy) setIdToken(credential); }} />{idToken && <p role="status">Identidad recibida; el servidor la comprobará al cerrar.</p>}</div>}
     <label className="flex min-h-11 items-start gap-2"><input className="mt-1" type="checkbox" disabled={busy} checked={acknowledged} onChange={e => setAcknowledged(e.target.checked)} required /><span>Entiendo que perderé el acceso, que los datos de clientes, proveedores, IMEI y seriales se anonimizan sin vuelta atrás, que se conservan las cifras y que la limpieza puede quedar pendiente.</span></label>

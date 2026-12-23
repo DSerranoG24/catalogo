@@ -12,7 +12,7 @@ export const RECEIVABLES_PAGE_SIZE = 25;
 export type DocumentType = "SALE" | "OPENING_DEBT";
 /** A document of the portfolio with what is still owed on it (balance > 0 when it is open). */
 export type ReceivableDocument = { type: DocumentType; id: string; customerId: string; dueDate: string; anchor: Date; version: number; amount: bigint; balance: bigint };
-export type Allocation = { document: ReceivableDocument; amount: bigint };
+export type Allocation<T = ReceivableDocument> = { document: T; amount: bigint };
 export type DueStatus = "OVERDUE" | "DUE_SOON" | "CURRENT";
 
 /** A DATE column value for a Bogotá calendar date, and back. */
@@ -37,11 +37,13 @@ export function oldestFirst(a: ReceivableDocument, b: ReceivableDocument) {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-/** Splits an amount over open documents, oldest first. The caller checked amount <= Σ balance. */
-export function allocate(amount: bigint, documents: ReceivableDocument[]): Allocation[] {
-  const parts: Allocation[] = [];
+/** Splits an amount over open documents, oldest first. The caller checked amount <= Σ balance. Compras (F2c-4) uses it with its own order. */
+export function allocate(amount: bigint, documents: ReceivableDocument[]): Allocation[];
+export function allocate<T extends { balance: bigint }>(amount: bigint, documents: T[], order: (a: T, b: T) => number): Allocation<T>[];
+export function allocate<T extends { balance: bigint }>(amount: bigint, documents: T[], order = oldestFirst as unknown as (a: T, b: T) => number): Allocation<T>[] {
+  const parts: Allocation<T>[] = [];
   let left = amount;
-  for (const document of [...documents].sort(oldestFirst)) {
+  for (const document of [...documents].sort(order)) {
     if (left <= 0n) break;
     if (document.balance <= 0n) continue;
     const part = document.balance < left ? document.balance : left;

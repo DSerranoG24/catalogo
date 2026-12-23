@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **hecha en la rama `f2c-4`, sin publicar**, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -435,7 +435,7 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | **F2c-2: API de proveedores y compras de contado** | Proveedores (crear, editar, inactivar y reactivar), proveedor ↔ variante, registrar una compra de contado con `expectedTotal`, promedio, flete, precio de una variante sin precio, equipos con IMEI, idempotencia, lista y detalle. Un cambio solo de costo no invalida los borradores de Ventas. Lo que se movió: sección 16. | No |
 | **F2c-2b: entradas que promedian** | `unitCost` en las entradas que ya existen (deuda del 09/12) y el promedio en la importación de Excel y las entradas manuales (2A), con la función de F2c-2. | No |
 | **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
-| **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. | No |
+| **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1, con «Anular y copiar en una nueva». | No |
 | **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio. Aviso en Gastos con enlace. Elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
 | **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
@@ -612,7 +612,7 @@ Cada uno lleva una frase en español, sin códigos crudos; los que señalan lín
 
 - **Borrar un proveedor sin historial:** no entra. El alcance de F2c-2 pide inactivar y reactivar; borrar queda para cuando el dueño lo pida.
 - **Vista previa:** no hay un endpoint aparte. El panel calcula y manda `expectedTotal`; si no coincide, `TOTAL_CHANGED` con el total del servidor. El costo antes → después se lee en la respuesta.
-- **Pago parcial:** no entra. F2c-2 es solo de contado; crédito y pagos parciales van en F2c-4.
+- **Pago parcial:** no entra. F2c-2 es solo de contado; crédito y pagos parciales van en F2c-4 (sección 18).
 - **`unitCost` en las entradas que ya existen y el promedio en Excel y entradas manuales:** pasan a F2c-2b (decisión 2A). La función `averageCost` queda lista para reutilizarla.
 - **El costo de cada equipo en Ventas (3A):** al final de F2c.
 
@@ -648,7 +648,7 @@ Publicada el 22/12/2026 desde la rama `f2c-3`, sin migración. Usa la API de la 
   - **Cada línea:** el costo actual y el último costo con ese proveedor (que llena el costo si está vacío), la cantidad y el costo por unidad sin flete. Si se vende y no tiene precio, pide el precio de venta. Un repuesto va sin precio.
   - **Equipos con IMEI:** un campo por equipo; la cantidad es el número de IMEI. Enter en el último abre el siguiente. Luhn avisa sin bloquear, como en I-5a.
   - **Flete** opcional, y factura y nota en «Factura y nota (opcional)».
-  - **Pago:** solo «De contado», con su medio de pago. `PAYMENT_MODES` deja el lugar para «Fiado» (F2c-4) sin mostrarlo.
+  - **Pago:** solo «De contado», con su medio de pago. desde F2c-4, también «Fiado» y «Una parte y otra» (sección 18).
   - **Resumen,** siempre a la vista (a la derecha en el escritorio y debajo en el teléfono): subtotal, flete y total, y por línea el costo con flete y cómo queda el costo promedio, del actual al nuevo. Repite las reglas 6.1 a 6.3 solo para mostrarlas: el servidor calcula de nuevo.
   - **Al terminar,** «Compra CP-000N registrada», con «Ver la compra» y «Hacer otra compra» (que conserva el proveedor).
 - **Compras:**
@@ -695,6 +695,78 @@ La lista de compras no traía las unidades de cada compra, que la pantalla pide 
   - y a 375 px, la lista, la nueva compra, el resumen, el detalle, los proveedores y la ficha sin desbordes.
 - `test:panel-browser`: el menú con «Compras».
 - Las suites de navegador con API simulada que abren la ficha (`test:inventory-browser`, `test:store-browser`, `test:store-offers-browser`, `test:units-browser`, `test:warranty-browser`) responden la ruta de «A quién le compro esto» sin proveedores. Si esa consulta falla, la ficha sigue funcionando y la sección dice «No pudimos cargar sus proveedores ahora».
+
+## 18. F2c-4: compras fiadas, abonos y «Lo que debo»
+
+23/12/2026, rama `f2c-4`. Sin migración: usa las tablas y los triggers de F2c-1. Lo que este contrato no decía se resolvió igual que en Cartera; está en 18.3.
+
+### 18.1 Endpoints
+
+Todos exigen sesión, se limitan a la cuenta y las escrituras llevan `operationId` y `requestId` (201 la primera vez, 200 al repetir con `idempotent: true`, `IDEMPOTENCY_CONFLICT` con otro contenido).
+
+| Endpoint | Qué hace |
+|---|---|
+| `POST /purchases` | `payment` admite crédito. **De contado**, igual que antes: `{ method, methodNote? }`. **Fiado o mixto**: `paidAmount` y `creditAmount` juntos, que suman el total, y `dueDate` opcional. Con `paidAmount: "0"` no va `method`. |
+| `GET /purchases`, `GET /purchases/:id` | Añaden `balance`: lo que falta por pagar de esa compra. |
+| `GET /payables?page=` | «Lo que debo»: `total`, número de proveedores y, por proveedor (25 por página), `debt`, `overdue`, la deuda más antigua (`oldest`), la compra fiada más antigua sin pagar (`oldestPurchase`) y el último abono no revertido (`lastPayment`). |
+| `GET /suppliers/:id/payables` | La cuenta de un proveedor: saldo, deudas abiertas en el orden en que se pagan, movimientos con el saldo después de cada uno, deudas iniciales y abonos con su reparto. |
+| `POST /suppliers/:id/opening-debts` | `{ amount, dueDate?, note? }`. |
+| `POST /suppliers/:id/payments` | `{ amount, method, methodNote?, reference?, paidOn?, purchaseId? \| openingDebtId?, expectedDebt? }`. |
+| `POST /suppliers/:id/payments/:paymentId/reverse` | `{ reason }` de 3 a 300 caracteres. Devuelve el abono original con su `reversal`. |
+
+Errores nuevos, cada uno con su frase en español:
+
+| HTTP | Códigos |
+|---|---|
+| 400 | `INVALID_DEBT_INPUT`, `INVALID_REVERSAL_INPUT`, `INVALID_DUE_DATE`, `INVALID_PAYMENT_DATE` |
+| 404 | `PAYMENT_NOT_FOUND`, `OPENING_DEBT_NOT_FOUND` |
+| 409 | `PAYMENT_EXCEEDS_TOTAL`, `CREDIT_AMOUNT_MISMATCH` (con `details.total`), `PAYMENT_EXCEEDS_DEBT` y `BALANCE_CHANGED` (con `details.debt`), `NO_OPEN_DEBT`, `ALREADY_REVERSED`, `PAYMENT_NOT_REVERSIBLE` |
+
+### 18.2 Cómo se aplica un abono
+
+1. **A la deuda elegida** (una compra o una deuda inicial), si el dueño la elige. No puede pasar de lo que falta en ella.
+2. **Sin elegir, a la más antigua primero:** por vencimiento, después por el día de la deuda y después por el orden de registro. Una deuda sin vencimiento cuenta como si venciera su propio día, igual que en Cartera una venta sin fecha.
+3. Un abono puede repartirse entre varias deudas; el reparto queda guardado (`supplier_payment_allocations`) y se ve en el movimiento («Pagó: CP-0001 $ 60.000, Deuda inicial $ 10.000»).
+4. Uno mayor que la deuda se rechaza: no hay saldo a favor con proveedores.
+5. «Abonar el total» manda `expectedDebt`. Si lo que se debe cambió mientras tanto, `BALANCE_CHANGED` y no se registra nada.
+6. **Revertir** crea otra fila que devuelve cada parte a su deuda. El abono no se borra y se revierte una sola vez.
+
+El saldo se calcula siempre (4.10): crédito de las compras no anuladas + deudas iniciales activas − abonos + reversos. No es un gasto ni toca la utilidad.
+
+### 18.3 Lo que decidió la implementación
+
+- **Vencimiento opcional**, en la compra y en la deuda inicial (4.3, 4.7). Cartera lo exige en la deuda inicial; aquí no. Sin vencimiento, la deuda nunca aparece vencida: dice «Sin vencimiento».
+- **Orden de «Lo que debo»:** por el día de la deuda más antigua, no por vencimiento. El día de una deuda inicial es el de su registro.
+- **Movimientos en el orden en que se registraron**, como el extracto de Cartera, con su fecha aparte. Así el saldo nunca baja de 0 aunque se registre después algo con fecha anterior. La pantalla muestra primero el más reciente.
+- **La nota de un abono** usa la columna `reference` («Nota o referencia», hasta 100 caracteres). `methodNote` solo va con «Otro».
+- **Fecha del abono:** hoy o antes. Como en Cartera, no se compara con la fecha de la compra. El reverso lleva la fecha de hoy.
+- **Compra de $0:** no queda nada por deber; la pantalla pide «De contado».
+- **Proveedor inactivo:** no recibe compras, pero sí abonos y deudas iniciales (6.10), y sigue en «Lo que debo» mientras se le deba.
+- **Anular una deuda inicial** llega con la anulación de compras (F2c-5). Mientras tanto, el formulario avisa de que no se puede anular.
+- **Cierre de cuenta (9.5):** la vista previa añade `supplierDebts` (total y proveedores). La pantalla lo informa; no pide confirmación ni impide cerrar.
+- **Bloqueos:** los de la sección 8, sin uno nuevo: cuenta → recibo → proveedor → compras → deudas iniciales. Las lecturas no bloquean.
+
+### 18.4 Pantallas
+
+- **Nueva compra:** «De contado», «Fiado» y «Una parte y otra». La última pide cuánto se pagó. El resumen dice «Queda debiendo $X a [proveedor]». Vencimiento opcional. Tras `TOTAL_CHANGED`, al confirmar se conserva lo pagado y lo fiado toma la diferencia.
+- **Compras › Lo que debo** (`/dashboard/compras/debo`): el total arriba y los proveedores desde la deuda más antigua, cada uno con «Abonar» y su cuenta.
+- **Cuenta del proveedor**, la misma en «Lo que debo» y en Proveedores: saldo, «Abonar», «Registrar deuda inicial», «Por pagar» y «Movimientos», donde cada abono tiene «Revertir» con motivo y confirmación.
+- **Lista y detalle de compras:** «Debes $X» en la fila y, en el detalle, lo pagado, lo fiado y lo que falta.
+
+Cada acción usa una sola clave: un doble clic o «Reintentar» no la duplica.
+
+### 18.5 Compatibilidad
+
+- **Panel publicado con la API nueva:** todo es aditivo. El detalle viejo diría «De contado» en una compra fiada hecha con el panel nuevo.
+- **Panel nuevo con la API publicada:** una compra de contado manda el mismo cuerpo que antes. Una fiada se rechaza con 400, sin registrar nada. «Lo que debo» y la cuenta del proveedor dicen que aún no están disponibles, y el resto de Proveedores funciona.
+- **Volver atrás:** con la API anterior, las compras fiadas y los abonos siguen guardados, pero no se ven ni se pueden abonar.
+
+### 18.6 Pruebas
+
+- Unitarias ([payables.test.ts](../catalog-api/src/services/payables.test.ts)): el orden de pago, la deuda más antigua, los estados y los movimientos.
+- `test:payables-postgres` (10 comprobaciones): compra fiada y mixta, deuda inicial, abono parcial y total, abono mayor, doble reverso, proveedor inactivo, idempotencia, otra cuenta, abonos y compras a la vez, cierre de cuenta y huella de B-1.
+- `scripts/verify-purchases-ui.mjs` (12 comprobaciones) y el aviso del cierre en `scripts/verify-sale-detail-ui.mjs`, en `npm test` del panel.
+- `test:payables-browser` (8 comprobaciones), con el panel, la API y PostgreSQL locales a 1440 y 375 px: compra mixta y fiada, «Lo que debo», abonar, revertir, deuda inicial, doble clic, una pantalla atrasada y la API anterior.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

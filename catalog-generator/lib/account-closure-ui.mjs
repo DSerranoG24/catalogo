@@ -12,9 +12,12 @@ export function parseClosurePreview(value) {
   // F2-3: open opening debts, optional (an older API does not send them).
   const debts = p?.openingDebts;
   if (!ok || (debts !== undefined && !(object(debts) && money(debts.total) && count(debts.count)))) throw new Error("No se pudo leer el resumen del cierre.");
+  // F2c-4: what is owed to the suppliers, optional too.
+  const owed = p.supplierDebts;
+  if (owed !== undefined && !(object(owed) && money(owed.total) && count(owed.suppliers))) throw new Error("No se pudo leer el resumen del cierre.");
   return { unresolvedOrders: p.unresolvedOrders, undeliveredSales: p.undeliveredSales, pendingOrderBalance: p.pendingOrderBalance, balanceDue: p.balanceDue,
     customerCredit: { total: p.customerCredit.total, customers: p.customerCredit.customers }, refundDue: { total: p.refundDue.total, sales: p.refundDue.sales },
-    openingDebts: debts ? { total: debts.total, count: debts.count } : { total: "0", count: 0 }, requiresConfirmation: p.requiresConfirmation };
+    openingDebts: debts ? { total: debts.total, count: debts.count } : { total: "0", count: 0 }, supplierDebts: owed ? { total: owed.total, suppliers: owed.suppliers } : { total: "0", suppliers: 0 }, requiresConfirmation: p.requiresConfirmation };
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -28,4 +31,9 @@ export function closureNoticeRows(preview, format) {
   if (preview.refundDue.total !== "0") rows.push({ key: "refundDue", label: `Dinero por devolver (${plural(preview.refundDue.sales, "venta", "ventas")} sin cliente)`, value: format(preview.refundDue.total) });
   if (preview.undeliveredSales > 0) rows.push({ key: "undeliveredSales", label: "Ventas confirmadas sin entregar", value: String(preview.undeliveredSales) });
   return rows;
+}
+/** F2c-4: what the owner owes, only informed: it neither blocks the closure nor asks for a confirmation (docs/purchases-contract.md, 9.5). */
+export function supplierDebtNotice(preview, format) {
+  const { total, suppliers } = preview.supplierDebts;
+  return total === "0" ? null : `Les debes ${format(total)} a ${plural(suppliers, "proveedor", "proveedores")}. Cerrar la cuenta no paga ni borra esa deuda: anótala antes, porque no podrás consultarla después.`;
 }

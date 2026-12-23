@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { averageBase, averageCost, describePurchaseFailure, failedItems, lastWith, parsePesos, parsePurchaseDetail, parsePurchaseList, parseQuantity, parseSupplierList, parseSupplierReply,
+import { averageBase, averageCost, bodyForTotal, debtAfter, describePurchaseFailure, movementRows, parsePayables, parseSupplierPayables, payablesUnavailable, payableStatusLabel, reversalReasonError, serverDebt, splitPayment, validateOpeningDebt, validatePayment, failedItems, lastWith, parsePesos, parsePurchaseDetail, parsePurchaseList, parseQuantity, parseSupplierList, parseSupplierReply,
   parseVariantSearch, parseVariantSuppliers, PAYMENT_MODES, periodRange, purchaseLabel, purchasePreview, roundHalfUp, serverTotal, shareFreight, unitCosts, validatePurchase, validateSupplier } from "../lib/purchases-ui.mjs";
 
 // Compras F2c-3: the summary repeats the server's arithmetic (docs/purchases-contract.md, 6.1 to 6.3) with the examples of the contract.
@@ -80,7 +80,7 @@ check("Validations: quantity, cost, missing price, a spare part without price, I
   assert.match(validatePurchase(form({ lines: [line({ quantity: "100000", unitCost: "99999999999999999" })] }), today).lineErrors.l1.join(" "), /costo va en pesos/);
   assert.match(validatePurchase(form({ lines: [line({ quantity: "100000", unitCost: "100.000.000.000.000" })] }), today).errors.join(" "), /supera el límite/);
   assert.deepEqual([parsePesos("1.500.000"), parsePesos(""), parsePesos("", { empty: 0n }), parsePesos("1,5"), parseQuantity("12"), parseQuantity("012")], [1500000n, null, 0n, null, 12, null]);
-  assert.deepEqual(PAYMENT_MODES.map(mode => mode.id), ["CASH"], "only «De contado» in F2c-3; «Fiado» arrives in F2c-4");
+  assert.deepEqual(PAYMENT_MODES.map(mode => mode.id), ["CASH", "CREDIT", "MIXED"]);
 });
 
 check("Supplier: name, phone and note as the API takes them", () => {
@@ -134,6 +134,56 @@ check("Errors: the server's sentence with a title and the way out; never a raw c
   assert.equal(describePurchaseFailure(api(401, "AUTH_REQUIRED")).action, "login");
   assert.equal(describePurchaseFailure(api(500, "PURCHASES_UNAVAILABLE")).action, "retry");
   assert.equal(describePurchaseFailure(api(409, "IDEMPOTENCY_CONFLICT")).action, "list");
+});
+
+check("Fiado and mixed (F2c-4): paid + owed is the total; «De contado» sends the body of before; the due date is optional", () => {
+  const payment = extra => validatePurchase(form(extra), today);
+  assert.deepEqual(payment({ mode: "CASH", dueDate: "2027-01-01", paidAmount: "5" }).body, payment({}).body, "leftovers of another option never travel");
+  assert.deepEqual(payment({ mode: "CREDIT", method: "OTHER" }).body.payment, { paidAmount: "0", creditAmount: "47500" }, "nothing paid: no method");
+  assert.deepEqual(payment({ mode: "MIXED", method: "NEQUI", paidAmount: "20.000", dueDate: "2027-01-15" }).body.payment, { method: "NEQUI", paidAmount: "20000", creditAmount: "27500", dueDate: "2027-01-15" });
+  for (const [paidAmount, reason] of [["", /cuánto pagaste/], ["1,5", /cuánto pagaste/], ["0", /elige «Fiado»/], ["47.500", /menor que el total/], ["50.000", /menor que el total/]]) {
+    const result = payment({ mode: "MIXED", paidAmount }); assert.equal(result.body, null, paidAmount); assert.match(result.errors.join(" "), reason, paidAmount);
+  }
+  assert.match(payment({ mode: "CREDIT", dueDate: "2026-12-21" }).errors.join(" "), /vencimiento/);
+  assert.match(payment({ mode: "CREDIT", lines: [line({ unitCost: "0" })] }).errors.join(" "), /no queda nada por deber/);
+  assert.deepEqual(splitPayment("MIXED", "1", null), { paid: null, credit: null, error: null }, "no total yet: nothing to split");
+  const mixed = payment({ mode: "MIXED", paidAmount: "20.000" }).body;
+  assert.deepEqual([bodyForTotal(mixed, "50000").payment.creditAmount, bodyForTotal(mixed, "50000").expectedTotal, bodyForTotal(mixed, "20000")], ["30000", "50000", null], "another total: what was paid stays");
+  assert.deepEqual(bodyForTotal(payment({}).body, "50000"), { ...payment({}).body, expectedTotal: "50000" });
+});
+
+check("Abono, deuda inicial and reversal: limits, target, «Abonar el total» and the reason", () => {
+  const docs = [{ type: "PURCHASE", id: id(5), label: "CP-0001", balance: "60000" }, { type: "OPENING_DEBT", id: id(6), label: "Deuda inicial", balance: "40000" }];
+  const abono = (extra = {}, total = null) => validatePayment({ amount: "10.000", method: "CASH", methodNote: "", reference: "", paidOn: today, target: "", ...extra }, docs, today, total);
+  assert.deepEqual(abono().body, { amount: "10000", method: "CASH", paidOn: today });
+  assert.deepEqual(abono({ target: `PURCHASE:${id(5)}`, reference: " Recibo 4 " }).body, { amount: "10000", method: "CASH", reference: "Recibo 4", paidOn: today, purchaseId: id(5) });
+  assert.equal(abono({ target: `OPENING_DEBT:${id(6)}` }).body.openingDebtId, id(6));
+  assert.ok(abono({ amount: "100.000" }).body, "all of it"); assert.match(abono({ amount: "100.001" }).errors.join(" "), /supera lo que debes/);
+  assert.match(abono({ amount: "60.001", target: `PURCHASE:${id(5)}` }).errors.join(" "), /CP-0001/);
+  assert.equal(abono({}, "100000").body.expectedDebt, "100000");
+  for (const amount of ["", "0", "1,5", "-3"]) assert.match(abono({ amount }).errors.join(" "), /monto/, amount);
+  assert.match(abono({ paidOn: "2026-12-23" }).errors.join(" "), /futura/); assert.match(abono({ paidOn: "" }).errors.join(" "), /fecha/); assert.match(abono({ method: "OTHER" }).errors.join(" "), /Otro/);
+  assert.deepEqual(validateOpeningDebt({ amount: "1.000", dueDate: "", note: " cuaderno " }).body, { amount: "1000", note: "cuaderno" });
+  assert.match(validateOpeningDebt({ amount: "0", dueDate: "2026-02-31", note: "" }).errors.join(" "), /monto.*fecha/);
+  assert.ok(reversalReasonError("  a ")); assert.equal(reversalReasonError("lo registré dos veces"), null);
+});
+
+check("Lo que debo: the list, the account, the movements from the newest, and an API of before", () => {
+  const doc = { type: "PURCHASE", id: id(5), label: "CP-0001", since: today, dueDate: null, status: "NO_DUE_DATE", daysOverdue: 0, daysToDue: 0, amount: "60000", balance: "50000" };
+  const supplier = { id: id(9), name: "Sur", phone: null, active: false };
+  const list = parsePayables({ result: { asOf: today, total: "50000", suppliers: 1, page: 1, hasMore: false, items: [{ supplier, debt: "50000", overdue: "0", documents: 1, oldest: doc, oldestPurchase: doc, lastPayment: { id: id(7), amount: "10000", paidOn: today } }] } });
+  assert.deepEqual([list.total, list.items[0].supplier.active, list.items[0].lastPayment.amount], ["50000", false, "10000"]);
+  assert.throws(() => parsePayables({ result: { total: 1 } }));
+  const payment = n => ({ id: id(n), amount: "10000", method: "CASH", methodNote: null, reference: null, paidOn: today, allocations: [{ type: "PURCHASE", id: id(5), label: "CP-0001", amount: "10000" }], reversal: n === 7 ? { id: id(8), reason: "repetido", date: today } : null });
+  const move = (kind, n, amount, balance) => ({ kind, id: id(n), date: today, at: "x", label: "CP-0001", amount, balance });
+  const rows = movementRows(parseSupplierPayables({ result: { supplier, debt: "60000", overdue: "0", documents: [doc], payments: [payment(7)], movements: [move("PURCHASE", 5, "60000", "60000"), move("PAYMENT", 7, "-10000", "50000"), move("REVERSAL", 8, "10000", "60000")] } }));
+  assert.deepEqual(rows.map(row => [row.label, row.adds, row.amount, row.balance, row.reversed]), [["Reverso de un abono", true, "10000", "60000", false], ["Abono", false, "10000", "50000", true], ["Compra fiada CP-0001", true, "60000", "60000", false]]);
+  assert.deepEqual([["OVERDUE", 1, 0], ["DUE_SOON", 0, 0], ["DUE_SOON", 0, 3], ["CURRENT", 0, 9], ["NO_DUE_DATE", 0, 0]].map(([status, daysOverdue, daysToDue]) => payableStatusLabel({ status, daysOverdue, daysToDue })), ["Vencida · 1 día", "Vence hoy", "Vence en 3 días", "Al día", "Sin vencimiento"]);
+  assert.equal(debtAfter({ result: { supplier: { debt: "0" } } }), "0"); assert.equal(debtAfter({}), null);
+  assert.deepEqual([payablesUnavailable({ status: 404, code: "ROUTE_NOT_FOUND" }), payablesUnavailable({ status: 404, code: "SUPPLIER_NOT_FOUND" }), payablesUnavailable({ status: 500 })], [true, false, false]);
+  const fail = (code, details) => describePurchaseFailure({ status: 409, code, details: { error: code, message: "El abono es mayor que lo que debes.", details } });
+  assert.equal(serverDebt(fail("PAYMENT_EXCEEDS_DEBT", { debt: "5000" })), "5000");
+  assert.deepEqual([fail("BALANCE_CHANGED").action, fail("ALREADY_REVERSED").action, fail("CREDIT_AMOUNT_MISMATCH").action], ["reload", "reload", "confirmTotal"]);
 });
 
 console.log(passed.map(name => `PASS ${name}`).join("\n"));

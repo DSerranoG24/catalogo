@@ -6,6 +6,7 @@ import { accountClosureMoneyLock } from "../repositories/account-lock";
 import { closureFolders } from "./account-closure-worker";
 import { attachPayments, creditBalanceOf } from "./sale-payment";
 import { openOpeningDebts } from "./receivables.service";
+import { openSupplierDebts } from "../repositories/payables.repository";
 
 export type ClosureCredentials = { password?: string; idToken?: string; confirmOpenBalances?: boolean };
 
@@ -38,9 +39,11 @@ export async function readClosurePreview(tx: Prisma.TransactionClient, userId: s
   let creditTotal = 0n, creditCustomers = 0;
   for (const entries of byCustomer.values()) { const balance = creditBalanceOf(entries); if (balance > 0n) { creditTotal += balance; creditCustomers += 1; } }
   const openingDebts = await openOpeningDebts(tx, userId);
+  // F2c-4 (docs/purchases-contract.md, 9.5): what the owner owes to its suppliers is only told; it never blocks nor asks for a confirmation.
+  const supplierDebts = await openSupplierDebts(tx, userId);
   const requiresConfirmation = undeliveredSales > 0 || pendingOrderBalance > 0n || balanceDue > 0n || refundDue > 0n || creditTotal > 0n || openingDebts.total > 0n;
   return { unresolvedOrders, undeliveredSales, pendingOrderBalance, balanceDue, customerCredit: { total: creditTotal, customers: creditCustomers },
-    refundDue: { total: refundDue, sales: refundDueSales }, openingDebts, requiresConfirmation };
+    refundDue: { total: refundDue, sales: refundDueSales }, openingDebts, supplierDebts, requiresConfirmation };
 }
 
 /** GET /auth/close/preview: same figures, in a read-only transaction. */

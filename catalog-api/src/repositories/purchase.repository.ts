@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
-import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
-import { lockInventoryIdentity } from "./inventory.repository";
+import { fail, lockSupplier, purchaseCommandHash, PurchaseError, purchaseTransactions, type SupplierRow, type Tx } from "./purchase-core";
+import { purchaseBalances } from "./payables.repository";
 import { identifierTaken, insertUnit } from "./inventory-units";
-import { isReceiptRef, jsonSafe, receiptRef, refText } from "../services/receipt-ref";
+import { refText } from "../services/receipt-ref";
 import { isAllowedExpenseDate, toDbDate, fromDbDate } from "../services/expense-dates";
 import { repeatedIdentifier } from "../services/inventory-units";
 import { averageCost, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, unitCosts } from "../services/purchases";
@@ -15,58 +15,22 @@ import {
 import type { z } from "zod";
 
 /**
- * Compras F2c-2 (docs/purchases-contract.md): suppliers and cash purchases. Every write is one transaction in the order of Agents.md:
+ * Compras F2c-2 (docs/purchases-contract.md): suppliers and purchases, paid in cash, on credit or part and part (F2c-4; what is owed and
+ * its payments: payables.repository.ts). Every write is one transaction in the order of Agents.md:
  * account money lock -> (identity lock, when phones with IMEI enter) -> receipt of purchase_operations -> sales in draft of the bought
  * variants (draft-cost.ts) -> supplier -> purchase -> inventory items by id -> units. The receipt keeps ids, states and counts only (S-2).
  */
-export class PurchaseError extends Error {
-  constructor(public readonly code: string, public readonly details?: Record<string, unknown>) { super(code); this.name = "PurchaseError"; }
-}
-const fail = (code: string, details?: Record<string, unknown>): never => { throw new PurchaseError(code, details); };
-type Tx = Prisma.TransactionClient;
-type Keys = { operationId: string; requestId: string };
+export { PurchaseError, purchaseCommandHash };
 const PAGE = 25;
 const INT_MAX = 2147483647;
 
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-/** requestId identifies a transmission, not the command (the rule of Ventas and Gastos). */
-export function purchaseCommandHash(kind: string, resourceId: string, input: object) {
-  const { requestId: _transport, ...command } = input as Record<string, unknown>;
-  return sha256(JSON.stringify({ kind, resourceId, command }));
-}
-
-type SupplierRow = { id: string; name: string; phone: string | null; note: string | null; active: boolean; version: number; createdAt: Date; updatedAt: Date };
 const supplierView = (s: SupplierRow, figures?: { purchases: number; lastPurchasedOn: string | null }) => ({
   id: s.id, name: s.name, phone: s.phone, note: s.note, active: s.active, version: s.version, createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString(),
   ...(figures ?? {}),
 });
 
 export function makePurchaseRepository(database = prisma) {
-  /**
-   * One idempotent write: locks, receipt (the same operationId with the same body answers again what it did; with another body,
-   * IDEMPOTENCY_CONFLICT), work, receipt. `ref` turns the answer into ids and `replay` reads it again.
-   */
-  async function mutation<T extends object>(ownerId: string, input: Keys, kind: string, resourceId: string, options: { identity?: boolean },
-    work: (tx: Tx) => Promise<T>, ref: (result: T) => Record<string, unknown>, replay: (tx: Tx, ref: Record<string, unknown>) => Promise<T>) {
-    const requestHash = purchaseCommandHash(kind, resourceId, input);
-    return database.$transaction(async tx => {
-      await lockAccountForMoney(tx, ownerId);
-      if (options.identity) await lockInventoryIdentity(tx, ownerId);
-      const prior = await tx.purchaseOperation.findUnique({ where: { ownerId_operationId: { ownerId, operationId: input.operationId } } });
-      if (prior) {
-        // The hash covers the kind and the resource asked for; the stored resourceId can be the one created (the purchase, the supplier).
-        if (prior.kind !== kind || prior.requestHash !== requestHash || !isReceiptRef(prior.responseSnapshot)) fail("IDEMPOTENCY_CONFLICT");
-        return { ...jsonSafe<T>(await replay(tx, prior.responseSnapshot as Record<string, unknown>)), idempotent: true };
-      }
-      const result = await work(tx);
-      const fields = ref(result);
-      await tx.purchaseOperation.create({ data: { ownerId, operationId: input.operationId, requestId: input.requestId, kind, resourceId: String(fields.resourceId ?? resourceId),
-        requestHash, responseSnapshot: receiptRef(fields) as Prisma.InputJsonObject } });
-      return { ...jsonSafe<T>(result), idempotent: false };
-    }, { timeout: 60000 });
-  }
-  /** Reads run in a transaction that checks the account is open (users FOR SHARE), like Ventas. */
-  const read = <T>(ownerId: string, work: (tx: Tx) => Promise<T>) => database.$transaction(async tx => { await lockInventoryOwner(tx, ownerId); return jsonSafe<T>(await work(tx)); });
+  const { mutation, read } = purchaseTransactions(database);
 
   // ---- Suppliers (contract 4.1, 6.10) ----
   async function supplierFigures(tx: Tx, ownerId: string, ids: string[]) {
@@ -81,10 +45,6 @@ export function makePurchaseRepository(database = prisma) {
     const supplier = await tx.supplier.findFirst({ where: { id, ownerId } });
     if (!supplier) fail("SUPPLIER_NOT_FOUND");
     return supplierView(supplier!, (await supplierFigures(tx, ownerId, [id])).get(id));
-  }
-  async function lockSupplier(tx: Tx, ownerId: string, id: string) {
-    const [row] = await tx.$queryRaw<SupplierRow[]>`SELECT id, name, phone, note, active, version, "createdAt", "updatedAt" FROM suppliers WHERE id = ${id} AND "ownerId" = ${ownerId} FOR UPDATE`;
-    return row ?? fail("SUPPLIER_NOT_FOUND");
   }
   async function nameFree(tx: Tx, ownerId: string, name: string, exceptId?: string) {
     const taken = await tx.supplier.findFirst({ where: { ownerId, normalizedKey: supplierKey(name), ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, active: true } });
@@ -101,11 +61,13 @@ export function makePurchaseRepository(database = prisma) {
     } });
     if (!purchase) fail("PURCHASE_NOT_FOUND");
     const p = purchase!;
+    const balance = (await purchaseBalances(tx, ownerId, [p.id])).get(p.id) ?? 0n;
     return {
       id: p.id, number: p.number, label: purchaseLabel(p.number), status: p.status, purchasedOn: fromDbDate(p.purchasedOn),
       supplier: { id: p.supplier.id, name: p.supplier.name, active: p.supplier.active }, supplierNameSnapshot: p.supplierNameSnapshot,
       invoiceReference: p.invoiceReference, note: p.note, subtotal: p.subtotal, freight: p.freight, total: p.total,
       paidAmount: p.paidAmount, paidMethod: p.paidMethod, paidMethodNote: p.paidMethodNote, creditAmount: p.creditAmount, dueDate: p.dueDate ? fromDbDate(p.dueDate) : null,
+      /** F2c-4: what is still owed of its credit; 0 when it is paid, was in cash or is voided. */ balance,
       voidedAt: p.voidedAt?.toISOString() ?? null, voidReason: p.voidReason, version: p.version, createdAt: p.createdAt.toISOString(),
       lines: p.lines.map(line => ({
         id: line.id, position: line.position, itemId: line.itemId, itemName: line.itemNameSnapshot, sku: line.skuSnapshot, quantity: line.quantity,
@@ -163,9 +125,9 @@ export function makePurchaseRepository(database = prisma) {
     },
 
     /**
-     * Registers a cash purchase (F2c-2): number, freight shared by value, an entry with its cost per line (one per phone), the weighted
+     * Registers a purchase (F2c-2): number, freight shared by value, an entry with its cost per line (one per phone), the weighted
      * average of each variant with its cost before and after, the phones with their own cost and supplier ↔ variant. The total is paid
-     * with the chosen method (credit and payments are F2c-4).
+     * with the chosen method or, since F2c-4, all or part of it stays on credit (contract 6.4): the debt is derived from creditAmount.
      */
     registerPurchase(ownerId: string, raw: unknown) {
       const input = registerPurchaseSchema.parse(raw);
@@ -220,14 +182,22 @@ export function makePurchaseRepository(database = prisma) {
         const tooLarge = values.map((value, index) => value + shares[index]! > PURCHASE_AMOUNT_MAX ? input.lines[index]!.itemId : null).filter(Boolean);
         if (tooLarge.length || total > PURCHASE_AMOUNT_MAX) fail("AMOUNT_TOO_LARGE", { itemIds: tooLarge });
         if (input.expectedTotal !== undefined && BigInt(input.expectedTotal) !== total) fail("TOTAL_CHANGED", { total: total.toString() });
+        // Contract 6.4: cash pays the total; otherwise what is paid plus what is on credit must be exactly the total.
+        const { payment } = input;
+        const paid = payment.paidAmount === undefined ? total : BigInt(payment.paidAmount), credit = payment.creditAmount === undefined ? 0n : BigInt(payment.creditAmount);
+        if (paid > total) fail("PAYMENT_EXCEEDS_TOTAL", { total: total.toString() });
+        if (paid + credit !== total) fail("CREDIT_AMOUNT_MISMATCH", { total: total.toString() });
+        if (payment.dueDate !== undefined && payment.dueDate < input.purchasedOn) fail("INVALID_DUE_DATE");
 
         // The number: the next one of the account, under its lock (contract 15).
         const [{ next }] = await tx.$queryRaw<{ next: number }[]>`SELECT coalesce(max(number), 0)::int + 1 AS next FROM purchases WHERE "ownerId" = ${ownerId}`;
         const id = randomUUID(), label = purchaseLabel(next), reason = `Compra ${label}`;
         await tx.purchase.create({ data: { id, ownerId, number: next, supplierId: supplier.id, supplierNameSnapshot: supplier.name, purchasedOn: toDbDate(input.purchasedOn),
           invoiceReference: input.invoiceReference ?? null, note: input.note ?? null, subtotal, freight, total,
-          paidAmount: total, paidMethod: total > 0n ? input.payment.method : null, paidMethodNote: total > 0n ? input.payment.methodNote ?? null : null, creditAmount: 0n,
-          operationId: input.operationId, actorUserId: ownerId } });
+          paidAmount: paid, paidMethod: paid > 0n ? payment.method! : null, paidMethodNote: paid > 0n ? payment.methodNote ?? null : null, creditAmount: credit,
+          dueDate: payment.dueDate === undefined ? null : toDbDate(payment.dueDate),
+          // Written under the lock of the account: the statement of the supplier follows this order.
+          operationId: input.operationId, actorUserId: ownerId, createdAt: new Date() } });
 
         // Contract 6.1: for a UNIT variant, the base of the average counts its phones still in the shop (reserved ones too), read before the new ones.
         const phoneIds = input.lines.filter(line => items.get(line.itemId)!.product.kind === "UNIT").map(line => line.itemId);
@@ -289,8 +259,9 @@ export function makePurchaseRepository(database = prisma) {
         const shown = rows.slice(0, PAGE);
         const sums = shown.length ? await tx.purchaseLine.groupBy({ by: ["purchaseId"], where: { ownerId, purchaseId: { in: shown.map(p => p.id) } }, _sum: { quantity: true } }) : [];
         const units = new Map(sums.map(row => [row.purchaseId, row._sum.quantity ?? 0]));
+        const balances = await purchaseBalances(tx, ownerId, shown.filter(p => p.creditAmount > 0n).map(p => p.id));
         return { items: shown.map(p => ({ id: p.id, number: p.number, label: purchaseLabel(p.number), status: p.status, purchasedOn: fromDbDate(p.purchasedOn),
-          supplier: p.supplier, supplierNameSnapshot: p.supplierNameSnapshot, invoiceReference: p.invoiceReference, total: p.total, paidAmount: p.paidAmount, creditAmount: p.creditAmount,
+          supplier: p.supplier, supplierNameSnapshot: p.supplierNameSnapshot, invoiceReference: p.invoiceReference, total: p.total, paidAmount: p.paidAmount, creditAmount: p.creditAmount, balance: balances.get(p.id) ?? 0n,
           lines: p._count.lines, units: units.get(p.id) ?? 0, createdAt: p.createdAt.toISOString() })), page: query.page, hasMore: rows.length > PAGE };
       });
     },

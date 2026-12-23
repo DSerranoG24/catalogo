@@ -48,6 +48,21 @@ export const purchaseLineSchema = z.object({
   units: z.array(purchaseUnitSchema).max(100).optional(),
 }).strict();
 
+/**
+ * How it was paid (contract 6.4). Cash (F2c-2, what the published panel sends): only the method; the server pays its total with it. On
+ * credit or part and part (F2c-4): paidAmount and creditAmount together, whose sum must be the total, and an optional due date.
+ */
+const purchasePaymentSchema = z.object({ method: z.enum(PAYMENT_METHODS).optional(), methodNote: nullableText(80), paidAmount: pesos.optional(), creditAmount: pesos.optional(), dueDate: isoDate.optional() }).strict()
+  .superRefine((value, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    if ((value.paidAmount === undefined) !== (value.creditAmount === undefined)) issue("creditAmount", "Lo pagado y lo fiado van juntos");
+    const nothingPaid = value.paidAmount === "0";
+    if (nothingPaid && (value.method !== undefined || value.methodNote)) issue("method", "Sin pago no hay medio de pago");
+    if (!nothingPaid && value.method === undefined) issue("method", "Elige el medio de pago");
+    if (value.method === "OTHER" && !value.methodNote) issue("methodNote", "«Otro» necesita una nota");
+    if (value.dueDate !== undefined && (value.creditAmount === undefined || value.creditAmount === "0")) issue("dueDate", "Solo lo fiado tiene vencimiento");
+  });
+
 export const registerPurchaseSchema = z.object({
   ...keys,
   supplierId: uuid,
@@ -55,14 +70,12 @@ export const registerPurchaseSchema = z.object({
   invoiceReference: nullableText(60),
   note: nullableText(300),
   freight: pesos.default("0"),
-  /** F2c-2: cash only. The whole total is paid with this method; credit and partial payments come in F2c-4. */
-  payment: z.object({ method: z.enum(PAYMENT_METHODS), methodNote: nullableText(80) }).strict(),
+  payment: purchasePaymentSchema,
   /** The total the panel showed: a different total answers TOTAL_CHANGED and registers nothing. */
   expectedTotal: pesos.optional(),
   lines: z.array(purchaseLineSchema).min(1).max(PURCHASE_LINES_MAX),
 }).strict()
-  .refine(value => value.lines.reduce((total, line) => total + (line.units?.length ?? 0), 0) <= PURCHASE_UNITS_MAX, { message: "Hasta 500 equipos por compra", path: ["lines"] })
-  .refine(value => value.payment.method !== "OTHER" || Boolean(value.payment.methodNote), { message: "«Otro» necesita una nota", path: ["payment", "methodNote"] });
+  .refine(value => value.lines.reduce((total, line) => total + (line.units?.length ?? 0), 0) <= PURCHASE_UNITS_MAX, { message: "Hasta 500 equipos por compra", path: ["lines"] });
 
 export const purchaseListSchema = z.object({
   supplierId: uuid.optional(),
@@ -73,3 +86,15 @@ export const purchaseListSchema = z.object({
 }).strict().refine(value => !value.from || !value.to || value.from <= value.to, { message: "La fecha final es anterior a la inicial", path: ["to"] });
 
 export type RegisterPurchaseInput = z.infer<typeof registerPurchaseSchema>;
+
+// ---- F2c-4: what is owed to the suppliers (contract 4.6, 4.7, 6.6). Amounts of 1 to 1e15 in strings; Bogotá dates. ----
+const debtAmount = pesos.refine(value => value !== "0", "El monto debe ser mayor que 0");
+/** What was owed before the app: an amount, an optional due date and note. */
+export const supplierOpeningDebtSchema = z.object({ ...keys, amount: debtAmount, dueDate: isoDate.optional(), note: nullableText(300) }).strict();
+/** An abono: to the chosen purchase or opening debt, or to the oldest first. `reference` is its note («Nota o referencia»). expectedDebt: what the screen showed. */
+export const supplierPaymentSchema = z.object({ ...keys, amount: debtAmount, method: z.enum(PAYMENT_METHODS), methodNote: text(3, 80).optional(), reference: nullableText(100), paidOn: isoDate.optional(),
+  purchaseId: uuid.optional(), openingDebtId: uuid.optional(), expectedDebt: pesos.optional() }).strict()
+  .refine(value => (value.method === "OTHER") === (value.methodNote !== undefined), { message: "La nota del medio es obligatoria con «Otro» y solo con «Otro»", path: ["methodNote"] })
+  .refine(value => value.purchaseId === undefined || value.openingDebtId === undefined, { message: "Elige una compra o una deuda inicial, no las dos", path: ["openingDebtId"] });
+export const supplierPaymentReversalSchema = z.object({ ...keys, reason: z.string().trim().min(3).max(300) }).strict();
+export const payablesListSchema = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();

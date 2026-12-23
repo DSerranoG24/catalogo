@@ -96,7 +96,7 @@ export default function PurchasesPage() {
               <td className="whitespace-nowrap py-3 pr-3">{formatDay(p.purchasedOn)}</td>
               <td className="py-3 pr-3"><span className="break-words">{p.supplier.name}</span></td>
               <td className="py-3 pr-3 text-right">{p.units ?? `${p.lines} ${p.lines === 1 ? "línea" : "líneas"}`}</td>
-              <td className="whitespace-nowrap py-3 text-right font-semibold">{formatCop(p.total)}</td>
+              <td className="whitespace-nowrap py-3 text-right font-semibold">{formatCop(p.total)}{p.balance !== "0" && <span data-row-balance className="block text-xs text-[#B93815]">Debes {formatCop(p.balance)}</span>}</td>
             </tr>)}</tbody>
           </table>
         </div>}
@@ -136,7 +136,7 @@ export function PurchaseDetailView({ purchaseId }: { purchaseId: string }) {
       </div>
       <div className="text-right">
         <p className="text-3xl font-bold tracking-tight" data-purchase-total>{formatCop(p.total)}</p>
-        <p className="text-sm text-[var(--vy-text-muted)]">De contado{p.paidMethod ? ` · ${PAYMENT_LABELS[p.paidMethod as keyof typeof PAYMENT_LABELS] ?? p.paidMethod}${p.paidMethodNote ? ` (${p.paidMethodNote})` : ""}` : ""}</p>
+        <p className="text-sm text-[var(--vy-text-muted)]" data-purchase-payment>{p.creditAmount === "0" ? "De contado" : p.paidAmount === "0" ? "Fiado" : "Una parte y otra"}{p.paidMethod ? ` · ${PAYMENT_LABELS[p.paidMethod as keyof typeof PAYMENT_LABELS] ?? p.paidMethod}${p.paidMethodNote ? ` (${p.paidMethodNote})` : ""}` : ""}</p>
       </div>
     </div>
     {p.status === "VOIDED" && <p className="rounded-xl bg-[#FDECEA] px-3 py-2 text-sm font-semibold text-[#B42318]">Compra anulada.</p>}
@@ -145,6 +145,14 @@ export function PurchaseDetailView({ purchaseId }: { purchaseId: string }) {
       <div><dt className="text-[var(--vy-text-muted)]">Flete</dt><dd className="font-semibold">{formatCop(p.freight)}</dd></div>
       <div><dt className="text-[var(--vy-text-muted)]">Total</dt><dd className="font-semibold">{formatCop(p.total)}</dd></div>
     </dl>
+    {p.creditAmount !== "0" && <section aria-label="Pago de la compra" data-purchase-credit className="space-y-2 rounded-2xl bg-[#FFF6ED] p-4 text-sm">
+      <dl className="grid grid-cols-3 gap-3">
+        <div><dt className="text-[#7A2E0E]">Pagaste al comprar</dt><dd className="font-semibold">{formatCop(p.paidAmount)}</dd></div>
+        <div><dt className="text-[#7A2E0E]">Quedó fiado</dt><dd className="font-semibold">{formatCop(p.creditAmount)}</dd></div>
+        <div><dt className="text-[#7A2E0E]">Falta por pagar</dt><dd className="font-semibold" data-purchase-balance>{formatCop(p.balance)}</dd></div>
+      </dl>
+      <p>{p.dueDate ? `Vence el ${formatDay(p.dueDate)}. ` : ""}<Link href={`/dashboard/compras/debo?proveedor=${p.supplier.id}`} className="font-semibold text-[var(--vy-blue-600)] underline">Ver la cuenta de {p.supplier.name}</Link></p>
+    </section>}
     <ul aria-label="Líneas de la compra" className="space-y-3">{p.lines.map(line => <li key={line.id} data-purchase-line={line.itemId} className="space-y-2 rounded-2xl border border-[var(--vy-border)] p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="min-w-0"><span className="break-words font-semibold">{line.itemName}</span> <span className="text-sm text-[var(--vy-text-muted)]">· {line.sku}</span></p>

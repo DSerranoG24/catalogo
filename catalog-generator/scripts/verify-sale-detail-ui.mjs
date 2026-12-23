@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { apiStatusOf, cancelOutcome, changeGiven, defaultReplaceMethod, detailActions, filterSales, ledgerRows, reasonError, refundMethod, replaceMethodError, rowMoney, saleIdFrom, salePayments, SAME_METHOD_ERROR, voidedMethod } from "../lib/sale-detail-ui.mjs";
-import { closureNoticeRows, parseClosurePreview } from "../lib/account-closure-ui.mjs";
+import { closureNoticeRows, parseClosurePreview, supplierDebtNotice } from "../lib/account-closure-ui.mjs";
 import { formatPesos } from "../lib/pos-ui.mjs";
 
 // Vender › Historial and the sale detail (F2a-3b): validation of the server's payments block, actions by state,
@@ -85,7 +85,7 @@ checks.push("Cancellation with an advance: with customer to credit balance; with
 // Account closure notice (correction C).
 const preview = { unresolvedOrders: 0, undeliveredSales: 2, pendingOrderBalance: "300000", balanceDue: "0", customerCredit: { total: "70000", customers: 1 }, refundDue: { total: "60000", sales: 1 }, requiresConfirmation: true };
 // An API before F2-3 sends no openingDebts: they read as zero.
-const noDebts = { ...preview, openingDebts: { total: "0", count: 0 } };
+const noDebts = { ...preview, openingDebts: { total: "0", count: 0 }, supplierDebts: { total: "0", suppliers: 0 } };
 assert.deepEqual(parseClosurePreview({ success: true, preview }), noDebts);
 assert.deepEqual(parseClosurePreview({ success: false, error: "ACCOUNT_CLOSURE_REQUIRES_CONFIRMATION", preview }), noDebts, "the 409 carries the same figures");
 assert.throws(() => parseClosurePreview({ preview: { ...preview, balanceDue: 0 } }));
@@ -96,6 +96,12 @@ const withDebts = parseClosurePreview({ preview: { ...preview, openingDebts: { t
 assert.deepEqual(closureNoticeRows(withDebts, formatPesos).slice(0, 2).map(r => [r.key, r.label, r.value]),
   [["openingDebts", "Deudas iniciales por cobrar (1 deuda)", formatPesos("45000")], ["pendingOrderBalance", "Por cobrar de ventas confirmadas", formatPesos("300000")]]);
 for (const bad of [{ total: 45000, count: 1 }, { total: "45000" }, { total: "-1", count: 1 }, null]) assert.throws(() => parseClosurePreview({ preview: { ...preview, openingDebts: bad } }));
+// F2c-4: what is owed to the suppliers is told apart, without asking for a confirmation.
+assert.equal(supplierDebtNotice(noDebts, formatPesos), null);
+const owing = parseClosurePreview({ preview: { ...preview, requiresConfirmation: false, supplierDebts: { total: "60000", suppliers: 2 } } });
+assert.ok(supplierDebtNotice(owing, formatPesos).startsWith(`Les debes ${formatPesos("60000")} a 2 proveedores.`)); assert.equal(owing.requiresConfirmation, false);
+for (const bad of [{ total: 1, suppliers: 1 }, { total: "1" }, null]) assert.throws(() => parseClosurePreview({ preview: { ...preview, supplierDebts: bad } }));
+checks.push("Closure notice (F2c-4): what is owed to the suppliers, only informed; an older API reads as zero");
 checks.push("Closure notice (F2-3): open opening debts listed when present; an older API without them reads as zero");
 checks.push("Closure notice: preview and 409 parsed alike; only open figures listed (owed, pending, credit balances, money to refund, undelivered sales)");
 

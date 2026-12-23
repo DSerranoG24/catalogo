@@ -9,7 +9,9 @@ export const LINE_UNITS_MAX: number;
 export const LINE_QUANTITY_MAX: number;
 export const PURCHASE_AMOUNT_MAX: bigint;
 export const SALE_PRICE_MAX: bigint;
-export const PAYMENT_MODES: { id: "CASH"; label: string; detail: string }[];
+export type PaymentMode = "CASH" | "CREDIT" | "MIXED";
+export const PAYMENT_MODES: { id: PaymentMode; label: string; detail: string }[];
+export const DUE_DATE_MAX: string;
 
 export function roundHalfUp(n: bigint, d: bigint): bigint;
 export function averageCost(stock: bigint, cost: bigint | null, landed: bigint, quantity: bigint): bigint;
@@ -29,10 +31,12 @@ export type PurchaseLine = {
   quantity: string; unitCost: string; newSalePrice: string; units: PurchaseUnitRow[];
   /** «A quién le compro esto» of the variant; null while it loads or if it could not. */ suppliers: VariantSupplier[] | null;
 };
-export type PurchaseForm = { supplierId: string; purchasedOn: string; freight: string; invoiceReference: string; note: string; method: PaymentMethod; methodNote: string; lines: PurchaseLine[] };
+export type PurchaseForm = { supplierId: string; purchasedOn: string; freight: string; invoiceReference: string; note: string; mode: PaymentMode; /** Only «Una parte y otra». */ paidAmount: string; /** Optional, only with something owed. */ dueDate: string;
+  method: PaymentMethod; methodNote: string; lines: PurchaseLine[] };
+export type PaymentSplit = { paid: bigint | null; credit: bigint | null; error: string | null };
 export type PreviewLine = { key: string; quantity: number; value: bigint; share: bigint; landed: bigint; landedUnit: bigint; costBefore: bigint | null; costAfter: bigint; units: bigint[] | null };
 export type PurchasePreview = { complete: boolean; lines: PreviewLine[]; subtotal: bigint | null; freight: bigint | null; total: bigint | null };
-export type PurchaseBody = { supplierId: string; purchasedOn: string; freight: string; payment: { method: PaymentMethod; methodNote?: string }; invoiceReference?: string; note?: string; expectedTotal: string;
+export type PurchaseBody = { supplierId: string; purchasedOn: string; freight: string; payment: { method?: PaymentMethod; methodNote?: string; paidAmount?: string; creditAmount?: string; dueDate?: string }; invoiceReference?: string; note?: string; expectedTotal: string;
   lines: { itemId: string; quantity: number; unitCost: string; newSalePrice?: string; units?: { imei1: string; imei2?: string; serial?: string }[] }[] };
 
 export function parsePesos(text: string, options?: { max?: bigint; empty?: bigint | null }): bigint | null;
@@ -41,7 +45,9 @@ export function needsPrice(line: Pick<PurchaseLine, "part" | "price">): boolean;
 export function lineQuantity(line: Pick<PurchaseLine, "kind" | "units" | "quantity">): number | null;
 export function emptyUnit(key: string): PurchaseUnitRow;
 export function purchasePreview(lines: PurchaseLine[], freight: string): PurchasePreview;
-export function validatePurchase(form: PurchaseForm, today?: string): { errors: string[]; lineErrors: Record<string, string[]>; warnings: Record<string, string[]>; preview: PurchasePreview; body: PurchaseBody | null };
+export function validatePurchase(form: PurchaseForm, today?: string): { errors: string[]; lineErrors: Record<string, string[]>; warnings: Record<string, string[]>; preview: PurchasePreview; split: PaymentSplit; body: PurchaseBody | null };
+export function splitPayment(mode: PaymentMode, paidText: string, total: bigint | null): PaymentSplit;
+export function bodyForTotal(body: PurchaseBody, total: string): PurchaseBody | null;
 export function validateSupplier(form: { name: string; phone: string; note: string }): { errors: string[]; body: { name: string; phone: string | null; note: string | null } | null };
 
 export type Period = "all" | "today" | "month" | "range";
@@ -49,12 +55,12 @@ export function periodRange(period: Period, today: string, from?: string, to?: s
 export function formatDay(value: string): string;
 
 export type Supplier = { id: string; name: string; phone: string | null; note: string | null; active: boolean; version: number; purchases: number; lastPurchasedOn: string | null };
-export type PurchaseRow = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean }; total: string; lines: number; units: number | null };
+export type PurchaseRow = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean }; total: string; lines: number; units: number | null; balance: string };
 export type PurchaseDetailLine = { id: string; position: number; itemId: string; itemName: string; sku: string; quantity: number; unitCost: string; lineValue: string; freightShare: string; landedTotal: string;
   landedUnitCost: string; stockBefore: number; costBefore: string | null; costAfter: string | null; newSalePrice: string | null;
   units: { unitId: string; position: number; landedUnitCost: string; imei1: string; imei2: string | null; serial: string | null }[] };
 export type PurchaseDetail = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean };
-  invoiceReference: string | null; note: string | null; subtotal: string; freight: string; total: string; paidAmount: string; paidMethod: string | null; paidMethodNote: string | null; createdAt: string | null; lines: PurchaseDetailLine[] };
+  invoiceReference: string | null; note: string | null; subtotal: string; freight: string; total: string; paidAmount: string; creditAmount: string; balance: string; dueDate: string | null; paidMethod: string | null; paidMethodNote: string | null; createdAt: string | null; lines: PurchaseDetailLine[] };
 export type VariantHit = { productId: string; variantId: string; productName: string; name: string; sku: string; kind: "QUANTITY" | "UNIT" | "SERVICE"; part: boolean; price: string | null; attributes: string; exact: boolean };
 
 export function parseSupplierList(value: unknown): { items: Supplier[]; page: number; hasMore: boolean };
@@ -65,7 +71,28 @@ export function parseVariantSuppliers(value: unknown): { itemId: string; supplie
 export function parseVariantSearch(value: unknown, part?: boolean): { hits: VariantHit[]; exact: VariantHit | null };
 export function lastWith(suppliers: VariantSupplier[] | null | undefined, supplierId: string): LastCost | null;
 
+// ---- Lo que debo (F2c-4) ----
+export type PayableDocument = { type: "PURCHASE" | "OPENING_DEBT"; id: string; label: string; since: string; dueDate: string | null; status: "OVERDUE" | "DUE_SOON" | "CURRENT" | "NO_DUE_DATE"; daysOverdue: number; daysToDue: number; amount: string; balance: string };
+export type OwedSupplier = { id: string; name: string; phone: string | null; active: boolean };
+export type PayableRow = { supplier: OwedSupplier; debt: string; overdue: string; documents: number; oldest: PayableDocument; oldestPurchase: PayableDocument | null; lastPayment: { id: string; amount: string; paidOn: string } | null };
+export type SupplierPayment = { id: string; amount: string; method: string; methodNote: string | null; reference: string | null; paidOn: string; allocations: { type: string; id: string; label: string; amount: string }[]; reversal: { reason: string; date: string | null } | null };
+export type MovementKind = "PURCHASE" | "PURCHASE_VOIDED" | "OPENING_DEBT" | "OPENING_DEBT_VOIDED" | "PAYMENT" | "REVERSAL";
+export type SupplierPayables = { supplier: OwedSupplier; debt: string; overdue: string; documents: PayableDocument[]; payments: SupplierPayment[]; movements: { kind: MovementKind; id: string; date: string; label: string; amount: string; balance: string }[] };
+export type MovementRow = { key: string; kind: MovementKind; id: string; date: string; label: string; adds: boolean; amount: string; balance: string; payment: SupplierPayment | null; reversed: boolean };
+export type PaymentForm = { amount: string; method: PaymentMethod; methodNote: string; reference: string; paidOn: string; /** "" is the oldest first; otherwise documentKey(). */ target: string };
+export function documentKey(document: Pick<PayableDocument, "type" | "id">): string;
+export function validatePayment(form: PaymentForm, documents: PayableDocument[], today?: string, total?: string | null): { errors: string[]; body: Record<string, unknown> | null };
+export function validateOpeningDebt(form: { amount: string; dueDate: string; note: string }): { errors: string[]; body: Record<string, unknown> | null };
+export function reversalReasonError(reason: string): string | null;
+export function payableStatusLabel(document: Pick<PayableDocument, "status" | "daysOverdue" | "daysToDue">): string;
+export function movementRows(statement: SupplierPayables): MovementRow[];
+export function parsePayables(value: unknown): { total: string; suppliers: number; page: number; hasMore: boolean; items: PayableRow[] };
+export function parseSupplierPayables(value: unknown): SupplierPayables;
+export function debtAfter(value: unknown): string | null;
+export function payablesUnavailable(error: unknown): boolean;
+
 export type PurchaseFailure = { title: string; detail: string; action: "retry" | "login" | "reload" | "reactivate" | "confirmTotal" | "list" | "useExisting" | null; code: string | null; details: Record<string, unknown> | null };
 export function describePurchaseFailure(error: unknown): PurchaseFailure;
 export function failedItems(failure: PurchaseFailure | null): string[];
 export function serverTotal(failure: PurchaseFailure | null): string | null;
+export function serverDebt(failure: PurchaseFailure | null): string | null;

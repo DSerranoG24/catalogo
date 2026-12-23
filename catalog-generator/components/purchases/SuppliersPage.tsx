@@ -9,6 +9,7 @@ import { focusRing as focus, Sheet } from "@/components/expenses/Sheet";
 import { describePurchaseFailure, formatCop, formatDay, parsePurchaseList, parseSupplierList, parseSupplierReply, type PurchaseFailure, type PurchaseRow, type Supplier } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { NewPurchaseLink, card, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice, SupplierFields, usePurchaseCommand } from "./shared";
+import SupplierAccount from "./SupplierAccount";
 
 type Status = "active" | "inactive";
 const FILTERS: [Status, string][] = [["active", "Activos"], ["inactive", "Inactivos"]];
@@ -102,7 +103,7 @@ export default function SuppliersPage() {
   </main>;
 }
 
-/** The detail: its data, edit, deactivate or reactivate, and its last purchases. */
+/** The detail: its data, edit, deactivate or reactivate, what is owed to it (F2c-4) and its last purchases. */
 function SupplierDetail({ supplierId, onChanged }: { supplierId: string; onChanged: (text: string) => void }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ supplier: Supplier | null; error: PurchaseFailure | null } | null>(null);
@@ -110,6 +111,7 @@ function SupplierDetail({ supplierId, onChanged }: { supplierId: string; onChang
   const [editing, setEditing] = useState(false);
   const command = usePurchaseCommand();
   const [notice, setNotice] = useState("");
+  const [debt, setDebt] = useState("0");
   useEffect(() => {
     let active = true;
     apiRequest<unknown>(`/suppliers/${supplierId}`).then(parseSupplierReply).then(
@@ -125,7 +127,7 @@ function SupplierDetail({ supplierId, onChanged }: { supplierId: string; onChang
   const done = (text: string) => { setEditing(false); setNotice(text); setRevision(v => v + 1); onChanged(text); };
   const toggle = () => void command.run({ action: supplier.active ? "deactivate" : "reactivate", resourceId: supplier.id, path: `/suppliers/${supplier.id}/${supplier.active ? "deactivate" : "reactivate"}`, method: "POST",
     body: { expectedVersion: supplier.version }, withRequestId: true, label: supplier.active ? "Desactivando…" : "Reactivando…" },
-    () => done(supplier.active ? `«${supplier.name}» quedó inactivo: no se le registran compras nuevas.` : `«${supplier.name}» está activo de nuevo.`));
+    () => done(supplier.active ? `«${supplier.name}» quedó inactivo: no se le registran compras nuevas.${debt !== "0" ? ` Le debes ${formatCop(debt)}: sigue en «Lo que debo».` : ""}` : `«${supplier.name}» está activo de nuevo.`));
 
   return <div data-supplier-detail={supplier.id} className="space-y-5">
     <div className="space-y-1">
@@ -144,7 +146,9 @@ function SupplierDetail({ supplierId, onChanged }: { supplierId: string; onChang
         <button type="button" data-toggle-supplier={supplier.active ? "deactivate" : "reactivate"} disabled={command.busy !== null} onClick={toggle} className={`${secondaryButton} ${supplier.active ? "text-[#B42318]" : ""}`}>{supplier.active ? "Desactivar" : "Reactivar"}</button>
         {supplier.active && <Link href={`/dashboard/compras/nueva?proveedor=${supplier.id}`} className={secondaryButton}>Registrar compra</Link>}
       </div>}
-    {!supplier.active && <p className="text-sm text-[var(--vy-text-muted)]">Un proveedor inactivo conserva sus compras, pero no recibe compras nuevas hasta que lo reactives.</p>}
+    {!supplier.active && <p className="text-sm text-[var(--vy-text-muted)]">Un proveedor inactivo conserva sus compras, pero no recibe compras nuevas hasta que lo reactives. Lo que le debes sigue en «Lo que debo» y le puedes abonar.</p>}
+
+    <section aria-label="Lo que le debes" className="border-t border-[var(--vy-border)] pt-4"><SupplierAccount supplierId={supplier.id} onChanged={onChanged} onDebt={setDebt} /></section>
 
     <section aria-labelledby="supplier-purchases" className="space-y-2">
       <h4 id="supplier-purchases" className="font-semibold">Últimas compras</h4>

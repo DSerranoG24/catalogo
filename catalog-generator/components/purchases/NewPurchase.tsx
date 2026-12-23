@@ -8,14 +8,14 @@ import { apiRequest } from "@/lib/api";
 import { AmountInput, focusRing as focus, panelSelect } from "@/components/expenses/Sheet";
 import { Input, Textarea } from "@/components/ui/Input";
 import { parseProductDetail, variantLabel } from "@/lib/inventory-v2-ui.mjs";
-import { averageBase, bogotaToday, describePurchaseFailure, emptyUnit, failedItems, formatCop, formatDay, lastWith, minExpenseDate, needsPrice, PAYMENT_LABELS, PAYMENT_METHODS, PAYMENT_MODES,
+import { averageBase, bodyForTotal, bogotaToday, describePurchaseFailure, DUE_DATE_MAX, emptyUnit, failedItems, formatCop, formatDay, lastWith, minExpenseDate, needsPrice, PAYMENT_LABELS, PAYMENT_METHODS, PAYMENT_MODES,
   parsePurchaseDetail, parseSupplierList, parseSupplierReply, parseVariantSearch, parseVariantSuppliers, serverTotal, validatePurchase,
   type PurchaseFailure, type PurchaseForm, type PurchaseLine, type Supplier, type VariantHit } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { card, primaryButton, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice, SupplierFields, usePurchaseCommand } from "./shared";
 
 const keyOf = () => crypto.randomUUID();
-const emptyForm = (today: string, supplierId = ""): PurchaseForm => ({ supplierId, purchasedOn: today, freight: "", invoiceReference: "", note: "", method: "CASH", methodNote: "", lines: [] });
+const emptyForm = (today: string, supplierId = ""): PurchaseForm => ({ supplierId, purchasedOn: today, freight: "", invoiceReference: "", note: "", mode: "CASH", paidAmount: "", dueDate: "", method: "CASH", methodNote: "", lines: [] });
 const amount = (value: string | null) => value === null ? "" : BigInt(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 
 /**
@@ -34,7 +34,7 @@ export default function NewPurchase() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<PurchaseFailure | null>(null);
   const lastBody = useRef<Record<string, unknown> | null>(null);
-  const [done, setDone] = useState<{ id: string; label: string; total: string } | null>(null);
+  const [done, setDone] = useState<{ id: string; label: string; total: string; balance: string; supplier: { id: string; name: string } } | null>(null);
   const [note, setNote] = useState("");
 
   const checked = useMemo(() => validatePurchase(form, today), [form, today]);
@@ -102,7 +102,7 @@ export default function NewPurchase() {
     inFlight.current = true; setBusy(true); setFailure(null); lastBody.current = body;
     try {
       const reply = parsePurchaseDetail(await apiRequest<unknown>("/purchases", { method: "POST", body: JSON.stringify({ operationId: formKey.current, requestId: keyOf(), ...body }) }));
-      setDone({ id: reply.purchase.id, label: reply.purchase.label, total: reply.purchase.total });
+      setDone({ id: reply.purchase.id, label: reply.purchase.label, total: reply.purchase.total, balance: reply.purchase.balance, supplier: reply.purchase.supplier });
       window.scrollTo({ top: 0 });
     } catch (cause) { setFailure(describePurchaseFailure(cause)); }
     finally { inFlight.current = false; setBusy(false); }
@@ -138,6 +138,7 @@ export default function NewPurchase() {
       <CheckCircle2 aria-hidden="true" className="mx-auto size-12 text-[#067647]" />
       <h2 className="text-2xl font-bold">Compra {done.label} registrada</h2>
       <p className="text-[var(--vy-text-muted)]">Por {formatCop(done.total)}. El stock y el costo de cada producto ya se actualizaron.</p>
+      {done.balance !== "0" && <p data-done-credit className="font-semibold text-[#B93815]">Quedas debiendo {formatCop(done.balance)} a {done.supplier.name}. <Link href={`/dashboard/compras/debo?proveedor=${done.supplier.id}`} className="underline">Ver lo que le debo</Link></p>}
       <div className="flex flex-wrap justify-center gap-3">
         <Link href={`/dashboard/compras?compra=${done.id}`} data-open-done className={secondaryButton}>Ver la compra</Link>
         <button type="button" data-another onClick={another} className={primaryButton}><Plus aria-hidden="true" className="size-5" />Hacer otra compra</button>
@@ -175,15 +176,19 @@ export default function NewPurchase() {
           <p className="-mt-2 text-xs text-[var(--vy-text-muted)]">Se reparte entre los productos según su valor y entra en su costo.</p>
           <fieldset className="space-y-3" disabled={busy}>
             <legend className="text-sm font-medium">Forma de pago</legend>
-            {/* F2c-4 adds «Fiado» to PAYMENT_MODES; this phase shows only «De contado». */}
-            <div className="flex flex-wrap gap-2">{PAYMENT_MODES.map(mode => <label key={mode.id} className="flex min-h-11 items-center gap-2 rounded-xl border border-[var(--vy-blue-600)] bg-[#EEF3FF] px-4 font-semibold">
-              <input type="radio" name="payment-mode" value={mode.id} checked readOnly className="size-4 accent-[var(--vy-blue-600)]" />{mode.label}<span className="font-normal text-[var(--vy-text-muted)]">· {mode.detail}</span></label>)}</div>
+            <div className="flex flex-wrap gap-2">{PAYMENT_MODES.map(mode => { const chosen = form.mode === mode.id; return <label key={mode.id} className={`flex min-h-11 w-full items-center gap-2 rounded-xl border px-4 py-2 font-semibold sm:w-auto ${chosen ? "border-[var(--vy-blue-600)] bg-[#EEF3FF]" : "border-[var(--vy-border)] bg-white"}`}>
+              <input type="radio" name="payment-mode" value={mode.id} checked={chosen} onChange={() => { set({ mode: mode.id }); setFailure(null); }} className="size-4 shrink-0 accent-[var(--vy-blue-600)]" /><span>{mode.label} <span className="font-normal text-[var(--vy-text-muted)]">· {mode.detail}</span></span></label>; })}</div>
+            {form.mode === "MIXED" && <label htmlFor="purchase-paid" className="grid max-w-sm gap-1 text-sm font-medium">¿Cuánto pagaste?
+              <AmountInput id="purchase-paid" value={form.paidAmount} onChange={value => { set({ paidAmount: value }); setFailure(null); }} placeholder="0" /></label>}
+            {form.mode === "MIXED" && form.paidAmount && checked.split.error && <p role="status" data-split-error className="text-sm text-[#B42318]">{checked.split.error}</p>}
             <div className="grid gap-3 sm:grid-cols-2">
-              <label htmlFor="purchase-method" className="grid gap-1 text-sm font-medium">Medio de pago
+              {form.mode !== "CREDIT" && <label htmlFor="purchase-method" className="grid gap-1 text-sm font-medium">Medio de pago
                 <select id="purchase-method" value={form.method} onChange={e => set({ method: e.target.value as PurchaseForm["method"] })} className={panelSelect}>
-                  {PAYMENT_METHODS.map(m => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}</select></label>
-              {form.method === "OTHER" && <label htmlFor="purchase-method-note" className="grid gap-1 text-sm font-medium">¿Qué medio de pago?
+                  {PAYMENT_METHODS.map(m => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}</select></label>}
+              {form.mode !== "CREDIT" && form.method === "OTHER" && <label htmlFor="purchase-method-note" className="grid gap-1 text-sm font-medium">¿Qué medio de pago?
                 <Input id="purchase-method-note" maxLength={80} value={form.methodNote} onChange={e => set({ methodNote: e.target.value })} /></label>}
+              {form.mode !== "CASH" && <label htmlFor="purchase-due" className="grid gap-1 text-sm font-medium">Lo que debes vence el (opcional)
+                <Input id="purchase-due" type="date" min={form.purchasedOn} max={DUE_DATE_MAX} value={form.dueDate} onChange={e => set({ dueDate: e.target.value })} /></label>}
             </div>
           </fieldset>
           <details className="rounded-xl border border-[var(--vy-border)] px-4 py-2">
@@ -205,7 +210,9 @@ export default function NewPurchase() {
           <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Subtotal</dt><dd data-summary-subtotal>{preview.subtotal === null ? "—" : formatCop(preview.subtotal)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Flete</dt><dd data-summary-freight>{preview.freight === null ? "—" : formatCop(preview.freight)}</dd></div>
           <div className="flex items-baseline justify-between gap-3 border-t border-[var(--vy-border)] pt-2"><dt className="font-semibold">Total</dt><dd className="text-2xl font-bold" data-summary-total>{preview.total === null ? "—" : formatCop(preview.total)}</dd></div>
+          {form.mode === "MIXED" && checked.split.paid !== null && <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Pagas ahora</dt><dd data-summary-paid>{formatCop(checked.split.paid)}</dd></div>}
         </dl>
+        {form.mode !== "CASH" && checked.split.credit !== null && <p data-summary-credit className="break-words rounded-xl bg-[#FFF6ED] px-3 py-2 font-semibold text-[#B93815]">Queda debiendo {formatCop(checked.split.credit)} a {supplier?.name ?? "este proveedor"}</p>}
         {preview.complete && <ul aria-label="Cómo queda el costo" className="space-y-2 border-t border-[var(--vy-border)] pt-3 text-sm" data-summary-costs>{preview.lines.map(row => {
           const line = form.lines.find(l => l.key === row.key)!;
           return <li key={row.key} className="space-y-0.5">
@@ -220,8 +227,9 @@ export default function NewPurchase() {
         {shown && !shown.errors.length && Object.keys(shown.lineErrors).length > 0 && <p role="alert" data-purchase-errors className="rounded-xl border border-[#efc2bd] bg-[#fdf0ee] p-3 text-sm text-[#5e1f17]">Revisa los productos marcados.</p>}
         {failure && <PurchaseNotice failure={failure} busy={busy} confirmTotal={serverTotal(failure)}
           onRetry={() => { if (lastBody.current) void send(lastBody.current); }} onReload={() => setFailure(null)} onReactivate={() => void reactivate()}
-          onConfirmTotal={() => { const total = serverTotal(failure); if (total && checked.body) void send({ ...checked.body, expectedTotal: total }); }} onDismiss={() => setFailure(null)}>
-          {failure.code === "TOTAL_CHANGED" && serverTotal(failure) && <p className="text-sm">El servidor calcula <span className="font-semibold">{formatCop(serverTotal(failure)!)}</span>{preview.total !== null && preview.total.toString() !== serverTotal(failure) ? ` y aquí veías ${formatCop(preview.total)}` : ""}. Revisa los productos y confirma.</p>}
+          onConfirmTotal={() => { const total = serverTotal(failure); const body = total && checked.body ? bodyForTotal(checked.body, total) : null;
+            if (body) void send(body); else setShown({ errors: ["Lo que pagaste ya no es menor que el total: corrígelo o elige «De contado»."], lineErrors: {} }); }} onDismiss={() => setFailure(null)}>
+          {(failure.code === "TOTAL_CHANGED" || failure.code === "CREDIT_AMOUNT_MISMATCH") && serverTotal(failure) && <p className="text-sm">El servidor calcula <span className="font-semibold">{formatCop(serverTotal(failure)!)}</span>{preview.total !== null && preview.total.toString() !== serverTotal(failure) ? ` y aquí veías ${formatCop(preview.total)}` : ""}. Revisa los productos y confirma.</p>}
         </PurchaseNotice>}
         <button type="button" data-register-purchase onClick={register} disabled={busy} aria-busy={busy} className={`${primaryButton} w-full`}>{busy ? "Registrando compra…" : preview.total !== null ? `Registrar compra por ${formatCop(preview.total)}` : "Registrar compra"}</button>
         <p role="status" className="sr-only">{busy ? "Registrando compra…" : ""}</p>

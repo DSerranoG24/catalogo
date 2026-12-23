@@ -13,11 +13,12 @@ export const LINE_UNITS_MAX = 100;
 export const LINE_QUANTITY_MAX = 100000;
 export const PURCHASE_AMOUNT_MAX = 1000000000000000n;
 export const SALE_PRICE_MAX = 1000000000000n;
-/**
- * How the purchase is paid. F2c-3 has only «De contado»; F2c-4 adds «Fiado» (credit) here, with its due date and the part paid.
- * The screen draws one option per entry, so adding it is a change of this list and of the body, not of the layout.
- */
-export const PAYMENT_MODES = [{ id: "CASH", label: "De contado", detail: "Pagas todo hoy." }];
+/** How the purchase is paid (F2c-4). The screen draws one option per entry. */
+export const PAYMENT_MODES = [
+  { id: "CASH", label: "De contado", detail: "Pagas todo hoy." },
+  { id: "CREDIT", label: "Fiado", detail: "Quedas debiendo todo." },
+  { id: "MIXED", label: "Una parte y otra", detail: "Pagas algo y debes el resto." },
+];
 
 // ---- The arithmetic of the server (catalog-api/src/services/purchases.ts), the same rules ----
 /** n / d to the nearest peso, half up: (2n + d) / 2d. */
@@ -64,6 +65,8 @@ export function averageBase(variant, kind) {
 }
 
 // ---- Inputs ----
+const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+export const DUE_DATE_MAX = "2100-12-31";
 const digitsOnly = text => String(text ?? "").trim().replaceAll(".", "").replace(/\s/g, "");
 /** Pesos typed with or without thousands separators: 0 or more, up to `max`; null otherwise. Empty is `empty`. */
 export function parsePesos(text, { max = PURCHASE_AMOUNT_MAX, empty = null } = {}) {
@@ -105,6 +108,31 @@ export function purchasePreview(lines, freightText) {
 }
 
 /**
+ * What is paid now and what stays owed for a total: { paid, credit }, or the reason it cannot be. «De contado» owes nothing, «Fiado»
+ * pays nothing, and the mixed one needs both parts (contract 18).
+ */
+export function splitPayment(mode, paidText, total) {
+  if (total === null || total === undefined) return { paid: null, credit: null, error: null };
+  if (mode === "CREDIT") return total > 0n ? { paid: 0n, credit: total, error: null } : { paid: null, credit: null, error: "La compra vale $ 0: no queda nada por deber. Elige «De contado»." };
+  if (mode !== "MIXED") return { paid: total, credit: 0n, error: null };
+  const paid = parsePesos(paidText);
+  if (paid === null) return { paid: null, credit: null, error: "Escribe cuánto pagaste, en pesos y sin decimales." };
+  if (paid === 0n) return { paid: null, credit: null, error: "Si no pagaste nada, elige «Fiado»." };
+  if (paid >= total) return { paid: null, credit: null, error: `Lo que pagaste debe ser menor que el total (${formatCop(total)}). Si pagaste todo, elige «De contado».` };
+  return { paid, credit: total - paid, error: null };
+}
+/**
+ * The same purchase for the total the server computed (TOTAL_CHANGED): what was paid stays, what is owed takes the difference. Null when
+ * what was paid is no longer less than the total: the owner corrects it.
+ */
+export function bodyForTotal(body, total) {
+  const payment = body.payment;
+  if (payment.creditAmount === undefined) return { ...body, expectedTotal: total };
+  const credit = BigInt(total) - BigInt(payment.paidAmount);
+  return credit > 0n ? { ...body, expectedTotal: total, payment: { ...payment, creditAmount: credit.toString() } } : null;
+}
+
+/**
  * Checks the form before sending (the server checks again) and builds the body of POST /purchases without the keys: per line its errors
  * (keyed by line), the general ones, the warnings of the IMEI (Luhn, they do not block) and the body when nothing blocks.
  */
@@ -116,9 +144,12 @@ export function validatePurchase(form, today = bogotaToday()) {
   if (form.lines.length > PURCHASE_LINES_MAX) errors.push(`Una compra lleva hasta ${PURCHASE_LINES_MAX} productos. Divídela en varias.`);
   const freight = parsePesos(form.freight, { empty: 0n });
   if (freight === null) errors.push("Escribe el flete en pesos, sin decimales.");
-  if (!PAYMENT_METHODS.includes(form.method)) errors.push("Elige el medio de pago.");
+  // «Fiado» pays nothing now: it has no payment method. The due date is optional and only for what is owed.
+  const mode = form.mode ?? "CASH", pays = mode !== "CREDIT", dueDate = mode === "CASH" ? "" : String(form.dueDate ?? "");
+  if (pays && !PAYMENT_METHODS.includes(form.method)) errors.push("Elige el medio de pago.");
   const methodNote = String(form.methodNote ?? "").trim();
-  if (form.method === "OTHER" && (methodNote.length < 3 || methodNote.length > 80)) errors.push("Con «Otro», describe el medio de pago (3 a 80 caracteres).");
+  if (dueDate && (!isDay(dueDate) || dueDate < form.purchasedOn || dueDate > DUE_DATE_MAX)) errors.push("El vencimiento no puede ser anterior a la compra.");
+  if (pays && form.method === "OTHER" && (methodNote.length < 3 || methodNote.length > 80)) errors.push("Con «Otro», describe el medio de pago (3 a 80 caracteres).");
   const invoice = String(form.invoiceReference ?? "").trim(), note = String(form.note ?? "").trim();
   if (invoice.length > 60) errors.push("La factura del proveedor lleva hasta 60 caracteres.");
   if (note.length > 300) errors.push("La nota lleva hasta 300 caracteres.");
@@ -157,12 +188,16 @@ export function validatePurchase(form, today = bogotaToday()) {
   if (units > PURCHASE_UNITS_MAX) errors.push(`Una compra lleva hasta ${PURCHASE_UNITS_MAX} equipos con IMEI. Divídela en varias.`);
   const preview = purchasePreview(form.lines, form.freight);
   if (preview.complete && preview.total > PURCHASE_AMOUNT_MAX) errors.push("El valor de la compra supera el límite permitido. Divídela en varias compras.");
+  const split = splitPayment(mode, form.paidAmount, preview.total);
+  if (split.error) errors.push(split.error);
   const ok = !errors.length && !Object.keys(lineErrors).length && preview.complete;
   const body = ok ? { supplierId: form.supplierId, purchasedOn: form.purchasedOn, freight: freight.toString(),
-    payment: { method: form.method, ...(form.method === "OTHER" ? { methodNote } : {}) },
+    // «De contado» sends what the published panel sends, so an API before F2c-4 takes it too.
+    payment: { ...(pays ? { method: form.method, ...(form.method === "OTHER" ? { methodNote } : {}) } : {}),
+      ...(mode === "CASH" ? {} : { paidAmount: split.paid.toString(), creditAmount: split.credit.toString(), ...(dueDate ? { dueDate } : {}) }) },
     ...(invoice ? { invoiceReference: invoice } : {}), ...(note ? { note } : {}),
     expectedTotal: preview.total.toString(), lines: bodyLines } : null;
-  return { errors, lineErrors, warnings, preview, body };
+  return { errors, lineErrors, warnings, preview, split, body };
 }
 
 /** «Nombre», «teléfono» and «nota» of a supplier, as the API takes them (null clears). */
@@ -174,6 +209,52 @@ export function validateSupplier(form) {
   if (phone && (!/^\+?[0-9 ().-]+$/.test(phone) || digits.length < 7 || digits.length > 15)) errors.push("El teléfono lleva de 7 a 15 dígitos.");
   if (note.length > 300) errors.push("La nota lleva hasta 300 caracteres.");
   return { errors, body: errors.length ? null : { name, phone: phone || null, note: note || null } };
+}
+
+// ---- Lo que debo (F2c-4, contract 18) ----
+export const documentKey = document => `${document.type}:${document.id}`;
+/** An abono, checked before sending: { errors, body }. `owed` is the debt it goes to (the chosen document or all of it); `total`: «Abonar el total», which sends what the screen showed. */
+export function validatePayment(form, documents, today = bogotaToday(), total = null) {
+  const errors = [], target = documents.find(document => documentKey(document) === form.target) ?? null;
+  const owed = target ? BigInt(target.balance) : documents.reduce((sum, document) => sum + BigInt(document.balance), 0n);
+  const amount = total === null ? parsePesos(form.amount) : BigInt(total);
+  if (amount === null || amount < 1n) errors.push("Escribe el monto del abono, en pesos y sin decimales.");
+  else if (total === null && amount > owed) errors.push(`El abono supera lo que debes${target ? ` en ${target.label}` : ""} (${formatCop(owed)}).`);
+  if (!PAYMENT_METHODS.includes(form.method)) errors.push("Elige el medio de pago.");
+  const methodNote = String(form.methodNote ?? "").trim(), reference = String(form.reference ?? "").trim();
+  if (form.method === "OTHER" && (methodNote.length < 3 || methodNote.length > 80)) errors.push("Con «Otro», escribe cómo le pagaste (3 a 80 caracteres).");
+  if (reference.length > 100) errors.push("La nota lleva hasta 100 caracteres.");
+  if (!isDay(form.paidOn)) errors.push("Elige la fecha del abono."); else if (form.paidOn > today) errors.push("La fecha del abono no puede ser futura.");
+  return { errors, body: errors.length ? null : { amount: amount.toString(), method: form.method, ...(form.method === "OTHER" ? { methodNote } : {}), ...(reference ? { reference } : {}), paidOn: form.paidOn,
+    ...(target ? (target.type === "PURCHASE" ? { purchaseId: target.id } : { openingDebtId: target.id }) : {}), ...(total !== null ? { expectedDebt: total } : {}) } };
+}
+export function validateOpeningDebt(form) {
+  const errors = [], amount = parsePesos(form.amount), dueDate = String(form.dueDate ?? ""), note = String(form.note ?? "").trim();
+  if (amount === null || amount < 1n) errors.push("Escribe el monto de la deuda, en pesos y sin decimales.");
+  if (dueDate && (!isDay(dueDate) || dueDate < "2000-01-01" || dueDate > DUE_DATE_MAX)) errors.push("El vencimiento no es una fecha válida.");
+  if (note.length > 300) errors.push("La nota lleva hasta 300 caracteres.");
+  return { errors, body: errors.length ? null : { amount: amount.toString(), ...(dueDate ? { dueDate } : {}), ...(note ? { note } : {}) } };
+}
+export function reversalReasonError(reason) {
+  const length = String(reason ?? "").trim().length;
+  return length < 3 || length > 300 ? "Escribe el motivo (3 a 300 caracteres)." : null;
+}
+const daysText = n => `${n} ${n === 1 ? "día" : "días"}`;
+export function payableStatusLabel(document) {
+  if (document.status === "OVERDUE") return `Vencida · ${daysText(document.daysOverdue)}`;
+  if (document.status === "DUE_SOON") return document.daysToDue === 0 ? "Vence hoy" : `Vence en ${daysText(document.daysToDue)}`;
+  return document.status === "CURRENT" ? "Al día" : "Sin vencimiento";
+}
+const MOVEMENT_TEXT = { PURCHASE: label => `Compra fiada ${label}`, PURCHASE_VOIDED: label => `Compra ${label} anulada`, OPENING_DEBT: () => "Deuda inicial", OPENING_DEBT_VOIDED: () => "Deuda inicial anulada",
+  PAYMENT: () => "Abono", REVERSAL: () => "Reverso de un abono" };
+/** The movements as the screen lists them, the newest first as in Cartera: what it was, its sign, the balance after it and, in an abono, where it went. */
+export function movementRows(statement) {
+  const payments = new Map(statement.payments.map(payment => [payment.id, payment]));
+  return statement.movements.map(row => {
+    const payment = row.kind === "PAYMENT" ? payments.get(row.id) ?? null : null;
+    return { key: `${row.kind}:${row.id}`, kind: row.kind, id: row.id, date: row.date, label: MOVEMENT_TEXT[row.kind](row.label), adds: !row.amount.startsWith("-"), amount: row.amount.replace("-", ""), balance: row.balance,
+      payment, reversed: Boolean(payment?.reversal) };
+  }).reverse();
 }
 
 // ---- Dates of the list ----
@@ -221,6 +302,7 @@ function parsePurchaseRow(raw) {
   return { id: raw.id, number: raw.number, label: text(raw.label) ? raw.label : purchaseLabel(raw.number), status: raw.status === "VOIDED" ? "VOIDED" : "REGISTERED",
     purchasedOn: raw.purchasedOn, supplier: { id: raw.supplier.id, name: raw.supplier.name, active: raw.supplier.active !== false }, total: raw.total,
     lines: int(raw.lines) ? raw.lines : 0,
+    /** F2c-4: what is still owed; "0" with an API before it, which has only purchases paid in full. */ balance: pesos(raw.balance) ? raw.balance : "0",
     /** F2c-3: Σ quantity; null with an API before it (the row then shows its lines). */ units: int(raw.units) ? raw.units : null };
 }
 /** GET /purchases. */
@@ -244,9 +326,52 @@ export function parsePurchaseDetail(value) {
   return { purchase: { id: p.id, number: p.number, label: text(p.label) ? p.label : purchaseLabel(p.number), status: p.status === "VOIDED" ? "VOIDED" : "REGISTERED", purchasedOn: p.purchasedOn,
     supplier: { id: p.supplier.id, name: p.supplier.name, active: p.supplier.active !== false }, invoiceReference: text(p.invoiceReference) ? p.invoiceReference : null, note: text(p.note) ? p.note : null,
     subtotal: pesos(p.subtotal) ? p.subtotal : "0", freight: pesos(p.freight) ? p.freight : "0", total: p.total, paidAmount: pesos(p.paidAmount) ? p.paidAmount : "0",
+    creditAmount: pesos(p.creditAmount) ? p.creditAmount : "0", balance: pesos(p.balance) ? p.balance : "0", dueDate: text(p.dueDate) ? p.dueDate : null,
     paidMethod: text(p.paidMethod) ? p.paidMethod : null, paidMethodNote: text(p.paidMethodNote) ? p.paidMethodNote : null, createdAt: text(p.createdAt) ? p.createdAt : null, lines },
     idempotent: r.idempotent === true };
 }
+const STATUSES = ["OVERDUE", "DUE_SOON", "CURRENT", "NO_DUE_DATE"];
+function parseDocument(raw) {
+  if (!object(raw) || !["PURCHASE", "OPENING_DEBT"].includes(raw.type) || !text(raw.id) || !text(raw.since) || !pesos(raw.amount) || !pesos(raw.balance) || !STATUSES.includes(raw.status)) invalid("una deuda");
+  return { type: raw.type, id: raw.id, label: text(raw.label) ? raw.label : "Deuda", since: raw.since, dueDate: text(raw.dueDate) ? raw.dueDate : null, status: raw.status,
+    daysOverdue: int(raw.daysOverdue) ? raw.daysOverdue : 0, daysToDue: int(raw.daysToDue) ? raw.daysToDue : 0, amount: raw.amount, balance: raw.balance };
+}
+function parseOwedSupplier(raw) {
+  if (!object(raw) || !text(raw.id) || !text(raw.name)) invalid("un proveedor");
+  return { id: raw.id, name: raw.name, phone: text(raw.phone) ? raw.phone : null, active: raw.active !== false };
+}
+/** GET /payables: «Lo que debo». */
+export function parsePayables(value) {
+  const r = resultOf(value);
+  if (!pesos(r.total) || !int(r.suppliers) || !Array.isArray(r.items)) invalid("lo que debes");
+  return { total: r.total, suppliers: r.suppliers, page: int(r.page) ? r.page : 1, hasMore: r.hasMore === true, items: r.items.map(row => {
+    if (!object(row) || !pesos(row.debt)) invalid("una deuda");
+    const last = object(row.lastPayment) && pesos(row.lastPayment.amount) && text(row.lastPayment.paidOn) ? { id: row.lastPayment.id, amount: row.lastPayment.amount, paidOn: row.lastPayment.paidOn } : null;
+    return { supplier: parseOwedSupplier(row.supplier), debt: row.debt, overdue: pesos(row.overdue) ? row.overdue : "0", documents: int(row.documents) ? row.documents : 0, oldest: parseDocument(row.oldest),
+      oldestPurchase: row.oldestPurchase ? parseDocument(row.oldestPurchase) : null, lastPayment: last };
+  }) };
+}
+function parsePayment(raw) {
+  if (!object(raw) || !text(raw.id) || !pesos(raw.amount) || !text(raw.method) || !text(raw.paidOn)) invalid("un abono");
+  return { id: raw.id, amount: raw.amount, method: raw.method, methodNote: text(raw.methodNote) ? raw.methodNote : null, reference: text(raw.reference) ? raw.reference : null, paidOn: raw.paidOn,
+    allocations: Array.isArray(raw.allocations) ? raw.allocations.filter(object).map(part => ({ type: part.type, id: part.id, label: text(part.label) ? part.label : "", amount: text(part.amount) ? part.amount : "0" })) : [],
+    reversal: object(raw.reversal) ? { reason: text(raw.reversal.reason) ? raw.reversal.reason : "", date: text(raw.reversal.date) ? raw.reversal.date : null } : null };
+}
+/** GET /suppliers/:id/payables: what is owed to one supplier and its movements. */
+export function parseSupplierPayables(value) {
+  const r = resultOf(value);
+  if (!pesos(r.debt) || !Array.isArray(r.documents) || !Array.isArray(r.movements) || !Array.isArray(r.payments)) invalid("la cuenta del proveedor");
+  return { supplier: parseOwedSupplier(r.supplier), debt: r.debt, overdue: pesos(r.overdue) ? r.overdue : "0", documents: r.documents.map(parseDocument), payments: r.payments.map(parsePayment),
+    movements: r.movements.map(row => {
+      if (!object(row) || !Object.hasOwn(MOVEMENT_TEXT, row.kind) || !text(row.id) || !text(row.date) || !text(row.amount) || !/^-?\d+$/.test(row.amount) || !pesos(row.balance)) invalid("un movimiento");
+      return { kind: row.kind, id: row.id, date: row.date, label: text(row.label) ? row.label : "", amount: row.amount, balance: row.balance };
+    }) };
+}
+/** What is owed to the supplier after an abono, a reversal or an opening debt; null if the answer does not bring it. */
+export const debtAfter = value => pesos(value?.result?.supplier?.debt) ? value.result.supplier.debt : null;
+/** An API before F2c-4 does not know these routes: a 404 that is not one of its own. */
+export const payablesUnavailable = error => error?.status === 404 && !TITLES[error.code];
+
 /** GET /inventory/variants/:id/suppliers: «A quién le compro esto». */
 export function parseVariantSuppliers(value) {
   const r = resultOf(value);
@@ -286,9 +411,13 @@ const TITLES = {
   SUPPLIER_DUPLICATE: "Ese proveedor ya existe", SUPPLIER_INACTIVE: "El proveedor está inactivo", INVALID_SUPPLIER_TRANSITION: "El proveedor ya cambió",
   VERSION_CONFLICT: "Los datos cambiaron", VARIANT_ARCHIVED: "Un producto se quitó del inventario", KIND_NOT_SUPPORTED: "Los servicios no se compran",
   PRICE_REQUIRED: "Falta el precio de venta", PRICE_ALREADY_SET: "Ya tiene precio de venta", IMEI_TAKEN: "IMEI ya registrado", SERIAL_TAKEN: "Serial ya registrado",
-  BUCKET_LIMIT: "Cantidad demasiado grande", TOTAL_CHANGED: "El total cambió", IDEMPOTENCY_CONFLICT: "Esta compra ya se registró con otros datos",
+  BUCKET_LIMIT: "Cantidad demasiado grande", TOTAL_CHANGED: "El total cambió", IDEMPOTENCY_CONFLICT: "Esta acción ya se registró con otros datos",
+  PAYMENT_EXCEEDS_TOTAL: "Pagaste más que el total", CREDIT_AMOUNT_MISMATCH: "El total cambió", INVALID_DUE_DATE: "Vencimiento no válido",
+  INVALID_DEBT_INPUT: "Revisa los datos", INVALID_REVERSAL_INPUT: "Revisa el motivo", INVALID_PAYMENT_DATE: "Fecha no válida", PAYMENT_NOT_FOUND: "Abono no encontrado", OPENING_DEBT_NOT_FOUND: "Deuda no encontrada",
+  PAYMENT_EXCEEDS_DEBT: "El abono supera lo que debes", NO_OPEN_DEBT: "No hay nada que abonar", BALANCE_CHANGED: "Lo que debes cambió", ALREADY_REVERSED: "Ese abono ya se revirtió", PAYMENT_NOT_REVERSIBLE: "Ese movimiento no se revierte",
 };
-const ACTIONS = { SUPPLIER_INACTIVE: "reactivate", TOTAL_CHANGED: "confirmTotal", VERSION_CONFLICT: "reload", IDEMPOTENCY_CONFLICT: "list", INVALID_SUPPLIER_TRANSITION: "reload", SUPPLIER_DUPLICATE: "useExisting" };
+const ACTIONS = { SUPPLIER_INACTIVE: "reactivate", TOTAL_CHANGED: "confirmTotal", VERSION_CONFLICT: "reload", IDEMPOTENCY_CONFLICT: "list", INVALID_SUPPLIER_TRANSITION: "reload", SUPPLIER_DUPLICATE: "useExisting",
+  CREDIT_AMOUNT_MISMATCH: "confirmTotal", NO_OPEN_DEBT: "reload", BALANCE_CHANGED: "reload", ALREADY_REVERSED: "reload", PAYMENT_NOT_REVERSIBLE: "reload", PAYMENT_NOT_FOUND: "reload", OPENING_DEBT_NOT_FOUND: "reload" };
 /**
  * A failure of Compras: { title, detail, action, code, details }. `detail` is the server's sentence when it sends one for a known code
  * (never a raw code); without connection or with a 5xx, «Reintentar» resends the same operation.
@@ -308,3 +437,5 @@ export function describePurchaseFailure(error) {
 export const failedItems = failure => Array.isArray(failure?.details?.itemIds) ? failure.details.itemIds.filter(text) : [];
 /** The total the server computed (TOTAL_CHANGED). */
 export const serverTotal = failure => pesos(failure?.details?.total) ? failure.details.total : null;
+/** What is owed according to the server (PAYMENT_EXCEEDS_DEBT, BALANCE_CHANGED). */
+export const serverDebt = failure => pesos(failure?.details?.debt) ? failure.details.debt : null;

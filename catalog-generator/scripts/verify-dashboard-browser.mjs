@@ -289,7 +289,8 @@ try {
       assert.equal(await evaluate(`[...document.querySelectorAll('[role="dialog"] dd')].every(d=>{const r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})`), true, "figures inside the window");
       await new Promise(r => setTimeout(r, 300)); await shot(`r2b-desglose-${width}`);
       await key("Escape", "Escape", 27); await poll(async () => (await sheet()) === "");
-      assert.equal(await evaluate(`document.activeElement.textContent`), "Utilidad hoy", "the focus returns to the card");
+      // Radix gives the focus back one tick after the window is gone.
+      await poll(() => evaluate(`document.activeElement.textContent==="Utilidad hoy"`));
       for (const [label, name, sales, against] of [["Ayer", "ayer", "$ 754.000", "vs el día anterior"], ["7 días", "7 días", "$ 5 M", "vs los 7 días anteriores"], ["Este mes", "del mes", "$ 18,6 M", "vs los mismos días de octubre"], ["Mes pasado", "del mes pasado", "$ 21 M", "Sin datos para comparar"]]) {
         await choose(label); await waitText(`Utilidad ${name}`); assert.equal(await pressed(), label);
         const sold = await card(`Ventas ${name}`); assert.ok(sold.includes(sales) && sold.includes(against), sold); assert.ok(!norm(await text()).includes("sin costo"), "no notice without sales without cost");
