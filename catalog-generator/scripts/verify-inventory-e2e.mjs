@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyInventoryImport } from "./inventory-import-e2e.mjs";
+import { apiProcessArgs } from "./api-process.mjs";
 import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 
 // The real case of the path: from «c:\\…» webpack loads Next twice («invariant expected layout router to be mounted»).
@@ -140,7 +141,7 @@ try {
   stage = "REAL_API_FRONTEND_AND_BROWSER";
   const backendEnv = { ...env, NODE_ENV: "development", JWT_SECRET: randomBytes(48).toString("hex"), MAIL_MODE: "log", APP_PUBLIC_URL: base, SUPABASE_URL: "http://127.0.0.1:9", SUPABASE_SECRET_KEY: "e2e-unused-placeholder", CORS_ORIGINS: base };
   async function startBackend() {
-    backend = spawn(process.execPath, ["-e", `const app=require(${JSON.stringify(path.join(apiRoot, "dist/app.js"))}).default;app.listen(${apiPort},'127.0.0.1',()=>console.log('API_READY'));`], {
+    backend = spawn(process.execPath, apiProcessArgs(apiRoot, apiPort), {
       cwd: folder, env: backendEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });
     let ready = false; backend.stdout.on("data", chunk => { if (chunk.toString().includes("API_READY")) ready = true; }); backend.stderr.on("data", () => {});

@@ -9,6 +9,7 @@ import { once } from "node:events";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
+import { apiProcessArgs } from "./api-process.mjs";
 import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 
 // P-1 (docs/product-photos.md): the real panel, API and PostgreSQL (local, disposable) with a simulated Storage that keeps the files in memory and
@@ -98,8 +99,8 @@ export async function lightPhotosStack(run, { r2 = false, apiEnv = {} } = {}) {
     /** A new process: its own request budget, and nothing remembered (the signed URLs either). */
     const restartApi = async () => {
       if (backend && backend.exitCode === null) { backend.kill(); await once(backend, "exit"); }
-      // The folder has no .env: the API only knows the variables above.
-      backend = spawn(process.execPath, ["-e", `const app=require(${JSON.stringify(path.join(apiRoot, "dist/app.js"))}).default;app.listen(${apiPort},'127.0.0.1',()=>console.log('API_READY'));`], { cwd: folder, env: backendEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      // apiProcessArgs hides every .env file: the API only knows the variables above.
+      backend = spawn(process.execPath, apiProcessArgs(apiRoot, apiPort), { cwd: folder, env: backendEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       let ready = false; backend.stdout.on("data", chunk => { if (chunk.toString().includes("API_READY")) ready = true; }); backend.stderr.on("data", chunk => { if (process.env.LIGHT_PHOTOS_DEBUG) console.error(String(chunk)); });
       await poll(() => { assert.equal(backend.exitCode, null, "BACKEND_START_FAILED"); return ready; });
     };

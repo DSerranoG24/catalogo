@@ -12,6 +12,7 @@ Module._extensions[".ts"] = (module, filename) => module._compile(ts.transpileMo
 const pass = name => console.log("PASS " + name);
 try {
   const { readImport, requireExcel, fileErrorText, FIELDS } = require("../lib/inventory-import/reader.ts"), ui = require("../lib/inventory-import/ui.ts");
+  require("../../catalog-api/src/testing/local-database-guard.ts").blockEnvFiles(); // Prisma Client, loaded by a module of the API, looks for its .env.
   const { writeXlsx } = require("../../catalog-api/src/services/xlsx-writer.ts"), { templateXlsx, exportXlsx, pendingXlsx, IMPORT_COLUMNS, EXAMPLE_ROWS } = require("../../catalog-api/src/services/inventory-import-sheet.ts");
   const read = bytes => readImport(new Uint8Array(bytes), (data, sheet) => readSheet(data, sheet));
   const book = (rows, name = "Inventario") => new Uint8Array(writeXlsx([{ name, rows }]));

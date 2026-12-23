@@ -12,6 +12,7 @@ import { privatePanelFixture } from "./private-panel-browser-fixture.mjs";
 // Screenshots: IMPORT_SCREENSHOTS=<folder outside the repo>.
 const require = createRequire(import.meta.url), previous = Module._extensions[".ts"];
 Module._extensions[".ts"] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, filename);
+require("../../catalog-api/src/testing/local-database-guard.ts").blockEnvFiles(); // Prisma Client, loaded by a module of the API, looks for its .env.
 const { planImport, importSummary } = require("../../catalog-api/src/services/inventory-import-plan.ts"), { writeXlsx } = require("../../catalog-api/src/services/xlsx-writer.ts");
 const { templateXlsx, exportXlsx, pendingXlsx, previousSheetXlsx, IMPORT_COLUMNS, EXAMPLE_ROWS } = require("../../catalog-api/src/services/inventory-import-sheet.ts");
 if (previous) Module._extensions[".ts"] = previous; else delete Module._extensions[".ts"];
