@@ -1352,7 +1352,7 @@ Las dos transacciones tienen 30 s de límite. En producción, con la base por re
 
 ### 9.24 F2c-5b: el IMEI de una compra anulada
 
-Rama `f2c-5b`, **sin publicar**, con la migración `20261223200000_release_voided_identity` **sin aplicar** ([runbook](despliegue-f2c-5b.md)). La regla completa está en el [contrato de Compras, 21](purchases-contract.md#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). En Inventario:
+**Publicada** el 23/12/2026 desde la rama `f2c-5b`, con la migración `20261223200000_release_voided_identity` aplicada en producción por el dueño ([runbook](despliegue-f2c-5b.md)). La regla completa está en el [contrato de Compras, 21](purchases-contract.md#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). En Inventario:
 
 - El IMEI y el serial son únicos entre los equipos que los ocupan. No los ocupa el que salió porque se anuló su compra; una baja por otra causa, sí.
 - Volver a registrarlo crea un equipo nuevo. El anulado conserva su IMEI y su historial.

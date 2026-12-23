@@ -4,7 +4,7 @@ Con F2c-5b, el IMEI de una compra anulada se puede volver a registrar, como un e
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f2c-5b`, desde `main` en `7ad1bcb` | `20261223200000_release_voided_identity` | **Sin aplicar y sin publicar** |
+| En `main` por avance rápido de `f2c-5b`, autorizado por el dueño el 23/12/2026 | `20261223200000_release_voided_identity` | **Aplicada en producción por el dueño** (23/12/2026) y publicada |
 
 ## Runbook
 
