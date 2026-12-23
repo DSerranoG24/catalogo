@@ -5,7 +5,7 @@ import { jsonSafe, refText } from "../services/receipt-ref";
 import { bogotaToday, fromDbDate, toDbDate } from "../services/expense-dates";
 import { allocate } from "../services/receivables";
 import { documentLabel, oldestDebt, payableMovements, payableStatus, payOrder, type PayableDocument, type PayableType } from "../services/payables";
-import { payablesListSchema, supplierOpeningDebtSchema, supplierPaymentReversalSchema, supplierPaymentSchema } from "../schemas/purchase.schema";
+import { payablesListSchema, supplierOpeningDebtSchema, supplierPaymentReversalSchema, supplierPaymentSchema, voidOpeningDebtSchema } from "../schemas/purchase.schema";
 import { fail, lockSupplier, purchaseTransactions, type Tx } from "./purchase-core";
 
 /**
@@ -98,7 +98,7 @@ export function makePayablesRepository(database = prisma) {
   }
   async function openingDebtView(tx: Tx, ownerId: string, id: string) {
     const d = await tx.supplierOpeningDebt.findFirstOrThrow({ where: { id, ownerId }, include: { allocations: { select: { amount: true } } } });
-    return { id: d.id, supplierId: d.supplierId, amount: d.amount, dueDate: d.dueDate ? fromDbDate(d.dueDate) : null, note: d.note, status: d.status, createdAt: d.createdAt.toISOString(),
+    return { id: d.id, supplierId: d.supplierId, amount: d.amount, dueDate: d.dueDate ? fromDbDate(d.dueDate) : null, note: d.note, status: d.status, voidedAt: d.voidedAt?.toISOString() ?? null, voidReason: d.voidReason, createdAt: d.createdAt.toISOString(),
       since: bogotaToday(d.createdAt), balance: d.status === "ACTIVE" ? d.amount - d.allocations.reduce((total, a) => total + a.amount, 0n) : 0n };
   }
   type Answer = { payment: ReturnType<typeof paymentView>; supplier: { id: string; debt: bigint | string } };
@@ -158,6 +158,22 @@ export function makePayablesRepository(database = prisma) {
           operationId: input.operationId, createdAt: new Date() } });
         return { openingDebt: await openingDebtView(tx, ownerId, debt.id), supplier: { id: supplierId, debt: await debtOf(tx, ownerId, supplierId) as bigint | string } };
       }, result => ({ resourceId: result.openingDebt.id, openingDebtId: result.openingDebt.id, supplierId, debt: result.supplier.debt }),
+      async (tx, ref) => ({ openingDebt: await openingDebtView(tx, ownerId, refText(ref as never, "openingDebtId")), supplier: { id: supplierId, debt: refText(ref as never, "debt") } }));
+    },
+
+    /** F2c-5: an opening debt written wrong is voided whole, once and with a reason, while no abono pays it. It stays in the account, marked. */
+    voidOpeningDebt(ownerId: string, supplierId: string, debtId: string, raw: unknown) {
+      const input = voidOpeningDebtSchema.parse(raw);
+      return mutation(ownerId, input, "SUPPLIER_OPENING_DEBT_VOID", debtId, {}, async tx => {
+        await lockSupplier(tx, ownerId, supplierId);
+        const debt = await tx.supplierOpeningDebt.findFirst({ where: { id: debtId, ownerId, supplierId }, select: { status: true } }) ?? fail("OPENING_DEBT_NOT_FOUND");
+        await lockDocuments(tx, ownerId, [{ type: "OPENING_DEBT", id: debtId }]);
+        if (debt.status === "VOIDED") fail("OPENING_DEBT_ALREADY_VOIDED");
+        const { amount, balance } = await openingDebtView(tx, ownerId, debtId);
+        if (balance !== amount) fail("OPENING_DEBT_HAS_PAYMENTS", { supplierId, appliedPayments: (amount - balance).toString() });
+        await tx.supplierOpeningDebt.update({ where: { id: debtId }, data: { status: "VOIDED", voidedAt: new Date(), voidReason: input.reason } });
+        return { openingDebt: await openingDebtView(tx, ownerId, debtId), supplier: { id: supplierId, debt: await debtOf(tx, ownerId, supplierId) as bigint | string } };
+      }, result => ({ resourceId: debtId, openingDebtId: debtId, supplierId, status: result.openingDebt.status, debt: result.supplier.debt }),
       async (tx, ref) => ({ openingDebt: await openingDebtView(tx, ownerId, refText(ref as never, "openingDebtId")), supplier: { id: supplierId, debt: refText(ref as never, "debt") } }));
     },
 

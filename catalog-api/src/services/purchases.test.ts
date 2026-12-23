@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { averageCost, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, unitCosts } from "./purchases";
+import { averageCost, goneMessage, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, undoAverage, unitCosts, voidExits } from "./purchases";
 
 test("F2c-2 average cost (D1): the contract's examples, stock at 0, a variant without cost and rounding half up", () => {
   assert.equal(averageCost(10n, 9000n, 47500n, 5n), 9167n, "10 at 9.000 + 5 at 9.500 → 9.166,67 → 9.167");
@@ -40,4 +40,32 @@ test("F2c-2 cost of each phone with IMEI: floor and the rest on the last one", (
 test("F2c-2 number and supplier name", () => {
   assert.equal(purchaseLabel(1), "CP-0001"); assert.equal(purchaseLabel(12345), "CP-12345");
   assert.equal(supplierName("  Distribuidora   Sur "), "Distribuidora Sur"); assert.equal(supplierKey("Distribuidora  SUR"), "distribuidora sur");
+});
+
+test("F2c-5 cost of a voided purchase: intact goes back exactly, S = q, other entries, a blank cost and a negative result", () => {
+  const line = { quantity: 5n, landed: 47500n, stockBefore: 10n, costBefore: 9000n, costAfter: 9167n };
+  assert.deepEqual(undoAverage(15n, 9167n, line), { cost: 9000n, outcome: "RESTORED" }, "the formula alone would say 9.001");
+  assert.deepEqual(undoAverage(13n, 9167n, line), { cost: 8959n, outcome: "AVERAGED" }, "2 sold: (13 × 9.167 − 47.500) ÷ 8 = 8.958,875");
+  assert.deepEqual(undoAverage(25n, 9500n, line), { cost: 9500n, outcome: "AVERAGED" }, "another purchase after");
+  assert.deepEqual(undoAverage(5n, 12000n, line), { cost: 9000n, outcome: "RESTORED" }, "nothing left: the cost before, whatever it is now");
+  assert.deepEqual(undoAverage(5n, 9500n, { ...line, stockBefore: 0n, costBefore: null, costAfter: 9500n }), { cost: null, outcome: "RESTORED" }, "a new product goes back to no cost");
+  assert.deepEqual(undoAverage(9n, 9500n, { ...line, stockBefore: 4n, costBefore: null, costAfter: 9500n }), { cost: null, outcome: "RESTORED" });
+  assert.deepEqual(undoAverage(15n, null, line), { cost: null, outcome: "KEPT_BLANK" });
+  assert.deepEqual(undoAverage(15n, 1000n, line), { cost: 1000n, outcome: "KEPT_NEGATIVE" });
+  assert.throws(() => undoAverage(4n, 9000n, line), RangeError);
+});
+
+test("F2c-5 exits of a voided line: available first, then damaged and at the supplier, and the costs add up", () => {
+  assert.deepEqual(voidExits(5, 47500n, { AVAILABLE: 15, DAMAGED: 1, AT_SUPPLIER: 0 }), [{ bucket: "AVAILABLE", quantity: 5, costTotal: 47500n }]);
+  const parts = voidExits(7, 10000n, { AVAILABLE: 3, DAMAGED: 2, AT_SUPPLIER: 9 });
+  assert.deepEqual(parts.map(p => [p.bucket, p.quantity, p.costTotal]), [["AVAILABLE", 3, 4285n], ["DAMAGED", 2, 2857n], ["AT_SUPPLIER", 2, 2858n]]);
+  assert.throws(() => voidExits(3, 1n, { AVAILABLE: 1, DAMAGED: 1, AT_SUPPLIER: 0 }), RangeError);
+});
+
+test("F2c-5 why a line cannot be voided, in the owner's words", () => {
+  const line = { name: "Cargador", quantity: 10, missing: 3, sold: 3, units: [] };
+  assert.equal(goneMessage(line), "Ya vendiste 3 de las 10 unidades de Cargador.");
+  assert.equal(goneMessage({ ...line, sold: 1 }), "Ya no están en existencias 3 de las 10 unidades de Cargador.");
+  assert.equal(goneMessage({ ...line, quantity: 1, missing: 1 }), "Ya vendiste la unidad de Cargador.");
+  assert.equal(goneMessage({ ...line, units: [{ imei1: "356938035643809", status: "SOLD" }, { imei1: "2", status: "RESERVED" }] }), "Cargador: el 356938035643809 ya se vendió; el 2 está apartado.");
 });

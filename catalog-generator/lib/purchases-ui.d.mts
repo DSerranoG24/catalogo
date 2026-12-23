@@ -57,10 +57,10 @@ export function formatDay(value: string): string;
 export type Supplier = { id: string; name: string; phone: string | null; note: string | null; active: boolean; version: number; purchases: number; lastPurchasedOn: string | null };
 export type PurchaseRow = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean }; total: string; lines: number; units: number | null; balance: string };
 export type PurchaseDetailLine = { id: string; position: number; itemId: string; itemName: string; sku: string; quantity: number; unitCost: string; lineValue: string; freightShare: string; landedTotal: string;
-  landedUnitCost: string; stockBefore: number; costBefore: string | null; costAfter: string | null; newSalePrice: string | null;
+  landedUnitCost: string; stockBefore: number; costBefore: string | null; costAfter: string | null; newSalePrice: string | null; voided: { stockAfter: number; costBefore: string | null; costAfter: string | null } | null;
   units: { unitId: string; position: number; landedUnitCost: string; imei1: string; imei2: string | null; serial: string | null }[] };
 export type PurchaseDetail = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean };
-  invoiceReference: string | null; note: string | null; subtotal: string; freight: string; total: string; paidAmount: string; creditAmount: string; balance: string; dueDate: string | null; paidMethod: string | null; paidMethodNote: string | null; createdAt: string | null; lines: PurchaseDetailLine[] };
+  invoiceReference: string | null; note: string | null; subtotal: string; freight: string; total: string; paidAmount: string; creditAmount: string; balance: string; dueDate: string | null; voidedOn: string | null; voidReason: string | null; paidMethod: string | null; paidMethodNote: string | null; createdAt: string | null; lines: PurchaseDetailLine[] };
 export type VariantHit = { productId: string; variantId: string; productName: string; name: string; sku: string; kind: "QUANTITY" | "UNIT" | "SERVICE"; part: boolean; price: string | null; attributes: string; exact: boolean };
 
 export function parseSupplierList(value: unknown): { items: Supplier[]; page: number; hasMore: boolean };
@@ -76,9 +76,11 @@ export type PayableDocument = { type: "PURCHASE" | "OPENING_DEBT"; id: string; l
 export type OwedSupplier = { id: string; name: string; phone: string | null; active: boolean };
 export type PayableRow = { supplier: OwedSupplier; debt: string; overdue: string; documents: number; oldest: PayableDocument; oldestPurchase: PayableDocument | null; lastPayment: { id: string; amount: string; paidOn: string } | null };
 export type SupplierPayment = { id: string; amount: string; method: string; methodNote: string | null; reference: string | null; paidOn: string; allocations: { type: string; id: string; label: string; amount: string }[]; reversal: { reason: string; date: string | null } | null };
+/** `applied`: what the abonos paid of it (then it is not voided until they are reversed). */
+export type OpeningDebt = { id: string; amount: string; note: string | null; applied: string; canVoid: boolean; voided: { date: string | null; reason: string } | null };
 export type MovementKind = "PURCHASE" | "PURCHASE_VOIDED" | "OPENING_DEBT" | "OPENING_DEBT_VOIDED" | "PAYMENT" | "REVERSAL";
-export type SupplierPayables = { supplier: OwedSupplier; debt: string; overdue: string; documents: PayableDocument[]; payments: SupplierPayment[]; movements: { kind: MovementKind; id: string; date: string; label: string; amount: string; balance: string }[] };
-export type MovementRow = { key: string; kind: MovementKind; id: string; date: string; label: string; adds: boolean; amount: string; balance: string; payment: SupplierPayment | null; reversed: boolean };
+export type SupplierPayables = { supplier: OwedSupplier; debt: string; overdue: string; documents: PayableDocument[]; payments: SupplierPayment[]; openingDebts: OpeningDebt[]; movements: { kind: MovementKind; id: string; date: string; label: string; amount: string; balance: string }[] };
+export type MovementRow = { key: string; kind: MovementKind; id: string; date: string; label: string; adds: boolean; amount: string; balance: string; payment: SupplierPayment | null; debt: OpeningDebt | null; reversed: boolean };
 export type PaymentForm = { amount: string; method: PaymentMethod; methodNote: string; reference: string; paidOn: string; /** "" is the oldest first; otherwise documentKey(). */ target: string };
 export function documentKey(document: Pick<PayableDocument, "type" | "id">): string;
 export function validatePayment(form: PaymentForm, documents: PayableDocument[], today?: string, total?: string | null): { errors: string[]; body: Record<string, unknown> | null };
@@ -90,6 +92,14 @@ export function parsePayables(value: unknown): { total: string; suppliers: numbe
 export function parseSupplierPayables(value: unknown): SupplierPayables;
 export function debtAfter(value: unknown): string | null;
 export function payablesUnavailable(error: unknown): boolean;
+
+// ---- Voiding (F2c-5) ----
+export type VoidPreviewLine = { itemId: string; itemName: string; quantity: number; stockBefore: number; stockAfter: number | null; costBefore: string | null; costAfter: string | null; outcome: "RESTORED" | "KEPT_BLANK" | "KEPT_NEGATIVE" | "AVERAGED" | null; units: { unitId: string; imei1: string }[] };
+export type VoidBlocker = { itemId: string; productId: string; itemName: string; part: boolean; message: string };
+export type VoidPreview = { purchaseId: string; label: string; version: number; revision: string; status: "REGISTERED" | "VOIDED"; canVoid: boolean; supplier: { id: string; name: string }; paidAmount: string; creditAmount: string; appliedPayments: string; blockers: VoidBlocker[]; lines: VoidPreviewLine[] };
+export function parseVoidPreview(value: unknown): VoidPreview;
+export function voidCostNote(line: Pick<VoidPreviewLine, "outcome" | "costAfter">): string | null;
+export function fichaPath(row: Pick<VoidBlocker, "productId" | "itemId" | "part">): string;
 
 export type PurchaseFailure = { title: string; detail: string; action: "retry" | "login" | "reload" | "reactivate" | "confirmTotal" | "list" | "useExisting" | null; code: string | null; details: Record<string, unknown> | null };
 export function describePurchaseFailure(error: unknown): PurchaseFailure;

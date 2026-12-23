@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, ClipboardList } from "lucide-react";
+import { ArrowRight, Ban, ClipboardList } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { focusRing as focus, panelSelect, Sheet } from "@/components/expenses/Sheet";
 import { Input } from "@/components/ui/Input";
@@ -11,10 +11,11 @@ import { bogotaToday, describePurchaseFailure, formatCop, formatDay, PAYMENT_LAB
   type Period, type PurchaseDetail, type PurchaseFailure, type PurchaseRow, type Supplier } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { NewPurchaseLink, card, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice } from "./shared";
+import VoidPurchase, { costText } from "./VoidPurchase";
 
 const PERIODS: [Period, string][] = [["all", "Todas"], ["today", "Hoy"], ["month", "Este mes"], ["range", "Rango"]];
 
-/** Compras (F2c-3): the list with filters by supplier and dates, and the detail of a purchase (?compra=<id>). */
+/** Compras (F2c-3): the list with filters by supplier, dates and, from F2c-5, voided ones, and the detail of a purchase (?compra=<id>). */
 export default function PurchasesPage() {
   const params = useSearchParams(), router = useRouter(), pathname = usePathname();
   const selectedId = params.get("compra");
@@ -22,6 +23,8 @@ export default function PurchasesPage() {
   const [supplierId, setSupplierId] = useState(() => params.get("proveedor") ?? "");
   const [period, setPeriod] = useState<Period>("all");
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
+  const [voided, setVoided] = useState(false);
+  const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
 
@@ -33,7 +36,7 @@ export default function PurchasesPage() {
   }, []);
 
   const range = periodRange(period, today, from, to);
-  const query = range ? new URLSearchParams({ ...(supplierId ? { supplierId } : {}), ...range }).toString() : null;
+  const query = range ? new URLSearchParams({ ...(supplierId ? { supplierId } : {}), ...(voided ? { status: "VOIDED" } : {}), ...range }).toString() : null;
   const key = `${query}:${revision}`;
   const [list, setList] = useState<{ key: string; items: PurchaseRow[]; hasMore: boolean; page: number; error: PurchaseFailure | null } | null>(null);
   useEffect(() => {
@@ -55,10 +58,13 @@ export default function PurchasesPage() {
   }
   const open = (id: string) => router.replace(`${pathname}?compra=${id}`, { scroll: false });
   const close = () => router.replace(pathname, { scroll: false });
-  const pageTotal = current?.items.reduce((sum, p) => sum + BigInt(p.total), BigInt(0)) ?? BigInt(0);
+  // A voided purchase stays in the list, marked, but adds nothing to the total (except when only they are asked for).
+  const counted = current?.items.filter(p => voided || p.status !== "VOIDED") ?? [], pageTotal = counted.reduce((sum, p) => sum + BigInt(p.total), BigInt(0));
+  const filtered = Boolean(supplierId) || period !== "all" || voided;
 
   return <main className="vy-theme mx-auto w-full max-w-6xl space-y-6 px-5 pb-28 pt-6 sm:px-8 lg:pb-8 lg:pt-4">
-    <PurchasesHeader current="purchases" title="Compras" subtitle="La mercancía que le compras a tus proveedores" action={<NewPurchaseLink className="hidden lg:inline-flex" />} />
+    <PurchasesHeader current="purchases" title="Compras" subtitle="La mercancía que le compras a tus proveedores" action={<NewPurchaseLink className="max-lg:hidden" />} />
+    <p role="status" data-purchases-message className="text-sm font-medium text-[#067647] empty:hidden">{message}</p>
 
     <div className="flex flex-wrap items-end gap-3" data-purchase-filters>
       <label htmlFor="purchase-supplier" className="grid min-w-[14rem] flex-1 gap-1 text-sm font-medium sm:flex-none">Proveedor
@@ -66,9 +72,11 @@ export default function PurchasesPage() {
           <option value="">Todos los proveedores</option>
           {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}{s.active ? "" : " (inactivo)"}</option>)}
         </select></label>
-      <div role="group" aria-label="Fechas" className="flex flex-wrap gap-2">
+      <div role="group" aria-label="Fechas y anuladas" className="flex flex-wrap gap-2">
         {PERIODS.map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} data-period={value} onClick={() => setPeriod(value)}
           className={`min-h-11 rounded-xl px-4 font-semibold transition ${focus} ${period === value ? "bg-[var(--vy-blue-600)] text-white" : "border border-[var(--vy-border)] bg-white text-[var(--vy-text)] hover:bg-[var(--vy-surface-soft)]"}`}>{label}</button>)}
+        <button type="button" aria-pressed={voided} data-voided-filter onClick={() => setVoided(value => !value)}
+          className={`min-h-11 rounded-xl px-4 font-semibold transition ${focus} ${voided ? "bg-[#B42318] text-white" : "border border-[var(--vy-border)] bg-white text-[#B42318] hover:bg-[var(--vy-surface-soft)]"}`}>Anuladas</button>
       </div>
       {period === "range" && <div className="flex flex-wrap gap-3">
         <label htmlFor="purchase-from" className="grid gap-1 text-sm font-medium">Desde<Input id="purchase-from" type="date" max={today} value={from} onChange={e => setFrom(e.target.value)} /></label>
@@ -79,14 +87,14 @@ export default function PurchasesPage() {
 
     <section aria-labelledby="purchases-title" className={card}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="purchases-title" className="flex items-center gap-3 text-lg font-semibold"><ClipboardList aria-hidden="true" className="size-6 text-[#C2410C]" />Compras registradas</h2>
-        {current && !current.error && current.items.length > 0 && <p className="text-sm text-[var(--vy-text-muted)]" data-purchases-total>{current.items.length} {current.items.length === 1 ? "compra" : "compras"} · {formatCop(pageTotal)}{current.hasMore ? " (hay más)" : ""}</p>}
+        <h2 id="purchases-title" className="flex items-center gap-3 text-lg font-semibold"><ClipboardList aria-hidden="true" className="size-6 text-[#C2410C]" />{voided ? "Compras anuladas" : "Compras registradas"}</h2>
+        {current && !current.error && counted.length > 0 && <p className="text-sm text-[var(--vy-text-muted)]" data-purchases-total>{counted.length} {counted.length === 1 ? "compra" : "compras"} · {formatCop(pageTotal)}{current.hasMore ? " (hay más)" : ""}</p>}
       </div>
       {!current && range !== null && <div aria-hidden="true" className="mt-4 space-y-3">{[0, 1, 2].map(i => <div key={i} className="h-16 animate-pulse rounded-xl bg-[var(--vy-surface-soft)]" />)}</div>}
       {current?.error && <div className="mt-3"><PurchaseNotice failure={current.error} onRetry={refresh} onReload={refresh} /></div>}
       {current && !current.error && <>
-        {!current.items.length && <div className="mt-4 space-y-3"><p className="text-[var(--vy-text-muted)]">{supplierId || period !== "all" ? "No hay compras con esos filtros." : "Aún no has registrado compras. Registra la primera y el costo de tus productos se actualiza solo."}</p>
-          {!supplierId && period === "all" && <NewPurchaseLink />}</div>}
+        {!current.items.length && <div className="mt-4 space-y-3"><p className="text-[var(--vy-text-muted)]">{filtered ? (voided && !supplierId && period === "all" ? "No tienes compras anuladas." : "No hay compras con esos filtros.") : "Aún no has registrado compras. Registra la primera y el costo de tus productos se actualiza solo."}</p>
+          {!filtered && <NewPurchaseLink className="max-lg:hidden" />}</div>}
         {current.items.length > 0 && <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[36rem] text-left text-sm" data-purchases-table>
             <caption className="sr-only">Compras</caption>
@@ -96,7 +104,7 @@ export default function PurchasesPage() {
               <td className="whitespace-nowrap py-3 pr-3">{formatDay(p.purchasedOn)}</td>
               <td className="py-3 pr-3"><span className="break-words">{p.supplier.name}</span></td>
               <td className="py-3 pr-3 text-right">{p.units ?? `${p.lines} ${p.lines === 1 ? "línea" : "líneas"}`}</td>
-              <td className="whitespace-nowrap py-3 text-right font-semibold">{formatCop(p.total)}{p.balance !== "0" && <span data-row-balance className="block text-xs text-[#B93815]">Debes {formatCop(p.balance)}</span>}</td>
+              <td className="whitespace-nowrap py-3 text-right font-semibold"><span className={p.status === "VOIDED" ? "text-[var(--vy-text-subtle)] line-through" : ""}>{formatCop(p.total)}</span>{p.balance !== "0" && <span data-row-balance className="block text-xs text-[#B93815]">Debes {formatCop(p.balance)}</span>}</td>
             </tr>)}</tbody>
           </table>
         </div>}
@@ -107,13 +115,14 @@ export default function PurchasesPage() {
     <div className="fixed inset-x-0 z-30 flex justify-end px-4 lg:hidden" style={{ bottom: "calc(4.75rem + env(safe-area-inset-bottom))" }}><NewPurchaseLink /></div>
 
     <Sheet open={selectedId !== null} onOpenChange={value => { if (!value) close(); }} title="Detalle de la compra" wide>
-      {selectedId && <PurchaseDetailView key={selectedId} purchaseId={selectedId} />}
+      {selectedId && <PurchaseDetailView key={selectedId} purchaseId={selectedId} onVoided={text => { setMessage(text); refresh(); }} />}
     </Sheet>
   </main>;
 }
 
-/** One purchase: supplier, date, payment, each line with its freight and how its cost moved, and the phones. */
-export function PurchaseDetailView({ purchaseId }: { purchaseId: string }) {
+/** One purchase: supplier, date, payment, each line with its freight and how its cost moved, the phones and, from F2c-5, «Anular compra». */
+export function PurchaseDetailView({ purchaseId, onVoided }: { purchaseId: string; onVoided?: (text: string) => void }) {
+  const [voiding, setVoiding] = useState(false), [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ purchase: PurchaseDetail | null; error: PurchaseFailure | null } | null>(null);
   useEffect(() => {
@@ -139,7 +148,10 @@ export function PurchaseDetailView({ purchaseId }: { purchaseId: string }) {
         <p className="text-sm text-[var(--vy-text-muted)]" data-purchase-payment>{p.creditAmount === "0" ? "De contado" : p.paidAmount === "0" ? "Fiado" : "Una parte y otra"}{p.paidMethod ? ` · ${PAYMENT_LABELS[p.paidMethod as keyof typeof PAYMENT_LABELS] ?? p.paidMethod}${p.paidMethodNote ? ` (${p.paidMethodNote})` : ""}` : ""}</p>
       </div>
     </div>
-    {p.status === "VOIDED" && <p className="rounded-xl bg-[#FDECEA] px-3 py-2 text-sm font-semibold text-[#B42318]">Compra anulada.</p>}
+    <p role="status" data-void-message className="text-sm font-medium text-[#067647] empty:hidden">{notice}</p>
+    {p.status === "VOIDED" && <div data-purchase-voided className="rounded-xl bg-[#FDECEA] px-3 py-2 text-sm text-[#B42318]"><p className="font-semibold">Anulada{p.voidedOn ? ` el ${formatDay(p.voidedOn)}` : ""}</p>{p.voidReason && <p className="whitespace-pre-line break-words">Motivo: {p.voidReason}</p>}</div>}
+    {p.status === "REGISTERED" && voiding && <VoidPurchase purchaseId={p.id} onCancel={() => setVoiding(false)} onStale={() => { setVoiding(false); setRevision(v => v + 1); }}
+      onVoided={() => { const text = `Compra ${p.label} anulada.`; setVoiding(false); setNotice(text); setRevision(v => v + 1); onVoided?.(text); }} />}
     <dl className="grid grid-cols-3 gap-3 rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm">
       <div><dt className="text-[var(--vy-text-muted)]">Subtotal</dt><dd className="font-semibold">{formatCop(p.subtotal)}</dd></div>
       <div><dt className="text-[var(--vy-text-muted)]">Flete</dt><dd className="font-semibold">{formatCop(p.freight)}</dd></div>
@@ -162,9 +174,11 @@ export function PurchaseDetailView({ purchaseId }: { purchaseId: string }) {
       <p className="flex flex-wrap items-center gap-2 text-sm" data-cost-move>Costo promedio: <span className="font-semibold">{line.costBefore === null ? "sin costo" : formatCop(line.costBefore)}</span>
         <ArrowRight aria-label="pasó a" className="size-4" /><span className="font-semibold text-[#067647]">{line.costAfter === null ? "—" : formatCop(line.costAfter)}</span>
         <span className="text-[var(--vy-text-muted)]">(tenías {line.stockBefore})</span></p>
+      {line.voided && <p className="flex flex-wrap items-center gap-2 text-sm text-[#B42318]" data-void-move>Al anular: <span className="font-semibold">{costText(line.voided.costBefore)}</span><ArrowRight aria-label="pasó a" className="size-4" /><span className="font-semibold">{costText(line.voided.costAfter)}</span><span>({line.voided.stockAfter === 1 ? "quedó" : "quedaron"} {line.voided.stockAfter})</span></p>}
       {line.newSalePrice && <p className="text-sm">Precio de venta puesto en la compra: <span className="font-semibold">{formatCop(line.newSalePrice)}</span></p>}
       {line.units.length > 0 && <ul aria-label="Equipos" className="grid gap-1 text-sm sm:grid-cols-2">{line.units.map(u => <li key={u.unitId} className="rounded-lg bg-[var(--vy-surface-soft)] px-3 py-1.5">IMEI {u.imei1}{u.serial ? ` · ${u.serial}` : ""} · <span className="font-semibold">{formatCop(u.landedUnitCost)}</span></li>)}</ul>}
     </li>)}</ul>
     {p.note && <p className="whitespace-pre-line break-words text-sm text-[var(--vy-text-muted)]">Nota: {p.note}</p>}
+    {p.status === "REGISTERED" && !voiding && <div className="border-t border-[var(--vy-border)] pt-4"><button type="button" data-open-void onClick={() => { setNotice(""); setVoiding(true); }} className={`${secondaryButton} text-[#B42318] max-sm:w-full`}><Ban aria-hidden="true" className="size-5" />Anular compra</button></div>}
   </div>;
 }

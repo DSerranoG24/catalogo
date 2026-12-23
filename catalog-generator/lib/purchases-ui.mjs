@@ -249,11 +249,12 @@ const MOVEMENT_TEXT = { PURCHASE: label => `Compra fiada ${label}`, PURCHASE_VOI
   PAYMENT: () => "Abono", REVERSAL: () => "Reverso de un abono" };
 /** The movements as the screen lists them, the newest first as in Cartera: what it was, its sign, the balance after it and, in an abono, where it went. */
 export function movementRows(statement) {
-  const payments = new Map(statement.payments.map(payment => [payment.id, payment]));
+  const payments = new Map(statement.payments.map(payment => [payment.id, payment])), debts = new Map((statement.openingDebts ?? []).map(debt => [debt.id, debt]));
+  const undone = new Set(statement.movements.filter(row => row.kind === "PURCHASE_VOIDED").map(row => row.id));
   return statement.movements.map(row => {
-    const payment = row.kind === "PAYMENT" ? payments.get(row.id) ?? null : null;
+    const payment = row.kind === "PAYMENT" ? payments.get(row.id) ?? null : null, debt = row.kind === "OPENING_DEBT" ? debts.get(row.id) ?? null : null;
     return { key: `${row.kind}:${row.id}`, kind: row.kind, id: row.id, date: row.date, label: MOVEMENT_TEXT[row.kind](row.label), adds: !row.amount.startsWith("-"), amount: row.amount.replace("-", ""), balance: row.balance,
-      payment, reversed: Boolean(payment?.reversal) };
+      payment, debt, reversed: Boolean(payment?.reversal || debt?.voided || (row.kind === "PURCHASE" && undone.has(row.id))) };
   }).reverse();
 }
 
@@ -321,15 +322,47 @@ export function parsePurchaseDetail(value) {
       quantity: line.quantity, unitCost: line.unitCost, lineValue: pesos(line.lineValue) ? line.lineValue : "0", freightShare: pesos(line.freightShare) ? line.freightShare : "0", landedTotal: line.landedTotal,
       landedUnitCost: pesos(line.landedUnitCost) ? line.landedUnitCost : "0", stockBefore: int(line.stockBefore) ? line.stockBefore : 0,
       costBefore: pesos(line.costBefore) ? line.costBefore : null, costAfter: pesos(line.costAfter) ? line.costAfter : null, newSalePrice: pesos(line.newSalePrice) ? line.newSalePrice : null,
+      /** F2c-5: what voiding did to the line; null while registered or with an API before it. */ voided: object(line.voided) && int(line.voided.stockAfter) ? { stockAfter: line.voided.stockAfter, costBefore: pesos(line.voided.costBefore) ? line.voided.costBefore : null, costAfter: pesos(line.voided.costAfter) ? line.voided.costAfter : null } : null,
       units: Array.isArray(line.units) ? line.units.map(unit => ({ unitId: unit.unitId, position: unit.position, landedUnitCost: pesos(unit.landedUnitCost) ? unit.landedUnitCost : "0", imei1: text(unit.imei1) ? unit.imei1 : "", imei2: text(unit.imei2) ? unit.imei2 : null, serial: text(unit.serial) ? unit.serial : null })) : [] };
   });
   return { purchase: { id: p.id, number: p.number, label: text(p.label) ? p.label : purchaseLabel(p.number), status: p.status === "VOIDED" ? "VOIDED" : "REGISTERED", purchasedOn: p.purchasedOn,
     supplier: { id: p.supplier.id, name: p.supplier.name, active: p.supplier.active !== false }, invoiceReference: text(p.invoiceReference) ? p.invoiceReference : null, note: text(p.note) ? p.note : null,
     subtotal: pesos(p.subtotal) ? p.subtotal : "0", freight: pesos(p.freight) ? p.freight : "0", total: p.total, paidAmount: pesos(p.paidAmount) ? p.paidAmount : "0",
     creditAmount: pesos(p.creditAmount) ? p.creditAmount : "0", balance: pesos(p.balance) ? p.balance : "0", dueDate: text(p.dueDate) ? p.dueDate : null,
+    voidedOn: dayOf(p.voidedAt), voidReason: text(p.voidReason) ? p.voidReason : null,
     paidMethod: text(p.paidMethod) ? p.paidMethod : null, paidMethodNote: text(p.paidMethodNote) ? p.paidMethodNote : null, createdAt: text(p.createdAt) ? p.createdAt : null, lines },
     idempotent: r.idempotent === true };
 }
+/** The day in Bogotá of a moment of the API; null when it brings none. */
+const dayOf = value => text(value) && !Number.isNaN(Date.parse(value)) ? bogotaToday(new Date(value)) : null;
+
+// ---- Voiding (F2c-5, contract 19) ----
+const OUTCOMES = ["RESTORED", "KEPT_BLANK", "KEPT_NEGATIVE", "AVERAGED"];
+/** GET /purchases/:id/void-preview: what voiding would do and, when it cannot be, why. */
+export function parseVoidPreview(value) {
+  const r = resultOf(value);
+  if (!text(r.purchaseId) || !int(r.version) || !text(r.revision) || typeof r.canVoid !== "boolean" || !object(r.supplier) || !Array.isArray(r.lines) || !Array.isArray(r.blockers)) invalid("la vista previa de la anulación");
+  const cost = raw => pesos(raw) ? raw : null;
+  return { purchaseId: r.purchaseId, label: text(r.label) ? r.label : "", version: r.version, revision: r.revision, status: r.status === "VOIDED" ? "VOIDED" : "REGISTERED", canVoid: r.canVoid,
+    supplier: { id: r.supplier.id, name: text(r.supplier.name) ? r.supplier.name : "" }, paidAmount: cost(r.paidAmount) ?? "0", creditAmount: cost(r.creditAmount) ?? "0", appliedPayments: cost(r.appliedPayments) ?? "0",
+    blockers: r.blockers.map(row => { if (!object(row) || !text(row.itemId) || !text(row.message)) invalid("un motivo"); return { itemId: row.itemId, productId: text(row.productId) ? row.productId : "", itemName: text(row.itemName) ? row.itemName : "", part: row.part === true, message: row.message }; }),
+    lines: r.lines.map(row => {
+      if (!object(row) || !text(row.itemId) || !int(row.quantity) || !int(row.stockBefore) || (r.canVoid && (!int(row.stockAfter) || !OUTCOMES.includes(row.outcome)))) invalid("una línea");
+      return { itemId: row.itemId, itemName: text(row.itemName) ? row.itemName : "", quantity: row.quantity, stockBefore: row.stockBefore, stockAfter: int(row.stockAfter) ? row.stockAfter : null, costBefore: cost(row.costBefore), costAfter: cost(row.costAfter),
+        outcome: OUTCOMES.includes(row.outcome) ? row.outcome : null, units: Array.isArray(row.units) ? row.units.filter(object).map(unit => ({ unitId: unit.unitId, imei1: text(unit.imei1) ? unit.imei1 : "" })) : [] };
+    }) };
+}
+/** Why the cost of a line does not simply go back; null when there is nothing to explain. */
+export function voidCostNote(line) {
+  if (line.outcome === "KEPT_NEGATIVE") return "El costo cambió después de esta compra y no se puede deshacer: se queda como está. Revísalo en la ficha.";
+  if (line.outcome === "KEPT_BLANK") return "Hoy no tiene costo y seguirá sin costo. Escríbelo en la ficha si lo sabes.";
+  if (line.outcome === "RESTORED" && line.costAfter === null) return "Antes de esta compra no tenía costo: vuelve a quedar sin costo.";
+  if (line.outcome === "AVERAGED") return "Hubo movimientos después de esta compra: el costo se recalcula quitando lo que ella aportó.";
+  return null;
+}
+/** The ficha of a variant, in Inventario or in Repuestos. */
+export const fichaPath = row => `/dashboard/inventario${row.part ? "/repuestos" : ""}?${new URLSearchParams({ producto: row.productId, variante: row.itemId })}`;
+
 const STATUSES = ["OVERDUE", "DUE_SOON", "CURRENT", "NO_DUE_DATE"];
 function parseDocument(raw) {
   if (!object(raw) || !["PURCHASE", "OPENING_DEBT"].includes(raw.type) || !text(raw.id) || !text(raw.since) || !pesos(raw.amount) || !pesos(raw.balance) || !STATUSES.includes(raw.status)) invalid("una deuda");
@@ -357,11 +390,18 @@ function parsePayment(raw) {
     allocations: Array.isArray(raw.allocations) ? raw.allocations.filter(object).map(part => ({ type: part.type, id: part.id, label: text(part.label) ? part.label : "", amount: text(part.amount) ? part.amount : "0" })) : [],
     reversal: object(raw.reversal) ? { reason: text(raw.reversal.reason) ? raw.reversal.reason : "", date: text(raw.reversal.date) ? raw.reversal.date : null } : null };
 }
+/** An opening debt. An API before F2c-5 does not send voidedAt: then «Anular deuda inicial» is not offered. */
+function parseOpeningDebt(raw) {
+  if (!object(raw) || !text(raw.id) || !pesos(raw.amount)) invalid("una deuda inicial");
+  const active = raw.status !== "VOIDED";
+  return { id: raw.id, amount: raw.amount, note: text(raw.note) ? raw.note : null, applied: active && pesos(raw.balance) ? (BigInt(raw.amount) - BigInt(raw.balance)).toString() : "0", canVoid: active && Object.hasOwn(raw, "voidedAt"),
+    voided: active ? null : { date: dayOf(raw.voidedAt), reason: text(raw.voidReason) ? raw.voidReason : "" } };
+}
 /** GET /suppliers/:id/payables: what is owed to one supplier and its movements. */
 export function parseSupplierPayables(value) {
   const r = resultOf(value);
   if (!pesos(r.debt) || !Array.isArray(r.documents) || !Array.isArray(r.movements) || !Array.isArray(r.payments)) invalid("la cuenta del proveedor");
-  return { supplier: parseOwedSupplier(r.supplier), debt: r.debt, overdue: pesos(r.overdue) ? r.overdue : "0", documents: r.documents.map(parseDocument), payments: r.payments.map(parsePayment),
+  return { supplier: parseOwedSupplier(r.supplier), debt: r.debt, overdue: pesos(r.overdue) ? r.overdue : "0", documents: r.documents.map(parseDocument), payments: r.payments.map(parsePayment), openingDebts: Array.isArray(r.openingDebts) ? r.openingDebts.map(parseOpeningDebt) : [],
     movements: r.movements.map(row => {
       if (!object(row) || !Object.hasOwn(MOVEMENT_TEXT, row.kind) || !text(row.id) || !text(row.date) || !text(row.amount) || !/^-?\d+$/.test(row.amount) || !pesos(row.balance)) invalid("un movimiento");
       return { kind: row.kind, id: row.id, date: row.date, label: text(row.label) ? row.label : "", amount: row.amount, balance: row.balance };
@@ -415,9 +455,12 @@ const TITLES = {
   PAYMENT_EXCEEDS_TOTAL: "Pagaste más que el total", CREDIT_AMOUNT_MISMATCH: "El total cambió", INVALID_DUE_DATE: "Vencimiento no válido",
   INVALID_DEBT_INPUT: "Revisa los datos", INVALID_REVERSAL_INPUT: "Revisa el motivo", INVALID_PAYMENT_DATE: "Fecha no válida", PAYMENT_NOT_FOUND: "Abono no encontrado", OPENING_DEBT_NOT_FOUND: "Deuda no encontrada",
   PAYMENT_EXCEEDS_DEBT: "El abono supera lo que debes", NO_OPEN_DEBT: "No hay nada que abonar", BALANCE_CHANGED: "Lo que debes cambió", ALREADY_REVERSED: "Ese abono ya se revirtió", PAYMENT_NOT_REVERSIBLE: "Ese movimiento no se revierte",
+  INVALID_VOID_INPUT: "Revisa el motivo", PURCHASE_ALREADY_VOIDED: "Esa compra ya estaba anulada", PURCHASE_HAS_PAYMENTS: "La compra tiene abonos", PURCHASE_STOCK_GONE: "Ya no tienes todo lo que entró",
+  VOID_PREVIEW_CHANGED: "Algo cambió desde que la revisaste", OPENING_DEBT_ALREADY_VOIDED: "Esa deuda ya estaba anulada", OPENING_DEBT_HAS_PAYMENTS: "La deuda tiene abonos",
 };
 const ACTIONS = { SUPPLIER_INACTIVE: "reactivate", TOTAL_CHANGED: "confirmTotal", VERSION_CONFLICT: "reload", IDEMPOTENCY_CONFLICT: "list", INVALID_SUPPLIER_TRANSITION: "reload", SUPPLIER_DUPLICATE: "useExisting",
-  CREDIT_AMOUNT_MISMATCH: "confirmTotal", NO_OPEN_DEBT: "reload", BALANCE_CHANGED: "reload", ALREADY_REVERSED: "reload", PAYMENT_NOT_REVERSIBLE: "reload", PAYMENT_NOT_FOUND: "reload", OPENING_DEBT_NOT_FOUND: "reload" };
+  CREDIT_AMOUNT_MISMATCH: "confirmTotal", NO_OPEN_DEBT: "reload", BALANCE_CHANGED: "reload", ALREADY_REVERSED: "reload", PAYMENT_NOT_REVERSIBLE: "reload", PAYMENT_NOT_FOUND: "reload", OPENING_DEBT_NOT_FOUND: "reload",
+  PURCHASE_ALREADY_VOIDED: "reload", PURCHASE_HAS_PAYMENTS: "reload", PURCHASE_STOCK_GONE: "reload", VOID_PREVIEW_CHANGED: "reload", OPENING_DEBT_ALREADY_VOIDED: "reload", OPENING_DEBT_HAS_PAYMENTS: "reload" };
 /**
  * A failure of Compras: { title, detail, action, code, details }. `detail` is the server's sentence when it sends one for a known code
  * (never a raw code); without connection or with a 5xx, «Reintentar» resends the same operation.

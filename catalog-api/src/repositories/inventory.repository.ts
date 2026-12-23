@@ -124,7 +124,9 @@ export async function inventoryHistory(userId: string, itemId: string, page: num
     return {
       // I-4: the loss of a write-off is BigInt in the database; money travels as a decimal string.
       movements: (await tx.inventoryMovement.findMany({ where: { itemId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 24, take: 24 }))
-        .map(movement => ({ ...movement, lossUnitCost: movement.lossUnitCost?.toString() ?? null, lossTotal: movement.lossTotal?.toString() ?? null })),
+        .map(movement => ({ ...movement, lossUnitCost: movement.lossUnitCost?.toString() ?? null, lossTotal: movement.lossTotal?.toString() ?? null,
+          // F2c-5: also the cost of a purchase; as a BigInt it broke the answer of every variant with one (F2c-2 to F2c-4).
+          unitCost: movement.unitCost?.toString() ?? null, costTotal: movement.costTotal?.toString() ?? null })),
       total: await tx.inventoryMovement.count({ where: { itemId } }), page,
     };
   }, { isolationLevel: "RepeatableRead" });

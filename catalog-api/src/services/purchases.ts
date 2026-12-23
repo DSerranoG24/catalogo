@@ -48,3 +48,51 @@ export const purchaseLabel = (number: number) => `CP-${String(number).padStart(4
 /** A supplier's name as it is kept (trimmed, single spaces) and its key: the same rule as the categories of Gastos. */
 export const supplierName = (name: string) => name.normalize("NFC").trim().replace(/\s+/g, " ");
 export const supplierKey = (name: string) => supplierName(name).toLowerCase();
+
+/**
+ * F2c-5 (contract 6.5 and 19): the cost of a variant when a purchase is voided. `stock` and `cost` are the ones of this moment (S and C);
+ * `line`, what the purchase line stored when it entered. In order:
+ * - RESTORED: nothing of the purchase's stock stays (S = q), or the variant is exactly as the purchase left it: the cost of before the
+ *   purchase comes back as it was (null: with no cost). The formula alone would drift one peso or more with the rounding of the average.
+ * - KEPT_BLANK: the cost is blank today, so there is no average to undo and it stays blank (decision of the owner).
+ * - KEPT_NEGATIVE: the formula would go below 0 (another cost was written after): the current cost stays and the panel tells it.
+ * - AVERAGED: round((S × C − T) / (S − q)).
+ * The caller checks S >= q first.
+ */
+export type VoidOutcome = "RESTORED" | "KEPT_BLANK" | "KEPT_NEGATIVE" | "AVERAGED";
+export function undoAverage(stock: bigint, cost: bigint | null, line: { quantity: bigint; landed: bigint; stockBefore: bigint; costBefore: bigint | null; costAfter: bigint }): { cost: bigint | null; outcome: VoidOutcome } {
+  const left = stock - line.quantity;
+  if (line.quantity <= 0n || left < 0n) throw new RangeError("undoAverage: quantity > 0 and stock >= quantity");
+  if (left === 0n || (left === line.stockBefore && cost === line.costAfter)) return { cost: line.costBefore, outcome: "RESTORED" };
+  if (cost === null) return { cost: null, outcome: "KEPT_BLANK" };
+  const value = stock * cost - line.landed;
+  return value < 0n ? { cost, outcome: "KEPT_NEGATIVE" } : { cost: roundHalfUp(value, left), outcome: "AVERAGED" };
+}
+
+/** From which buckets the units of a voided line leave: the available ones first, then the damaged and then those at the supplier. */
+export function voidExits(quantity: number, landed: bigint, buckets: { AVAILABLE: number; DAMAGED: number; AT_SUPPLIER: number }) {
+  let units = quantity, value = landed;
+  const exits: { bucket: "AVAILABLE" | "DAMAGED" | "AT_SUPPLIER"; quantity: number; costTotal: bigint }[] = [];
+  for (const bucket of ["AVAILABLE", "DAMAGED", "AT_SUPPLIER"] as const) {
+    const taken = Math.min(units, buckets[bucket]);
+    if (!taken) continue;
+    // The last exit takes the rest, so the costs of the exits add up to the line.
+    const costTotal = taken === units ? value : (landed * BigInt(taken)) / BigInt(quantity);
+    exits.push({ bucket, quantity: taken, costTotal });
+    units -= taken; value -= costTotal;
+  }
+  if (units) throw new RangeError("voidExits: not enough units");
+  return exits;
+}
+
+const UNIT_STATE: Record<string, string> = { RESERVED: "está apartado", SOLD: "ya se vendió", DAMAGED: "está averiado", IN_REPAIR: "está en reparación", AT_SUPPLIER: "está donde el proveedor",
+  IN_SERVICE: "está en el taller", WRITTEN_OFF: "se dio de baja" };
+/** Why a line cannot leave the inventory (decision 1A), as the owner reads it. `sold`: the units sold since the purchase, less the returned ones. */
+export function goneMessage(line: { name: string; quantity: number; missing: number; sold: number; units: { imei1: string; status: string }[] }) {
+  if (line.units.length) {
+    const shown = line.units.slice(0, 3).map(unit => `el ${unit.imei1} ${UNIT_STATE[unit.status] ?? "ya no está disponible"}`).join("; ");
+    return `${line.name}: ${shown}${line.units.length > 3 ? ` y ${line.units.length - 3} más` : ""}.`;
+  }
+  const of = line.quantity === 1 ? `la unidad de ${line.name}` : `${line.missing} de las ${line.quantity} unidades de ${line.name}`;
+  return line.sold >= line.missing ? `Ya vendiste ${of}.` : `Ya no ${line.missing === 1 ? "está" : "están"} en existencias ${of}.`;
+}

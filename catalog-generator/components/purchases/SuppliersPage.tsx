@@ -50,7 +50,7 @@ export default function SuppliersPage() {
   const close = () => router.replace(pathname, { scroll: false });
 
   return <main className="vy-theme mx-auto w-full max-w-6xl space-y-6 px-5 pb-28 pt-6 sm:px-8 lg:pb-8 lg:pt-4">
-    <PurchasesHeader current="suppliers" title="Proveedores" subtitle="A quién le compras la mercancía" action={<NewPurchaseLink className="hidden lg:inline-flex" />} />
+    <PurchasesHeader current="suppliers" title="Proveedores" subtitle="A quién le compras la mercancía" action={<NewPurchaseLink className="max-lg:hidden" />} />
     <p role="status" data-suppliers-message className="text-sm font-medium text-[#067647] empty:hidden">{message}</p>
 
     <div className="flex flex-wrap items-center gap-3">
@@ -156,7 +156,7 @@ function SupplierDetail({ supplierId, onChanged }: { supplierId: string; onChang
         : !purchases.items.length ? <p className="text-sm text-[var(--vy-text-muted)]">Aún no le has registrado compras.</p>
         : <ul className="divide-y divide-[var(--vy-border)] rounded-xl border border-[var(--vy-border)]">{purchases.items.map(p => <li key={p.id}>
           <Link href={`/dashboard/compras?compra=${p.id}`} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 hover:bg-[var(--vy-surface-soft)] ${focus}`}>
-            <span><span className="font-semibold">{p.label}</span> <span className="text-sm text-[var(--vy-text-muted)]">· {formatDay(p.purchasedOn)}</span></span><span className="font-semibold">{formatCop(p.total)}</span></Link></li>)}</ul>}
+            <span><span className="font-semibold">{p.label}</span> <span className="text-sm text-[var(--vy-text-muted)]">· {formatDay(p.purchasedOn)}</span>{p.status === "VOIDED" && <span className="ml-2 rounded-full bg-[#FDECEA] px-2 py-0.5 text-xs font-semibold text-[#B42318]">Anulada</span>}</span><span className={`font-semibold ${p.status === "VOIDED" ? "text-[var(--vy-text-subtle)] line-through" : ""}`}>{formatCop(p.total)}</span></Link></li>)}</ul>}
       {purchases?.hasMore && <Link href={`/dashboard/compras?proveedor=${supplier.id}`} className="text-sm font-semibold text-[var(--vy-blue-600)] underline">Ver todas sus compras</Link>}
     </section>
   </div>;

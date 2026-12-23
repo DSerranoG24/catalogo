@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está en la rama `f2c-5`, **sin publicar** (23/12/2026): [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -276,6 +276,8 @@ Comprobaciones previas:
 
 `supplier_items` no cambia. El último costo se deriva otra vez y salta a la compra anterior.
 
+Cómo quedó al implementarse, con los casos que esta regla no cubría: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales).
+
 ### 6.6 Abonos
 - Por defecto se aplica a la deuda más antigua de ese proveedor: vencimiento ascendente, luego `purchasedOn` y luego número, igual que Cartera. Se puede elegir una compra o una deuda inicial.
 - **Un abono mayor que la deuda se rechaza:** `PAYMENT_EXCEEDS_DEBT`, con la deuda en la respuesta, igual que `RECEIPT_EXCEEDS_DEBT` en Cartera. No hay saldo a favor con proveedores en v1. Con `expectedDebt` distinto de la deuda real → `BALANCE_CHANGED`.
@@ -436,7 +438,7 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | **F2c-2b: entradas que promedian** | `unitCost` en las entradas que ya existen (deuda del 09/12) y el promedio en la importación de Excel y las entradas manuales (2A), con la función de F2c-2. | No |
 | **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
-| **F2c-5: anular una compra** | Anulación según la pregunta 1, con «Anular y copiar en una nueva». | No |
+| **F2c-5: anular una compra** | Anulación según la pregunta 1 (1A), con vista previa, y anular una deuda inicial. Hecha: sección 19. «Anular y copiar en una nueva» quedó fuera del alcance de esta fase. | No |
 | **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio. Aviso en Gastos con enlace. Elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
 | **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
 
@@ -514,7 +516,7 @@ Migración `20261222100000_purchases`, aplicada en producción por el dueño y p
 **Lo que decidió la implementación:**
 
 - **Numeración:** `max(number) + 1` de la cuenta, bajo el bloqueo de la cuenta, con `(ownerId, number)` único. No hay tabla de contadores.
-- **La salida de una anulación sale de cualquier cubo**, porque la opción 1A cuenta los tres (C8). F2c-5 decide de cuál.
+- **La salida de una anulación sale de cualquier cubo**, porque la opción 1A cuenta los tres (C8). F2c-5 toma primero lo disponible, después lo averiado y después lo que está donde el proveedor (sección 19).
 - **Una deuda inicial tampoco se anula con pagos netos**, como la compra: primero se revierten sus abonos.
 - **Proveedor ↔ variante se borra con la variante** (`ON DELETE CASCADE`): I-12 permite borrar una variante sin historial, y esa relación no es historia.
 - **La validez de lo que el panel calcula** (el promedio, el reparto del flete, el precio de una variante sin precio) la prueba la API desde F2c-2. La base solo exige que los registros cuadren entre sí.
@@ -742,7 +744,7 @@ El saldo se calcula siempre (4.10): crédito de las compras no anuladas + deudas
 - **Fecha del abono:** hoy o antes. Como en Cartera, no se compara con la fecha de la compra. El reverso lleva la fecha de hoy.
 - **Compra de $0:** no queda nada por deber; la pantalla pide «De contado».
 - **Proveedor inactivo:** no recibe compras, pero sí abonos y deudas iniciales (6.10), y sigue en «Lo que debo» mientras se le deba.
-- **Anular una deuda inicial** llega con la anulación de compras (F2c-5). Mientras tanto, el formulario avisa de que no se puede anular.
+- **Anular una deuda inicial** llegó con la anulación de compras (F2c-5, sección 19).
 - **Cierre de cuenta (9.5):** la vista previa añade `supplierDebts` (total y proveedores). La pantalla lo informa; no pide confirmación ni impide cerrar.
 - **Bloqueos:** los de la sección 8, sin uno nuevo: cuenta → recibo → proveedor → compras → deudas iniciales. Las lecturas no bloquean.
 
@@ -767,6 +769,94 @@ Cada acción usa una sola clave: un doble clic o «Reintentar» no la duplica.
 - `test:payables-postgres` (10 comprobaciones): compra fiada y mixta, deuda inicial, abono parcial y total, abono mayor, doble reverso, proveedor inactivo, idempotencia, otra cuenta, abonos y compras a la vez, cierre de cuenta y huella de B-1.
 - `scripts/verify-purchases-ui.mjs` (12 comprobaciones) y el aviso del cierre en `scripts/verify-sale-detail-ui.mjs`, en `npm test` del panel.
 - `test:payables-browser` (8 comprobaciones), con el panel, la API y PostgreSQL locales a 1440 y 375 px: compra mixta y fiada, «Lo que debo», abonar, revertir, deuda inicial, doble clic, una pantalla atrasada y la API anterior.
+
+## 19. F2c-5: anular compras y deudas iniciales
+
+23/12/2026, rama `f2c-5`, sin migración. Usa las columnas `void*` y los disparadores que F2c-1 dejó listos. Nada se borra.
+
+### 19.1 Rutas
+
+| Ruta | Para qué |
+|---|---|
+| `GET /purchases/:id/void-preview` | Qué pasaría al anular o por qué no se puede. Solo lee. |
+| `POST /purchases/:id/void` | Anula: `operationId`, `requestId`, `expectedVersion`, `reason` (3 a 300) y, opcional, `expectedRevision` (la vista previa que se confirmó). |
+| `POST /suppliers/:id/opening-debts/:debtId/void` | Anula una deuda inicial: `operationId`, `requestId` y `reason`. |
+
+Errores nuevos: `INVALID_VOID_INPUT` (400) y, con 409, `PURCHASE_ALREADY_VOIDED`, `PURCHASE_HAS_PAYMENTS`, `PURCHASE_STOCK_GONE` (con cada línea y su frase en `details.lines`), `VOID_PREVIEW_CHANGED`, `OPENING_DEBT_ALREADY_VOIDED` y `OPENING_DEBT_HAS_PAYMENTS`.
+
+Campos añadidos: `lines[].voided` en el detalle de una compra; `voidedAt` y `voidReason` en las deudas iniciales.
+
+### 19.2 Cuándo se puede (decisión 1A)
+
+1. **Sin abonos netos.** Si los tiene, primero se revierten en la cuenta del proveedor.
+2. **Todo lo que entró sigue en existencias.** Cada variante tiene al menos la cantidad comprada, sumando los tres cubos (C8). Cada equipo sigue `AVAILABLE`.
+3. **O toda la compra, o nada.** Si falla una línea, no se mueve ninguna.
+
+El rechazo dice cuánto falta y de qué: «Ya vendiste 3 de las 10 unidades de X». Dice «vendiste» solo si las ventas desde la compra, menos las devoluciones, cubren lo que falta. Si no, «Ya no están en existencias…». De un equipo dice su IMEI y su estado (vendido, apartado, averiado, en reparación, donde el proveedor, en el taller o dado de baja).
+
+Las unidades iguales no se distinguen: si había 10 cargadores, se compraron 5 y se vendieron 2, quedan 13 y la compra se puede anular.
+
+### 19.3 Qué hace
+
+En una transacción y con los bloqueos de la sección 8 (cuenta → recibo → ventas en borrador → proveedor → compra → artículos → equipos):
+- **Salidas `OUT` de origen `PURCHASE`** con la misma compra y línea. Salen primero las disponibles, después las averiadas y después las que están donde el proveedor. Sus costos suman exactamente el de la línea.
+- **Equipos:** pasan a `WRITTEN_OFF` con el evento `PURCHASE_VOIDED` y una salida por equipo.
+- **Costo:** se deshace como dice 19.4. Los borradores conservan su precio y toman el costo nuevo, como en una compra.
+- **Lo que no cambia:** el precio de venta que se puso en la compra y el vínculo proveedor ↔ variante, que queda sin compras ni costo si esa era la única.
+- **Derivados:** la compra deja de contar en «A quién le compro esto» y en «Lo que debo». Sigue en la lista, marcada «Anulada», con motivo y fecha.
+
+Un proveedor inactivo no impide anular. No se puede deshacer una anulación.
+
+### 19.4 El costo
+
+`S` y `C` son las existencias y el costo de ese momento; `q` y `T`, la cantidad y el costo con flete de la línea. Se aplica el primer caso que corresponda:
+
+| Caso | Costo que queda |
+|---|---|
+| No queda ninguna unidad (`S = q`) | El de antes de la compra |
+| Nada cambió: `S` y `C` son los que dejó la compra | El de antes de la compra, exacto |
+| `C` está en blanco | Sigue en blanco |
+| `S × C − T` es negativo | `C`, y la vista previa lo avisa |
+| Los demás | `redondear((S × C − T) ÷ (S − q))` |
+
+**Ejemplo.** 10 cargadores a $9.000 y una compra de 5 a $9.500: el promedio pasa a $9.167.
+- **Se anula enseguida:** vuelve a $9.000. La fórmula sola daría $9.001, por el redondeo del promedio; por eso existe el segundo caso.
+- **Se venden 2 y se anula:** (13 × 9.167 − 47.500) ÷ 8 = $8.959, no $9.000. La fórmula quita el valor de las 5 a su costo de compra, pero las 2 vendidas salieron al promedio.
+- **Entra otra compra de 5 a $10.000 y se anula la primera:** (20 × 9.375 − 47.500) ÷ 15 = $9.333, lo mismo que si solo hubiera entrado la segunda.
+
+**Decidido por el dueño (23/12/2026):** con el costo en blanco y unidades que quedan, la compra se anula y el costo sigue en blanco.
+
+**Costo en blanco como resultado.** Un producto nuevo no tenía costo antes de la compra, así que vuelve a quedar sin costo. La tabla no admite `voidCostAfter` nulo junto a `voidStockBefore`: se guarda 0 y la API vuelve a calcular el resultado con las columnas inmutables de la línea (`voidedLine`). **No leas `voidCostAfter` directamente**: un 0 puede significar «sin costo». Quitar este rodeo pide una migración.
+
+### 19.5 IMEI de una compra anulada
+
+El equipo dado de baja conserva su IMEI y la base no admite otro igual en la cuenta. **Decidido por el dueño (23/12/2026):** se anula igual y la pantalla avisa antes de confirmar de que esos IMEI no se podrán volver a registrar. **Pendiente, en una fase aparte con migración:** liberar los IMEI de una compra anulada.
+
+### 19.6 Deuda inicial
+
+Se anula entera, con motivo, mientras no tenga abonos netos. Sale de «Lo que debo» y queda en los movimientos, tachada, con su motivo y su fecha. Para corregir un monto, se anula y se registra otra.
+
+### 19.7 Pantallas
+
+- **Detalle de la compra:** «Anular compra» abre la vista previa: unidades que salen y costo antes y después por línea, el pago que deja de contar, lo que se deja de deber y el aviso de los IMEI. Si no se puede, dice por qué, no muestra el botón y enlaza a la cuenta del proveedor o a la ficha.
+- Si las existencias o el costo cambiaron desde la vista previa, el servidor lo rechaza (`VOID_PREVIEW_CHANGED`) y se revisa otra vez.
+- **Lista de compras:** filtro «Anuladas». Una anulada no suma en el total de la lista.
+- **Cuenta del proveedor:** «Anular deuda inicial» en su movimiento.
+- **Arreglo:** en el teléfono, «Nueva compra» salía dos veces en Compras y Proveedores (tres con la lista vacía). Ahora sale una.
+- **Arreglo de un fallo publicado (F2c-2 a F2c-4):** «Movimientos» de la ficha no cargaba (500) en una variante con compras, porque `GET /inventory/items/:id/movements` devolvía `unitCost` y `costTotal` como `BigInt`. Ahora van como texto. El rechazo de una anulación lleva a esa ficha.
+
+### 19.8 Compatibilidad
+
+- **Panel publicado con la API nueva:** todo es aditivo. Ya mostraba «Compra anulada», sin motivo ni fecha.
+- **Panel nuevo con la API publicada:** «Anular compra» dice que aún no está disponible y «Anular deuda inicial» no se ofrece. Lo demás funciona.
+- **Volver atrás:** lo anulado sigue anulado y bien contado: la API de F2c-4 ya excluye lo anulado de los saldos y de «A quién le compro esto».
+
+### 19.9 Pruebas
+
+- Unitarias ([purchases.test.ts](../catalog-api/src/services/purchases.test.ts)): el costo, las salidas por cubo y las frases del rechazo.
+- `test:purchase-void-postgres` (13 comprobaciones): compra intacta, producto nuevo, los cuatro casos del costo, los tres cubos, unidades vendidas, equipos, abonos, vista previa vieja, idempotencia, borradores, anular a la vez que se vende, deuda inicial, otra cuenta y huella de B-1.
+- `scripts/verify-purchases-ui.mjs` (13 comprobaciones), en `npm test` del panel.
+- `test:purchase-void-browser` (8 comprobaciones), con la pila real a 1440 y 375 px.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

@@ -98,3 +98,8 @@ export const supplierPaymentSchema = z.object({ ...keys, amount: debtAmount, met
   .refine(value => value.purchaseId === undefined || value.openingDebtId === undefined, { message: "Elige una compra o una deuda inicial, no las dos", path: ["openingDebtId"] });
 export const supplierPaymentReversalSchema = z.object({ ...keys, reason: z.string().trim().min(3).max(300) }).strict();
 export const payablesListSchema = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
+
+// ---- F2c-5: voiding (contract 6.5 and 19). expectedRevision: the preview that the owner confirmed (its stock and costs). ----
+const voidReason = z.string().trim().min(3).max(300);
+export const voidPurchaseSchema = z.object({ ...keys, expectedVersion: z.number().int().min(1), reason: voidReason, expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
+export const voidOpeningDebtSchema = z.object({ ...keys, reason: voidReason }).strict();

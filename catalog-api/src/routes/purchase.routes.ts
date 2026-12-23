@@ -54,10 +54,18 @@ export const PURCHASE_ERRORS: Record<string, [number, string]> = {
   BALANCE_CHANGED: [409, "La deuda cambió mientras registrabas el abono. Revisa las cifras y vuelve a intentarlo."],
   ALREADY_REVERSED: [409, "Ese abono ya se había revertido. Recarga para verlo."],
   PAYMENT_NOT_REVERSIBLE: [409, "Un reverso no se revierte. Si hace falta, registra el abono de nuevo."],
+  // F2c-5: voiding.
+  INVALID_VOID_INPUT: [400, "Escribe el motivo de la anulación (3 a 300 caracteres)."],
+  PURCHASE_ALREADY_VOIDED: [409, "Esa compra ya estaba anulada. Recarga para verla."],
+  PURCHASE_HAS_PAYMENTS: [409, "Esta compra tiene abonos. Para anularla, primero revierte esos abonos en la cuenta del proveedor."],
+  PURCHASE_STOCK_GONE: [409, "No se puede anular: ya no tienes todo lo que entró con esta compra. Ajusta el stock o edita el costo en la ficha del producto."],
+  VOID_PREVIEW_CHANGED: [409, "Las existencias o el costo cambiaron desde que revisaste la anulación. Revísala otra vez."],
+  OPENING_DEBT_ALREADY_VOIDED: [409, "Esa deuda inicial ya estaba anulada. Recarga para verla."],
+  OPENING_DEBT_HAS_PAYMENTS: [409, "Esta deuda inicial tiene abonos. Para anularla, primero revierte esos abonos."],
   IDEMPOTENCY_CONFLICT: [409, "Esta operación ya se registró con otros datos. Recarga antes de repetirla."],
 };
 /** The rules that the database also checks: if one ever answers first, its code (never its text) maps to the same message. */
-const DATABASE_RULES = ["SUPPLIER_INACTIVE", "INVALID_PURCHASE_DATE", "VARIANT_ARCHIVED", "INVALID_PAYMENT_DATE"];
+const DATABASE_RULES = ["SUPPLIER_INACTIVE", "INVALID_PURCHASE_DATE", "VARIANT_ARCHIVED", "INVALID_PAYMENT_DATE", "PURCHASE_HAS_PAYMENTS"];
 
 const id = (req: AuthenticatedRequest) => String(req.params.id);
 
@@ -71,7 +79,7 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
     const started = Date.now();
     const answer = (status: number, code: string, details?: Record<string, unknown>) => res.status(status).json({ error: code, message: PURCHASE_ERRORS[code]![1], ...(details ? { details } : {}) });
     try {
-      for (const key of ["id", "paymentId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
+      for (const key of ["id", "paymentId", "debtId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
       const result = await work(req.user.id, req);
       const created = typeof result === "object" && result !== null && (result as { idempotent?: unknown }).idempotent === false;
       return res.status(created && req.method === "POST" ? 201 : 200).json({ result });
@@ -104,9 +112,12 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
   router.post("/suppliers/:id/opening-debts", authentication, body, route((owner, req) => payables.createOpeningDebt(owner, id(req), req.body), "INVALID_DEBT_INPUT"));
   router.post("/suppliers/:id/payments", authentication, body, route((owner, req) => payables.pay(owner, id(req), req.body), "INVALID_DEBT_INPUT"));
   router.post("/suppliers/:id/payments/:paymentId/reverse", authentication, body, route((owner, req) => payables.reverse(owner, id(req), String(req.params.paymentId), req.body), "INVALID_REVERSAL_INPUT"));
+  router.post("/suppliers/:id/opening-debts/:debtId/void", authentication, body, route((owner, req) => payables.voidOpeningDebt(owner, id(req), String(req.params.debtId), req.body), "INVALID_VOID_INPUT"));
   router.get("/purchases", authentication, route((owner, req) => repository.listPurchases(owner, req.query), "INVALID_PURCHASE_QUERY"));
   router.post("/purchases", authentication, body, route((owner, req) => repository.registerPurchase(owner, req.body)));
   router.get("/purchases/:id", authentication, route((owner, req) => repository.getPurchase(owner, id(req))));
+  router.get("/purchases/:id/void-preview", authentication, route((owner, req) => repository.voidPreview(owner, id(req))));
+  router.post("/purchases/:id/void", authentication, body, route((owner, req) => repository.voidPurchase(owner, id(req), req.body), "INVALID_VOID_INPUT"));
   router.get("/inventory/variants/:id/suppliers", authentication, route((owner, req) => repository.variantSuppliers(owner, id(req))));
   return router;
 }

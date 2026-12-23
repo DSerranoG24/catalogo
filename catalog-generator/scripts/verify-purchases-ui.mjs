@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { averageBase, averageCost, bodyForTotal, debtAfter, describePurchaseFailure, movementRows, parsePayables, parseSupplierPayables, payablesUnavailable, payableStatusLabel, reversalReasonError, serverDebt, splitPayment, validateOpeningDebt, validatePayment, failedItems, lastWith, parsePesos, parsePurchaseDetail, parsePurchaseList, parseQuantity, parseSupplierList, parseSupplierReply,
+import { averageBase, averageCost, bodyForTotal, debtAfter, describePurchaseFailure, fichaPath, movementRows, parsePayables, parseVoidPreview, voidCostNote, parseSupplierPayables, payablesUnavailable, payableStatusLabel, reversalReasonError, serverDebt, splitPayment, validateOpeningDebt, validatePayment, failedItems, lastWith, parsePesos, parsePurchaseDetail, parsePurchaseList, parseQuantity, parseSupplierList, parseSupplierReply,
   parseVariantSearch, parseVariantSuppliers, PAYMENT_MODES, periodRange, purchaseLabel, purchasePreview, roundHalfUp, serverTotal, shareFreight, unitCosts, validatePurchase, validateSupplier } from "../lib/purchases-ui.mjs";
 
 // Compras F2c-3: the summary repeats the server's arithmetic (docs/purchases-contract.md, 6.1 to 6.3) with the examples of the contract.
@@ -184,6 +184,25 @@ check("Lo que debo: the list, the account, the movements from the newest, and an
   const fail = (code, details) => describePurchaseFailure({ status: 409, code, details: { error: code, message: "El abono es mayor que lo que debes.", details } });
   assert.equal(serverDebt(fail("PAYMENT_EXCEEDS_DEBT", { debt: "5000" })), "5000");
   assert.deepEqual([fail("BALANCE_CHANGED").action, fail("ALREADY_REVERSED").action, fail("CREDIT_AMOUNT_MISMATCH").action], ["reload", "reload", "confirmTotal"]);
+});
+
+check("Anular (F2c-5): the preview, its notes, the ficha, the detail of a voided purchase and the opening debts", () => {
+  const raw = (extra = {}) => ({ result: { purchaseId: id(5), label: "CP-0001", version: 1, revision: "a".repeat(64), status: "REGISTERED", canVoid: true, supplier: { id: id(9), name: "Sur" }, paidAmount: "47500", creditAmount: "0", appliedPayments: "0", blockers: [],
+    lines: [{ itemId: id(1), itemName: "Cargador", quantity: 5, stockBefore: 15, stockAfter: 10, costBefore: "9167", costAfter: "9000", outcome: "RESTORED", units: [] }], ...extra } });
+  const preview = parseVoidPreview(raw()); assert.deepEqual([preview.canVoid, preview.lines[0].stockAfter, preview.lines[0].costAfter, preview.revision.length], [true, 10, "9000", 64]);
+  const blocked = parseVoidPreview(raw({ canVoid: false, blockers: [{ itemId: id(1), productId: id(11), itemName: "Cargador", message: "Ya vendiste 3 de las 10 unidades de Cargador." }], lines: [{ itemId: id(1), quantity: 10, stockBefore: 7, stockAfter: null, outcome: null }] }));
+  assert.deepEqual([blocked.blockers[0].message, blocked.lines[0].stockAfter], ["Ya vendiste 3 de las 10 unidades de Cargador.", null]);
+  assert.throws(() => parseVoidPreview(raw({ revision: undefined }))); assert.throws(() => parseVoidPreview(raw({ lines: [{ itemId: id(1), quantity: 1, stockBefore: 1 }] })), "a preview that can be confirmed brings its result");
+  assert.equal(voidCostNote({ outcome: "RESTORED", costAfter: "9000" }), null); for (const [outcome, costAfter, says] of [["RESTORED", null, /sin costo/], ["KEPT_BLANK", null, /seguirá sin costo/], ["KEPT_NEGATIVE", "1000", /se queda como está/], ["AVERAGED", "8959", /se recalcula/]]) assert.match(voidCostNote({ outcome, costAfter }), says);
+  assert.equal(fichaPath({ productId: "p", itemId: "v", part: true }), "/dashboard/inventario/repuestos?producto=p&variante=v");
+  const line = { itemId: id(1), quantity: 1, unitCost: "1", landedTotal: "1", voided: { stockBefore: 1, stockAfter: 0, costBefore: "1", costAfter: null } }, detail = extra => parsePurchaseDetail({ result: { id: id(5), number: 1, total: "1", supplier: { id: id(9), name: "Sur" }, purchasedOn: today, lines: [line], ...extra } }).purchase;
+  const voided = detail({ status: "VOIDED", voidedAt: "2026-12-23T03:00:00.000Z", voidReason: "repetida" }); assert.deepEqual([voided.voidedOn, voided.voidReason, voided.lines[0].voided], ["2026-12-22", "repetida", { stockAfter: 0, costBefore: "1", costAfter: null }], "the day of Bogotá");
+  assert.deepEqual([detail({ status: "REGISTERED" }).voidedOn, detail({ lines: [{ ...line, voided: undefined }] }).lines[0].voided], [null, null]);
+  const debt = extra => ({ id: id(6), amount: "40000", balance: "30000", status: "ACTIVE", note: "cuaderno", ...extra }), move = (kind, n, amount, balance) => ({ kind, id: id(n), date: today, label: "CP-0001", amount, balance });
+  const account = openingDebts => parseSupplierPayables({ result: { supplier: { id: id(9), name: "Sur" }, debt: "0", documents: [], payments: [], openingDebts, movements: [move("PURCHASE", 5, "10", "10"), move("PURCHASE_VOIDED", 5, "-10", "0"), move("OPENING_DEBT", 6, "40000", "40000")] } });
+  assert.deepEqual([account([debt({ voidedAt: null })]).openingDebts[0].applied, account([debt({ voidedAt: null })]).openingDebts[0].canVoid, account([debt()]).openingDebts[0].canVoid, account(undefined).openingDebts], ["10000", true, false, []], "an API before F2c-5 does not offer it");
+  assert.deepEqual(movementRows(account([debt({ status: "VOIDED", balance: "0", voidedAt: "2026-12-22T15:00:00.000Z", voidReason: "un cero de más" })])).map(row => [row.kind, row.reversed, row.debt?.voided?.reason ?? null]), [["OPENING_DEBT", true, "un cero de más"], ["PURCHASE_VOIDED", false, null], ["PURCHASE", true, null]]);
+  for (const code of ["PURCHASE_HAS_PAYMENTS", "PURCHASE_STOCK_GONE", "VOID_PREVIEW_CHANGED", "PURCHASE_ALREADY_VOIDED", "OPENING_DEBT_HAS_PAYMENTS"]) assert.equal(describePurchaseFailure({ status: 409, code, details: {} }).action, "reload", code);
 });
 
 console.log(passed.map(name => `PASS ${name}`).join("\n"));

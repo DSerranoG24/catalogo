@@ -13,9 +13,10 @@ const TABS = [
 
 export const primaryButton = `inline-flex min-h-12 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[var(--vy-blue-600)] px-5 font-semibold text-white shadow-[0_14px_28px_-14px_rgba(4,80,229,0.9)] transition hover:bg-[var(--vy-blue-700)] disabled:opacity-60 ${focus}`;
 export const secondaryButton = `inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[var(--vy-border)] bg-white px-4 font-semibold text-[var(--vy-text)] hover:bg-[var(--vy-surface-soft)] disabled:opacity-60 ${focus}`;
+export const dangerButton = `inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#B42318] px-5 font-semibold text-white hover:bg-[#912018] disabled:opacity-60 ${focus}`;
 export const card = "min-w-0 rounded-2xl border border-[var(--vy-border)] bg-white p-5 shadow-[0_10px_30px_-24px_rgba(1,28,79,0.5)]";
 
-/** «Nueva compra» from any tab of Compras. */
+/** «Nueva compra» from any tab of Compras. On the phone Compras and Proveedores have it floating: the one of the header takes max-lg:hidden (a plain `hidden` loses to the button's inline-flex). */
 export function NewPurchaseLink({ className = "" }: { className?: string }) {
   return <Link href="/dashboard/compras/nueva" data-new-purchase className={`${primaryButton} ${className}`}><Plus aria-hidden="true" className="size-5" />Nueva compra</Link>;
 }

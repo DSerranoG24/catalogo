@@ -4,13 +4,14 @@ import { prisma } from "../config/prisma";
 import { fail, lockSupplier, purchaseCommandHash, PurchaseError, purchaseTransactions, type SupplierRow, type Tx } from "./purchase-core";
 import { purchaseBalances } from "./payables.repository";
 import { identifierTaken, insertUnit } from "./inventory-units";
+import { phonesInShop, voidedLine, voidPreview, voidPurchase } from "./purchase-void";
 import { refText } from "../services/receipt-ref";
 import { isAllowedExpenseDate, toDbDate, fromDbDate } from "../services/expense-dates";
 import { repeatedIdentifier } from "../services/inventory-units";
 import { averageCost, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, unitCosts } from "../services/purchases";
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
 import {
-  createSupplierSchema, purchaseListSchema, PURCHASE_AMOUNT_MAX, registerPurchaseSchema, supplierListSchema, supplierStateSchema, updateSupplierSchema,
+  createSupplierSchema, purchaseListSchema, PURCHASE_AMOUNT_MAX, registerPurchaseSchema, supplierListSchema, supplierStateSchema, updateSupplierSchema, voidPurchaseSchema,
 } from "../schemas/purchase.schema";
 import type { z } from "zod";
 
@@ -73,6 +74,7 @@ export function makePurchaseRepository(database = prisma) {
         id: line.id, position: line.position, itemId: line.itemId, itemName: line.itemNameSnapshot, sku: line.skuSnapshot, quantity: line.quantity,
         unitCost: line.unitCost, lineValue: line.lineValue, freightShare: line.freightShare, landedTotal: line.landedTotal, landedUnitCost: roundHalfUp(line.landedTotal, BigInt(line.quantity)),
         stockBefore: line.stockBefore, costBefore: line.costBefore, costAfter: line.costAfter, newSalePrice: line.newSalePrice,
+        /** F2c-5: what voiding the purchase did to this line; null while it is registered. */ voided: voidedLine(line),
         units: line.units.map(row => ({ unitId: row.unitId, position: row.position, landedUnitCost: row.landedUnitCost, imei1: row.unit.imei1, imei2: row.unit.imei2, serial: row.unit.serial, status: row.unit.status })),
       })),
     };
@@ -201,9 +203,7 @@ export function makePurchaseRepository(database = prisma) {
 
         // Contract 6.1: for a UNIT variant, the base of the average counts its phones still in the shop (reserved ones too), read before the new ones.
         const phoneIds = input.lines.filter(line => items.get(line.itemId)!.product.kind === "UNIT").map(line => line.itemId);
-        const phones = new Map(phoneIds.length ? (await tx.$queryRaw<{ itemId: string; n: number }[]>(Prisma.sql`
-          SELECT "itemId", count(*)::int AS n FROM inventory_units WHERE "ownerId" = ${ownerId} AND "itemId" IN (${Prisma.join(phoneIds)})
-             AND status IN ('AVAILABLE', 'RESERVED', 'DAMAGED', 'IN_REPAIR', 'AT_SUPPLIER') GROUP BY "itemId"`)).map(row => [row.itemId, row.n]) : []);
+        const phones = await phonesInShop(tx, ownerId, phoneIds);
         for (const [position, line] of input.lines.entries()) {
           const item = items.get(line.itemId)!, row = stock.get(line.itemId)!, quantity = BigInt(line.quantity);
           const landed = values[position]! + shares[position]!;
@@ -244,6 +244,16 @@ export function makePurchaseRepository(database = prisma) {
           }
           await tx.$executeRaw`INSERT INTO supplier_items ("ownerId", "supplierId", "itemId", source) VALUES (${ownerId}, ${supplier.id}, ${item.id}, 'PURCHASE') ON CONFLICT DO NOTHING`;
         }
+        return { purchase: await purchaseDetail(tx, ownerId, id) };
+      }, purchaseRef, async (tx, ref) => ({ purchase: await purchaseDetail(tx, ownerId, refText(ref as never, "purchaseId")) }));
+    },
+
+    /** F2c-5 (contract 6.5 and 19): what voiding would do and, if it cannot be, why; and the void itself, once, whole and with a reason. */
+    voidPreview: (ownerId: string, id: string) => read(ownerId, tx => voidPreview(tx, ownerId, id)),
+    voidPurchase(ownerId: string, id: string, raw: unknown) {
+      const input = voidPurchaseSchema.parse(raw);
+      return mutation(ownerId, input, "PURCHASE_VOID", id, {}, async tx => {
+        await voidPurchase(tx, ownerId, id, input);
         return { purchase: await purchaseDetail(tx, ownerId, id) };
       }, purchaseRef, async (tx, ref) => ({ purchase: await purchaseDetail(tx, ownerId, refText(ref as never, "purchaseId")) }));
     },

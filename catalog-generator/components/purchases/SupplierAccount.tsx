@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowUpRight, FilePlus2, HandCoins, Undo2 } from "lucide-react";
+import { ArrowDownLeft, Ban, ArrowUpRight, FilePlus2, HandCoins, Undo2 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, focusRing as focus, panelSelect } from "@/components/expenses/Sheet";
 import { Input } from "@/components/ui/Input";
 import { bogotaToday, debtAfter, describePurchaseFailure, documentKey, DUE_DATE_MAX, formatCop, formatDay, movementRows, parseSupplierPayables, payablesUnavailable, payableStatusLabel, PAYMENT_LABELS, PAYMENT_METHODS,
-  reversalReasonError, serverDebt, validateOpeningDebt, validatePayment, type PayableDocument, type PaymentForm, type PurchaseFailure, type SupplierPayables, type SupplierPayment } from "@/lib/purchases-ui.mjs";
-import { primaryButton, secondaryButton } from "./PurchasesHeader";
+  reversalReasonError, serverDebt, validateOpeningDebt, validatePayment, type OpeningDebt, type PayableDocument, type PaymentForm, type PurchaseFailure, type SupplierPayables, type SupplierPayment } from "@/lib/purchases-ui.mjs";
+import { dangerButton, primaryButton, secondaryButton } from "./PurchasesHeader";
 import { PurchaseNotice, usePurchaseCommand } from "./shared";
 
 const TONES: Record<PayableDocument["status"], string> = { OVERDUE: "bg-[#FEF3F2] text-[#B42318]", DUE_SOON: "bg-[#FFF6ED] text-[#B93815]", CURRENT: "bg-[#ECFDF3] text-[#067647]", NO_DUE_DATE: "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]" };
@@ -23,9 +23,8 @@ export function PayablesUnavailable({ onRetry }: { onRetry: () => void }) {
 }
 const methodText = (payment: SupplierPayment) => `${PAYMENT_LABELS[payment.method as keyof typeof PAYMENT_LABELS] ?? payment.method}${payment.methodNote ? ` (${payment.methodNote})` : ""}`;
 const typed = (value: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-const dangerButton = `inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#B42318] px-5 font-semibold text-white hover:bg-[#912018] disabled:opacity-60 ${focus}`;
 
-type Mode = "pay" | "debt" | { reverse: string } | null;
+type Mode = "pay" | "debt" | { reverse: string } | { voidDebt: string } | null;
 
 /**
  * What is owed to one supplier (F2c-4, docs/purchases-contract.md, 18): the balance, «Abonar», «Registrar deuda inicial», the open debts and
@@ -57,7 +56,7 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
       cause => { if (active) setState({ data: null, error: describePurchaseFailure(cause), missing: payablesUnavailable(cause) }); });
     return () => { active = false; };
   }, [supplierId, revision]);
-  const modeKey = mode === null ? "" : typeof mode === "string" ? mode : mode.reverse, ready = Boolean(state?.data);
+  const modeKey = mode === null ? "" : typeof mode === "string" ? mode : "reverse" in mode ? mode.reverse : mode.voidDebt, ready = Boolean(state?.data);
   useEffect(() => { if (modeKey && ready) heading.current?.focus(); }, [modeKey, ready]);
 
   const reload = () => setRevision(value => value + 1);
@@ -68,7 +67,8 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
   const target = data.documents.find(document => documentKey(document) === payment.target) ?? null;
   const owed = target ? target.balance : data.debt;
   const exceeded = command.failure?.code === "PAYMENT_EXCEEDS_DEBT" ? serverDebt(command.failure) : null;
-  const reversing = mode && typeof mode === "object" ? data.payments.find(row => row.id === mode.reverse) ?? null : null;
+  const reversing = mode && typeof mode === "object" && "reverse" in mode ? data.payments.find(row => row.id === mode.reverse) ?? null : null;
+  const voiding = mode && typeof mode === "object" && "voidDebt" in mode ? data.openingDebts.find(row => row.id === mode.voidDebt) ?? null : null;
 
   function open(next: Mode) { command.clearFailure(); setErrors([]); setNotice(""); setReason(""); setTotal(null); setPayment(emptyPayment()); setDebt({ amount: "", dueDate: "", note: "" }); setMode(next); }
   const editPayment = (patch: Partial<PaymentForm>) => { setPayment(current => ({ ...current, ...patch })); setErrors([]); if (command.failure) command.clearFailure(); };
@@ -91,6 +91,13 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
     const problem = reversalReasonError(reason); setErrors(problem ? [problem] : []); if (problem) return;
     void command.run({ action: "supplierPaymentReversal", resourceId: row.id, path: `/suppliers/${supplierId}/payments/${row.id}/reverse`, method: "POST", body: { reason: reason.trim() }, withRequestId: true, label: "Revirtiendo abono…" },
       reply => finish(value => `Abono de ${formatCop(row.amount)} revertido.${left(value)}`, reply));
+  }
+
+  /** F2c-5: an opening debt written wrong. */
+  function voidDebt(row: OpeningDebt) {
+    const problem = reversalReasonError(reason); setErrors(problem ? [problem] : []); if (problem) return;
+    void command.run({ action: "voidOpeningDebt", resourceId: row.id, path: `/suppliers/${supplierId}/opening-debts/${row.id}/void`, method: "POST", body: { reason: reason.trim() }, withRequestId: true, label: "Anulando deuda inicial…" },
+      reply => finish(value => `Deuda inicial de ${formatCop(row.amount)} anulada.${left(value)}`, reply));
   }
 
   const panel = (title: string, submit: () => void, children: ReactNode) => <form noValidate aria-labelledby="account-form-title" data-account-form onSubmit={event => { event.preventDefault(); submit(); }} className="min-w-0 space-y-3 rounded-2xl border border-[var(--vy-border)] bg-[var(--vy-surface-soft)] p-4">
@@ -136,7 +143,7 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
       <button type="submit" data-submit-payment className={`${primaryButton} w-full`}><HandCoins aria-hidden="true" className="size-5" />Registrar abono</button>
     </>)}
     {mode === "debt" && panel("Registrar deuda inicial", registerDebt, <>
-      <p className="text-sm text-[var(--vy-text-muted)]">Lo que ya le debías a {data.supplier.name} antes de usar la app. No cambia tu inventario ni tus costos. Revisa el monto: por ahora no se puede anular.</p>
+      <p className="text-sm text-[var(--vy-text-muted)]">Lo que ya le debías a {data.supplier.name} antes de usar la app. No cambia tu inventario ni tus costos. Si te equivocas, la puedes anular mientras no tenga abonos.</p>
       <label htmlFor="debt-amount" className="grid gap-1 text-sm font-medium">Monto
         <AmountInput id="debt-amount" value={debt.amount} onChange={value => { setDebt(current => ({ ...current, amount: value })); setErrors([]); }} placeholder="0" /></label>
       <label htmlFor="debt-due" className="grid max-w-xs gap-1 text-sm font-medium">Vence el (opcional)
@@ -150,6 +157,13 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
       <label htmlFor="reversal-reason" className="grid gap-1 text-sm font-medium">Motivo (obligatorio)
         <textarea id="reversal-reason" rows={2} maxLength={300} value={reason} onChange={e => { setReason(e.target.value); setErrors([]); }} className={`${panelSelect} py-2`} placeholder="Ej.: lo registré dos veces" /></label>
       <button type="submit" data-submit-reversal className={dangerButton}><Undo2 aria-hidden="true" className="size-5" />Sí, revertir el abono</button>
+    </>)}
+    {voiding && voiding.applied !== "0" && panel("Anular deuda inicial", () => open(null), <p data-debt-blocked className="text-sm text-[#7A2E0E]">Esta deuda inicial de {formatCop(voiding.amount)} ya tiene abonos por {formatCop(voiding.applied)}. Para anularla, primero revierte esos abonos aquí abajo, en «Movimientos».</p>)}
+    {voiding && voiding.applied === "0" && panel(`Anular la deuda inicial de ${formatCop(voiding.amount)}`, () => voidDebt(voiding), <>
+      <p className="text-sm text-[var(--vy-text-muted)]">Dejas de deberle {formatCop(voiding.amount)} a {data.supplier.name}. No se borra: queda en el historial como anulada, con su motivo. No se puede deshacer; si hace falta, registra otra con el monto correcto.</p>
+      <label htmlFor="void-debt-reason" className="grid gap-1 text-sm font-medium">Motivo (obligatorio)
+        <textarea id="void-debt-reason" rows={2} maxLength={300} value={reason} onChange={e => { setReason(e.target.value); setErrors([]); }} className={`${panelSelect} py-2`} placeholder="Ej.: escribí un cero de más" /></label>
+      <button type="submit" data-submit-void-debt className={dangerButton}><Ban aria-hidden="true" className="size-5" />Sí, anular la deuda inicial</button>
     </>)}
     {command.failure && !(exceeded && exceeded !== "0") && <PurchaseNotice failure={command.failure} busy={busy} onRetry={() => void command.retry()} onReload={() => { open(null); reload(); }} onDismiss={command.clearFailure} />}
 
@@ -175,6 +189,9 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
             <p className="break-words text-[var(--vy-text-muted)]">{formatDay(row.date)}{row.payment ? ` · ${methodText(row.payment)}` : ""}{row.payment?.reference ? ` · ${row.payment.reference}` : ""}</p>
             {row.payment && row.payment.allocations.length > 0 && <p className="break-words text-[var(--vy-text-muted)]">Pagó: {row.payment.allocations.map(part => `${part.label} ${formatCop(part.amount)}`).join(", ")}</p>}
             {row.payment?.reversal && <p className="break-words text-[#B42318]">Revertido{row.payment.reversal.date ? ` el ${formatDay(row.payment.reversal.date)}` : ""}: {row.payment.reversal.reason}</p>}
+            {row.debt?.note && <p className="break-words text-[var(--vy-text-muted)]">{row.debt.note}</p>}
+            {row.debt?.voided && <p className="break-words text-[#B42318]">Anulada{row.debt.voided.date ? ` el ${formatDay(row.debt.voided.date)}` : ""}: {row.debt.voided.reason}</p>}
+            {row.debt?.canVoid && mode === null && <button type="button" data-void-debt={row.id} aria-label={`Anular la deuda inicial de ${formatCop(row.amount)} del ${formatDay(row.date)}`} onClick={() => open({ voidDebt: row.id })} className={`-ml-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-semibold text-[#B42318] hover:bg-[#FEF3F2] ${focus}`}><Ban aria-hidden="true" className="size-4" />Anular deuda inicial</button>}
             {row.payment && !row.reversed && mode === null && <button type="button" data-reverse-payment={row.id} aria-label={`Revertir el abono de ${formatCop(row.amount)} del ${formatDay(row.date)}`} onClick={() => open({ reverse: row.id })} className={`-ml-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-semibold text-[#B42318] hover:bg-[#FEF3F2] ${focus}`}><Undo2 aria-hidden="true" className="size-4" />Revertir</button>}
           </div>
           <div className="shrink-0 text-right"><p className={`font-bold ${row.reversed ? "text-[var(--vy-text-subtle)] line-through" : row.adds ? "text-[#B42318]" : "text-[#067647]"}`}>{row.adds ? "+ " : "− "}{formatCop(row.amount)}</p>

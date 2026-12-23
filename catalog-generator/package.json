@@ -38,6 +38,7 @@
     "test:expenses-browser": "node scripts/verify-expenses-browser.mjs",
     "test:purchases-browser": "node scripts/verify-purchases-browser.mjs",
     "test:payables-browser": "node scripts/verify-payables-browser.mjs",
+    "test:purchase-void-browser": "node scripts/verify-purchase-void-browser.mjs",
     "test:login-browser": "node scripts/verify-login-browser.mjs",
     "test:catalog-deletion-browser": "node scripts/verify-catalog-deletion-browser.mjs",
     "test:downloads-browser": "node scripts/verify-downloads-browser.mjs",
