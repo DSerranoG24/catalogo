@@ -1,0 +1,85 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><style>
+:root{--night:#070B18;--night2:#0E1630;--blue:#2F6BFF;--cyan:#22D3FF;--volt:#C8FF2E;--ink:#0B1222;--mut:#6B7690;--line:#E2E7F2}
+*{box-sizing:border-box;margin:0;padding:0}body{font-family:"Inter","Segoe UI",Roboto,Arial,sans-serif;background:#EEF1F7;color:var(--ink);padding:48px}
+.board{max-width:1340px;margin:0 auto;display:grid;grid-template-columns:1.25fr 1fr;gap:22px}
+.card{background:#fff;border-radius:26px;padding:34px;border:1px solid var(--line)}
+.dark{background:radial-gradient(120% 120% at 0% 0%,#14224A 0%,var(--night) 60%);color:#fff;border:none;position:relative;overflow:hidden}
+h6{font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:var(--mut);font-weight:700;margin-bottom:18px}
+.dark h6{color:#8A97B8}
+.lockup{display:flex;align-items:center;gap:22px;margin:38px 0 26px}
+.word{font-size:78px;font-weight:900;letter-spacing:-2px;line-height:1}
+.word .x{color:var(--volt)}
+.tag{font-size:22px;color:#B9C4E0;font-weight:500}
+.tag b{color:#fff}
+.grid-lines{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);background-size:44px 44px;mask-image:linear-gradient(90deg,transparent,#000 60%)}
+.sw{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.sw div{border-radius:16px;height:120px;padding:14px;display:flex;flex-direction:column;justify-content:flex-end;font-size:12.5px;font-weight:600}
+.sw small{display:block;font-weight:500;opacity:.75;font-size:11.5px;margin-top:2px}
+.icons{display:flex;gap:16px;align-items:end;margin-top:8px}
+.ic{display:grid;place-items:center;border-radius:22%}
+.type{display:grid;gap:10px}
+.type .a{font-size:44px;font-weight:900;letter-spacing:-1.4px}
+.type .b{font-size:20px;font-weight:600}
+.type .c{font-size:15px;color:var(--mut);line-height:1.55}
+.apps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.app{border-radius:18px;padding:18px;border:1px solid var(--line);min-height:150px;display:flex;flex-direction:column;gap:10px}
+.app .t{font-weight:800;font-size:17px}
+.app p{font-size:13px;color:var(--mut);line-height:1.45}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 12px;font-size:12.5px;font-weight:700}
+</style></head><body>
+<div class="board">
+  <div class="card dark" style="grid-row:span 2">
+    <div class="grid-lines"></div>
+    <div style="position:relative">
+      <h6>Propuesta de identidad · Voltinix</h6>
+      <div class="lockup">
+        <svg width="112" height="112" viewBox="0 0 112 112"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2F6BFF"/><stop offset="1" stop-color="#22D3FF"/></linearGradient></defs><rect width="112" height="112" rx="28" fill="url(#g)"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#fff"/><path d="M60 24L46 58h14l-6 30 22-40H62l8-24z" fill="#C8FF2E" stroke="#070B18" stroke-width="3.5" stroke-linejoin="round"/></svg>
+        <div class="word">VOLTINI<span class="x">X</span></div>
+      </div>
+      <div class="tag"><b>Tecnología que te conecta.</b> Accesorios, celulares y servicio técnico.</div>
+      <div style="display:flex;gap:12px;margin-top:40px;flex-wrap:wrap">
+        <span class="chip" style="background:rgba(200,255,46,.14);color:var(--volt)">⚡ Tiendas</span>
+        <span class="chip" style="background:rgba(34,211,255,.14);color:var(--cyan)">🔧 Servicio técnico</span>
+        <span class="chip" style="background:rgba(47,107,255,.2);color:#9DB8FF">🌐 Plataforma y diseño web</span>
+      </div>
+      <div style="margin-top:56px;display:grid;grid-template-columns:1fr 1fr;gap:16px">
+        <div style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);border-radius:18px;padding:20px">
+          <div style="font-size:12px;color:#8A97B8;margin-bottom:10px">Sobre fondo claro</div>
+          <div style="background:#fff;border-radius:12px;padding:18px;display:flex;align-items:center;gap:10px">
+            <svg width="38" height="38" viewBox="0 0 112 112"><rect width="112" height="112" rx="28" fill="#2F6BFF"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#fff"/><path d="M60 24L46 58h14l-6 30 22-40H62l8-24z" fill="#C8FF2E" stroke="#070B18" stroke-width="4" stroke-linejoin="round"/></svg>
+            <span style="font-weight:900;font-size:24px;letter-spacing:-.6px;color:#0B1222">VOLTINI<span style="color:#2F6BFF">X</span></span>
+          </div>
+        </div>
+        <div style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);border-radius:18px;padding:20px">
+          <div style="font-size:12px;color:#8A97B8;margin-bottom:10px">Ícono de app y redes</div>
+          <div class="icons">
+            <svg width="64" height="64" viewBox="0 0 112 112"><rect width="112" height="112" rx="26" fill="#070B18"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#fff"/><path d="M60 24L46 58h14l-6 30 22-40H62l8-24z" fill="#C8FF2E" stroke="#070B18" stroke-width="4" stroke-linejoin="round"/></svg>
+            <svg width="48" height="48" viewBox="0 0 112 112"><circle cx="56" cy="56" r="56" fill="#2F6BFF"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#fff"/><path d="M60 24L46 58h14l-6 30 22-40H62l8-24z" fill="#C8FF2E" stroke="#2F6BFF" stroke-width="4" stroke-linejoin="round"/></svg>
+            <svg width="34" height="34" viewBox="0 0 112 112"><rect width="112" height="112" rx="24" fill="#C8FF2E"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#070B18"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <h6>Colores</h6>
+    <div class="sw">
+      <div style="background:#070B18;color:#fff">Noche<small>#070B18</small></div>
+      <div style="background:#0E1630;color:#fff">Noche 2<small>#0E1630</small></div>
+      <div style="background:#2F6BFF;color:#fff">Eléctrico<small>#2F6BFF</small></div>
+      <div style="background:#22D3FF;color:#06203A">Cian<small>#22D3FF</small></div>
+      <div style="background:#C8FF2E;color:#1C2400">Voltio<small>#C8FF2E</small></div>
+    </div>
+    <p style="font-size:13.5px;color:var(--mut);line-height:1.55;margin-top:16px">El <b style="color:var(--ink)">voltio</b> es solo un acento: ofertas, rayo del logo y llamados a la acción sobre fondo oscuro. Nunca como texto sobre blanco (no tiene contraste).</p>
+  </div>
+  <div class="card">
+    <h6>Tipografía</h6>
+    <div class="type"><div class="a">Carga rápida ⚡</div><div class="b">Forro magnético · IP 15 Pro</div><div class="c">Una sola familia sans geométrica (p. ej. Inter o Space Grotesk, ambas gratuitas): títulos en Black, textos en Regular.</div></div>
+  </div>
+</div>
+<div class="board" style="grid-template-columns:repeat(3,1fr);margin-top:22px">
+  <div class="card app"><span class="t">Tienda en línea</span><p>Modo oscuro, productos sobre tarjetas claras, ofertas en voltio y botón de WhatsApp.</p><div style="margin-top:auto;height:36px;border-radius:10px;background:linear-gradient(90deg,#070B18,#0E1630);display:flex;align-items:center;padding:0 12px;gap:8px"><span style="width:60px;height:8px;border-radius:4px;background:#2F6BFF"></span><span style="width:34px;height:8px;border-radius:4px;background:#C8FF2E"></span></div></div>
+  <div class="card app"><span class="t">Local físico</span><p>Letrero negro con el logo en voltio, uniformes oscuros, bolsas y stickers con el ícono.</p><div style="margin-top:auto;height:36px;border-radius:10px;background:#070B18;display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff;letter-spacing:-.3px">VOLTINI<span style="color:#C8FF2E">X</span></div></div>
+  <div class="card app"><span class="t">Servicio técnico</span><p>Órdenes y garantías con el logo; cian para «en reparación» y voltio para «listo para entregar».</p><div style="margin-top:auto;display:flex;gap:8px"><span class="chip" style="background:#E3FAFF;color:#04708A">En reparación</span><span class="chip" style="background:#F2FFD6;color:#3C5200">Listo</span></div></div>
+</div>
+</body></html>

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Vitrinaya</title>
+<style>
+:root{--navy:#011C4F;--navy2:#002971;--blue:#0450E5;--blue2:#0760ED;--sky:#178DFF;--bg:#E3EBFE;--ink:#0B1B3F;--mut:#5B6478;--line:#D6DEEB;--green:#12A15F;--orange:#F08A12;--violet:#7A4DF0;--red:#E5484D}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:#F5F8FF;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+svg{display:block}
+/* nav */
+.nav{display:flex;align-items:center;justify-content:space-between;height:76px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;letter-spacing:-.4px}
+.logo .ya{color:var(--sky)}
+.mark{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,var(--blue),var(--navy2));display:grid;place-items:center}
+.links{display:flex;gap:34px;font-size:15px;color:var(--mut);font-weight:500}
+.nav .act{display:flex;gap:12px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:8px;border-radius:12px;font-weight:600;font-size:15px;padding:12px 20px;border:1px solid transparent;white-space:nowrap}
+.btn.pri{background:var(--blue);color:#fff;box-shadow:0 8px 20px rgba(4,80,229,.28)}
+.btn.ghost{background:#fff;border-color:var(--line);color:var(--ink)}
+.btn.lg{padding:16px 26px;font-size:16px;border-radius:14px}
+/* hero */
+.hero{position:relative;background:linear-gradient(180deg,#F5F8FF 0%,#E8EFFF 100%);overflow:hidden;padding-bottom:70px}
+.hero-grid{display:grid;grid-template-columns:1.02fr 1fr;gap:48px;align-items:center;padding-top:44px}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 14px 7px 8px;font-size:13px;color:var(--mut);font-weight:500}
+.pill b{background:#E6EEFF;color:var(--blue);border-radius:999px;padding:3px 9px;font-size:12px}
+h1{font-size:62px;line-height:1.03;letter-spacing:-2px;font-weight:800;margin:22px 0 18px}
+h1 span{color:var(--blue)}
+.lead{font-size:19px;line-height:1.55;color:var(--mut);max-width:520px}
+.cta{display:flex;gap:14px;margin:30px 0 22px}
+.checks{display:flex;gap:20px;white-space:nowrap;font-size:14px;color:var(--mut)}
+.checks div{display:flex;gap:7px;align-items:center}
+/* app preview */
+.device{position:relative;background:#fff;border-radius:24px;box-shadow:0 30px 70px rgba(1,28,79,.18),0 2px 0 rgba(1,28,79,.04);border:1px solid #DCE5F7;overflow:hidden;display:grid;grid-template-columns:150px 1fr;height:440px}
+.side{background:linear-gradient(180deg,var(--navy),var(--navy2));padding:18px 12px;color:#9FB3DA;font-size:12px}
+.side .lg{display:flex;gap:7px;align-items:center;color:#fff;font-weight:800;font-size:14px;margin-bottom:18px}
+.side .lg .mark{width:24px;height:24px;border-radius:7px}
+.side .it{display:flex;gap:8px;align-items:center;padding:8px 9px;border-radius:9px;margin-bottom:2px}
+.side .it.on{background:var(--blue);color:#fff}
+.side .dot{width:13px;height:13px;border-radius:4px;background:currentColor;opacity:.55}
+.side .it.on .dot{opacity:1}
+.main{padding:18px 20px;background:#F6F9FF}
+.main h4{font-size:15px;font-weight:700}
+.main .sub{font-size:11px;color:var(--mut);margin-top:2px}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.kpi{background:#fff;border:1px solid #E1E8F5;border-radius:14px;padding:11px 12px}
+.kpi small{font-size:10.5px;color:var(--mut);font-weight:500}
+.kpi b{display:block;font-size:17px;margin-top:3px;letter-spacing:-.3px}
+.kpi i{font-style:normal;font-size:10px;font-weight:600}
+.chart{background:#fff;border:1px solid #E1E8F5;border-radius:14px;padding:12px 14px}
+.chart .row{display:flex;justify-content:space-between;font-size:11.5px;font-weight:600}
+.seg{display:flex;gap:4px;font-size:10px;color:var(--mut)}
+.seg span{padding:3px 8px;border-radius:7px}
+.seg .on{background:#E6EEFF;color:var(--blue);font-weight:700}
+.bars{display:flex;align-items:flex-end;gap:9px;height:96px;margin-top:12px}
+.bars div{flex:1;border-radius:6px 6px 3px 3px;background:linear-gradient(180deg,var(--sky),var(--blue))}
+.bars div.l{background:#D7E3FB}
+.days{display:flex;gap:9px;margin-top:5px;font-size:9.5px;color:var(--mut)}
+.days span{flex:1;text-align:center}
+.list{background:#fff;border:1px solid #E1E8F5;border-radius:14px;padding:10px 14px;margin-top:10px}
+.li{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:11.5px}
+.li+.li{border-top:1px solid #EEF2F9}
+.ic{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:none}
+.li .t{flex:1}
+.li .t small{display:block;color:var(--mut);font-size:10px}
+.float{position:absolute;background:#fff;border-radius:16px;box-shadow:0 18px 40px rgba(1,28,79,.16);border:1px solid #E1E8F5;padding:12px 14px;font-size:12px}
+.f1{left:-56px;bottom:46px;display:flex;gap:10px;align-items:center;width:260px}
+.f2{right:-26px;top:-22px;width:206px}
+.wa{width:34px;height:34px;border-radius:10px;background:#E8F7EF;display:grid;place-items:center}
+.wave{position:absolute;left:0;right:0;bottom:-2px}
+/* sections */
+section{padding:84px 0}
+.kicker{color:var(--blue);font-weight:700;font-size:13px;letter-spacing:1.4px;text-transform:uppercase}
+h2{font-size:40px;letter-spacing:-1.2px;line-height:1.12;margin:10px 0 12px;font-weight:800}
+.sh{text-align:center;max-width:700px;margin:0 auto 46px}
+.sh p{color:var(--mut);font-size:17px;line-height:1.55}
+.mods{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.mod{background:#fff;border:1px solid #E1E8F5;border-radius:20px;padding:24px 22px}
+.mod .ic{width:46px;height:46px;border-radius:14px;margin-bottom:16px}
+.mod h3{font-size:17px;margin-bottom:7px}
+.mod p{font-size:14px;color:var(--mut);line-height:1.5}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;position:relative}
+.step{background:#fff;border:1px solid #E1E8F5;border-radius:22px;padding:28px}
+.num{width:40px;height:40px;border-radius:12px;background:var(--blue);color:#fff;font-weight:800;display:grid;place-items:center;margin-bottom:18px}
+.step h3{font-size:19px;margin-bottom:8px}
+.step p{color:var(--mut);font-size:15px;line-height:1.55}
+.biz{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:34px}
+.biz span{background:#fff;border:1px solid var(--line);border-radius:999px;padding:10px 18px;font-size:14.5px;font-weight:500}
+.trust{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+.tl{display:grid;gap:16px;margin-top:26px}
+.tl>div{display:flex;gap:14px;align-items:flex-start}
+.tl b{display:block;font-size:16px;margin-bottom:3px}
+.tl p{font-size:14.5px;color:var(--mut);line-height:1.5}
+.card-u{background:#fff;border-radius:22px;border:1px solid #E1E8F5;padding:26px;box-shadow:0 20px 50px rgba(1,28,79,.08)}
+.eq{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;margin-top:16px}
+.eq .b{background:#F3F6FC;border-radius:12px;padding:12px 14px;text-align:center;flex:1;min-width:96px}
+.eq .b small{display:block;color:var(--mut);font-size:11.5px}
+.eq .b strong{font-size:17px}
+.eq .op{color:var(--mut);font-weight:700;font-size:18px}
+.eq .res{background:#E8F7EF;color:#0C7A47}
+.final{background:linear-gradient(135deg,var(--navy) 0%,var(--navy2) 60%,#0A3A9C 100%);border-radius:30px;color:#fff;padding:60px;position:relative;overflow:hidden;display:flex;justify-content:space-between;align-items:center}
+.final h2{color:#fff;margin:0 0 10px}
+.final h2 span{color:var(--sky)}
+.final p{color:#B7C6E6;font-size:17px}
+.btn.white{background:#fff;color:var(--blue)}
+footer{padding:36px 0 46px;color:var(--mut);font-size:14px}
+footer .wrap{display:flex;justify-content:space-between;align-items:center}
+footer .fl{display:flex;gap:26px}
+
+@media (max-width:600px){
+.wrap{padding:0 20px}.links,.nav .btn.ghost{display:none}.nav{height:64px}.nav .btn{padding:10px 14px;font-size:14px}
+.hero-grid{grid-template-columns:1fr;gap:34px;padding-top:18px}h1{font-size:42px;letter-spacing:-1.2px}.lead{font-size:16.5px}
+.cta{flex-direction:column}.cta .btn{justify-content:center}.checks{flex-direction:column;gap:10px}
+.device{grid-template-columns:1fr;height:auto}.side{display:none}.kpis{grid-template-columns:1fr 1fr}.kpis .kpi:last-child{display:none}
+.f2{display:none}.f1{left:-6px;bottom:-34px;width:240px}
+section{padding:60px 0}h2{font-size:30px}.mods{grid-template-columns:1fr 1fr;gap:12px}.mod{padding:18px 16px}.mod p{font-size:13px}
+.steps{grid-template-columns:1fr;gap:14px}.trust{grid-template-columns:1fr;gap:30px}
+.eq .b{min-width:0;padding:10px 6px}.eq .b strong{font-size:14px}.eq{gap:5px}
+.final{flex-direction:column;align-items:flex-start;gap:24px;padding:36px 26px;border-radius:24px}.final>div:last-child{flex-direction:column;width:100%}.final .btn{justify-content:center}
+footer .wrap{flex-direction:column;gap:16px}
+}
+</style></head><body>
+
+<div class="hero">
+  <div class="wrap">
+    <div class="nav">
+      <div class="logo"><div class="mark"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 4l5.5 12L14 4" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 4h4.5M11.6 7.5h4" stroke="#7FC0FF" stroke-width="2.4" stroke-linecap="round"/></svg></div><span>Vitrin<span class="ya">aya</span></span></div>
+      <div class="links"><span>Funciones</span><span>Cómo funciona</span><span>Para quién es</span><span>Seguridad</span></div>
+      <div class="act"><span class="btn ghost">Iniciar sesión</span><span class="btn pri">Crear cuenta</span></div>
+    </div>
+
+    <div class="hero-grid">
+      <div>
+        <span class="pill"><b>Nuevo</b> Compras, proveedores y «Lo que debo»</span>
+        <h1>Tu negocio,<br><span>en orden.</span></h1>
+        <p class="lead">Inventario, tienda en línea, ventas, servicio técnico, compras y cartera en un solo lugar. Sabes cuánto vendiste y cuánto ganaste, todos los días.</p>
+        <div class="cta">
+          <span class="btn pri lg">Crear mi cuenta <svg width="18" height="18" viewBox="0 0 18 18"><path d="M4 9h10M10 5l4 4-4 4" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="btn ghost lg">Ver cómo funciona</span>
+        </div>
+        <div class="checks">
+          <div><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="9" fill="#D9F3E5"/><path d="M5.5 9.2l2.3 2.3 4.7-4.7" stroke="#12A15F" stroke-width="2" fill="none" stroke-linecap="round"/></svg>Desde el celular o el PC</div>
+          <div><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="9" fill="#D9F3E5"/><path d="M5.5 9.2l2.3 2.3 4.7-4.7" stroke="#12A15F" stroke-width="2" fill="none" stroke-linecap="round"/></svg>Pedidos por WhatsApp</div>
+          <div><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="9" fill="#D9F3E5"/><path d="M5.5 9.2l2.3 2.3 4.7-4.7" stroke="#12A15F" stroke-width="2" fill="none" stroke-linecap="round"/></svg>Tus datos, solo tuyos</div>
+        </div>
+      </div>
+
+      <div style="position:relative">
+        <div class="device">
+          <div class="side">
+            <div class="lg"><div class="mark"><svg width="13" height="13" viewBox="0 0 20 20"><path d="M3 4l5.5 12L14 4" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>Vitrinaya</div>
+            <div class="it on"><span class="dot"></span>Inicio</div>
+            <div class="it"><span class="dot"></span>Vender</div>
+            <div class="it"><span class="dot"></span>Taller</div>
+            <div class="it"><span class="dot"></span>Inventario</div>
+            <div class="it"><span class="dot"></span>Compras</div>
+            <div class="it"><span class="dot"></span>Catálogo</div>
+            <div class="it"><span class="dot"></span>Gastos</div>
+            <div class="it"><span class="dot"></span>Cartera</div>
+          </div>
+          <div class="main">
+            <h4>Hola, Andrea 👋</h4>
+            <div class="sub">Miércoles 23 de diciembre</div>
+            <div class="kpis">
+              <div class="kpi"><small>Ventas hoy</small><b>$486.000</b><i style="color:var(--green)">▲ 12% vs ayer</i></div>
+              <div class="kpi"><small>Utilidad hoy</small><b>$171.500</b><i style="color:var(--green)">Después de gastos</i></div>
+              <div class="kpi"><small>Te deben</small><b>$320.000</b><i style="color:var(--orange)">3 clientes</i></div>
+            </div>
+            <div class="chart">
+              <div class="row"><span>Ventas de la semana</span><div class="seg"><span class="on">7 días</span><span>30 días</span><span>Mes</span></div></div>
+              <div class="bars"><div class="l" style="height:42%"></div><div class="l" style="height:58%"></div><div class="l" style="height:36%"></div><div class="l" style="height:70%"></div><div class="l" style="height:52%"></div><div class="l" style="height:64%"></div><div style="height:88%"></div></div>
+              <div class="days"><span>J</span><span>V</span><span>S</span><span>D</span><span>L</span><span>M</span><span>Hoy</span></div>
+            </div>
+            <div class="list">
+              <div class="li"><div class="ic" style="background:#E6EEFF"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="3" width="10" height="8" rx="2" stroke="#0450E5" stroke-width="1.6" fill="none"/></svg></div><div class="t">Forro silicona · IP 15<small>Venta · Efectivo</small></div><b>$25.000</b></div>
+              <div class="li"><div class="ic" style="background:#FFF1E0"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v6M7 10.5v.5" stroke="#F08A12" stroke-width="1.8" stroke-linecap="round"/></svg></div><div class="t">Orden T-0042 lista<small>Avisar al cliente</small></div><b style="color:var(--orange)">Avisar</b></div>
+            </div>
+          </div>
+        </div>
+        <div class="float f2">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:12.5px">Compra CP-0012</b><span style="background:#E8F7EF;color:#0C7A47;font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:7px">Registrada</span></div>
+          <div style="color:var(--mut);font-size:11.5px;line-height:1.6">20 cargadores · flete repartido<br>Costo promedio <b style="color:var(--ink)">$9.000 → $9.167</b></div>
+        </div>
+        <div class="float f1">
+          <div class="wa"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M9 2a7 7 0 00-6 10.6L2 16l3.5-1A7 7 0 109 2z" fill="#12A15F"/><path d="M6.5 6.5c.4 1.6 1.6 3.2 3.4 4l.9-.9 1.5.6c-.3 1-1.2 1.4-2 1.2-2-.5-3.9-2.4-4.4-4.4-.2-.8.2-1.7 1.2-2l.6 1.5z" fill="#fff"/></svg></div>
+          <div><b style="font-size:12.5px">Nuevo pedido de tu tienda</b><div style="color:var(--mut);font-size:11.5px">2 productos · $58.000</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <svg class="wave" viewBox="0 0 1440 90" preserveAspectRatio="none" height="90" width="100%"><path d="M0 60 C 240 20 480 95 720 60 S 1200 20 1440 55 V90 H0Z" fill="#fff"/></svg>
+</div>
+
+<section style="background:#fff">
+  <div class="wrap">
+    <div class="sh"><div class="kicker">Todo en un solo lugar</div><h2>Lo que necesitas para llevar tu negocio</h2><p>Cada módulo se alimenta del inventario: lo que vendes, compras o reparas queda conectado, sin pasar datos de un lado a otro.</p></div>
+    <div class="mods">
+      <div class="mod"><div class="ic" style="background:#E6EEFF"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M4 7l7-4 7 4v8l-7 4-7-4z" stroke="#0450E5" stroke-width="1.9" fill="none" stroke-linejoin="round"/><path d="M4 7l7 4 7-4M11 11v8" stroke="#0450E5" stroke-width="1.9" fill="none"/></svg></div><h3>Inventario</h3><p>Productos con variantes, códigos, IMEI, costos y alertas de stock bajo. Importa todo desde Excel.</p></div>
+      <div class="mod"><div class="ic" style="background:#E8F7EF"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M4 8h14l-1.2 9.5a1.5 1.5 0 01-1.5 1.3H6.7a1.5 1.5 0 01-1.5-1.3z" stroke="#12A15F" stroke-width="1.9" fill="none"/><path d="M8 8V6.5a3 3 0 016 0V8" stroke="#12A15F" stroke-width="1.9" fill="none"/></svg></div><h3>Tienda en línea</h3><p>Tu catálogo se arma solo desde el inventario. Tus clientes piden por WhatsApp con un enlace.</p></div>
+      <div class="mod"><div class="ic" style="background:#E6EEFF"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="3" y="5" width="16" height="12" rx="3" stroke="#0450E5" stroke-width="1.9" fill="none"/><path d="M3 9h16" stroke="#0450E5" stroke-width="1.9"/></svg></div><h3>Ventas</h3><p>Cobra en segundos con lector de código de barras, pago mixto, fiado y recibo por WhatsApp.</p></div>
+      <div class="mod"><div class="ic" style="background:#FFF1E0"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M13.5 4.5a4 4 0 00-5 5L4 14l3 3 4.5-4.5a4 4 0 005-5l-2.5 2.5-2.5-.5-.5-2.5z" stroke="#F08A12" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg></div><h3>Servicio técnico</h3><p>Recibe equipos, diagnostica, cotiza y entrega con orden en PDF y avisos al cliente.</p></div>
+      <div class="mod"><div class="ic" style="background:#EDE7FF"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M4 6h2l2 9h9l2-7H7.2" stroke="#7A4DF0" stroke-width="1.9" fill="none" stroke-linejoin="round"/><circle cx="9" cy="18" r="1.3" fill="#7A4DF0"/><circle cx="16" cy="18" r="1.3" fill="#7A4DF0"/></svg></div><h3>Compras</h3><p>Registra lo que compras a cada proveedor, con flete y costo promedio. Sabes a quién le debes.</p></div>
+      <div class="mod"><div class="ic" style="background:#FFE9EA"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="4" y="4" width="14" height="14" rx="3" stroke="#E5484D" stroke-width="1.9" fill="none"/><path d="M8 11h6M11 8v6" stroke="#E5484D" stroke-width="1.9" stroke-linecap="round"/></svg></div><h3>Cartera</h3><p>Fiados, abonos y saldos de cada cliente, con recordatorios de cobro por WhatsApp.</p></div>
+      <div class="mod"><div class="ic" style="background:#EDE7FF"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M5 17V9M11 17V5M17 17v-6" stroke="#7A4DF0" stroke-width="2.2" stroke-linecap="round"/></svg></div><h3>Gastos</h3><p>Arriendo, servicios y gastos del día, fijos y variables, separados de lo que inviertes en mercancía.</p></div>
+      <div class="mod"><div class="ic" style="background:#E8F7EF"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M4 15l4.5-4.5 3 3L18 7" stroke="#12A15F" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 7h4v4" stroke="#12A15F" stroke-width="2" fill="none" stroke-linecap="round"/></svg></div><h3>Utilidad real</h3><p>Ventas, costo y gastos de hoy, de la semana o del mes. Lo que ganaste, sin hacer cuentas.</p></div>
+    </div>
+  </div>
+</section>
+
+<section style="background:#F5F8FF">
+  <div class="wrap">
+    <div class="sh"><div class="kicker">Cómo funciona</div><h2>Empiezas hoy mismo</h2><p>No necesitas instalar nada ni saber de sistemas.</p></div>
+    <div class="steps">
+      <div class="step"><div class="num">1</div><h3>Carga tu inventario</h3><p>Agrega tus productos uno por uno o sube tu Excel. Precios, costos, fotos y existencias quedan listos.</p></div>
+      <div class="step"><div class="num">2</div><h3>Comparte tu tienda</h3><p>Tu tienda en línea se crea sola. Envía el enlace por WhatsApp y recibe pedidos con el precio correcto.</p></div>
+      <div class="step"><div class="num">3</div><h3>Vende y mira tus números</h3><p>Cada venta descuenta el stock y suma a tu utilidad. En Inicio ves cómo va tu día.</p></div>
+    </div>
+    <div class="biz"><span>📱 Celulares y accesorios</span><span>🔧 Servicio técnico</span><span>👕 Ropa y calzado</span><span>💄 Belleza</span><span>✏️ Papelería</span><span>🏪 Tiendas y misceláneas</span></div>
+  </div>
+</section>
+
+<section style="background:#fff">
+  <div class="wrap trust">
+    <div>
+      <div class="kicker">Tranquilidad</div>
+      <h2>Tus números claros y tus datos protegidos</h2>
+      <div class="tl">
+        <div><svg width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#E6EEFF"/><path d="M20 10l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z" stroke="#0450E5" stroke-width="2" fill="none"/></svg><div><b>Solo tú ves tu negocio</b><p>Cada cuenta está aislada. Los datos de tus clientes nunca aparecen en recibos ni enlaces públicos.</p></div></div>
+        <div><svg width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#E8F7EF"/><path d="M13 20.5l4.5 4.5 9.5-9.5" stroke="#12A15F" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg><div><b>Historial que no se borra</b><p>Ventas, compras y abonos se corrigen con movimientos, nunca se pierden.</p></div></div>
+        <div><svg width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#FFF1E0"/><path d="M12 22a8 8 0 1016 0 8 8 0 00-16 0M20 18v4l3 2" stroke="#F08A12" stroke-width="2" fill="none" stroke-linecap="round"/></svg><div><b>Copias de seguridad</b><p>Tu información se respalda todos los días.</p></div></div>
+      </div>
+    </div>
+    <div class="card-u">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:17px">Este mes</b><span style="font-size:12.5px;color:var(--mut)">Del 1 al 23 de diciembre</span></div>
+      <div class="eq">
+        <div class="b"><small>Ventas</small><strong>$8,4 M</strong></div><span class="op">−</span>
+        <div class="b"><small>Costo</small><strong>$5,1 M</strong></div><span class="op">−</span>
+        <div class="b"><small>Gastos</small><strong>$0,9 M</strong></div><span class="op">=</span>
+        <div class="b res"><small style="color:#0C7A47">Utilidad</small><strong>$2,4 M</strong></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px">
+        <div style="border:1px solid #E1E8F5;border-radius:14px;padding:14px"><small style="color:var(--mut);font-size:12px">Invertido en mercancía</small><div style="font-weight:800;font-size:18px;margin-top:4px">$3,2 M</div><small style="color:var(--mut);font-size:11.5px">No resta de tu utilidad</small></div>
+        <div style="border:1px solid #E1E8F5;border-radius:14px;padding:14px"><small style="color:var(--mut);font-size:12px">Lo que debo</small><div style="font-weight:800;font-size:18px;margin-top:4px;color:var(--orange)">$750.000</div><small style="color:var(--mut);font-size:11.5px">2 proveedores</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="background:#fff;padding-top:10px">
+  <div class="wrap">
+    <div class="final">
+      <svg style="position:absolute;right:-40px;bottom:-30px;opacity:.18" width="520" height="260" viewBox="0 0 520 260"><path d="M0 200 C120 140 220 250 340 190 S 480 120 520 150" stroke="#178DFF" stroke-width="40" fill="none"/><path d="M40 260 C160 200 260 300 380 240" stroke="#178DFF" stroke-width="24" fill="none"/></svg>
+      <div style="position:relative"><h2>Pon tu negocio <span>en orden</span> hoy.</h2><p>Crea tu cuenta y carga tus primeros productos en minutos.</p></div>
+      <div style="display:flex;gap:12px;position:relative"><span class="btn white lg">Crear mi cuenta</span><span class="btn lg" style="border-color:rgba(255,255,255,.35);color:#fff">Iniciar sesión</span></div>
+    </div>
+  </div>
+</section>
+
+<footer style="background:#fff"><div class="wrap"><div class="logo" style="font-size:17px"><div class="mark" style="width:28px;height:28px;border-radius:9px"><svg width="15" height="15" viewBox="0 0 20 20"><path d="M3 4l5.5 12L14 4" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span>Vitrin<span class="ya">aya</span></span></div><div class="fl"><span>Términos</span><span>Privacidad</span><span>Contacto</span></div><span>© 2026 Vitrinaya</span></div></footer>
+</body></html>

@@ -1,0 +1,164 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><style>
+:root{--night:#070B18;--night2:#0E1630;--panel:#111A36;--blue:#2F6BFF;--cyan:#22D3FF;--volt:#C8FF2E;--txt:#E8ECF7;--mut:#8A97B8;--line:rgba(255,255,255,.08)}
+*{box-sizing:border-box;margin:0;padding:0}body{font-family:"Inter","Segoe UI",Roboto,Arial,sans-serif;background:var(--night);color:var(--txt);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1240px;margin:0 auto;padding:0 32px}
+.top{background:var(--volt);color:#162000;font-size:13px;font-weight:700;text-align:center;padding:8px}
+header{position:sticky;top:0;background:rgba(7,11,24,.92);border-bottom:1px solid var(--line)}
+.hd{display:flex;align-items:center;gap:26px;height:76px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:22px;letter-spacing:-.6px}
+.logo .x{color:var(--volt)}
+.search{flex:1;display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;height:48px;padding:0 16px;color:var(--mut);font-size:14.5px}
+.search kbd{margin-left:auto;font-family:inherit;font-size:11.5px;background:rgba(255,255,255,.06);border-radius:7px;padding:3px 8px}
+.hbtn{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--txt)}
+.cart{position:relative;width:46px;height:46px;border-radius:14px;background:var(--panel);display:grid;place-items:center;border:1px solid var(--line)}
+.cart b{position:absolute;top:-6px;right:-6px;background:var(--volt);color:#162000;font-size:11px;border-radius:999px;min-width:20px;height:20px;display:grid;place-items:center}
+.cats{display:flex;gap:10px;padding:14px 0;overflow:hidden}
+.cat{display:flex;align-items:center;gap:8px;padding:9px 15px;border-radius:999px;border:1px solid var(--line);font-size:13.5px;font-weight:600;color:#C6CEE4;white-space:nowrap}
+.cat.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.hero{display:grid;grid-template-columns:1.5fr 1fr;gap:18px;margin-top:22px}
+.ban{border-radius:26px;position:relative;overflow:hidden;padding:44px}
+.b1{background:radial-gradient(90% 120% at 100% 0%,#2F6BFF 0%,#1530A8 35%,#0E1630 75%);min-height:330px}
+.b1 h1{font-size:48px;line-height:1.02;letter-spacing:-1.6px;font-weight:900;max-width:440px;position:relative}
+.b1 h1 span{color:var(--volt)}
+.b1 p{color:#C5D2F5;font-size:16.5px;margin:14px 0 26px;max-width:420px;line-height:1.5}
+.btn{display:inline-flex;align-items:center;gap:8px;border-radius:14px;padding:14px 22px;font-weight:800;font-size:15px}
+.btn.v{background:var(--volt);color:#162000}
+.btn.o{border:1px solid rgba(255,255,255,.25);color:#fff}
+.phone{position:absolute;right:34px;bottom:-60px;width:170px;height:300px;border-radius:38px;background:linear-gradient(160deg,#1E2A55,#0B1230);border:2px solid rgba(255,255,255,.18);box-shadow:0 30px 60px rgba(0,0,0,.45)}
+.phone:before{content:"";position:absolute;left:22px;top:22px;width:74px;height:74px;border-radius:20px;background:#0A1024;border:2px solid rgba(255,255,255,.15)}
+.phone:after{content:"";position:absolute;left:34px;top:34px;width:20px;height:20px;border-radius:50%;background:#1d2b5c;box-shadow:30px 0 0 #1d2b5c,15px 26px 0 #1d2b5c}
+.ring{position:absolute;right:20px;bottom:40px;width:220px;height:220px;border-radius:50%;border:2px dashed rgba(200,255,46,.35)}
+.b2{background:linear-gradient(160deg,#12204A,#0B1230);border:1px solid var(--line);display:flex;flex-direction:column}
+.b2 .badge{align-self:flex-start;background:rgba(34,211,255,.14);color:var(--cyan);font-weight:700;font-size:12.5px;border-radius:999px;padding:6px 12px}
+.b2 h3{font-size:28px;letter-spacing:-.8px;line-height:1.1;margin:16px 0 10px}
+.b2 p{color:var(--mut);font-size:14.5px;line-height:1.5}
+.steps{display:flex;gap:8px;margin:20px 0}
+.steps span{flex:1;font-size:11.5px;color:#C6CEE4;background:rgba(255,255,255,.05);border-radius:10px;padding:9px 8px;text-align:center}
+.perks{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:22px 0 8px}
+.perk{display:flex;gap:12px;align-items:center;background:var(--night2);border:1px solid var(--line);border-radius:18px;padding:16px}
+.perk .i{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:rgba(47,107,255,.18);flex:none}
+.perk b{font-size:14px;display:block}.perk small{color:var(--mut);font-size:12.5px}
+.sec{display:flex;align-items:end;justify-content:space-between;margin:46px 0 18px}
+.sec h2{font-size:28px;letter-spacing:-.8px}
+.sec a{color:var(--cyan);font-size:14px;font-weight:600}
+.find{background:linear-gradient(90deg,#0E1630,#111E44);border:1px solid var(--line);border-radius:22px;padding:22px 26px;display:flex;align-items:center;gap:20px}
+.find h3{font-size:19px}.find p{color:var(--mut);font-size:13.5px;margin-top:3px}
+.models{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.models span{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.card{background:#fff;color:#0B1222;border-radius:22px;overflow:hidden;position:relative}
+.img{height:210px;display:grid;place-items:center;position:relative}
+.case{width:104px;height:182px;border-radius:24px;position:relative;box-shadow:0 14px 26px rgba(0,0,0,.18)}
+.case:before{content:"";position:absolute;left:12px;top:12px;width:40px;height:40px;border-radius:12px;background:rgba(0,0,0,.25)}
+.glass{width:110px;height:190px;border-radius:22px;background:linear-gradient(135deg,rgba(255,255,255,.95),rgba(200,220,255,.5));border:2px solid #cfd8ea;box-shadow:0 14px 26px rgba(0,0,0,.1)}
+.charger{width:92px;height:92px;border-radius:22px;background:#F4F6FA;border:2px solid #DDE3EE;position:relative;box-shadow:0 14px 26px rgba(0,0,0,.1)}
+.charger:after{content:"";position:absolute;left:50%;top:-34px;width:8px;height:34px;margin-left:-4px;background:#C7CFDD;border-radius:3px}
+.buds{width:110px;height:84px;border-radius:30px;background:#F4F6FA;border:2px solid #DDE3EE;box-shadow:0 14px 26px rgba(0,0,0,.1)}
+.tagoff{position:absolute;top:14px;left:14px;background:var(--volt);color:#162000;font-size:12px;font-weight:800;border-radius:9px;padding:5px 9px}
+.body{padding:16px 18px 18px}
+.body .n{font-weight:700;font-size:15px;line-height:1.3}
+.body .c{font-size:12.5px;color:#6B7690;margin-top:4px}
+.row{display:flex;align-items:center;justify-content:space-between;margin-top:14px}
+.pr b{font-size:19px;letter-spacing:-.4px}.pr s{color:#98A2B8;font-size:13px;margin-left:6px}
+.add{width:42px;height:42px;border-radius:13px;background:var(--night);display:grid;place-items:center}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;margin-top:10px}
+.st i{width:7px;height:7px;border-radius:50%}
+.svc{display:grid;grid-template-columns:1fr 1.1fr;gap:0;border-radius:26px;overflow:hidden;margin-top:56px;border:1px solid var(--line)}
+.svc .l{background:linear-gradient(160deg,#0F1A3D,#0A1128);padding:40px}
+.svc .l h2{font-size:34px;letter-spacing:-1px;line-height:1.08}
+.svc .l h2 span{color:var(--cyan)}
+.svc .l p{color:var(--mut);margin:12px 0 24px;line-height:1.55}
+.svc .r{background:#0C142E;padding:30px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.svc .r div{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:16px;padding:16px}
+.svc .r b{display:block;font-size:15px}.svc .r small{color:var(--mut);font-size:12.5px}.svc .r em{font-style:normal;color:var(--volt);font-weight:800;font-size:14px;display:block;margin-top:8px}
+footer{margin-top:64px;border-top:1px solid var(--line);padding:34px 0 50px;color:var(--mut);font-size:13.5px}
+.ft{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:30px}
+.ft b{color:var(--txt);display:block;margin-bottom:10px;font-size:14px}
+.ft div{line-height:1.9}
+.wa{position:fixed;right:28px;bottom:28px;width:62px;height:62px;border-radius:50%;background:#12813F;display:grid;place-items:center;box-shadow:0 12px 30px rgba(18,129,63,.45)}
+.made{text-align:center;margin-top:28px;font-size:12px;color:#5D6987}
+@media(max-width:600px){
+.wrap{padding:0 16px}.hd{height:64px;gap:12px}.hd .search,.hbtn{display:none}.logo{font-size:19px}.cart{margin-left:auto}
+.msearch{display:flex!important}.cats{padding:10px 0}
+.hero{grid-template-columns:1fr;margin-top:14px}.ban{padding:26px;border-radius:22px}.b1{min-height:380px}.b1 h1{font-size:34px}.b1 p{font-size:14.5px}
+.phone{display:none}.phone:before{width:48px;height:48px;left:14px;top:14px;border-radius:14px}.phone:after{display:none}.ring{display:none}
+.btns{flex-direction:column;align-items:flex-start}.b1{min-height:0}.steps{flex-wrap:wrap}.steps span{flex:1 1 30%}
+.perks{grid-template-columns:1fr 1fr;gap:10px}.perk{padding:12px;gap:10px}.perk .i{width:34px;height:34px}
+.find{flex-direction:column;align-items:flex-start;padding:18px}.models{margin-left:0;justify-content:flex-start}
+.grid{grid-template-columns:1fr 1fr;gap:12px}.img{height:150px}.case{width:72px;height:128px;border-radius:18px}.glass{width:76px;height:132px}.charger{width:66px;height:66px}.buds{width:84px;height:62px}
+.body{padding:12px}.body .n{font-size:13.5px}.pr b{font-size:16px}.pr s{display:none}.add{width:36px;height:36px}
+.sec h2{font-size:22px}.svc{grid-template-columns:1fr}.svc .l{padding:26px}.svc .l h2{font-size:26px}.svc .r{padding:18px}
+.ft{grid-template-columns:1fr 1fr}.wa{width:56px;height:56px;right:16px;bottom:16px}
+}
+.msearch{display:none;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;height:46px;padding:0 14px;color:var(--mut);font-size:14px;margin-top:4px}
+</style></head><body>
+<div class="top">⚡ Envíos en la ciudad el mismo día · Pide por WhatsApp</div>
+<header><div class="wrap">
+  <div class="hd">
+    <div class="logo"><svg width="38" height="38" viewBox="0 0 112 112"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2F6BFF"/><stop offset="1" stop-color="#22D3FF"/></linearGradient></defs><rect width="112" height="112" rx="28" fill="url(#g)"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#fff"/><path d="M60 24L46 58h14l-6 30 22-40H62l8-24z" fill="#C8FF2E" stroke="#070B18" stroke-width="4" stroke-linejoin="round"/></svg><span>VOLTINI<span class="x">X</span></span></div>
+    <div class="search"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="8" cy="8" r="5.5" stroke="#8A97B8" stroke-width="2" fill="none"/><path d="M12.5 12.5L16 16" stroke="#8A97B8" stroke-width="2" stroke-linecap="round"/></svg>Busca tu modelo: «IP 15 Pro», «Redmi Note 13»…<kbd>/</kbd></div>
+    <span class="hbtn"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M13.5 3a3 3 0 00-4 4L4 12.5 5.5 14 11 8.5a3 3 0 004-4L13 6.5 11.5 5z" stroke="#22D3FF" stroke-width="1.7" fill="none" stroke-linejoin="round"/></svg>Servicio técnico</span>
+    <div class="cart"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 4h2l2 9h8l2-6H6.3" stroke="#E8ECF7" stroke-width="1.8" fill="none" stroke-linejoin="round"/><circle cx="8" cy="16.5" r="1.3" fill="#E8ECF7"/><circle cx="14.5" cy="16.5" r="1.3" fill="#E8ECF7"/></svg><b>2</b></div>
+  </div>
+  <div class="msearch"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="8" cy="8" r="5.5" stroke="#8A97B8" stroke-width="2" fill="none"/><path d="M12.5 12.5L16 16" stroke="#8A97B8" stroke-width="2" stroke-linecap="round"/></svg>Busca tu modelo…</div>
+  <div class="cats"><span class="cat on">⚡ Todo</span><span class="cat">Forros</span><span class="cat">Vidrios templados</span><span class="cat">Cargadores</span><span class="cat">Cables</span><span class="cat">Audífonos</span><span class="cat">Celulares</span><span class="cat">Hidrogel</span></div>
+</div></header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="ban b1">
+      <div class="ring"></div><div class="phone"></div>
+      <h1>Protege tu celular <span>con estilo.</span></h1>
+      <p>Forros, vidrios y accesorios para más de 300 modelos. Encuentra el tuyo en segundos.</p>
+      <div class="btns" style="display:flex;gap:12px"><span class="btn v">Ver forros →</span><span class="btn o">Ofertas de la semana</span></div>
+    </div>
+    <div class="ban b2">
+      <span class="badge">🔧 Servicio técnico</span>
+      <h3>¿Se te dañó el celular? Lo reparamos.</h3>
+      <p>Pantallas, baterías, puertos de carga y software. Te damos el precio antes de reparar.</p>
+      <div class="steps"><span>1. Escríbenos</span><span>2. Cotizamos</span><span>3. Reparamos</span></div>
+      <span class="btn v" style="margin-top:auto;align-self:flex-start">Cotizar por WhatsApp</span>
+    </div>
+  </div>
+
+  <div class="perks">
+    <div class="perk"><div class="i">⚡</div><div><b>Entrega el mismo día</b><small>En la ciudad</small></div></div>
+    <div class="perk"><div class="i">🛡️</div><div><b>Garantía</b><small>En celulares y reparaciones</small></div></div>
+    <div class="perk"><div class="i">💬</div><div><b>Pide por WhatsApp</b><small>Te respondemos rápido</small></div></div>
+    <div class="perk"><div class="i">📍</div><div><b>Visítanos</b><small>Local físico</small></div></div>
+  </div>
+
+  <div class="sec"><h2>¿Para qué celular buscas?</h2></div>
+  <div class="find"><div><h3>Encuentra lo que le sirve a tu equipo</h3><p>Te mostramos solo lo compatible con tu modelo.</p></div>
+    <div class="models"><span>IP 16 Pro Max</span><span>IP 15</span><span>Samsung A15</span><span>Redmi Note 14</span><span>Motorola G85</span><span>Honor X8C</span><span>Ver todos →</span></div></div>
+
+  <div class="sec"><h2>Lo más vendido</h2><a>Ver todo →</a></div>
+  <div class="grid">
+    <div class="card"><div class="img" style="background:linear-gradient(160deg,#EEF3FF,#DCE6FF)"><span class="tagoff">-20%</span><div class="case" style="background:linear-gradient(160deg,#2F6BFF,#1B3FB0)"></div></div><div class="body"><div class="n">Forro Magnetic-Case</div><div class="c">IP 15 Pro · 6 diseños</div><span class="st" style="color:#12A15F"><i style="background:#12A15F"></i>Disponible</span><div class="row"><div class="pr"><b>$36.000</b><s>$45.000</s></div><div class="add"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="#C8FF2E" stroke-width="2.2" stroke-linecap="round"/></svg></div></div></div></div>
+    <div class="card"><div class="img" style="background:linear-gradient(160deg,#F3F5F9,#E6EAF2)"><div class="glass"></div></div><div class="body"><div class="n">Vidrio templado 9D</div><div class="c">Samsung A15 · también A15 5G</div><span class="st" style="color:#C77800"><i style="background:#F08A12"></i>Últimas unidades</span><div class="row"><div class="pr"><b>$15.000</b></div><div class="add"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="#C8FF2E" stroke-width="2.2" stroke-linecap="round"/></svg></div></div></div></div>
+    <div class="card"><div class="img" style="background:linear-gradient(160deg,#F2FFE0,#E3F7C2)"><span class="tagoff">Nuevo</span><div class="charger"></div></div><div class="body"><div class="n">Cargador carga rápida 25 W</div><div class="c">USB-C · incluye cable</div><span class="st" style="color:#12A15F"><i style="background:#12A15F"></i>Disponible</span><div class="row"><div class="pr"><b>$55.000</b></div><div class="add"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="#C8FF2E" stroke-width="2.2" stroke-linecap="round"/></svg></div></div></div></div>
+    <div class="card"><div class="img" style="background:linear-gradient(160deg,#F3F5F9,#E6EAF2)"><div class="buds"></div></div><div class="body"><div class="n">Audífonos Bluetooth Pro</div><div class="c">Cancelación de ruido</div><span class="st" style="color:#D93A3F"><i style="background:#E5484D"></i>Agotado · se puede pedir</span><div class="row"><div class="pr"><b>$70.000</b></div><div class="add" style="background:#E8ECF4"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="#5B6478" stroke-width="2.2" stroke-linecap="round"/></svg></div></div></div></div>
+  </div>
+
+  <div class="svc">
+    <div class="l"><h2>Servicio técnico <span>Voltinix</span></h2><p>Diagnóstico honesto, precio antes de reparar y garantía en el trabajo. Te avisamos por WhatsApp cuando tu equipo esté listo.</p><span class="btn v">Cotizar mi reparación</span></div>
+    <div class="r">
+      <div><b>Cambio de pantalla</b><small>Original y compatible</small><em>Cotiza →</em></div>
+      <div><b>Cambio de batería</b><small>Tu equipo como nuevo</small><em>Cotiza →</em></div>
+      <div><b>Puerto de carga</b><small>Si ya no carga bien</small><em>Cotiza →</em></div>
+      <div><b>Software</b><small>Virus, cuentas, música a USB</small><em>Cotiza →</em></div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="ft">
+      <div><div class="logo" style="font-size:19px;margin-bottom:12px;color:#E8ECF7"><svg width="30" height="30" viewBox="0 0 112 112"><rect width="112" height="112" rx="28" fill="#2F6BFF"/><path d="M27 30h17l12 30 12-30h17L64 84H48z" fill="#fff"/><path d="M60 24L46 58h14l-6 30 22-40H62l8-24z" fill="#C8FF2E" stroke="#070B18" stroke-width="4" stroke-linejoin="round"/></svg><span>VOLTINI<span class="x">X</span></span></div>Tecnología que te conecta.</div>
+      <div><b>Tienda</b>Forros<br>Vidrios<br>Cargadores<br>Ofertas</div>
+      <div><b>Servicio técnico</b>Cotizar<br>Garantías<br>Estado de mi orden</div>
+      <div><b>Visítanos</b>Dirección del local<br>Lun a sáb · 9 a. m. – 7 p. m.<br>WhatsApp</div>
+    </div>
+    <div class="made">Tienda creada con la plataforma</div>
+  </footer>
+</main>
+<div class="wa"><svg width="30" height="30" viewBox="0 0 18 18"><path d="M9 2a7 7 0 00-6 10.6L2 16l3.5-1A7 7 0 109 2z" fill="#fff"/><path d="M6.5 6.5c.4 1.6 1.6 3.2 3.4 4l.9-.9 1.5.6c-.3 1-1.2 1.4-2 1.2-2-.5-3.9-2.4-4.4-4.4-.2-.8.2-1.7 1.2-2l.6 1.5z" fill="#12813F"/></svg></div>
+</body></html>
