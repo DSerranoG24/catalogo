@@ -39,12 +39,33 @@ export function parseDashboardSummary(value, days) {
   const block = value.receivables;
   if (block !== undefined && (!object(block) || !["debtTotal", "overdueTotal", "pendingOrderBalance", "creditTotal"].every(k => money(block[k]) && !block[k].startsWith("-"))
     || !count(block.debtCustomers) || !count(block.overdueCount))) fail();
+  // F2c-6: Compras, optional too. An older API sends neither the blocks nor setup.hasPurchases, and the panel hides them.
+  const { purchases, payables } = value, plus = v => money(v) && !v.startsWith("-"), spent = v => object(v) && plus(v.invested) && money(v.paid) && count(v.purchasesCount);
+  const due = v => object(v) && count(v.count) && plus(v.total) && count(v.suppliers) && Array.isArray(v.items) && v.items.every(row => object(row) && typeof row.supplierId === "string" && typeof row.name === "string" && count(row.count) && plus(row.total) && isoDay(row.dueDate));
+  if ((purchases === undefined) !== (payables === undefined) || (setup.hasPurchases !== undefined && typeof setup.hasPurchases !== "boolean")) fail();
+  if (purchases !== undefined && (!spent(purchases) || !spent(purchases.previous) || !object(payables) || !plus(payables.balance) || !count(payables.suppliers) || !due(payables.overdue) || !due(payables.dueSoon))) fail();
   // R2b: the figures of the period chosen. An API before R2b does not send them: Inicio shows today and the month.
   const { period } = value, range = v => object(v) && isoDay(v.from) && isoDay(v.to) && v.from <= v.to;
   const figures = v => range(v) && [v.salesTotal, v.costOfSales, v.grossProfit, v.netProfit].every(money) && count(v.salesCount) && expenses(v.expensesTotal);
   if (period !== undefined && (!figures(period) || !PERIOD_NAMES[period.key] || !count(period.salesWithoutCostCount) || !figures(period.previous)
     || !object(period.undelivered) || !count(period.undelivered.count) || !money(period.undelivered.total))) fail();
-  return { ...value, period: period ?? null, receivables: block !== undefined && modules.receivables !== false ? block : null };
+  return { ...value, period: period ?? null, purchases: purchases ?? null, payables: payables ?? null, receivables: block !== undefined && modules.receivables !== false ? block : null };
+}
+
+/** F2c-6: rows of «Requiere tu atención» for the debts with suppliers: overdue first, then due soon; the suppliers beyond the ones named, in one row. */
+export function payableRows(payables, today) {
+  const rows = [];
+  for (const [key, block] of [["overdue", payables.overdue], ["soon", payables.dueSoon]]) {
+    const overdue = key === "overdue";
+    for (const row of block.items) {
+      const date = rangeText(row.dueDate, row.dueDate, today), when = overdue ? `el ${date}` : row.dueDate === today ? "hoy" : `el ${date}`;
+      rows.push({ key: `${key}-${row.supplierId}`, overdue, supplierId: row.supplierId, name: row.name, total: row.total, text: "",
+        detail: row.count === 1 ? `${overdue ? "Venció" : "Vence"} ${when}` : overdue ? `${row.count} deudas vencidas, la primera ${when}` : `${row.count} deudas por vencer, la primera ${when}` });
+    }
+    const rest = block.suppliers - block.items.length;
+    if (rest > 0) rows.push({ key: `${key}-rest`, overdue, supplierId: null, name: "", total: "0", detail: "", text: `${rest} ${rest === 1 ? "proveedor" : "proveedores"} más con deudas ${overdue ? "vencidas" : "por vencer"}` });
+  }
+  return rows;
 }
 
 /** R2b: periods of Inicio. A choice is one of their keys or «rango:AAAA-MM-DD:AAAA-MM-DD»; it is what the browser remembers. */

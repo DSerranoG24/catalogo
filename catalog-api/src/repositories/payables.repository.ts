@@ -17,7 +17,7 @@ const PAGE = 25;
 const bogotaDay = (column: Prisma.Sql) => Prisma.sql`(${column} AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date`;
 
 /** Every document on credit of an account (or of some suppliers) with what is still owed on it. */
-function documentsSql(ownerId: string, supplierIds: string[] | null) {
+export function documentsSql(ownerId: string, supplierIds: string[] | null) {
   const scope = (alias: Prisma.Sql) => supplierIds ? Prisma.sql`AND ${alias}."supplierId" IN (${Prisma.join(supplierIds)})` : Prisma.empty;
   const paid = (column: Prisma.Sql) => Prisma.sql`SELECT a.${column} AS id, sum(a.amount) AS value FROM supplier_payment_allocations a
     WHERE a."ownerId" = ${ownerId} AND a.${column} IS NOT NULL ${scope(Prisma.sql`a`)} GROUP BY a.${column}`;

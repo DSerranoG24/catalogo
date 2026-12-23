@@ -8,6 +8,7 @@ import { isEnabled } from "@/lib/panel-navigation";
 import { bogotaTime, parseDashboardSummary, periodChoice, periodQuery, rangeText, type DashboardDays, type DashboardSummary, type PeriodChoice } from "@/lib/dashboard-ui.mjs";
 import PeriodPicker from "@/components/dashboard/PeriodPicker";
 import SummaryCards from "@/components/dashboard/SummaryCards";
+import PurchasesRow from "@/components/dashboard/PurchasesRow";
 import AttentionCard from "@/components/dashboard/AttentionCard";
 import SalesChart from "@/components/dashboard/SalesChart";
 import { FirstSteps, HomeFooter, RecentSales } from "@/components/dashboard/HomeBlocks";
@@ -127,8 +128,9 @@ export default function HomePage() {
         caption={data?.period ? `${rangeText(data.period.from, data.period.to, data.today.date)}${loading ? " · actualizando…" : ""}` : ""} />}
       {data ? <>
         <SummaryCards data={data} />
+        <PurchasesRow data={data} />
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] xl:items-start">
-          <AttentionCard attention={data.attention} ordersHref="/dashboard/ventas/pedidos" scheduled={data.modules.scheduledExpenses === true} receivables={data.receivables} />
+          <AttentionCard attention={data.attention} ordersHref="/dashboard/ventas/pedidos" scheduled={data.modules.scheduledExpenses === true} receivables={data.receivables} payables={data.payables} today={data.today.date} />
           <SalesChart series={seriesForRange} days={days} loading={loading} onDays={setDays} />
         </div>
         <RecentSales recent={data.recent} today={data.today.date} />

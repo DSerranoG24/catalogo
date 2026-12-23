@@ -224,6 +224,19 @@ try {
     await shot("inicio-cuenta-nueva-1440");
     checks.push("New account: «Primeros pasos» with three pending tasks and links, figures in zero below");
 
+    // F2c-6: hasPurchases false → fourth step; with purchases, the card; more suppliers than the ones named, one row with «Ver».
+    scenario = days => summary(days, base => ({ ...base, setup: { ...base.setup, hasPurchases: false } }));
+    await open(); await waitText("Registra tu primera compra"); assert.equal(await evaluate(`document.querySelectorAll('[data-home-purchases]').length`), 0);
+    const debts = { count: 6, total: "900000", suppliers: 5, items: ["Uno", "Dos", "Tres"].map((name, i) => ({ supplierId: `s${i}`, name, count: 1, total: "100000", dueDate: "2026-11-20" })) };
+    scenario = (days, q) => { const base = withPeriod(days, q); return { ...base, setup: { ...base.setup, hasPurchases: true }, purchases: { invested: "3000000", paid: "-20000", purchasesCount: 1, previous: { invested: "2000000", paid: "10000", purchasesCount: 1 } }, payables: { balance: "1200000", suppliers: 5, overdue: debts, dueSoon: { count: 0, total: "0", suppliers: 0, items: [] } } }; };
+    scenario.r2b = true;
+    await open(); await waitText("2 proveedores más con deudas vencidas"); const bought = norm(await evaluate(`document.querySelector('[data-home-purchases]').innerText`));
+    for (const part of ["Invertido en mercancía hoy $ 3 M", "+50% vs ayer", "-$ 20.000", "Lo que debo hoy $ 1,2 M", "A 5 proveedores"]) assert.ok(bought.includes(part), `${part}: ${bought}`);
+    assert.equal(await evaluate(`[...document.querySelectorAll('[data-home-purchases] p')].some(p=>/text-\\[#166534\\]/.test(p.className))`), false, "more invested is neither good nor bad");
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('section[aria-labelledby="attention-title"] a[href*="debo"]')].map(a=>a.textContent)`), ["Abonar", "Abonar", "Abonar", "Ver"]);
+    scenario = days => summary(days); await open(); await waitText("Ventas hoy"); assert.ok(!norm(await text()).includes("Primeros pasos") && !(await evaluate(`Boolean(document.querySelector('[data-home-purchases]'))`)), "an older API: nothing of Compras");
+    checks.push("F2c-6: without purchases, the fourth step; with them, the card with neutral comparisons and a negative «Pagado»; three suppliers and «2 proveedores más» → «Ver»; an older API shows nothing");
+
     // Fast range change: the slow 30-day reply must not replace the 90-day chart.
     scenario = days => summary(days);
     await open(); await waitText("Ventas hoy");

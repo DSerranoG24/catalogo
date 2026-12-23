@@ -58,7 +58,7 @@ export function makePurchaseRepository(database = prisma) {
   async function purchaseDetail(tx: Tx, ownerId: string, id: string) {
     const purchase = await tx.purchase.findFirst({ where: { id, ownerId }, include: {
       supplier: { select: { id: true, name: true, active: true } },
-      lines: { orderBy: { position: "asc" }, include: { units: { orderBy: { position: "asc" }, include: { unit: { select: { id: true, imei1: true, imei2: true, serial: true, status: true } } } } } },
+      lines: { orderBy: { position: "asc" }, include: { item: { select: { productId: true, product: { select: { internalUse: true } } } }, units: { orderBy: { position: "asc" }, include: { unit: { select: { id: true, imei1: true, imei2: true, serial: true, status: true } } } } } },
     } });
     if (!purchase) fail("PURCHASE_NOT_FOUND");
     const p = purchase!;
@@ -71,7 +71,7 @@ export function makePurchaseRepository(database = prisma) {
       /** F2c-4: what is still owed of its credit; 0 when it is paid, was in cash or is voided. */ balance,
       voidedAt: p.voidedAt?.toISOString() ?? null, voidReason: p.voidReason, version: p.version, createdAt: p.createdAt.toISOString(),
       lines: p.lines.map(line => ({
-        id: line.id, position: line.position, itemId: line.itemId, itemName: line.itemNameSnapshot, sku: line.skuSnapshot, quantity: line.quantity,
+        id: line.id, position: line.position, itemId: line.itemId, /** F2c-6: for the link to its ficha. */ productId: line.item.productId, part: line.item.product.internalUse, itemName: line.itemNameSnapshot, sku: line.skuSnapshot, quantity: line.quantity,
         unitCost: line.unitCost, lineValue: line.lineValue, freightShare: line.freightShare, landedTotal: line.landedTotal, landedUnitCost: roundHalfUp(line.landedTotal, BigInt(line.quantity)),
         stockBefore: line.stockBefore, costBefore: line.costBefore, costAfter: line.costAfter, newSalePrice: line.newSalePrice,
         /** F2c-5: what voiding the purchase did to this line; null while it is registered. */ voided: voidedLine(line),

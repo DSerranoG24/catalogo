@@ -103,11 +103,11 @@ test("SQL: owner bound as a parameter in every owned table; fixed statements; ex
     catalog: { count: async (args: { where: object }) => { statements.push("catalog.count"); assert.deepEqual(args.where, { userId: "owner-a", active: true, archivedAt: null }); return 1; } },
   };
   const database = { $transaction: async (work: (t: typeof tx) => Promise<unknown>, options: { isolationLevel: string }) => { assert.equal(options.isolationLevel, "RepeatableRead"); return work(tx); } };
-  const off = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: false, receivables: false });
+  const off = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: false, receivables: false, purchases: false });
   assert.equal(statements.length, 6); assert.equal(off.month.expensesTotal, null); assert.equal(off.month.estimatedProfit, "9");
   assert.equal(off.setup.hasPublishedCatalog, true, "an active store that shows references");
   statements.length = 0;
-  const on = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: false });
+  const on = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: false, purchases: false });
   assert.equal(statements.length, 7); assert.equal(on.month.expensesTotal, "7"); assert.equal(on.month.estimatedProfit, "2"); assert.equal(on.modules.expenses, true);
   assert.match(statements[0] ?? "", /READ ONLY/);
   assert.equal("receivables" in on, false, "without the module the block is absent"); assert.equal(on.modules.receivables, false);
@@ -136,7 +136,7 @@ test("receivables block (F2-3): the F2-2 Cartera summary on the Bogotá day of t
     throw new Error(`Unexpected transaction property ${String(key)}`);
   } });
   const database = { $transaction: async (work: (t: unknown) => Promise<unknown>) => work(tx) };
-  const summary = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: true });
+  const summary = await readDashboardSummary("owner-a", 7, { database: database as never, expenses: true, receivables: true, purchases: false });
   assert.deepEqual(summary.receivables, { debtTotal: "12345678901234567", debtCustomers: 6, overdueTotal: "680000", overdueCount: 3, pendingOrderBalance: "5", creditTotal: "100000" });
   assert.equal(summary.modules.receivables, true);
   assert.equal(statements.length, 8, "one more statement, no N+1");

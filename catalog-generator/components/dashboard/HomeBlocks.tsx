@@ -35,12 +35,14 @@ export function FirstSteps({ setup }: { setup: DashboardSummary["setup"] }) {
     isEnabled("inventario") && { key: "inventory", done: setup.hasInventoryItems, text: "Registra tu primer artículo en Inventario", href: "/dashboard/inventario" },
     isEnabled("catalogo") && { key: "catalog", done: setup.hasPublishedCatalog, text: "Crea y publica tu tienda", href: "/dashboard/catalogo" },
     isEnabled("vender") && { key: "sale", done: setup.hasSales, text: "Registra tu primera venta", href: "/dashboard/ventas" },
+    // F2c-6: absent with an API before it.
+    isEnabled("compras") && setup.hasPurchases !== undefined && { key: "purchase", done: setup.hasPurchases, text: "Registra tu primera compra", href: "/dashboard/compras/nueva" },
   ].filter(task => task !== false);
   if (tasks.every(task => task.done)) return null;
   return <section aria-labelledby="first-steps-title" className={`${card} border-[#D6E2FF] bg-[linear-gradient(135deg,#FFFFFF,#F3F7FF)]`}>
     <h2 id="first-steps-title" className="text-lg font-semibold text-[var(--vy-text)]">Primeros pasos</h2>
     <p className="mt-1 text-sm text-[var(--vy-text-muted)]">Completa estas tareas para empezar a ver cifras de tu negocio.</p>
-    <ol className="mt-3 grid gap-2 md:grid-cols-3">
+    <ol className={`mt-3 grid gap-2 ${tasks.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3"}`}>
       {tasks.map(task => <li key={task.key}>
         <Link href={task.href} className="flex min-h-14 items-center gap-3 rounded-xl border border-[var(--vy-border)] bg-white px-4 py-2 transition hover:border-[var(--vy-blue-600)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--vy-blue-600)]">
           {task.done ? <CheckCircle2 aria-hidden="true" className="size-6 shrink-0 text-[#15803D]" /> : <Circle aria-hidden="true" className="size-6 shrink-0 text-[var(--vy-text-muted)]" />}

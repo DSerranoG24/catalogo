@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Archive, Link2, Minus, Plus, RotateCcw, Smartphone, Tag, Trash2, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
+import { isEnabled } from "@/lib/panel-navigation";
 import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, bucketsText, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
@@ -50,7 +52,7 @@ function MovementList({ itemId, revision, limit }: { itemId: string; revision: n
     {rows.length > 0 && <ol data-movements className="divide-y divide-[var(--vy-border)] rounded-2xl border border-[var(--vy-border)] bg-white">{rows.map(row =>
       <li key={row.id} className="flex items-start justify-between gap-3 p-3 text-sm">
         <span className="min-w-0"><span className="block font-semibold">{row.title}</span>
-          <span className="block break-words text-[var(--vy-text-muted)]">{row.reason}{row.supplierName ? ` · ${row.supplierName}` : ""}</span>
+          <span className="block break-words text-[var(--vy-text-muted)]">{row.purchaseId && isEnabled("compras") ? <Link data-movement-purchase href={`/dashboard/compras?compra=${encodeURIComponent(row.purchaseId)}`} className="inline-flex min-h-11 items-center font-semibold text-[var(--vy-blue-700)] underline">{row.reason}</Link> : row.reason}{row.supplierName ? ` · ${row.supplierName}` : ""}</span>
           {row.cost && <span data-movement-cost className="block text-[var(--vy-text-muted)]">{row.cost}</span>}
           {row.loss && <span className="block font-semibold text-[#B42318]">Pérdida {formatPesos(row.loss)}</span>}
           {row.writeOffWithoutCost && <span className="block text-[var(--vy-text-muted)]">Baja sin costo</span>}

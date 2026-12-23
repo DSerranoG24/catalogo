@@ -7,7 +7,7 @@ import { ArrowRight, Ban, ClipboardList } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { focusRing as focus, panelSelect, Sheet } from "@/components/expenses/Sheet";
 import { Input } from "@/components/ui/Input";
-import { bogotaToday, describePurchaseFailure, formatCop, formatDay, PAYMENT_LABELS, parsePurchaseDetail, parsePurchaseList, parseSupplierList, periodRange,
+import { bogotaToday, describePurchaseFailure, fichaPath, formatCop, formatDay, PAYMENT_LABELS, parsePurchaseDetail, parsePurchaseList, parseSupplierList, periodRange,
   type Period, type PurchaseDetail, type PurchaseFailure, type PurchaseRow, type Supplier } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { NewPurchaseLink, card, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice } from "./shared";
@@ -167,7 +167,8 @@ export function PurchaseDetailView({ purchaseId, onVoided }: { purchaseId: strin
     </section>}
     <ul aria-label="Líneas de la compra" className="space-y-3">{p.lines.map(line => <li key={line.id} data-purchase-line={line.itemId} className="space-y-2 rounded-2xl border border-[var(--vy-border)] p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="min-w-0"><span className="break-words font-semibold">{line.itemName}</span> <span className="text-sm text-[var(--vy-text-muted)]">· {line.sku}</span></p>
+        <p className="min-w-0">{line.productId ? <Link data-line-ficha href={fichaPath({ productId: line.productId, itemId: line.itemId, part: line.part })} aria-label={`Abrir la ficha de ${line.itemName}`} className="inline-flex min-h-11 items-center break-words font-semibold text-[var(--vy-blue-700)] underline">{line.itemName}</Link>
+          : <span className="break-words font-semibold">{line.itemName}</span>} <span className="text-sm text-[var(--vy-text-muted)]">· {line.sku}</span></p>
         <p className="font-semibold">{formatCop(line.lineValue)}</p>
       </div>
       <p className="text-sm text-[var(--vy-text-muted)]">{line.quantity} × {formatCop(line.unitCost)}{line.freightShare !== "0" ? ` + flete ${formatCop(line.freightShare)}` : ""} = {formatCop(line.landedTotal)} · {formatCop(line.landedUnitCost)} c/u con flete</p>

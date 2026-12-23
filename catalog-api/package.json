@@ -71,6 +71,7 @@
     "test:purchase-void-postgres": "node dist/scripts/verify-purchase-void-postgres.js",
     "test:f2c-2b-migration-postgres": "node dist/scripts/verify-f2c-2b-migration-postgres.js",
     "test:release-imei-postgres": "node dist/scripts/verify-release-imei-postgres.js",
+    "test:dashboard-purchases-postgres": "node dist/scripts/verify-dashboard-purchases-postgres.js",
     "test:f2c-5b-migration-postgres": "node dist/scripts/verify-f2c-5b-migration-postgres.js",
     "test:entry-cost-postgres": "node dist/scripts/verify-entry-cost-postgres.js",
     "test:backup-postgres": "node dist/scripts/verify-backup-postgres.js",

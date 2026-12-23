@@ -2,7 +2,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { readRetryFor } from "../config/database-recovery";
 import type { PeriodQuery } from "../services/dashboard-period";
-import { DASHBOARD_MODULES, figuresSince, periodFor, presentSummary, RECEIVABLES_MODULE, type DashboardDays } from "../services/dashboard-summary";
+import { DASHBOARD_MODULES, figuresSince, periodFor, presentSummary, PURCHASES_MODULE, RECEIVABLES_MODULE, type DashboardDays } from "../services/dashboard-summary";
+import { PAYABLES_SHOWN, PAYABLES_SOON_DAYS } from "../services/dashboard-purchases";
 import { SOLD, soldAtSql } from "../services/profit";
 import { readReceivablesSummary } from "../services/receivables.service";
 import { bogotaToday } from "../services/receivables";
@@ -10,6 +11,7 @@ import { storeFilterWhere } from "../services/store-eligibility";
 import { unchargedCostsSql, withoutCostSql } from "../services/service-order-charge";
 import { toAbandonSql, toRemindSql } from "../services/service-order-pending";
 import { sectionSql } from "../services/spare-parts";
+import { documentsSql } from "./payables.repository";
 
 // Definitions: src/services/dashboard-summary.ts. DateTime columns are timestamp(3) holding UTC wall time, so the
 // Bogotá day of an instant is (column AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date, and day bounds are
@@ -138,6 +140,44 @@ export function dashboardExpensesSql(ownerId: string, asOf: Date, days: Dashboar
     ) d`;
 }
 
+/**
+ * F2c-6 (dashboard-purchases.ts): one row per day of the period and the one it is compared with, and what is owed today, over the same documents
+ * as «Lo que debo» (payables.repository.ts). purchasedOn and paidOn are Bogotá dates already.
+ */
+export function dashboardPurchasesSql(ownerId: string, asOf: Date, query: PeriodQuery = TODAY) {
+  const { today, period } = windowsOf(asOf, 7, query);
+  const inside = (column: Prisma.Sql) => Prisma.sql`${column} >= ${period.previous.from}::date AND ${column} <= ${period.to}::date`;
+  /** The debts of a colour: how many, how much and the suppliers with the earliest due date. */
+  const due = (when: Prisma.Sql) => Prisma.sql`(
+    WITH by_supplier AS (
+      SELECT d."supplierId" AS id, count(*) AS n, sum(d.balance::numeric) AS total, min(d."dueDate") AS due FROM docs d WHERE ${when} GROUP BY 1
+    ), shown AS (
+      SELECT b.*, s.name FROM by_supplier b JOIN suppliers s ON s.id = b.id AND s."ownerId" = ${ownerId} ORDER BY b.due, b.total DESC, b.id LIMIT ${PAYABLES_SHOWN}
+    )
+    SELECT jsonb_build_object('count', coalesce(sum(b.n), 0), 'total', coalesce(sum(b.total), 0)::text, 'suppliers', count(*),
+      'items', (SELECT coalesce(jsonb_agg(jsonb_build_object('supplierId', x.id, 'name', x.name, 'count', x.n, 'total', x.total::text, 'dueDate', x.due::text) ORDER BY x.due, x.total DESC, x.id), '[]'::jsonb) FROM shown x))
+    FROM by_supplier b)`;
+  return Prisma.sql`
+    WITH docs AS MATERIALIZED (SELECT * FROM (${documentsSql(ownerId, null)}) o WHERE o.balance > 0),
+    daily AS (
+      SELECT e.day, sum(e.invested) AS invested, sum(e.paid) AS paid, sum(e.n) AS n FROM (
+        SELECT p."purchasedOn" AS day, p.total::numeric AS invested, p."paidAmount"::numeric AS paid, 1 AS n
+          FROM purchases p WHERE p."ownerId" = ${ownerId} AND p.status = 'REGISTERED' AND ${inside(Prisma.sql`p."purchasedOn"`)}
+        UNION ALL
+        SELECT a."paidOn", 0, CASE WHEN a."reversesPaymentId" IS NULL THEN a.amount::numeric ELSE -a.amount::numeric END, 0
+          FROM supplier_payments a WHERE a."ownerId" = ${ownerId} AND ${inside(Prisma.sql`a."paidOn"`)}
+      ) e GROUP BY e.day
+    )
+    SELECT jsonb_build_object(
+      'hasPurchases', EXISTS (SELECT 1 FROM purchases p WHERE p."ownerId" = ${ownerId}),
+      'days', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', d.day::text, 'invested', d.invested::text, 'paid', d.paid::text, 'count', d.n) ORDER BY d.day), '[]'::jsonb) FROM daily d),
+      'balance', (SELECT coalesce(sum(d.balance::numeric), 0)::text FROM docs d),
+      'suppliers', (SELECT count(DISTINCT d."supplierId") FROM docs d),
+      'overdue', ${due(Prisma.sql`d."dueDate" < ${today}::date`)},
+      'dueSoon', ${due(Prisma.sql`d."dueDate" >= ${today}::date AND d."dueDate" <= ${today}::date + ${PAYABLES_SOON_DAYS}::int`)}
+    ) AS data`;
+}
+
 type StoreReader = { inventoryProduct: Pick<Prisma.TransactionClient["inventoryProduct"], "count">; catalog: Pick<Prisma.TransactionClient["catalog"], "count"> };
 /**
  * C-8b: the step «Publica tu tienda» counts what Catálogo counts (store-eligibility.ts, storeFilterWhere.visible): an active store
@@ -157,9 +197,9 @@ export function withStoreSetup(data: unknown, store: { hasPublishedCatalog: bool
 type Database = Pick<PrismaClient, "$transaction">;
 /**
  * Fixed number of statements per request: SET TRANSACTION, statement_timeout, clock, summary, the two counts of the store and, only
- * with the expenses module, one more. Read-only snapshot so every figure comes from the same instant.
+ * with the expenses, Cartera and Compras modules, one more each. Read-only snapshot so every figure comes from the same instant.
  */
-export async function readDashboardSummary(ownerId: string, days: DashboardDays, { database = prisma as Database, expenses = DASHBOARD_MODULES.expenses, receivables = RECEIVABLES_MODULE, period = TODAY } = {}) {
+export async function readDashboardSummary(ownerId: string, days: DashboardDays, { database = prisma as Database, expenses = DASHBOARD_MODULES.expenses, receivables = RECEIVABLES_MODULE, purchases = PURCHASES_MODULE, period = TODAY } = {}) {
   return readRetryFor(database)("dashboard.summary", () => database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
@@ -176,6 +216,12 @@ export async function readDashboardSummary(ownerId: string, days: DashboardDays,
     }
     // F2-3: the Cartera summary of F2-2, same query, same snapshot, on the Bogotá day of the database clock.
     const receivablesData = receivables ? await readReceivablesSummary(tx, ownerId, bogotaToday(clock.asOf)) : null;
-    return presentSummary(withStoreSetup(summary.data, store), expenseData, clock.asOf, days, receivablesData, period);
+    let purchaseData: unknown | null = null;
+    if (purchases) {
+      const [row] = await tx.$queryRaw<{ data: unknown }[]>(dashboardPurchasesSql(ownerId, clock.asOf, period));
+      if (!row) throw new Error("DASHBOARD_UNAVAILABLE");
+      purchaseData = row.data;
+    }
+    return presentSummary(withStoreSetup(summary.data, store), expenseData, clock.asOf, days, receivablesData, period, purchaseData);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 5000, timeout: 5000 }));
 }

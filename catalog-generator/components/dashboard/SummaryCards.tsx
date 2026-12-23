@@ -17,13 +17,13 @@ const TINTS = {
 // Static class names (Tailwind only keeps literal classes): one row of cards from lg.
 const LG_COLUMNS: Record<number, string> = { 2: "", 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
 
-/** Change line: «+12% vs ayer», «+$ 844.600 vs ayer», «Igual que ayer» or «Sin datos para comparar». */
-function Change({ current, previous, against, equal }: { current: string; previous: string; against: string; equal: string }) {
+/** Change line: «+12% vs ayer», «+$ 844.600 vs ayer», «Igual que ayer» or «Sin datos para comparar». `neutral`: more is neither good nor bad (F2c-6). */
+export function Change({ current, previous, against, equal, neutral = false }: { current: string; previous: string; against: string; equal: string; neutral?: boolean }) {
   const change = compare(current, previous);
   if (!change) return <p className="text-sm text-[var(--vy-text-muted)]">Sin datos para comparar</p>;
   if (change.direction === "equal") return <p className="text-sm text-[var(--vy-text-muted)]">{equal}</p>;
   const up = change.direction === "up";
-  return <p className={`text-sm font-medium ${up ? "text-[#166534]" : "text-[#B42318]"}`}>
+  return <p className={`text-sm font-medium ${neutral ? "text-[var(--vy-text-muted)]" : up ? "text-[#166534]" : "text-[#B42318]"}`}>
     {up ? <ArrowUp aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" /> : <ArrowDown aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />}{change.text} {against}
   </p>;
 }

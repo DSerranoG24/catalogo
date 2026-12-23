@@ -14,7 +14,7 @@ import SupplierAccount, { PayablePill, PayablesUnavailable } from "./SupplierAcc
 export default function PayablesPage() {
   const params = useSearchParams(), router = useRouter(), pathname = usePathname();
   const selectedId = params.get("proveedor");
-  const [paying, setPaying] = useState(false);
+  const [paying, setPaying] = useState(params.get("abonar") === "1"); // F2c-6: «Abonar» in Inicio.
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const [message, setMessage] = useState("");

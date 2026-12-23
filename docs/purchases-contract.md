@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). F2c-6 (Compras en Inicio, sin migración) está en la rama `f2c-6`, **sin publicar**: [sección 22](#22-f2c-6-compras-en-inicio).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -299,7 +299,7 @@ Cómo quedó al implementarse, con los casos que esta regla no cubría: [secció
 - «Enviar al proveedor», «Vuelve del proveedor» y «Baja desde el proveedor» de I-4 mueven las existencias averiadas.
 - Anular corrige una compra errada.
 
-Una devolución con dinero necesita cosas que v1 no tiene: una nota de crédito que reduzca la deuda, o que devuelva dinero si era de contado, y la reversión parcial del costo. Por eso va en una fase propia, cuando el uso real diga si hace falta. En F2c-6, «Enviar al proveedor» de I-4 podrá elegir un proveedor registrado en lugar de texto libre.
+Una devolución con dinero necesita cosas que v1 no tiene: una nota de crédito que reduzca la deuda, o que devuelva dinero si era de contado, y la reversión parcial del costo. Por eso va en una fase propia, cuando el uso real diga si hace falta. Más adelante (no se hizo en F2c-6), «Enviar al proveedor» de I-4 podrá elegir un proveedor registrado en lugar de texto libre.
 
 ### 6.10 Proveedor inactivo con deuda
 - Se puede inactivar con deuda. El panel avisa: «Le debes $X; seguirá en Lo que debo».
@@ -310,7 +310,7 @@ Una devolución con dinero necesita cosas que v1 no tiene: una nota de crédito 
 - Para borrarlo, debe estar sin compras, abonos ni deudas iniciales. Si tiene alguno → `SUPPLIER_HAS_HISTORY`.
 
 ### 6.11 Fechas y periodos
-- `purchasedOn` es el día de negocio de Bogotá, elegido por el dueño. Las cifras por periodo usan `purchasedOn`, y una anulación resta en el día de Bogotá de `voidedAt`, como las devoluciones de R2b.
+- `purchasedOn` es el día de negocio de Bogotá, elegido por el dueño. Las cifras por periodo usan `purchasedOn`, y una compra anulada no cuenta en ningún periodo (decisión de F2c-6, [22.1](#221-definiciones); la primera versión la restaba el día de la anulación).
 - Las entradas al libro usan `createdAt`, como siempre. El libro dice cuándo se registró; la compra, de qué día es.
 
 ## 7. Integración
@@ -330,7 +330,7 @@ Sigue sirviendo para cargas **sin proveedor**: inventario inicial o un conteo.
 ### 7.3 Inicio y utilidad (R2b)
 - **La utilidad no cambia** (D5): ventas − costo de lo vendido − gastos. `profit.ts` y `dashboard-summary.ts` no suman compras. Cambia, indirectamente, el costo que copian las ventas nuevas, que ahora es el promedio.
 - **Nuevas cifras del periodo elegido en Inicio**, en una tarjeta aparte. No suman ni restan de la utilidad:
-  - «Invertido en mercancía»: Σ `total` de las compras con `purchasedOn` en el periodo, menos las anuladas en el periodo (6.11). Incluye el flete.
+  - «Invertido en mercancía»: Σ `total` de las compras registradas con `purchasedOn` en el periodo, sin las anuladas (6.11). Incluye el flete.
   - «Pagado a proveedores»: lo pagado al registrar más los abonos netos con `paidOn` en el periodo.
 - «Lo que debo» va en Inicio como total y enlace, igual que «Te deben».
 - La API antigua no conoce esos campos y el panel nuevo los oculta si no llegan; el panel antiguo los ignora. Así se mantiene la compatibilidad en ambos sentidos.
@@ -440,7 +440,7 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1 (1A), con vista previa, y anular una deuda inicial. Hecha: sección 19. «Anular y copiar en una nueva» quedó fuera del alcance de esta fase. | No |
 | **F2c-5b: liberar IMEI** | Volver a registrar los IMEI de una compra anulada, como equipos nuevos. Hecha: sección 21. | Sí, sin reescribir filas |
-| **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio. Aviso en Gastos con enlace. Elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
+| **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio, con las deudas en «Requiere tu atención» y los enlaces entre la compra y la ficha ([sección 22](#22-f2c-6-compras-en-inicio)). Quedaron pendientes el aviso en Gastos con enlace y elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
 | **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
 
 ## 12. Criterios de salida (al terminar F2c-5)
@@ -1002,6 +1002,71 @@ Sin cambios. El cierre de cuenta anonimiza los dos equipos y cada uno recibe su 
 ### 21.9 Fuera
 
 Devoluciones al proveedor y costo por equipo en Ventas (F2c-7), Inicio (F2c-6) y la forma de anonimizar.
+
+## 22. F2c-6: Compras en Inicio
+
+Sin migración. Escrita el 23/12/2026 en la rama `f2c-6`. Inicio dice, para el periodo elegido, cuánto se invirtió en mercancía y cuánto se pagó a proveedores; y, sin periodo, cuánto se debe hoy. **Nada de esto entra en la utilidad:** `profit.ts` no cambia.
+
+### 22.1 Definiciones
+
+| Cifra | Qué suma |
+| --- | --- |
+| **Invertido en mercancía** (`purchases.invested`) | `total` de las compras `REGISTERED` con `purchasedOn` en el periodo. Incluye el flete. Una compra anulada no cuenta en ningún día. |
+| **Pagado a proveedores** (`purchases.paid`) | `paidAmount` de esas mismas compras, más los abonos con `paidOn` en el periodo, menos los reversos con su propio `paidOn` en el periodo (el día en que se revierte). |
+| **Lo que debo hoy** (`payables.balance`) | Saldo de todas las compras fiadas y deudas iniciales activas. Usa la misma consulta que «Lo que debo» (`documentsSql`), así que coincide con `GET /payables`. No depende del periodo y no se compara. |
+
+- **«Pagado» puede ser negativo:** si hoy se revierte un abono de ayer y no hay más movimientos, hoy queda en `−monto`. Un periodo que incluya los dos días da 0.
+- **Cambio frente a la primera versión de este contrato** (6.11 y 7.3), decidido por el dueño en el prompt de F2c-6: una compra anulada desaparece del día de la compra; ya no resta en el día de la anulación. Por eso las cifras de un periodo pasado bajan si después se anula una de sus compras. En las ventas no es así: allí la devolución resta el día en que ocurre.
+- **Comparación:** con el mismo periodo anterior que la utilidad (R2b). Si el anterior es 0, «Sin datos para comparar»; si el porcentaje no dice nada, la diferencia en pesos. Va en gris: invertir más no es bueno ni malo.
+
+**Ejemplo**, con todo hecho hoy, salvo donde se dice:
+
+| Movimiento | Invertido | Pagado | Debo |
+| --- | --- | --- | --- |
+| Compra de contado de $ 100.000 con $ 10.000 de flete | + 110.000 | + 110.000 | — |
+| Compra fiada de $ 200.000 | + 200.000 | — | + 200.000 |
+| Compra mixta de $ 300.000, con $ 120.000 de contado | + 300.000 | + 120.000 | + 180.000 |
+| Abono de $ 50.000 | — | + 50.000 | − 50.000 |
+| Se revierte un abono de ayer de $ 30.000 | — | − 30.000 | + 30.000 (ayer había bajado 30.000) |
+| Compra de $ 77.000, anulada | — | — | — |
+| **Total de hoy** | **610.000** | **250.000** | **330.000** |
+
+### 22.2 API
+
+`GET /api/dashboard/summary` añade, con la misma validación de periodo ([detalle](dashboard-summary.md#compras-f2c-6-bloques-opcionales-purchases-y-payables)):
+- `purchases`: `invested`, `paid`, `purchasesCount` y `previous` con lo mismo.
+- `payables`: `balance`, `suppliers`, y `overdue` y `dueSoon` con cuántas deudas, cuánto, a cuántos proveedores y hasta tres de ellos.
+- `attention.payablesOverdueCount` y `attention.payablesDueSoonCount`: número de deudas.
+- `setup.hasPurchases`: si la cuenta ha registrado alguna compra. Una anulada cuenta.
+- `modules.purchases`.
+
+Es una sentencia más, en la misma transacción de solo lectura, con el dueño como parámetro en cada tabla. No toma bloqueos. `GET /purchases/:id` añade `productId` y `part` a cada línea.
+
+### 22.3 Panel
+
+- **Inicio → Compras:** una tarjeta debajo de las de utilidad con las tres cifras, los enlaces «Ver compras» y «Lo que debo», y la línea «La inversión no resta de tu utilidad». En el celular, tres filas compactas dentro de la misma tarjeta.
+- **Sin ninguna compra registrada:** no hay tarjeta; «Primeros pasos» pide «Registra tu primera compra». Un negocio que ya había terminado los otros pasos vuelve a ver «Primeros pasos» hasta su primera compra.
+- **Requiere tu atención:** una fila por proveedor, primero las vencidas (rojo) y después las que vencen entre hoy y dentro de 7 días (naranja). Lo que vence hoy no está vencido. Una deuda sin vencimiento no aparece. Se nombran hasta tres proveedores por color, los de fecha más antigua, y el resto va en una fila con «Ver». «Abonar» abre la cuenta del proveedor en «Lo que debo» con el formulario del abono (`?proveedor=<id>&abonar=1`).
+- Una cuenta con deudas iniciales y sin compras no ve la tarjeta, pero sí la atención.
+- **Enlaces:** en el detalle de una compra, cada variante abre su ficha (Inventario o Repuestos). En los movimientos de la ficha, «Compra CP-0001» y su anulación abren la compra.
+
+### 22.4 Compatibilidad
+
+| Combinación | Qué pasa |
+| --- | --- |
+| Panel nuevo + API anterior | No llegan los bloques ni `setup.hasPurchases`: no hay tarjeta, paso ni filas nuevas. En la compra, la variante se ve sin enlace. |
+| Panel anterior + API nueva | Ignora los campos nuevos. |
+
+### 22.5 Pruebas
+
+- `src/services/dashboard-purchases.test.ts` (4 unitarias).
+- `test:dashboard-purchases-postgres` (8 comprobaciones por HTTP): contado con flete, fiada y mixta; abono y reverso; anuladas; atención; medianoche de Bogotá; la utilidad no cambia; otra cuenta; 3.000 deudas.
+- Panel: `verify-dashboard-ui.mjs`, `test:dashboard-browser` (API simulada, también la anterior) y `test:dashboard-purchases-browser` (pila real, a 1440 y 375 px).
+
+### 22.6 Fuera
+
+- Devoluciones al proveedor y costo por equipo en Ventas (F2c-7), reportes con exportación (Q-4) y recordatorios por WhatsApp a proveedores.
+- **Pendiente:** la tabla de fases ponía también en F2c-6 el aviso de Gastos con enlace a Compras (7.4) y elegir un proveedor registrado en «Enviar al proveedor» (6.9). El prompt de F2c-6 no los pide, así que no se hicieron.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

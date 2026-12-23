@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { bogotaTime, compare, comparedWith, periodChoice, periodName, periodQuery, rangeError, rangeText, formatAxis, formatCopCompact, longDay, movementTime, parseDashboardSummary, plural, weekday } from "../lib/dashboard-ui.mjs";
+import { bogotaTime, compare, comparedWith, periodChoice, periodName, periodQuery, rangeError, rangeText, formatAxis, formatCopCompact, longDay, movementTime, parseDashboardSummary, payableRows, plural, weekday } from "../lib/dashboard-ui.mjs";
 
 const sp = s => s.replace(/\s/g, " ");
 const series = (n, last = "2026-11-25") => Array.from({ length: n }, (_, i) => { const d = new Date(`${last}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - (n - 1) + i); return { date: d.toISOString().slice(0, 10), total: "0" }; });
@@ -98,5 +98,17 @@ assert.equal(parseDashboardSummary(valid({ modules: { expenses: false, receivabl
 for (const bad of [{ ...block, debtTotal: 1 }, { ...block, overdueTotal: "-1" }, { ...block, overdueCount: -1 }, { ...block, debtCustomers: undefined }, "x"])
   assert.throws(() => parseDashboardSummary(valid({ modules: { expenses: false, receivables: true }, receivables: bad }), 7), /no es válida/, JSON.stringify(bad));
 assert.throws(() => parseDashboardSummary(valid({ modules: { expenses: false, receivables: "yes" } }), 7), /no es válida/);
+
+// F2c-6: Compras, optional: without it (older API) both blocks are null.
+const nothing = { count: 0, total: "0", suppliers: 0, items: [] }, spent = { invested: "1000", paid: "-5", purchasesCount: 2, previous: { invested: "0", paid: "0", purchasesCount: 0 } };
+const owed = { balance: "690", suppliers: 4, dueSoon: { count: 1, total: "10", suppliers: 1, items: [{ supplierId: "a", name: "Sur", count: 1, total: "10", dueDate: "2026-11-25" }] },
+  overdue: { count: 5, total: "80", suppliers: 3, items: [{ supplierId: "a", name: "Sur", count: 2, total: "50", dueDate: "2026-11-20" }, { supplierId: "b", name: "Norte", count: 1, total: "20", dueDate: "2025-12-31" }] } };
+const bought = (purchases, payables, setup = {}) => valid({ purchases, payables, setup: { ...valid().setup, hasPurchases: true, ...setup } });
+assert.deepEqual([parseDashboardSummary(valid(), 7).purchases, parseDashboardSummary(valid(), 7).payables], [null, null], "older API: hidden");
+assert.deepEqual(parseDashboardSummary(bought(spent, owed), 7).payables, owed); assert.equal(parseDashboardSummary(bought(spent, owed), 7).purchases.paid, "-5", "a reversal of another period");
+for (const bad of [bought(spent), bought(undefined, owed), bought({ ...spent, invested: "-1" }, owed), bought({ ...spent, paid: 5 }, owed), bought({ ...spent, previous: undefined }, owed), bought(spent, { ...owed, balance: "-1" }), bought(spent, { ...owed, overdue: { ...nothing, items: [{ supplierId: "a" }] } }), bought(spent, owed, { hasPurchases: 1 })])
+  assert.throws(() => parseDashboardSummary(bad, 7), /no es válida/, JSON.stringify(bad));
+assert.deepEqual(payableRows(owed, "2026-11-25").map(row => [row.overdue, row.supplierId, row.detail || row.text]), [[true, "a", "2 deudas vencidas, la primera el 20 de noviembre"], [true, "b", "Venció el 31 de diciembre de 2025"], [true, null, "1 proveedor más con deudas vencidas"], [false, "a", "Vence hoy"]]);
+assert.deepEqual(payableRows({ ...owed, overdue: nothing, dueSoon: nothing }, "2026-11-25"), []);
 
 console.log("PASS dashboard UI: BigInt formatting and abbreviations, comparisons, Bogotá times, strict summary validation, optional Cartera block");

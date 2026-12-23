@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { daysOf, MAX_RANGE_DAYS, monthBefore, monthStart, PERIOD_KEYS, plusDays, resolvePeriod, type Period, type PeriodQuery } from "./dashboard-period";
+import { presentPurchases } from "./dashboard-purchases";
 import { rangeFigures } from "./profit";
 
 /**
@@ -33,6 +34,8 @@ import { rangeFigures } from "./profit";
  * - receivables (F2-3, optional block): the Cartera summary of F2-2 (readReceivablesSummary, the same query as
  *   GET /receivables/summary) on the Bogotá day of the database clock: debtTotal («Te deben») and debtCustomers,
  *   overdueTotal and overdueCount (customers with an overdue document), pendingOrderBalance and creditTotal (apart).
+ * - purchases and payables (F2c-6, optional blocks): what was invested and paid to suppliers in the period, and what is owed today
+ *   (dashboard-purchases.ts). They never enter in the profit.
  * Money is always a decimal string computed with BigInt; it is never converted to Number.
  */
 
@@ -43,6 +46,8 @@ export const DASHBOARD_MODULES: Readonly<{ expenses: boolean }> = { expenses: tr
 export const SCHEDULED_EXPENSES_MODULE = true;
 /** F2-3: Cartera figures (receivables block) from the F2-2 summary. */
 export const RECEIVABLES_MODULE = true;
+/** F2c-6: Compras (purchases and payables blocks, setup.hasPurchases and the counts of attention). */
+export const PURCHASES_MODULE = true;
 
 export const DASHBOARD_DAYS = [7, 30, 90] as const;
 export type DashboardDays = (typeof DASHBOARD_DAYS)[number];
@@ -98,7 +103,7 @@ export function fillSeries(today: string, days: DashboardDays, points: { date: s
   return series;
 }
 
-export function presentSummary(rawData: unknown, rawExpenses: unknown | null, generatedAt: Date, days: DashboardDays, rawReceivables: unknown | null = null, query: PeriodQuery = { key: "hoy" }) {
+export function presentSummary(rawData: unknown, rawExpenses: unknown | null, generatedAt: Date, days: DashboardDays, rawReceivables: unknown | null = null, query: PeriodQuery = { key: "hoy" }, rawPurchases: unknown | null = null) {
   const raw = rawSummarySchema.parse(rawData);
   const expenses = rawExpenses === null ? null : rawExpensesSchema.parse(rawExpenses);
   const receivables = rawReceivables === null ? null : rawReceivablesSchema.parse(rawReceivables);
@@ -106,6 +111,7 @@ export function presentSummary(rawData: unknown, rawExpenses: unknown | null, ge
   const figures = (range: { from: string; to: string }) => rangeFigures(raw.days, expenses, range);
   const period = periodFor(query, raw.today), yesterday = plusDays(raw.today, -1), seriesStart = plusDays(raw.today, 1 - days);
   const today = figures({ from: raw.today, to: raw.today }), month = figures({ from: monthStart(raw.today), to: raw.today }), before = figures(monthBefore(raw.today));
+  const buying = rawPurchases === null ? null : presentPurchases(rawPurchases, period);
   const { salesWithoutCostCount: _missing, ...previous } = figures(period.previous);
   return {
     success: true as const,
@@ -121,14 +127,16 @@ export function presentSummary(rawData: unknown, rawExpenses: unknown | null, ge
     },
     attention: { lowStockCount: raw.attention.low, outOfStockCount: raw.attention.out, pendingOrdersCount: raw.attention.pending,
       scheduledDueSoonCount: raw.attention.dueSoon, scheduledOverdueCount: raw.attention.overdue,
-      serviceRemindersCount: raw.attention.serviceRemind, serviceAbandonCount: raw.attention.serviceAbandon },
+      serviceRemindersCount: raw.attention.serviceRemind, serviceAbandonCount: raw.attention.serviceAbandon, ...buying?.attention },
     salesSeries: fillSeries(raw.today, days, raw.days.filter(row => row.date >= seriesStart && row.date <= raw.today).map(row => ({ date: row.date, total: (BigInt(row.sales) - BigInt(row.returns)).toString() }))),
     recent: raw.recent.map(sale => ({ kind: "SALE" as const, ...sale })),
-    setup: raw.setup,
+    setup: { ...raw.setup, ...(buying ? { hasPurchases: buying.hasPurchases } : {}) },
     // Optional (F2-3): absent when the module is off. A client must work without it.
     ...(receivables ? { receivables: { debtTotal: receivables.debtTotal, debtCustomers: receivables.debtCustomers, overdueTotal: receivables.overdueTotal,
       overdueCount: receivables.overdueCustomers, pendingOrderBalance: receivables.pendingOrderBalance, creditTotal: receivables.creditTotal } } : {}),
-    modules: { expenses: expenses !== null, scheduledExpenses: SCHEDULED_EXPENSES_MODULE, receivables: receivables !== null },
+    // Optional (F2c-6), like Cartera.
+    ...(buying ? { purchases: buying.purchases, payables: buying.payables } : {}),
+    modules: { expenses: expenses !== null, scheduledExpenses: SCHEDULED_EXPENSES_MODULE, receivables: receivables !== null, ...(buying ? { purchases: true } : {}) },
   };
 }
 export type DashboardSummary = ReturnType<typeof presentSummary>;

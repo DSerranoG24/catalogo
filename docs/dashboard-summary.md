@@ -10,6 +10,7 @@ Código:
 - `catalog-api/src/routes/dashboard.routes.ts`
 - `catalog-api/src/services/profit.ts` (**la única regla de utilidad**: `profitOf` y `rangeFigures`)
 - `catalog-api/src/services/dashboard-period.ts` (periodos y su periodo anterior)
+- `catalog-api/src/services/dashboard-purchases.ts` (Compras, F2c-6: aparte de la utilidad)
 - `catalog-api/src/services/dashboard-summary.ts` (validación, definiciones y presentación)
 - `catalog-api/src/repositories/dashboard-summary.repository.ts` (SQL)
 
@@ -37,12 +38,16 @@ Código:
               "previous": { "from": "2026-11-24", "to": "2026-11-24", "salesTotal": "0", "salesCount": 0, "costOfSales": "0", "grossProfit": "0", "expensesTotal": "0", "netProfit": "0" } },
   "month": { "salesTotal": "0", "costOfSales": "0", "salesWithoutCostCount": 0, "expensesTotal": null, "estimatedProfit": "0",
              "previousMonth": { "salesTotal": "0", "expensesTotal": null, "estimatedProfit": "0" } },
-  "attention": { "lowStockCount": 0, "outOfStockCount": 0, "pendingOrdersCount": 0, "scheduledDueSoonCount": 0, "scheduledOverdueCount": 0, "serviceRemindersCount": 0, "serviceAbandonCount": 0 },
+  "attention": { "lowStockCount": 0, "outOfStockCount": 0, "pendingOrdersCount": 0, "scheduledDueSoonCount": 0, "scheduledOverdueCount": 0, "serviceRemindersCount": 0, "serviceAbandonCount": 0, "payablesOverdueCount": 0, "payablesDueSoonCount": 0 },
   "salesSeries": [{ "date": "2026-11-19", "total": "0" }],
   "recent": [{ "kind": "SALE", "id": "…", "status": "DELIVERED", "total": "100000", "at": "…", "customerName": null }],
-  "setup": { "hasInventoryItems": false, "hasPublishedCatalog": false, "hasSales": false },
+  "setup": { "hasInventoryItems": false, "hasPublishedCatalog": false, "hasSales": false, "hasPurchases": false },
+  "purchases": { "invested": "0", "paid": "0", "purchasesCount": 0, "previous": { "invested": "0", "paid": "0", "purchasesCount": 0 } },
+  "payables": { "balance": "0", "suppliers": 0,
+                "overdue": { "count": 1, "total": "5000", "suppliers": 1, "items": [{ "supplierId": "…", "name": "…", "count": 1, "total": "5000", "dueDate": "2026-11-20" }] },
+                "dueSoon": { "count": 0, "total": "0", "suppliers": 0, "items": [] } },
   "receivables": { "debtTotal": "0", "debtCustomers": 0, "overdueTotal": "0", "overdueCount": 0, "pendingOrderBalance": "0", "creditTotal": "0" },
-  "modules": { "expenses": true, "scheduledExpenses": true, "receivables": true }
+  "modules": { "expenses": true, "scheduledExpenses": true, "receivables": true, "purchases": true }
 }
 ```
 
@@ -109,6 +114,15 @@ Código:
 - Viene con `modules.receivables: true`. Un cliente debe funcionar sin el bloque: una API anterior no lo envía.
 - Importes como cadena. Nunca suman en ventas ni en utilidad.
 
+**Compras (F2c-6, bloques opcionales `purchases` y `payables`)**
+- `purchases.invested`: total, con flete, de las compras registradas con `purchasedOn` en el periodo. Una anulada no cuenta en ningún día.
+- `purchases.paid`: lo pagado de contado en esas compras, más los abonos del periodo, menos los revertidos en él. Puede ser negativo.
+- `purchases.previous`: lo mismo en el periodo anterior de `period`.
+- `payables.balance` y `suppliers`: lo que se debe **hoy**, igual que `GET /payables`. No depende del periodo ni se compara.
+- `payables.overdue` (vence antes de hoy) y `payables.dueSoon` (de hoy a hoy + 7): cuántas deudas, cuánto suman, a cuántos proveedores y hasta tres de ellos, por vencimiento. Una deuda sin vencimiento no entra. `attention.payablesOverdueCount` y `payablesDueSoonCount` repiten los conteos.
+- `setup.hasPurchases`: alguna compra en cualquier estado.
+- Vienen con `modules.purchases: true`. **Nunca suman ni restan en la utilidad.** Ejemplo con números: [contrato de Compras, 22.1](purchases-contract.md#221-definiciones).
+
 ## Consultas por petición
 
 Número fijo de sentencias, todas en una transacción `READ ONLY` con aislamiento `RepeatableRead`, de modo que todas las cifras salen de la misma instantánea:
@@ -118,6 +132,7 @@ Número fijo de sentencias, todas en una transacción `READ ONLY` con aislamient
 4. El resumen: una sola consulta SQL con CTE que agrega por día en PostgreSQL y devuelve `jsonb`, con los importes como `numeric::text`. Lee dos ventanas de días: la de siempre (gráfica y meses) y la del periodo con su comparación. Un rango antiguo no obliga a leer los años intermedios.
 5. Con el módulo de gastos activo (hoy lo está), una consulta más sobre `expenses`.
 6. Con el módulo de cartera activo (F2-3), el resumen de Cartera (`summarySql`), en la misma instantánea.
+7. Con el módulo de compras activo (F2c-6), una consulta más sobre compras, abonos y deudas.
 
 No hay N+1. Todas las tablas propias se filtran por el dueño como parámetro (13 apariciones en el resumen y 1 en gastos).
 

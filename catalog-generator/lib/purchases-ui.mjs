@@ -319,6 +319,7 @@ export function parsePurchaseDetail(value) {
   const lines = p.lines.map(line => {
     if (!object(line) || !text(line.itemId) || !int(line.quantity) || !pesos(line.unitCost) || !pesos(line.landedTotal)) invalid("una línea");
     return { id: text(line.id) ? line.id : `${p.id}:${line.position}`, position: int(line.position) ? line.position : 0, itemId: line.itemId, itemName: text(line.itemName) ? line.itemName : "", sku: text(line.sku) ? line.sku : "",
+      /** F2c-6: for the link to its ficha; null with an API before it. */ productId: text(line.productId) ? line.productId : null, part: line.part === true,
       quantity: line.quantity, unitCost: line.unitCost, lineValue: pesos(line.lineValue) ? line.lineValue : "0", freightShare: pesos(line.freightShare) ? line.freightShare : "0", landedTotal: line.landedTotal,
       landedUnitCost: pesos(line.landedUnitCost) ? line.landedUnitCost : "0", stockBefore: int(line.stockBefore) ? line.stockBefore : 0,
       costBefore: pesos(line.costBefore) ? line.costBefore : null, costAfter: pesos(line.costAfter) ? line.costAfter : null, newSalePrice: pesos(line.newSalePrice) ? line.newSalePrice : null,

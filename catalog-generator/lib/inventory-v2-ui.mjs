@@ -279,6 +279,7 @@ export function parseMovements(value) {
       bucket: row.bucket ?? "AVAILABLE", transferId: text(row.transferId) ? row.transferId : null, lossTotal: row.lossTotal ?? null, supplierName: text(row.supplierName) ? row.supplierName : null,
       // The cost of an entry (F2c-2) and, since F2c-2b, how it moved the one of the variant; absent with an API before them.
       unitCost: row.unitCost ?? null, costBefore: row.costBefore ?? null, costAfter: row.costAfter ?? null,
+      /** F2c-6: the purchase it came from, or was voided with. */ purchaseId: text(row.purchaseId) ? row.purchaseId : null,
       saleMovementRole: text(row.saleMovementRole) ? row.saleMovementRole : null };
   }) };
 }
@@ -327,7 +328,7 @@ export function movementLines(movements) {
     const writeOff = row.type === "OUT" && row.bucket !== "AVAILABLE";
     const title = writeOff ? (row.bucket === "AT_SUPPLIER" ? "Baja (proveedor)" : "Dado de baja") : row.saleMovementRole === "SALE_RETURN_DAMAGED" ? "Devolución dañada" : row.type === "TRANSFER" ? "Traslado" : MOVEMENT_LABELS[row.type];
     lines.push({ id: row.id, title: row.type === "ADJUSTMENT" ? `Ajuste · conteo ${row.quantity}` : title, detail: `${row.bucket === "AVAILABLE" ? "" : `${BUCKETS[row.bucket]} · `}${row.previousStock} → ${row.resultingStock}`,
-      delta: Math.abs(delta), sign: delta >= 0 ? "in" : "out", reason: row.reason, createdAt: row.createdAt, loss: writeOff ? row.lossTotal : null, writeOffWithoutCost: writeOff && row.lossTotal === null, supplierName: row.supplierName, cost: entryCostText(row) });
+      delta: Math.abs(delta), sign: delta >= 0 ? "in" : "out", reason: row.reason, createdAt: row.createdAt, loss: writeOff ? row.lossTotal : null, writeOffWithoutCost: writeOff && row.lossTotal === null, supplierName: row.supplierName, cost: entryCostText(row), purchaseId: row.purchaseId ?? null });
   }
   return lines;
 }

@@ -56,7 +56,7 @@ export function formatDay(value: string): string;
 
 export type Supplier = { id: string; name: string; phone: string | null; note: string | null; active: boolean; version: number; purchases: number; lastPurchasedOn: string | null };
 export type PurchaseRow = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean }; total: string; lines: number; units: number | null; balance: string };
-export type PurchaseDetailLine = { id: string; position: number; itemId: string; itemName: string; sku: string; quantity: number; unitCost: string; lineValue: string; freightShare: string; landedTotal: string;
+export type PurchaseDetailLine = { id: string; position: number; itemId: string; productId: string | null; part: boolean; itemName: string; sku: string; quantity: number; unitCost: string; lineValue: string; freightShare: string; landedTotal: string;
   landedUnitCost: string; stockBefore: number; costBefore: string | null; costAfter: string | null; newSalePrice: string | null; voided: { stockAfter: number; costBefore: string | null; costAfter: string | null } | null;
   units: { unitId: string; position: number; landedUnitCost: string; imei1: string; imei2: string | null; serial: string | null }[] };
 export type PurchaseDetail = { id: string; number: number; label: string; status: "REGISTERED" | "VOIDED"; purchasedOn: string; supplier: { id: string; name: string; active: boolean };
