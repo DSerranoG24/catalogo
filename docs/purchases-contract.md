@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está en la rama `f2c-5`, **sin publicar** (23/12/2026): [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -439,6 +439,7 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | **F2c-3: interfaz de Compras** | «Compras» en el menú: lista, «Registrar compra» (proveedor, líneas con búsqueda o escaneo, flete, pago y resumen con el costo antes → después), detalle y comprobante interno. «Proveedores» en la ficha de la variante y «Registrar compra» desde ella. Pantalla de proveedores. | No |
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1 (1A), con vista previa, y anular una deuda inicial. Hecha: sección 19. «Anular y copiar en una nueva» quedó fuera del alcance de esta fase. | No |
+| **F2c-5b: liberar IMEI (pendiente)** | Liberar los IMEI de una compra anulada para poder registrarlos otra vez (19.5). | Sí |
 | **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio. Aviso en Gastos con enlace. Elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
 | **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
 
@@ -826,11 +827,11 @@ Un proveedor inactivo no impide anular. No se puede deshacer una anulación.
 
 **Decidido por el dueño (23/12/2026):** con el costo en blanco y unidades que quedan, la compra se anula y el costo sigue en blanco.
 
-**Costo en blanco como resultado.** Un producto nuevo no tenía costo antes de la compra, así que vuelve a quedar sin costo. La tabla no admite `voidCostAfter` nulo junto a `voidStockBefore`: se guarda 0 y la API vuelve a calcular el resultado con las columnas inmutables de la línea (`voidedLine`). **No leas `voidCostAfter` directamente**: un 0 puede significar «sin costo». Quitar este rodeo pide una migración.
+**Costo en blanco como resultado.** Un producto nuevo no tenía costo antes de la compra, así que vuelve a quedar sin costo. La tabla no admite `voidCostAfter` nulo junto a `voidStockBefore`: se guarda 0 y la API vuelve a calcular el resultado con las columnas inmutables de la línea (`voidedLine`). **No leas `voidCostAfter` directamente**: un 0 puede significar «sin costo». Quitar este rodeo pide una migración (anotado para T-3).
 
 ### 19.5 IMEI de una compra anulada
 
-El equipo dado de baja conserva su IMEI y la base no admite otro igual en la cuenta. **Decidido por el dueño (23/12/2026):** se anula igual y la pantalla avisa antes de confirmar de que esos IMEI no se podrán volver a registrar. **Pendiente, en una fase aparte con migración:** liberar los IMEI de una compra anulada.
+El equipo dado de baja conserva su IMEI y la base no admite otro igual en la cuenta. **Decidido por el dueño (23/12/2026):** se anula igual y la pantalla avisa antes de confirmar de que esos IMEI no se podrán volver a registrar. **Pendiente, F2c-5b (con migración):** liberar los IMEI de una compra anulada.
 
 ### 19.6 Deuda inicial
 
