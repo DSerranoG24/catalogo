@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **hecha en la rama `f2c-4`, sin publicar**, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo).
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -698,7 +698,7 @@ La lista de compras no traía las unidades de cada compra, que la pantalla pide 
 
 ## 18. F2c-4: compras fiadas, abonos y «Lo que debo»
 
-23/12/2026, rama `f2c-4`. Sin migración: usa las tablas y los triggers de F2c-1. Lo que este contrato no decía se resolvió igual que en Cartera; está en 18.3.
+Publicada el 23/12/2026 desde la rama `f2c-4`. Sin migración: usa las tablas y los triggers de F2c-1. Lo que este contrato no decía se resolvió igual que en Cartera; está en 18.3.
 
 ### 18.1 Endpoints
 
