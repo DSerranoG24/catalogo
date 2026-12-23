@@ -123,6 +123,8 @@ model User {
   purchases Purchase[] @relation("PurchaseOwner")
   purchasesRegistered Purchase[] @relation("PurchaseActor")
   purchaseOperations PurchaseOperation[]
+  supplierReturns SupplierReturn[] @relation("SupplierReturnOwner")
+  supplierReturnsRegistered SupplierReturn[] @relation("SupplierReturnActor")
 
   @@index([createdAt])
 
@@ -248,6 +250,7 @@ model InventoryItem {
   serviceOrders ServiceOrder[]
   supplierItems SupplierItem[]
   purchaseLines PurchaseLine[]
+  supplierReturnLines SupplierReturnLine[]
   @@unique([id, userId])
   @@unique([userId, sku])
   @@unique([userId, barcode])
@@ -464,6 +467,8 @@ model InventoryMovement {
   /// Supplier as free text until F2c, on rows of the AT_SUPPLIER bucket.
   supplierName String? @db.VarChar(120)
   supplierNote String? @db.VarChar(300)
+  /// F2c-7: the registered supplier chosen in «Enviar al proveedor» (optional; its name is still copied in supplierName).
+  supplierId String?
   /// I-5a (migration 20261203100000_inventory_units): the unit this row moves, required on a variant of a UNIT reference (trigger
   /// inventory_movement_unit_guard), then of quantity 1. FK (unitId, itemId): the unit is of the same item, so of the same owner.
   unitId String?
@@ -485,6 +490,10 @@ model InventoryMovement {
   /// F2c-1: origin PURCHASE, the purchase and its line (same item); the other origins never carry them.
   purchaseId String?
   purchaseLineId String?
+  /// F2c-7 (migration 20261224100000_supplier_returns): origin SUPPLIER_RETURN, the return and its line (same item): OUT when it is registered,
+  /// IN when it is reversed, always with its cost.
+  supplierReturnId String?
+  supplierReturnLineId String?
   createdAt DateTime @default(now())
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   unit InventoryUnit? @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
@@ -493,6 +502,9 @@ model InventoryMovement {
   serviceOrderCost ServiceOrderCost? @relation(fields: [serviceOrderCostId, serviceOrderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict)
   purchase Purchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   purchaseLine PurchaseLine? @relation(fields: [purchaseLineId, purchaseId, itemId], references: [id, purchaseId, itemId], onDelete: Restrict, onUpdate: Restrict)
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supplierReturn SupplierReturn? @relation(fields: [supplierReturnId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supplierReturnLine SupplierReturnLine? @relation(fields: [supplierReturnLineId, supplierReturnId, itemId], references: [id, returnId, itemId], onDelete: Restrict, onUpdate: Restrict)
   actor User? @relation("InventoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
   batchRow InventoryBatchRow? @relation(fields: [batchId, batchRowId], references: [batchId, rowId], onDelete: Restrict)
   sale Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
@@ -508,6 +520,7 @@ model InventoryMovement {
   @@index([warrantyClaimId])
   @@index([serviceOrderId])
   @@index([purchaseId])
+  @@index([supplierReturnId])
   @@map("inventory_movements")
 }
 
@@ -556,6 +569,7 @@ model InventoryUnit {
   claimReplacements WarrantyClaim[] @relation("WarrantyClaimReplacement")
   serviceOrders ServiceOrder[]
   purchaseLineUnits PurchaseLineUnit[]
+  supplierReturnUnits SupplierReturnUnit[]
 
   @@unique([id, ownerId])
   @@unique([id, itemId])
@@ -2098,6 +2112,9 @@ model Supplier {
   openingDebts SupplierOpeningDebt[]
   payments SupplierPayment[]
   allocations SupplierPaymentAllocation[]
+  returns SupplierReturn[]
+  creditEntries SupplierCreditEntry[]
+  sentMovements InventoryMovement[]
 
   @@unique([id, ownerId])
   @@unique([ownerId, normalizedKey])
@@ -2156,6 +2173,7 @@ model Purchase {
   movements InventoryMovement[]
   targetedBy SupplierPayment[]
   allocations SupplierPaymentAllocation[]
+  returns SupplierReturn[]
 
   @@unique([id, ownerId])
   @@unique([id, ownerId, supplierId])
@@ -2199,6 +2217,7 @@ model PurchaseLine {
   item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   units PurchaseLineUnit[]
   movements InventoryMovement[]
+  returnLines SupplierReturnLine[]
 
   @@unique([id, ownerId])
   @@unique([id, ownerId, itemId])
@@ -2268,7 +2287,14 @@ model SupplierPayment {
   reason String? @db.VarChar(300)
   operationId String
   createdAt DateTime @default(now())
+  /// F2c-7: paid with the credit in favour with this supplier, not with money (method OTHER). Its entry in supplier_credit_entries is checked
+  /// when the transaction commits. It is never counted as money paid.
+  fromCredit Boolean @default(false)
+  /// F2c-7: the return whose credit this payment applied when it was registered.
+  supplierReturnId String?
   supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  supplierReturn SupplierReturn? @relation(fields: [supplierReturnId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  creditEntries SupplierCreditEntry[]
   targetPurchase Purchase? @relation(fields: [targetPurchaseId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
   targetOpeningDebt SupplierOpeningDebt? @relation(fields: [targetOpeningDebtId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
   reverses SupplierPayment? @relation("SupplierPaymentReversal", fields: [reversesPaymentId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
@@ -2319,4 +2345,140 @@ model PurchaseOperation {
   @@id([ownerId, operationId])
   @@unique([ownerId, requestId])
   @@map("purchase_operations")
+}
+
+// ---- F2c-7: returns to the supplier (docs/purchases-contract.md, 23). Migration 20261224100000_supplier_returns. ----
+
+enum SupplierReturnStatus {
+  REGISTERED
+  REVERSED
+}
+
+/// CREDIT: it lowers what is owed and the rest stays in favour. REFUND: the supplier gave the money back.
+enum SupplierReturnSettlement {
+  CREDIT
+  REFUND
+}
+
+enum SupplierCreditKind {
+  RETURN
+  RETURN_REVERSED
+  USED
+  USE_REVERSED
+}
+
+/// Goods given back to a supplier: DP-0001… Immutable: only REGISTERED -> REVERSED, once and with a reason (trigger supplier_return_guard).
+model SupplierReturn {
+  id String @id @default(uuid())
+  ownerId String
+  number Int
+  supplierId String
+  /// The purchase it comes from; null for goods at the supplier that were not registered in Compras.
+  purchaseId String?
+  returnedOn DateTime @db.Date
+  reason String @db.VarChar(300)
+  settlement SupplierReturnSettlement
+  /// Sum of its lines at their cost with freight: what leaves the stock.
+  value BigInt
+  /// What the supplier recognises (0 to value): the credit or the money given back.
+  amount BigInt
+  refundMethod SalePaymentMethod?
+  refundMethodNote String? @db.VarChar(80)
+  refundReference String? @db.VarChar(100)
+  status SupplierReturnStatus @default(REGISTERED)
+  reversedAt DateTime?
+  reversalReason String? @db.VarChar(300)
+  reversalOperationId String?
+  operationId String
+  version Int @default(1)
+  actorUserId String
+  createdAt DateTime @default(now())
+  owner User @relation("SupplierReturnOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  actor User @relation("SupplierReturnActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  purchase Purchase? @relation(fields: [purchaseId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  lines SupplierReturnLine[]
+  movements InventoryMovement[]
+  payments SupplierPayment[]
+  creditEntries SupplierCreditEntry[]
+
+  @@unique([id, ownerId])
+  @@unique([id, ownerId, supplierId])
+  @@unique([ownerId, number])
+  @@unique([ownerId, operationId])
+  @@index([ownerId, supplierId, returnedOn])
+  @@index([ownerId, purchaseId])
+  @@map("supplier_returns")
+}
+
+/// One variant of a return. quantity = availableQuantity (left the available bucket) + supplierQuantity (was at the supplier). Never changes.
+model SupplierReturnLine {
+  id String @id @default(uuid())
+  ownerId String
+  returnId String
+  purchaseId String?
+  purchaseLineId String?
+  position Int
+  itemId String
+  itemNameSnapshot String
+  skuSnapshot String
+  quantity Int
+  availableQuantity Int
+  supplierQuantity Int
+  costTotal BigInt
+  stockBefore Int
+  costBefore BigInt?
+  costAfter BigInt?
+  /// RESTORED | AVERAGED | KEPT_NEGATIVE | KEPT_BLANK | KEPT_EMPTY: what the return did to the average (services/supplier-returns.ts).
+  costOutcome String @db.VarChar(20)
+  supplierReturn SupplierReturn @relation(fields: [returnId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  purchaseLine PurchaseLine? @relation(fields: [purchaseLineId, purchaseId, itemId], references: [id, purchaseId, itemId], onDelete: Restrict, onUpdate: Restrict)
+  item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  units SupplierReturnUnit[]
+  movements InventoryMovement[]
+
+  @@unique([id, ownerId, itemId])
+  @@unique([id, returnId, itemId])
+  @@unique([returnId, position])
+  @@unique([returnId, itemId])
+  @@index([purchaseLineId])
+  @@map("supplier_return_lines")
+}
+
+/// The phones of a line of a UNIT variant, each with its own cost and the bucket it left. Never changes.
+model SupplierReturnUnit {
+  lineId String
+  unitId String
+  ownerId String
+  itemId String
+  position Int
+  bucket InventoryBucket
+  landedUnitCost BigInt
+  line SupplierReturnLine @relation(fields: [lineId, ownerId, itemId], references: [id, ownerId, itemId], onDelete: Restrict, onUpdate: Restrict)
+  unit InventoryUnit @relation(fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([lineId, unitId])
+  @@unique([lineId, position])
+  @@index([unitId])
+  @@map("supplier_return_units")
+}
+
+/// The credit in favour with a supplier, append-only: its balance is the sum of the amounts and is never negative (checked at commit).
+model SupplierCreditEntry {
+  id String @id @default(uuid())
+  ownerId String
+  supplierId String
+  kind SupplierCreditKind
+  /// Signed: RETURN and USE_REVERSED add; RETURN_REVERSED and USED take away.
+  amount BigInt
+  returnId String?
+  paymentId String? @unique
+  createdAt DateTime @default(now())
+  supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  supplierReturn SupplierReturn? @relation(fields: [returnId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  payment SupplierPayment? @relation(fields: [paymentId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([returnId, kind])
+  @@index([ownerId, supplierId, createdAt])
+  @@map("supplier_credit_entries")
 }

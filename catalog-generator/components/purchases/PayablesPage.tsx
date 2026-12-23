@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { HandCoins, Truck } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { focusRing as focus, Sheet } from "@/components/expenses/Sheet";
-import { describePurchaseFailure, formatCop, formatDay, parsePayables, payablesUnavailable, type PayableRow, type PurchaseFailure } from "@/lib/purchases-ui.mjs";
+import { describePurchaseFailure, formatCop, formatDay, parsePayables, payablesUnavailable, type PayableRow, type PurchaseFailure, type SupplierCredits } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { NewPurchaseLink, card, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice } from "./shared";
 import SupplierAccount, { PayablePill, PayablesUnavailable } from "./SupplierAccount";
@@ -18,12 +18,12 @@ export default function PayablesPage() {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const [message, setMessage] = useState("");
-  const [list, setList] = useState<{ items: PayableRow[]; total: string; suppliers: number; hasMore: boolean; page: number; error: PurchaseFailure | null; missing: boolean } | null>(null);
+  const [list, setList] = useState<{ items: PayableRow[]; total: string; suppliers: number; credit: SupplierCredits; hasMore: boolean; page: number; error: PurchaseFailure | null; missing: boolean } | null>(null);
   useEffect(() => {
     let active = true;
     apiRequest<unknown>("/payables").then(parsePayables).then(
       page => { if (active) setList({ ...page, page: 1, error: null, missing: false }); },
-      cause => { if (active) setList({ items: [], total: "0", suppliers: 0, hasMore: false, page: 1, error: describePurchaseFailure(cause), missing: payablesUnavailable(cause) }); });
+      cause => { if (active) setList({ items: [], total: "0", suppliers: 0, credit: { total: "0", items: [] }, hasMore: false, page: 1, error: describePurchaseFailure(cause), missing: payablesUnavailable(cause) }); });
     return () => { active = false; };
   }, [revision]);
   async function more() {
@@ -36,7 +36,7 @@ export default function PayablesPage() {
   }
   const open = (id: string, pay: boolean) => { setPaying(pay); setMessage(""); router.replace(`${pathname}?proveedor=${id}`, { scroll: false }); };
   const close = () => { setPaying(false); router.replace(pathname, { scroll: false }); };
-  const name = list?.items.find(row => row.supplier.id === selectedId)?.supplier.name;
+  const name = list?.items.find(row => row.supplier.id === selectedId)?.supplier.name ?? list?.credit.items.find(row => row.supplierId === selectedId)?.name;
 
   return <main className="vy-theme mx-auto w-full max-w-6xl space-y-6 px-5 pb-28 pt-6 sm:px-8 lg:pb-8 lg:pt-4">
     <PurchasesHeader current="payables" title="Lo que debo" subtitle="Lo que les debes a tus proveedores" action={<NewPurchaseLink />} />
@@ -49,6 +49,12 @@ export default function PayablesPage() {
         <p data-payables-total className="text-4xl font-bold tracking-tight text-[var(--vy-text)]">{formatCop(list.total)}</p>
         <p className="text-sm text-[var(--vy-text-muted)]">{list.suppliers === 0 ? "No le debes a ningún proveedor." : `A ${list.suppliers} ${list.suppliers === 1 ? "proveedor" : "proveedores"}.`}</p>
       </section>
+      {list.credit.items.length > 0 && <section aria-labelledby="payables-credit-title" data-payables-credit className={card}>
+        <h2 id="payables-credit-title" className="text-sm font-semibold text-[var(--vy-text-muted)]">Tienes a favor</h2>
+        <p data-payables-credit-total className="text-2xl font-bold tracking-tight text-[#067647]">{formatCop(list.credit.total)}</p>
+        <ul aria-label="Proveedores con saldo a favor" className="mt-1 divide-y divide-[var(--vy-border)]">{list.credit.items.map(row => <li key={row.supplierId}><button type="button" data-credit-supplier={row.supplierId} onClick={() => open(row.supplierId, false)} aria-label={`Ver la cuenta de ${row.name}`} className={`flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-lg text-left text-sm hover:bg-[var(--vy-surface-soft)] ${focus}`}><span className="min-w-0 break-words font-semibold">{row.name}</span><span className="font-semibold text-[#067647]">{formatCop(row.credit)}</span></button></li>)}</ul>
+        <p className="mt-1 text-sm text-[var(--vy-text-muted)]">Se usa en tu próxima compra a ese proveedor o en un abono.</p>
+      </section>}
       <section aria-labelledby="payables-title" className={card}>
         <h2 id="payables-title" className="flex items-center gap-3 text-lg font-semibold"><Truck aria-hidden="true" className="size-6 text-[#C2410C]" />A quién le debes</h2>
         {!list.items.length ? <p className="mt-3 text-[var(--vy-text-muted)]">Aquí aparecen las compras fiadas y las deudas iniciales. Para cargar lo que ya debías, abre un proveedor y elige «Registrar deuda inicial».</p>

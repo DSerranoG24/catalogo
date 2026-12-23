@@ -7,6 +7,7 @@ import { routeOf } from "../utils/safe-log";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { makePurchaseRepository, PurchaseError, type PurchaseRepository } from "../repositories/purchase.repository";
 import { makePayablesRepository, type PayablesRepository } from "../repositories/payables.repository";
+import { makeSupplierReturnRepository, type SupplierReturnRepository } from "../repositories/supplier-returns.repository";
 import { UnitOperationError } from "../repositories/inventory-units";
 
 /**
@@ -62,14 +63,34 @@ export const PURCHASE_ERRORS: Record<string, [number, string]> = {
   VOID_PREVIEW_CHANGED: [409, "Las existencias o el costo cambiaron desde que revisaste la anulación. Revísala otra vez."],
   OPENING_DEBT_ALREADY_VOIDED: [409, "Esa deuda inicial ya estaba anulada. Recarga para verla."],
   OPENING_DEBT_HAS_PAYMENTS: [409, "Esta deuda inicial tiene abonos. Para anularla, primero revierte esos abonos."],
+  // F2c-7: returns to the supplier and the credit in favour.
+  INVALID_RETURN_INPUT: [400, "Revisa la devolución: elige qué devuelves, escribe el motivo (3 a 300 caracteres) y di si te queda saldo a favor o te devolvieron el dinero."],
+  INVALID_RETURN_DATE: [400, "La fecha de la devolución va desde el día de la compra hasta hoy."],
+  INVALID_RETURN_REVERSAL_INPUT: [400, "Escribe el motivo de la reversión (3 a 300 caracteres)."],
+  RETURN_NOT_FOUND: [404, "No encontramos esa devolución en tu cuenta."],
+  RETURN_LINE_NOT_FOUND: [404, "Ese producto no está en la compra."],
+  RETURN_UNIT_NOT_FOUND: [404, "Ese equipo no entró con esta compra. Recarga y vuelve a elegirlo."],
+  RETURN_UNITS_REQUIRED: [409, "Este producto va por unidad: elige qué equipos devuelves por su IMEI."],
+  RETURN_STOCK_GONE: [409, "Ya no tienes esas unidades: solo se devuelve lo que está disponible o donde el proveedor. Lo averiado se envía primero al proveedor."],
+  RETURN_NOT_AT_SUPPLIER: [409, "Sin una compra, solo se devuelve lo que ya está donde el proveedor. Usa «Enviar al proveedor» primero."],
+  RETURN_HAS_PURCHASE: [409, "Ese equipo entró con una compra registrada. Devuélvelo desde esa compra."],
+  RETURN_EXCEEDS_PURCHASE: [409, "Devuelves más de lo que queda por devolver de esa compra."],
+  RETURN_COST_REQUIRED: [409, "Ese producto no tiene costo. Escríbelo en su ficha para saber cuánto vale la devolución."],
+  RETURN_VARIANT_CHANGED: [409, "El producto cambió su forma de llevar existencias (por cantidad o por unidad) después de esa compra. Corrige el stock desde su ficha."],
+  RETURN_AMOUNT_EXCEEDS: [409, "Lo que reconoce el proveedor no puede superar el valor de lo que devuelves."],
+  RETURN_PREVIEW_CHANGED: [409, "Las existencias, el costo o la deuda cambiaron desde que revisaste la devolución. Revísala otra vez."],
+  RETURN_ALREADY_REVERSED: [409, "Esa devolución ya se había revertido. Recarga para verla."],
+  RETURN_CREDIT_USED: [409, "Ya usaste el saldo a favor de esta devolución. Revierte primero el abono que lo usó, en la cuenta del proveedor."],
+  CREDIT_EXCEEDED: [409, "No tienes tanto saldo a favor con ese proveedor. Revisa el monto."],
+  PURCHASE_HAS_RETURNS: [409, "Esta compra tiene devoluciones al proveedor. Para anularla, primero revierte esas devoluciones."],
   IDEMPOTENCY_CONFLICT: [409, "Esta operación ya se registró con otros datos. Recarga antes de repetirla."],
 };
 /** The rules that the database also checks: if one ever answers first, its code (never its text) maps to the same message. */
-const DATABASE_RULES = ["SUPPLIER_INACTIVE", "INVALID_PURCHASE_DATE", "VARIANT_ARCHIVED", "INVALID_PAYMENT_DATE", "PURCHASE_HAS_PAYMENTS"];
+const DATABASE_RULES = ["SUPPLIER_INACTIVE", "INVALID_PURCHASE_DATE", "VARIANT_ARCHIVED", "INVALID_PAYMENT_DATE", "PURCHASE_HAS_PAYMENTS", "PURCHASE_HAS_RETURNS", "INVALID_RETURN_DATE"];
 
 const id = (req: AuthenticatedRequest) => String(req.params.id);
 
-export function makePurchaseRouter(repository: PurchaseRepository = makePurchaseRepository(), authentication = authenticate, payables: PayablesRepository = makePayablesRepository()) {
+export function makePurchaseRouter(repository: PurchaseRepository = makePurchaseRepository(), authentication = authenticate, payables: PayablesRepository = makePayablesRepository(), returns: SupplierReturnRepository = makeSupplierReturnRepository()) {
   const router = Router();
   // A purchase of 200 lines with up to 500 phones: its own limit, before the global 32 KiB parser.
   const body = express.json({ limit: "256kb" });
@@ -118,6 +139,13 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
   router.get("/purchases/:id", authentication, route((owner, req) => repository.getPurchase(owner, id(req))));
   router.get("/purchases/:id/void-preview", authentication, route((owner, req) => repository.voidPreview(owner, id(req))));
   router.post("/purchases/:id/void", authentication, body, route((owner, req) => repository.voidPurchase(owner, id(req), req.body), "INVALID_VOID_INPUT"));
+  // F2c-7: goods given back to a supplier. The fixed paths go before the one with an id.
+  router.get("/supplier-returns", authentication, route((owner, req) => returns.list(owner, req.query), "INVALID_PURCHASE_QUERY"));
+  router.get("/supplier-returns/options", authentication, route((owner, req) => returns.options(owner, req.query), "INVALID_PURCHASE_QUERY"));
+  router.post("/supplier-returns/preview", authentication, body, route((owner, req) => returns.preview(owner, req.body), "INVALID_RETURN_INPUT"));
+  router.post("/supplier-returns", authentication, body, route((owner, req) => returns.register(owner, req.body), "INVALID_RETURN_INPUT"));
+  router.get("/supplier-returns/:id", authentication, route((owner, req) => returns.get(owner, id(req))));
+  router.post("/supplier-returns/:id/reverse", authentication, body, route((owner, req) => returns.reverse(owner, id(req), req.body), "INVALID_RETURN_REVERSAL_INPUT"));
   router.get("/inventory/variants/:id/suppliers", authentication, route((owner, req) => repository.variantSuppliers(owner, id(req))));
   return router;
 }

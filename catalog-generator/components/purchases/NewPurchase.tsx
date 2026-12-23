@@ -9,7 +9,7 @@ import { AmountInput, focusRing as focus, panelSelect } from "@/components/expen
 import { Input, Textarea } from "@/components/ui/Input";
 import { parseProductDetail, variantLabel } from "@/lib/inventory-v2-ui.mjs";
 import { averageBase, bodyForTotal, bogotaToday, describePurchaseFailure, DUE_DATE_MAX, emptyUnit, failedItems, formatCop, formatDay, lastWith, minExpenseDate, needsPrice, PAYMENT_LABELS, PAYMENT_METHODS, PAYMENT_MODES,
-  parsePurchaseDetail, parseSupplierList, parseSupplierReply, parseVariantSearch, parseVariantSuppliers, serverTotal, validatePurchase,
+  parsePurchaseDetail, parseSupplierList, parseSupplierPayables, parseSupplierReply, parseVariantSearch, parseVariantSuppliers, serverTotal, validatePurchase,
   type PurchaseFailure, type PurchaseForm, type PurchaseLine, type Supplier, type VariantHit } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { card, primaryButton, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice, SupplierFields, usePurchaseCommand } from "./shared";
@@ -38,6 +38,7 @@ export default function NewPurchase() {
   const [note, setNote] = useState("");
 
   const checked = useMemo(() => validatePurchase(form, today), [form, today]);
+  const covered = checked.split.favour > BigInt(0) && checked.split.paid === BigInt(0) && checked.split.credit === BigInt(0); // F2c-7: the credit in favour pays all of it
   const preview = checked.preview;
   const set = (patch: Partial<PurchaseForm>) => { setForm(current => ({ ...current, ...patch })); setShown(null); };
   const setLine = (key: string, patch: Partial<PurchaseLine>) => { setForm(current => ({ ...current, lines: current.lines.map(line => line.key === key ? { ...line, ...patch } : line) })); setShown(null); };
@@ -53,6 +54,15 @@ export default function NewPurchase() {
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const [creditRead, setCreditRead] = useState(0);
+  // F2c-7: what this supplier owes the owner, to pay with it. Without it (an older API, or a failure) the form is the one of always.
+  useEffect(() => {
+    if (!form.supplierId) return;
+    let active = true;
+    apiRequest<unknown>(`/suppliers/${form.supplierId}/payables`).then(parseSupplierPayables).then(account => { if (active) setForm(current => current.supplierId === account.supplier.id ? { ...current, credit: account.credit } : current); }, () => undefined);
+    return () => { active = false; };
+  }, [form.supplierId, done, creditRead]);
 
   const [adding, setAdding] = useState(false), [addError, setAddError] = useState("");
   /** Adds a variant: the same one again adds a unit (or a phone) to its line, as the server wants one line per variant. */
@@ -89,7 +99,7 @@ export default function NewPurchase() {
 
   function choose(next: Supplier | null) {
     setSupplier(next); setFailure(null);
-    setForm(current => ({ ...current, supplierId: next?.id ?? "", lines: current.lines.map(line => {
+    setForm(current => ({ ...current, supplierId: next?.id ?? "", credit: "0", useCredit: false, lines: current.lines.map(line => {
       // A cost still empty takes the last one with the new supplier.
       const last = next ? lastWith(line.suppliers, next.id) : null;
       return line.unitCost || !last ? line : { ...line, unitCost: amount(last.unitCost) };
@@ -178,16 +188,18 @@ export default function NewPurchase() {
             <legend className="text-sm font-medium">Forma de pago</legend>
             <div className="flex flex-wrap gap-2">{PAYMENT_MODES.map(mode => { const chosen = form.mode === mode.id; return <label key={mode.id} className={`flex min-h-11 w-full items-center gap-2 rounded-xl border px-4 py-2 font-semibold sm:w-auto ${chosen ? "border-[var(--vy-blue-600)] bg-[#EEF3FF]" : "border-[var(--vy-border)] bg-white"}`}>
               <input type="radio" name="payment-mode" value={mode.id} checked={chosen} onChange={() => { set({ mode: mode.id }); setFailure(null); }} className="size-4 shrink-0 accent-[var(--vy-blue-600)]" /><span>{mode.label} <span className="font-normal text-[var(--vy-text-muted)]">· {mode.detail}</span></span></label>; })}</div>
-            {form.mode === "MIXED" && <label htmlFor="purchase-paid" className="grid max-w-sm gap-1 text-sm font-medium">¿Cuánto pagaste?
+            {form.credit && form.credit !== "0" && <label data-use-credit className="flex min-h-11 items-center gap-3 rounded-xl bg-[#ECFDF3] px-4 py-2 text-sm font-semibold text-[#067647]">
+              <input type="checkbox" checked={form.useCredit === true} onChange={e => { set({ useCredit: e.target.checked }); setFailure(null); }} className="size-5 shrink-0 accent-[#067647]" /><span className="min-w-0">Usar tu saldo a favor: {formatCop(form.credit)}<span className="block font-normal">Paga primero esa parte; la forma de pago es para lo que falte.</span></span></label>}
+            {form.mode === "MIXED" && !covered && <label htmlFor="purchase-paid" className="grid max-w-sm gap-1 text-sm font-medium">¿Cuánto pagaste?
               <AmountInput id="purchase-paid" value={form.paidAmount} onChange={value => { set({ paidAmount: value }); setFailure(null); }} placeholder="0" /></label>}
             {form.mode === "MIXED" && form.paidAmount && checked.split.error && <p role="status" data-split-error className="text-sm text-[#B42318]">{checked.split.error}</p>}
             <div className="grid gap-3 sm:grid-cols-2">
-              {form.mode !== "CREDIT" && <label htmlFor="purchase-method" className="grid gap-1 text-sm font-medium">Medio de pago
+              {form.mode !== "CREDIT" && !covered && <label htmlFor="purchase-method" className="grid gap-1 text-sm font-medium">Medio de pago
                 <select id="purchase-method" value={form.method} onChange={e => set({ method: e.target.value as PurchaseForm["method"] })} className={panelSelect}>
                   {PAYMENT_METHODS.map(m => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}</select></label>}
-              {form.mode !== "CREDIT" && form.method === "OTHER" && <label htmlFor="purchase-method-note" className="grid gap-1 text-sm font-medium">¿Qué medio de pago?
+              {form.mode !== "CREDIT" && !covered && form.method === "OTHER" && <label htmlFor="purchase-method-note" className="grid gap-1 text-sm font-medium">¿Qué medio de pago?
                 <Input id="purchase-method-note" maxLength={80} value={form.methodNote} onChange={e => set({ methodNote: e.target.value })} /></label>}
-              {form.mode !== "CASH" && <label htmlFor="purchase-due" className="grid gap-1 text-sm font-medium">Lo que debes vence el (opcional)
+              {form.mode !== "CASH" && !covered && <label htmlFor="purchase-due" className="grid gap-1 text-sm font-medium">Lo que debes vence el (opcional)
                 <Input id="purchase-due" type="date" min={form.purchasedOn} max={DUE_DATE_MAX} value={form.dueDate} onChange={e => set({ dueDate: e.target.value })} /></label>}
             </div>
           </fieldset>
@@ -210,9 +222,10 @@ export default function NewPurchase() {
           <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Subtotal</dt><dd data-summary-subtotal>{preview.subtotal === null ? "—" : formatCop(preview.subtotal)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Flete</dt><dd data-summary-freight>{preview.freight === null ? "—" : formatCop(preview.freight)}</dd></div>
           <div className="flex items-baseline justify-between gap-3 border-t border-[var(--vy-border)] pt-2"><dt className="font-semibold">Total</dt><dd className="text-2xl font-bold" data-summary-total>{preview.total === null ? "—" : formatCop(preview.total)}</dd></div>
-          {form.mode === "MIXED" && checked.split.paid !== null && <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Pagas ahora</dt><dd data-summary-paid>{formatCop(checked.split.paid)}</dd></div>}
+          {checked.split.favour > BigInt(0) && <div className="flex justify-between gap-3 text-[#067647]"><dt>Con tu saldo a favor</dt><dd data-summary-favour>{formatCop(checked.split.favour)}</dd></div>}
+          {(form.mode === "MIXED" || checked.split.favour > BigInt(0)) && checked.split.paid !== null && <div className="flex justify-between gap-3"><dt className="text-[var(--vy-text-muted)]">Pagas ahora</dt><dd data-summary-paid>{formatCop(checked.split.paid)}</dd></div>}
         </dl>
-        {form.mode !== "CASH" && checked.split.credit !== null && <p data-summary-credit className="break-words rounded-xl bg-[#FFF6ED] px-3 py-2 font-semibold text-[#B93815]">Queda debiendo {formatCop(checked.split.credit)} a {supplier?.name ?? "este proveedor"}</p>}
+        {form.mode !== "CASH" && checked.split.credit !== null && checked.split.credit > BigInt(0) && <p data-summary-credit className="break-words rounded-xl bg-[#FFF6ED] px-3 py-2 font-semibold text-[#B93815]">Queda debiendo {formatCop(checked.split.credit)} a {supplier?.name ?? "este proveedor"}</p>}
         {preview.complete && <ul aria-label="Cómo queda el costo" className="space-y-2 border-t border-[var(--vy-border)] pt-3 text-sm" data-summary-costs>{preview.lines.map(row => {
           const line = form.lines.find(l => l.key === row.key)!;
           return <li key={row.key} className="space-y-0.5">
@@ -226,7 +239,7 @@ export default function NewPurchase() {
         {shown && shown.errors.length > 0 && <ul role="alert" data-purchase-errors className="list-disc space-y-1 rounded-xl border border-[#efc2bd] bg-[#fdf0ee] p-4 pl-8 text-sm text-[#5e1f17]">{shown.errors.map(e => <li key={e}>{e}</li>)}</ul>}
         {shown && !shown.errors.length && Object.keys(shown.lineErrors).length > 0 && <p role="alert" data-purchase-errors className="rounded-xl border border-[#efc2bd] bg-[#fdf0ee] p-3 text-sm text-[#5e1f17]">Revisa los productos marcados.</p>}
         {failure && <PurchaseNotice failure={failure} busy={busy} confirmTotal={serverTotal(failure)}
-          onRetry={() => { if (lastBody.current) void send(lastBody.current); }} onReload={() => setFailure(null)} onReactivate={() => void reactivate()}
+          onRetry={() => { if (lastBody.current) void send(lastBody.current); }} onReload={() => { setFailure(null); setCreditRead(value => value + 1); }} onReactivate={() => void reactivate()}
           onConfirmTotal={() => { const total = serverTotal(failure); const body = total && checked.body ? bodyForTotal(checked.body, total) : null;
             if (body) void send(body); else setShown({ errors: ["Lo que pagaste ya no es menor que el total: corrígelo o elige «De contado»."], lineErrors: {} }); }} onDismiss={() => setFailure(null)}>
           {(failure.code === "TOTAL_CHANGED" || failure.code === "CREDIT_AMOUNT_MISMATCH") && serverTotal(failure) && <p className="text-sm">El servidor calcula <span className="font-semibold">{formatCop(serverTotal(failure)!)}</span>{preview.total !== null && preview.total.toString() !== serverTotal(failure) ? ` y aquí veías ${formatCop(preview.total)}` : ""}. Revisa los productos y confirma.</p>}

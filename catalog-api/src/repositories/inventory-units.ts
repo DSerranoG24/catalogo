@@ -88,11 +88,11 @@ export async function identifierTaken(tx: Tx, ownerId: string, units: { imei1: s
 /** Unit movement row: quantity 1, the unit named; the caller passes the balances of its bucket. */
 export function unitMovement(itemId: string, unitId: string, key: string, values: { type: "IN" | "OUT" | "TRANSFER"; bucket?: "AVAILABLE" | "DAMAGED" | "AT_SUPPLIER"; previousStock: number; resultingStock: number;
   reason: string; actorUserId: string; origin: "MANUAL" | "SALE"; saleId?: string; saleLineId?: string; saleMovementRole?: "SALE_CONFIRMATION" | "SALE_CANCELLATION" | "SALE_RETURN_RESELLABLE" | "SALE_RETURN_DAMAGED";
-  transferId?: string | null; lossUnitCost?: bigint | null; lossTotal?: bigint | null; supplierName?: string | null; supplierNote?: string | null }) {
+  transferId?: string | null; lossUnitCost?: bigint | null; lossTotal?: bigint | null; supplierName?: string | null; supplierNote?: string | null; supplierId?: string }) {
   return {
     itemId, unitId, key, type: values.type, quantity: 1, previousStock: values.previousStock, resultingStock: values.resultingStock, delta: values.resultingStock - values.previousStock,
     reason: values.reason, actorUserId: values.actorUserId, origin: values.origin, bucket: values.bucket ?? "AVAILABLE", transferId: values.transferId ?? null,
     saleId: values.saleId ?? null, saleLineId: values.saleLineId ?? null, saleMovementRole: values.saleMovementRole ?? null,
-    lossUnitCost: values.lossUnitCost ?? null, lossTotal: values.lossTotal ?? null, supplierName: values.supplierName ?? null, supplierNote: values.supplierNote ?? null,
+    lossUnitCost: values.lossUnitCost ?? null, lossTotal: values.lossTotal ?? null, supplierName: values.supplierName ?? null, supplierNote: values.supplierNote ?? null, supplierId: values.supplierId ?? null,
   } satisfies Prisma.InventoryMovementUncheckedCreateInput;
 }

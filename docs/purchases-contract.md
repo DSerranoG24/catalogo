@@ -1,6 +1,6 @@
 # Contrato de Compras y proveedores (F2c) — v1
 
-Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). F2c-6 (Compras en Inicio, sin migración) está **publicada** el 23/12/2026: [sección 22](#22-f2c-6-compras-en-inicio).
+Estado: **aprobado por el dueño** (22/12/2026), con las opciones 1A, 2A y 3A de la [sección 13](#13-preguntas-para-el-dueño) y las propuestas de la [sección 3.4](#34-lo-que-choca-con-las-decisiones). F2c-0 lo escribió el 21/12/2026. F2c-1 (esquema) está **aplicada en producción y publicada** (22/12/2026, [runbook](despliegue-f2c-1.md)); lo que decidió la implementación está en la [sección 15](#15-f2c-1-el-esquema). F2c-2 (API de proveedores y compras de contado, sin migración) está **publicada** (22/12/2026): [sección 16](#16-f2c-2-la-api-de-proveedores-y-compras-de-contado). F2c-3 (pantallas de Proveedores y Compras) está **publicada** el 22/12/2026, sin migración: [sección 17](#17-f2c-3-pantallas-de-proveedores-y-compras). F2c-4 (compras fiadas, abonos y «Lo que debo») está **publicada** el 23/12/2026, sin migración: [sección 18](#18-f2c-4-compras-fiadas-abonos-y-lo-que-debo). F2c-5 (anular compras y deudas iniciales, sin migración) está **publicada** el 23/12/2026: [sección 19](#19-f2c-5-anular-compras-y-deudas-iniciales). F2c-2b (toda entrada con costo promedia, con la migración `20261223100000_entry_average_cost` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 20](#20-f2c-2b-toda-entrada-con-costo-promedia). F2c-5b (volver a registrar el IMEI de una compra anulada, con la migración `20261223200000_release_voided_identity` aplicada por el dueño) está **publicada** el 23/12/2026: [sección 21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar). F2c-6 (Compras en Inicio, sin migración) está **publicada** el 23/12/2026: [sección 22](#22-f2c-6-compras-en-inicio). **F2c-7** (devoluciones al proveedor, saldo a favor y costo por equipo) está hecha en la rama `f2c-7`, sin publicar y con su migración sin aplicar: [sección 23](#23-f2c-7-devoluciones-al-proveedor-saldo-a-favor-y-costo-por-equipo). Con ella el módulo queda **cerrado**; los pendientes están en 23.9.
 
 Depende de:
 - `docs/inventory-v2-contract.md`: libro de movimientos, cubos, unidades con IMEI, Repuestos e importación.
@@ -295,7 +295,7 @@ Cómo quedó al implementarse, con los casos que esta regla no cubría: [secció
 - No existen variantes de tipo servicio (F4, D12).
 
 ### 6.9 Devoluciones al proveedor
-**Fuera de v1, propuesta para F2c-7.** Lo que ya existe cubre lo urgente:
+**Hecho en F2c-7** ([sección 23](#23-f2c-7-devoluciones-al-proveedor-saldo-a-favor-y-costo-por-equipo)). Lo que ya existía cubría lo urgente:
 - «Enviar al proveedor», «Vuelve del proveedor» y «Baja desde el proveedor» de I-4 mueven las existencias averiadas.
 - Anular corrige una compra errada.
 
@@ -342,7 +342,7 @@ Sigue sirviendo para cargas **sin proveedor**: inventario inicial o un conteo.
 - Un **servicio** que factura el proveedor (por ejemplo, una reparación del colega) no es mercancía: sigue siendo un costo de la orden de servicio o un gasto.
 
 ### 7.5 Ventas, garantías y servicio técnico
-- **Ventas:** sin cambios en v1, salvo lo que decida la pregunta 3 sobre los equipos.
+- **Ventas:** desde F2c-7, un equipo con IMEI copia a la venta su propio costo (3A, sección 23.5).
 - **Garantía del proveedor** (pendiente desde I-6): queda fuera de v1, junto a las devoluciones (6.9).
 - **Colega de Servicio técnico:** sigue en texto libre. Más adelante podrá elegirse entre los proveedores.
 
@@ -440,8 +440,8 @@ Cada fase se publica sola y funciona con la API nueva y el panel anterior, y al 
 | **F2c-4: crédito, «Lo que debo» y abonos** | Crédito y vencimiento, abonos (a lo más antiguo o elegido), reverso, deuda inicial con un proveedor, «Lo que debo» (lista por proveedor y detalle) y el aviso en el cierre de cuenta. Hecha: sección 18. | No |
 | **F2c-5: anular una compra** | Anulación según la pregunta 1 (1A), con vista previa, y anular una deuda inicial. Hecha: sección 19. «Anular y copiar en una nueva» quedó fuera del alcance de esta fase. | No |
 | **F2c-5b: liberar IMEI** | Volver a registrar los IMEI de una compra anulada, como equipos nuevos. Hecha: sección 21. | Sí, sin reescribir filas |
-| **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio, con las deudas en «Requiere tu atención» y los enlaces entre la compra y la ficha ([sección 22](#22-f2c-6-compras-en-inicio)). Quedaron pendientes el aviso en Gastos con enlace y elegir un proveedor registrado en «Enviar al proveedor» de I-4. | No |
-| **F2c-7 (propuesta, después)** | Devoluciones al proveedor con nota de crédito, garantía del proveedor y, si se elige en la pregunta 3, el costo real de cada equipo en la venta. | Probable |
+| **F2c-6: Inicio y enlaces** | «Invertido en mercancía», «Pagado a proveedores» y «Lo que debo» en Inicio, con las deudas en «Requiere tu atención» y los enlaces entre la compra y la ficha ([sección 22](#22-f2c-6-compras-en-inicio)). El aviso en Gastos con enlace y elegir un proveedor registrado en «Enviar al proveedor» de I-4 pasaron a F2c-7. | No |
+| **F2c-7: devoluciones y cierre** | Devoluciones al proveedor con crédito o reembolso, saldo a favor, costo propio de cada equipo en la venta (3A), el aviso de Gastos y el proveedor registrado en «Enviar al proveedor». Hecha: sección 23. **Cierra el módulo.** | Sí, aditiva |
 
 ## 12. Criterios de salida (al terminar F2c-5)
 
@@ -1066,7 +1066,104 @@ Es una sentencia más, en la misma transacción de solo lectura, con el dueño c
 ### 22.6 Fuera
 
 - Devoluciones al proveedor y costo por equipo en Ventas (F2c-7), reportes con exportación (Q-4) y recordatorios por WhatsApp a proveedores.
-- **Pendiente:** la tabla de fases ponía también en F2c-6 el aviso de Gastos con enlace a Compras (7.4) y elegir un proveedor registrado en «Enviar al proveedor» (6.9). El prompt de F2c-6 no los pide, así que no se hicieron.
+- El aviso de Gastos con enlace a Compras (7.4) y elegir un proveedor registrado en «Enviar al proveedor» (6.9) se hicieron en F2c-7 (sección 23).
+
+## 23. F2c-7: devoluciones al proveedor, saldo a favor y costo por equipo
+
+Rama `f2c-7` (23/12/2026), con la migración aditiva `20261224100000_supplier_returns` **sin aplicar** ([runbook](despliegue-f2c-7.md)). Con esta fase, el módulo de Compras queda **cerrado**; lo que se deja para después está en 23.9.
+
+### 23.1 La devolución
+
+- Etiqueta DP-0001, DP-0002… por cuenta. Lleva motivo (3 a 300 caracteres), fecha (desde el día de la compra hasta hoy) y una forma de arreglo: **crédito** o **reembolso**.
+- **De una compra:** se elige cuánto de cada línea, o qué equipos. No puede pasar de lo que queda de esa línea ni de lo que hay **disponible** o **en el proveedor**. Lo averiado se envía primero al proveedor (I-4).
+- **De lo que está en el proveedor, sin compra:** se elige el proveedor. Un equipo que entró por Compras se devuelve por su compra (`RETURN_HAS_PURCHASE`), porque ahí están su proveedor y su costo.
+- Un equipo devuelto queda dado de baja como «Devuelto al proveedor».
+- No se edita ni se borra: la base lo impide. Se **revierte** entera, una sola vez y con motivo.
+
+### 23.2 Valor y costo
+
+- La salida vale el costo con flete de la línea (`landedTotal`). Las últimas unidades se llevan el residuo, así que las partes suman la línea al peso.
+- Un equipo vale su propio costo con flete. Sin compra, vale su costo o el de referencia; sin ninguno, `RETURN_COST_REQUIRED`.
+- El promedio se deshace con la regla de la anulación (19): `(existencias × costo − valor) ÷ lo que queda`. Si da negativo, se deja el costo de hoy y se avisa. Si no queda ninguna unidad, el costo se queda como está; si se devuelve **toda** la línea y nada cambió desde la compra, vuelve el de antes.
+- Los borradores de venta toman el costo nuevo y conservan su precio.
+
+**Ejemplo.** 10 cargadores en existencias a $ 9.000. Se compran 10 más, fiados, a $ 12.000 y $ 5.000 de flete: total $ 125.000, $ 12.500 cada uno, y el costo pasa a $ 10.750. Se devuelven 3 con crédito:
+
+| Dato | Antes | Después |
+|---|---|---|
+| Existencias | 20 | 17 |
+| Costo promedio | $ 10.750 | (20 × 10.750 − 37.500) ÷ 17 = $ 10.441 |
+| Lo que se debe | $ 125.000 | $ 87.500 |
+| Invertido en mercancía | $ 125.000 | $ 125.000 |
+| Devuelto al proveedor | $ 0 | $ 37.500 |
+
+### 23.3 El dinero
+
+- **Crédito:** paga primero lo que se debe de esa compra y después lo más antiguo de ese proveedor. Lo que sobra queda como **saldo a favor** con él.
+- **Saldo a favor:** se usa en la próxima compra (`payment.supplierCreditAmount`; pagado + fiado + saldo = total) o en un abono (`fromCredit: true`). Nunca más de lo que hay ni de lo que se debe.
+- **Reembolso:** el dinero que vuelve, con su medio y su referencia. No es una venta ni toca la deuda.
+- **Otro valor (`amount`, opcional):** el proveedor puede reconocer menos que el costo, hasta $ 0. *Decisión de implementación, sin pregunta al dueño:* la diferencia se ve en la devolución, pero **no** se resta de la utilidad ni es un gasto.
+- El crédito aplicado se guarda como un `supplier_payment` con `fromCredit = true`. Así la deuda se calcula igual que antes, también con la API anterior.
+- Revertir un abono hecho con saldo a favor devuelve ese monto al saldo.
+
+### 23.4 Revertir
+
+Todo vuelve a entrar donde estaba, al costo con que salió, y se deshace el crédito o el reembolso. Si nada cambió desde la devolución, vuelve el costo exacto; si algo cambió, entra promediando.
+
+Lo impiden: el saldo ya usado (`RETURN_CREDIT_USED`; primero se revierte el abono que lo usó), una variante archivada (`VARIANT_ARCHIVED`), un producto que cambió de tipo (`RETURN_VARIANT_CHANGED`) o que ya se revirtió. Una compra con devoluciones vigentes no se anula (`PURCHASE_HAS_RETURNS`).
+
+### 23.5 Costo por equipo en Ventas (3A)
+
+Al confirmar una venta con IMEI, la línea copia el costo propio de sus equipos: con varios, el promedio redondeado, porque la línea guarda un solo costo unitario. Si alguno no tiene costo propio, la línea conserva el de la variante. Las variantes por cantidad siguen con el promedio. Las ventas pasadas no se tocan.
+
+**Ejemplo.** Un equipo comprado a $ 300.000 en una variante que promedia $ 400.000 se vende a $ 700.000: la línea guarda $ 300.000 y la utilidad es $ 400.000. Antes habría dado $ 300.000.
+
+Vender no mueve el promedio de la variante: sigue siendo una referencia, y puede separarse del costo de los equipos que quedan.
+
+### 23.6 Esquema y API
+
+Migración aditiva, sin reescribir filas:
+- Tablas: `supplier_returns`, `supplier_return_lines`, `supplier_return_units` y `supplier_credit_entries` (el libro del saldo a favor: la suma es el saldo, y la base no la deja bajar de 0).
+- Columnas: `supplierId`, `supplierReturnId` y `supplierReturnLineId` en `inventory_movements`; `fromCredit` y `supplierReturnId` en `supplier_payments`.
+- Cinco reglas de `inventory_movements` e `inventory_unit_events` se amplían con el origen `SUPPLIER_RETURN`.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /supplier-returns/options?purchaseId=` o `?itemId=` | Lo que se puede devolver |
+| `POST /supplier-returns/preview` | Valor, existencias, costo y deuda antes y después, y `revision` |
+| `POST /supplier-returns` | Registra; con `expectedRevision`, rechaza si algo cambió (`RETURN_PREVIEW_CHANGED`) |
+| `GET /supplier-returns`, `GET /supplier-returns/:id` | Lista y detalle |
+| `POST /supplier-returns/:id/reverse` | Revierte, con `expectedVersion` y motivo |
+
+También cambian: la compra trae `returns`, `paidWithCredit` y `lines[].returned`; `GET /payables` y `GET /suppliers/:id/payables` traen `credit`; las acciones de I-4 hacia o desde el proveedor aceptan `supplierId` (el nombre se copia); Inicio trae `purchases.returned`, `payables.credit` y `setup.hasSupplierDebts`.
+
+**Bloqueos:** `lockAccountForMoney` → recibo → borradores de venta → proveedor → compra → deuda inicial → devolución (`supplier_returns`) → artículos → equipos.
+
+**Privacidad:** el motivo, el motivo de la reversión, el medio y la referencia del reembolso se anonimizan al cerrar la cuenta. La huella de B-1 suma lo devuelto y el saldo a favor.
+
+### 23.7 Panel
+
+- «Devolver al proveedor» en el detalle de una compra y en Existencias o Equipos de la ficha, para lo que está en el proveedor. Muestra cómo quedan existencias, costo y deuda antes de confirmar.
+- «Tienes a favor» en «Lo que debo», en la cuenta del proveedor («Usar saldo a favor») y en «Nueva compra».
+- «Enviar al proveedor» y las otras acciones con proveedor dejan elegir uno registrado; sigue siendo opcional y se puede escribir otro nombre.
+- **Gastos:** si la descripción o la categoría parece mercancía, sugiere registrarla en Compras. Nunca bloquea.
+- **Inicio:** «Devuelto al proveedor» va en su propia línea y no baja «Invertido en mercancía». La tarjeta sale también si solo hay deudas iniciales. «Primeros pasos» no vuelve por la primera compra: a quien terminó los demás pasos solo se le sugiere en una línea.
+
+### 23.8 Compatibilidad y pruebas
+
+- **API nueva y panel anterior:** funciona; no ofrece devolver. Las devoluciones salen como «Abono» en la cuenta del proveedor.
+- **Panel nuevo y API anterior:** no ofrece devolver desde una compra y no muestra saldos. Elegir un proveedor registrado en «Enviar al proveedor» se rechaza sin guardar nada hasta que la API se actualice.
+- **API anterior con la migración aplicada:** funciona igual que antes ([ensayo](despliegue-f2c-7.md#ensayos-locales)).
+- `supplier-returns.test.ts` (unitarias), `test:supplier-returns-postgres` (18 comprobaciones por HTTP), `test:f2c-7-migration-postgres` (5), y las tablas nuevas en `test:s-3-migration-postgres` y `test:backup-postgres`.
+- Panel: `verify-supplier-returns-ui.mjs` en `npm test` y `test:supplier-returns-browser` (pila real, a 1440 y 375 px).
+
+### 23.9 Pendientes al cerrar el módulo
+
+- Volver a registrar el IMEI de un equipo devuelto al proveedor: hoy sigue ocupado. F2c-5b libera solo los de compras anuladas.
+- Decidir si la diferencia entre el costo y lo que reconoce el proveedor debe contar como pérdida (23.3).
+- Notas crédito electrónicas de la DIAN (facturación) y reportes con exportación (Bloque B).
+- Un reembolso no se convierte en crédito, ni al revés: se revierte y se registra de nuevo.
+- Recordatorios a proveedores por WhatsApp y garantía del proveedor como trámite con seguimiento.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 

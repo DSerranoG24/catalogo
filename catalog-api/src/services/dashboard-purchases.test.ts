@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { presentPurchases, purchaseFigures, type RawPurchases } from "./dashboard-purchases";
+import { presentPurchases, purchaseFigures, returnFigures, type RawPurchases } from "./dashboard-purchases";
 import { presentSummary, type RawSummary } from "./dashboard-summary";
 import { dashboardPurchasesSql, readDashboardSummary } from "../repositories/dashboard-summary.repository";
 
@@ -8,7 +8,7 @@ const at = new Date("2026-11-25T17:00:00.000Z"), none = { count: 0, total: "0", 
 const base: RawSummary = { today: "2026-11-25", days: [{ date: "2026-11-25", sales: "900", returns: "0", cost: "400", costBack: "0", uncharged: "0", count: 1, missing: 0 }], undelivered: { count: 0, total: "0" },
   attention: { low: 0, out: 0, pending: 0, dueSoon: 0, overdue: 0, serviceRemind: 0, serviceAbandon: 0 }, recent: [], setup: { hasInventoryItems: true, hasPublishedCatalog: true, hasSales: true } };
 const day = (date: string, invested: string, paid: string, count = 0) => ({ date, invested, paid, count });
-const raw = (patch: Partial<RawPurchases> = {}): RawPurchases => ({ hasPurchases: true, days: [], balance: "0", suppliers: 0, overdue: none, dueSoon: none, ...patch });
+const raw = (patch: Partial<RawPurchases> = {}): RawPurchases => ({ hasPurchases: true, days: [], returnDays: [], hasOpeningDebts: false, credit: "0", balance: "0", suppliers: 0, overdue: none, dueSoon: none, ...patch });
 
 test("figures: the days of the range, both ends included, with BigInt beyond Number precision; paid can be negative", () => {
   const days = [day("2026-11-24", "5", "5", 1), day("2026-11-25", "9007199254740993000", "-7", 2), day("2026-11-26", "1", "1", 1)];
@@ -17,12 +17,20 @@ test("figures: the days of the range, both ends included, with BigInt beyond Num
   assert.deepEqual(purchaseFigures([], { from: "2026-11-24", to: "2026-11-26" }), { invested: "0", paid: "0", purchasesCount: 0 });
 });
 
+test("returned: the days of the range, credit and refund apart, beyond Number precision", () => {
+  const days = [{ date: "2026-11-24", credited: "9007199254740993000", refunded: "1", count: 2 }, { date: "2026-11-25", credited: "0", refunded: "4", count: 1 }];
+  assert.deepEqual(returnFigures(days, { from: "2026-11-24", to: "2026-11-25" }), { total: "9007199254740993005", credited: "9007199254740993000", refunded: "5", returnsCount: 3 });
+  assert.deepEqual(returnFigures(days, { from: "2026-11-26", to: "2026-11-26" }), { total: "0", credited: "0", refunded: "0", returnsCount: 0 });
+});
+
 test("the summary: the period and the one before, the balance without a period, the counts of attention; the profit is the same with and without", () => {
   const due = { count: 3, total: "90", suppliers: 1, items: [{ supplierId: "s1", name: "Sur", count: 3, total: "90", dueDate: "2026-11-20" }] };
-  const data = raw({ days: [day("2026-11-02", "1000", "400", 1), day("2026-10-02", "500", "500", 1), day("2026-10-30", "9", "9", 1)], balance: "690", suppliers: 2, overdue: due });
+  const data = raw({ days: [day("2026-11-02", "1000", "400", 1), day("2026-10-02", "500", "500", 1), day("2026-10-30", "9", "9", 1)], balance: "690", suppliers: 2, overdue: due, credit: "70", hasOpeningDebts: true,
+    returnDays: [{ date: "2026-11-03", credited: "100", refunded: "0", count: 1 }, { date: "2026-11-04", credited: "0", refunded: "30", count: 1 }, { date: "2026-10-03", credited: "5", refunded: "5", count: 1 }] });
   const month = { key: "mes" } as const, without = presentSummary(base, null, at, 7, null, month), summary = presentSummary(base, null, at, 7, null, month, data);
-  assert.deepEqual(summary.purchases, { invested: "1000", paid: "400", purchasesCount: 1, previous: { invested: "500", paid: "500", purchasesCount: 1 } }, "the same days of the month before, not all of it");
-  assert.deepEqual(summary.payables, { balance: "690", suppliers: 2, overdue: due, dueSoon: none });
+  assert.deepEqual(summary.purchases, { invested: "1000", paid: "400", purchasesCount: 1, returned: { total: "130", credited: "100", refunded: "30", returnsCount: 2 }, previous: { invested: "500", paid: "500", purchasesCount: 1 } }, "the same days of the month before, not all of it");
+  assert.deepEqual(summary.payables, { balance: "690", credit: "70", suppliers: 2, overdue: due, dueSoon: none });
+  assert.equal(summary.setup.hasSupplierDebts, true); assert.equal("hasSupplierDebts" in without.setup, false);
   assert.deepEqual([summary.attention.payablesOverdueCount, summary.attention.payablesDueSoonCount, summary.setup.hasPurchases, summary.modules.purchases], [3, 0, true, true]);
   assert.deepEqual([summary.period, summary.month], [without.period, without.month], "the profit does not change");
   for (const absent of ["purchases", "payables"]) assert.equal(absent in without, false); assert.equal("hasPurchases" in without.setup, false); assert.equal("payablesOverdueCount" in without.attention, false);

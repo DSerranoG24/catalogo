@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { fail, lockSupplier, purchaseCommandHash, PurchaseError, purchaseTransactions, type SupplierRow, type Tx } from "./purchase-core";
-import { purchaseBalances } from "./payables.repository";
+import { creditPayment, purchaseBalances, supplierCredit, writePayment } from "./payables.repository";
+import { returnLabel } from "../services/supplier-returns";
 import { identifierTaken, insertUnit } from "./inventory-units";
 import { phonesInShop, voidedLine, voidPreview, voidPurchase } from "./purchase-void";
 import { refText } from "../services/receipt-ref";
-import { isAllowedExpenseDate, toDbDate, fromDbDate } from "../services/expense-dates";
+import { bogotaToday, isAllowedExpenseDate, toDbDate, fromDbDate } from "../services/expense-dates";
 import { repeatedIdentifier } from "../services/inventory-units";
 import { averageCost, purchaseLabel, roundHalfUp, shareFreight, supplierKey, supplierName, unitCosts } from "../services/purchases";
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
@@ -63,15 +64,20 @@ export function makePurchaseRepository(database = prisma) {
     if (!purchase) fail("PURCHASE_NOT_FOUND");
     const p = purchase!;
     const balance = (await purchaseBalances(tx, ownerId, [p.id])).get(p.id) ?? 0n;
+    // F2c-7: what the credit in favour paid of it, and its returns.
+    const credited = (await tx.supplierPaymentAllocation.aggregate({ where: { ownerId, purchaseId: p.id, payment: { fromCredit: true } }, _sum: { amount: true } }))._sum.amount ?? 0n;
+    const returns = await tx.supplierReturn.findMany({ where: { ownerId, purchaseId: p.id }, orderBy: { number: "asc" }, include: { lines: { select: { purchaseLineId: true, quantity: true } } } });
+    const returned = (lineId: string) => returns.filter(r => r.status === "REGISTERED").flatMap(r => r.lines).filter(l => l.purchaseLineId === lineId).reduce((total, l) => total + l.quantity, 0);
     return {
       id: p.id, number: p.number, label: purchaseLabel(p.number), status: p.status, purchasedOn: fromDbDate(p.purchasedOn),
       supplier: { id: p.supplier.id, name: p.supplier.name, active: p.supplier.active }, supplierNameSnapshot: p.supplierNameSnapshot,
       invoiceReference: p.invoiceReference, note: p.note, subtotal: p.subtotal, freight: p.freight, total: p.total,
       paidAmount: p.paidAmount, paidMethod: p.paidMethod, paidMethodNote: p.paidMethodNote, creditAmount: p.creditAmount, dueDate: p.dueDate ? fromDbDate(p.dueDate) : null,
-      /** F2c-4: what is still owed of its credit; 0 when it is paid, was in cash or is voided. */ balance,
+      /** F2c-4: what is still owed of its credit; 0 when it is paid, was in cash or is voided. */ balance, /** F2c-7 */ paidWithCredit: credited,
+      returns: returns.map(r => ({ id: r.id, label: returnLabel(r.number), status: r.status, settlement: r.settlement, value: r.value, amount: r.amount, returnedOn: fromDbDate(r.returnedOn), units: r.lines.reduce((total, l) => total + l.quantity, 0) })),
       voidedAt: p.voidedAt?.toISOString() ?? null, voidReason: p.voidReason, version: p.version, createdAt: p.createdAt.toISOString(),
       lines: p.lines.map(line => ({
-        id: line.id, position: line.position, itemId: line.itemId, /** F2c-6: for the link to its ficha. */ productId: line.item.productId, part: line.item.product.internalUse, itemName: line.itemNameSnapshot, sku: line.skuSnapshot, quantity: line.quantity,
+        id: line.id, position: line.position, itemId: line.itemId, /** F2c-6: for the link to its ficha. */ productId: line.item.productId, part: line.item.product.internalUse, itemName: line.itemNameSnapshot, sku: line.skuSnapshot, quantity: line.quantity, returned: returned(line.id),
         unitCost: line.unitCost, lineValue: line.lineValue, freightShare: line.freightShare, landedTotal: line.landedTotal, landedUnitCost: roundHalfUp(line.landedTotal, BigInt(line.quantity)),
         stockBefore: line.stockBefore, costBefore: line.costBefore, costAfter: line.costAfter, newSalePrice: line.newSalePrice,
         /** F2c-5: what voiding the purchase did to this line; null while it is registered. */ voided: voidedLine(line),
@@ -186,9 +192,12 @@ export function makePurchaseRepository(database = prisma) {
         if (input.expectedTotal !== undefined && BigInt(input.expectedTotal) !== total) fail("TOTAL_CHANGED", { total: total.toString() });
         // Contract 6.4: cash pays the total; otherwise what is paid plus what is on credit must be exactly the total.
         const { payment } = input;
-        const paid = payment.paidAmount === undefined ? total : BigInt(payment.paidAmount), credit = payment.creditAmount === undefined ? 0n : BigInt(payment.creditAmount);
+        const paid = payment.paidAmount === undefined ? total : BigInt(payment.paidAmount), owed = payment.creditAmount === undefined ? 0n : BigInt(payment.creditAmount);
+        // F2c-7: the credit in favour with this supplier pays its part at once: the purchase is on credit for both and an abono without money lowers it.
+        const favour = payment.supplierCreditAmount === undefined ? 0n : BigInt(payment.supplierCreditAmount), credit = owed + favour;
         if (paid > total) fail("PAYMENT_EXCEEDS_TOTAL", { total: total.toString() });
         if (paid + credit !== total) fail("CREDIT_AMOUNT_MISMATCH", { total: total.toString() });
+        if (favour > 0n) { const available = await supplierCredit(tx, ownerId, supplier.id); if (favour > available) fail("CREDIT_EXCEEDED", { credit: available.toString() }); }
         if (payment.dueDate !== undefined && payment.dueDate < input.purchasedOn) fail("INVALID_DUE_DATE");
 
         // The number: the next one of the account, under its lock (contract 15).
@@ -244,6 +253,7 @@ export function makePurchaseRepository(database = prisma) {
           }
           await tx.$executeRaw`INSERT INTO supplier_items ("ownerId", "supplierId", "itemId", source) VALUES (${ownerId}, ${supplier.id}, ${item.id}, 'PURCHASE') ON CONFLICT DO NOTHING`;
         }
+        if (favour > 0n) await writePayment(tx, ownerId, supplier.id, { ...creditPayment({ amount: favour, note: "Saldo a favor", operationId: input.operationId, paidOn: bogotaToday() }), targetPurchaseId: id }, [{ document: { type: "PURCHASE", id }, amount: favour }]);
         return { purchase: await purchaseDetail(tx, ownerId, id) };
       }, purchaseRef, async (tx, ref) => ({ purchase: await purchaseDetail(tx, ownerId, refText(ref as never, "purchaseId")) }));
     },

@@ -38,7 +38,8 @@ export function FirstSteps({ setup }: { setup: DashboardSummary["setup"] }) {
     // F2c-6: absent with an API before it.
     isEnabled("compras") && setup.hasPurchases !== undefined && { key: "purchase", done: setup.hasPurchases, text: "Registra tu primera compra", href: "/dashboard/compras/nueva" },
   ].filter(task => task !== false);
-  if (tasks.every(task => task.done)) return null;
+  // F2c-7: the purchase never brings the card back to who finished the others; PurchasesRow suggests it, discreetly.
+  if (tasks.every(task => task.done || task.key === "purchase")) return null;
   return <section aria-labelledby="first-steps-title" className={`${card} border-[#D6E2FF] bg-[linear-gradient(135deg,#FFFFFF,#F3F7FF)]`}>
     <h2 id="first-steps-title" className="text-lg font-semibold text-[var(--vy-text)]">Primeros pasos</h2>
     <p className="mt-1 text-sm text-[var(--vy-text-muted)]">Completa estas tareas para empezar a ver cifras de tu negocio.</p>

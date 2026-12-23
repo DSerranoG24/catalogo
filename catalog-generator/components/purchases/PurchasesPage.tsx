@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Ban, ClipboardList } from "lucide-react";
+import { ArrowRight, Ban, ClipboardList, PackageMinus } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { focusRing as focus, panelSelect, Sheet } from "@/components/expenses/Sheet";
 import { Input } from "@/components/ui/Input";
@@ -11,6 +11,7 @@ import { bogotaToday, describePurchaseFailure, fichaPath, formatCop, formatDay, 
   type Period, type PurchaseDetail, type PurchaseFailure, type PurchaseRow, type Supplier } from "@/lib/purchases-ui.mjs";
 import PurchasesHeader, { NewPurchaseLink, card, secondaryButton } from "./PurchasesHeader";
 import { InactivePill, PurchaseNotice } from "./shared";
+import { ReturnGoods, ReturnList } from "./SupplierReturns";
 import VoidPurchase, { costText } from "./VoidPurchase";
 
 const PERIODS: [Period, string][] = [["all", "Todas"], ["today", "Hoy"], ["month", "Este mes"], ["range", "Rango"]];
@@ -122,7 +123,7 @@ export default function PurchasesPage() {
 
 /** One purchase: supplier, date, payment, each line with its freight and how its cost moved, the phones and, from F2c-5, «Anular compra». */
 export function PurchaseDetailView({ purchaseId, onVoided }: { purchaseId: string; onVoided?: (text: string) => void }) {
-  const [voiding, setVoiding] = useState(false), [notice, setNotice] = useState("");
+  const [voiding, setVoiding] = useState(false), [returning, setReturning] = useState(false), [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ purchase: PurchaseDetail | null; error: PurchaseFailure | null } | null>(null);
   useEffect(() => {
@@ -152,6 +153,7 @@ export function PurchaseDetailView({ purchaseId, onVoided }: { purchaseId: strin
     {p.status === "VOIDED" && <div data-purchase-voided className="rounded-xl bg-[#FDECEA] px-3 py-2 text-sm text-[#B42318]"><p className="font-semibold">Anulada{p.voidedOn ? ` el ${formatDay(p.voidedOn)}` : ""}</p>{p.voidReason && <p className="whitespace-pre-line break-words">Motivo: {p.voidReason}</p>}</div>}
     {p.status === "REGISTERED" && voiding && <VoidPurchase purchaseId={p.id} onCancel={() => setVoiding(false)} onStale={() => { setVoiding(false); setRevision(v => v + 1); }}
       onVoided={() => { const text = `Compra ${p.label} anulada.`; setVoiding(false); setNotice(text); setRevision(v => v + 1); onVoided?.(text); }} />}
+    {p.status === "REGISTERED" && returning && <ReturnGoods purchaseId={p.id} onCancel={() => setReturning(false)} onDone={text => { setReturning(false); setNotice(text); setRevision(v => v + 1); onVoided?.(text); }} />}
     <dl className="grid grid-cols-3 gap-3 rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm">
       <div><dt className="text-[var(--vy-text-muted)]">Subtotal</dt><dd className="font-semibold">{formatCop(p.subtotal)}</dd></div>
       <div><dt className="text-[var(--vy-text-muted)]">Flete</dt><dd className="font-semibold">{formatCop(p.freight)}</dd></div>
@@ -163,6 +165,7 @@ export function PurchaseDetailView({ purchaseId, onVoided }: { purchaseId: strin
         <div><dt className="text-[#7A2E0E]">Quedó fiado</dt><dd className="font-semibold">{formatCop(p.creditAmount)}</dd></div>
         <div><dt className="text-[#7A2E0E]">Falta por pagar</dt><dd className="font-semibold" data-purchase-balance>{formatCop(p.balance)}</dd></div>
       </dl>
+      {p.paidWithCredit !== "0" && <p data-purchase-favour>Con saldo a favor o devoluciones: {formatCop(p.paidWithCredit)}.</p>}
       <p>{p.dueDate ? `Vence el ${formatDay(p.dueDate)}. ` : ""}<Link href={`/dashboard/compras/debo?proveedor=${p.supplier.id}`} className="font-semibold text-[var(--vy-blue-600)] underline">Ver la cuenta de {p.supplier.name}</Link></p>
     </section>}
     <ul aria-label="Líneas de la compra" className="space-y-3">{p.lines.map(line => <li key={line.id} data-purchase-line={line.itemId} className="space-y-2 rounded-2xl border border-[var(--vy-border)] p-4">
@@ -175,11 +178,13 @@ export function PurchaseDetailView({ purchaseId, onVoided }: { purchaseId: strin
       <p className="flex flex-wrap items-center gap-2 text-sm" data-cost-move>Costo promedio: <span className="font-semibold">{line.costBefore === null ? "sin costo" : formatCop(line.costBefore)}</span>
         <ArrowRight aria-label="pasó a" className="size-4" /><span className="font-semibold text-[#067647]">{line.costAfter === null ? "—" : formatCop(line.costAfter)}</span>
         <span className="text-[var(--vy-text-muted)]">(tenías {line.stockBefore})</span></p>
+      {line.returned > 0 && <p data-line-returned className="text-sm font-semibold text-[#7A2E0E]">Devolviste {line.returned} de {line.quantity} al proveedor</p>}
       {line.voided && <p className="flex flex-wrap items-center gap-2 text-sm text-[#B42318]" data-void-move>Al anular: <span className="font-semibold">{costText(line.voided.costBefore)}</span><ArrowRight aria-label="pasó a" className="size-4" /><span className="font-semibold">{costText(line.voided.costAfter)}</span><span>({line.voided.stockAfter === 1 ? "quedó" : "quedaron"} {line.voided.stockAfter})</span></p>}
       {line.newSalePrice && <p className="text-sm">Precio de venta puesto en la compra: <span className="font-semibold">{formatCop(line.newSalePrice)}</span></p>}
       {line.units.length > 0 && <ul aria-label="Equipos" className="grid gap-1 text-sm sm:grid-cols-2">{line.units.map(u => <li key={u.unitId} className="rounded-lg bg-[var(--vy-surface-soft)] px-3 py-1.5">IMEI {u.imei1}{u.serial ? ` · ${u.serial}` : ""} · <span className="font-semibold">{formatCop(u.landedUnitCost)}</span></li>)}</ul>}
     </li>)}</ul>
+    {p.returns && <ReturnList returns={p.returns} onChanged={text => { setNotice(text); setRevision(v => v + 1); onVoided?.(text); }} />}
     {p.note && <p className="whitespace-pre-line break-words text-sm text-[var(--vy-text-muted)]">Nota: {p.note}</p>}
-    {p.status === "REGISTERED" && !voiding && <div className="border-t border-[var(--vy-border)] pt-4"><button type="button" data-open-void onClick={() => { setNotice(""); setVoiding(true); }} className={`${secondaryButton} text-[#B42318] max-sm:w-full`}><Ban aria-hidden="true" className="size-5" />Anular compra</button></div>}
+    {p.status === "REGISTERED" && !voiding && !returning && <div className="flex flex-wrap gap-2 border-t border-[var(--vy-border)] pt-4">{p.returns && p.lines.some(line => line.returned < line.quantity) && <button type="button" data-open-return onClick={() => { setNotice(""); setReturning(true); }} className={`${secondaryButton} max-sm:w-full`}><PackageMinus aria-hidden="true" className="size-5" />Devolver al proveedor</button>}<button type="button" data-open-void onClick={() => { setNotice(""); setVoiding(true); }} className={`${secondaryButton} text-[#B42318] max-sm:w-full`}><Ban aria-hidden="true" className="size-5" />Anular compra</button></div>}
   </div>;
 }

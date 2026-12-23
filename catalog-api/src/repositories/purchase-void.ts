@@ -4,6 +4,7 @@ import { fail, lockSupplier, type Tx } from "./purchase-core";
 import { purchaseBalances } from "./payables.repository";
 import { lockUnits, moveUnit } from "./inventory-units";
 import { goneMessage, purchaseLabel, roundHalfUp, undoAverage, voidExits } from "../services/purchases";
+import { returnLabel } from "../services/supplier-returns";
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
 
 /**
@@ -18,6 +19,11 @@ export async function phonesInShop(tx: Tx, ownerId: string, itemIds: string[]) {
     SELECT "itemId", count(*)::int AS n FROM inventory_units WHERE "ownerId" = ${ownerId} AND "itemId" IN (${Prisma.join(itemIds)})
        AND status IN ('AVAILABLE', 'RESERVED', 'DAMAGED', 'IN_REPAIR', 'AT_SUPPLIER') GROUP BY "itemId"`);
   return new Map(rows.map(row => [row.itemId, row.n]));
+}
+
+/** The returns in force of a purchase: while it has one, it is not voided. */
+async function activeReturns(tx: Tx, ownerId: string, purchaseId: string) {
+  return (await tx.supplierReturn.findMany({ where: { ownerId, purchaseId, status: "REGISTERED" }, orderBy: { number: "asc" }, select: { id: true, number: true } })).map(row => ({ id: row.id, label: returnLabel(row.number) }));
 }
 
 /** What voiding this purchase would do now, line by line, and what prevents it. Reads only. */
@@ -44,7 +50,8 @@ export async function voidPlan(tx: Tx, ownerId: string, purchaseId: string) {
   });
   const paid = purchase.status === "REGISTERED" ? purchase.creditAmount - balance : 0n;
   const revision = createHash("sha256").update(JSON.stringify(lines.map(l => [l.line.id, l.buckets, l.stock, String(l.cost), l.after && String(l.after.cost)]))).digest("hex");
-  return { purchase, lines, paid, revision };
+  // F2c-7: a purchase with returns in force is not voided: they are reversed first.
+  return { purchase, lines, paid, revision, returns: await activeReturns(tx, ownerId, purchaseId) };
 }
 type VoidPlan = Awaited<ReturnType<typeof voidPlan>>;
 const goneDetails = (plan: VoidPlan) => plan.lines.filter(l => l.missing > 0).map(l => ({ lineId: l.line.id, itemId: l.line.itemId, productId: l.item.productId, part: l.item.product.internalUse, itemName: l.line.itemNameSnapshot, quantity: l.line.quantity, missing: l.missing, units: l.gone, message: l.message }));
@@ -54,9 +61,9 @@ export async function voidPreview(tx: Tx, ownerId: string, purchaseId: string) {
   const plan = await voidPlan(tx, ownerId, purchaseId), { purchase } = plan, gone = goneDetails(plan);
   return {
     purchaseId, label: purchaseLabel(purchase.number), version: purchase.version, status: purchase.status, supplier: purchase.supplier,
-    canVoid: purchase.status === "REGISTERED" && plan.paid === 0n && !gone.length, revision: plan.revision,
+    canVoid: purchase.status === "REGISTERED" && plan.paid === 0n && !plan.returns.length && !gone.length, revision: plan.revision,
     total: purchase.total, paidAmount: purchase.paidAmount, creditAmount: purchase.creditAmount,
-    /** What the abonos have paid of its credit: above 0 it is not voided until they are reversed. */ appliedPayments: plan.paid,
+    /** What the abonos have paid of its credit: above 0 it is not voided until they are reversed. */ appliedPayments: plan.paid, activeReturns: plan.returns,
     blockers: gone,
     lines: plan.lines.map(l => ({ lineId: l.line.id, itemId: l.line.itemId, productId: l.item.productId, itemName: l.line.itemNameSnapshot, sku: l.line.skuSnapshot, quantity: l.line.quantity,
       stockBefore: l.stock, stockAfter: l.after ? l.stock - l.line.quantity : null, costBefore: l.cost, costAfter: l.after?.cost ?? null, outcome: l.after?.outcome ?? null,
@@ -81,6 +88,7 @@ export async function voidPurchase(tx: Tx, ownerId: string, purchaseId: string, 
   if (purchase.status === "VOIDED") fail("PURCHASE_ALREADY_VOIDED");
   if (purchase.version !== input.expectedVersion) fail("VERSION_CONFLICT");
   if (plan.paid > 0n) fail("PURCHASE_HAS_PAYMENTS", { supplierId: purchase.supplierId, appliedPayments: plan.paid.toString() });
+  if (plan.returns.length) fail("PURCHASE_HAS_RETURNS", { returns: plan.returns });
   const gone = goneDetails(plan);
   if (gone.length) fail("PURCHASE_STOCK_GONE", { lines: gone });
   if (input.expectedRevision !== undefined && input.expectedRevision !== plan.revision) fail("VOID_PREVIEW_CHANGED");

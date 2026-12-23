@@ -65,7 +65,7 @@ export function averageBase(variant, kind) {
 }
 
 // ---- Inputs ----
-const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+export const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 export const DUE_DATE_MAX = "2100-12-31";
 const digitsOnly = text => String(text ?? "").trim().replaceAll(".", "").replace(/\s/g, "");
 /** Pesos typed with or without thousands separators: 0 or more, up to `max`; null otherwise. Empty is `empty`. */
@@ -111,14 +111,20 @@ export function purchasePreview(lines, freightText) {
  * What is paid now and what stays owed for a total: { paid, credit }, or the reason it cannot be. «De contado» owes nothing, «Fiado»
  * pays nothing, and the mixed one needs both parts (contract 18).
  */
-export function splitPayment(mode, paidText, total) {
-  if (total === null || total === undefined) return { paid: null, credit: null, error: null };
+export function splitPayment(mode, paidText, whole, favour = 0n) {
+  if (whole === null || whole === undefined) return { paid: null, credit: null, favour: 0n, error: null };
+  // F2c-7: the credit in favour with the supplier pays first, up to the total; the form of payment is for the rest.
+  const used = favour < whole ? favour : whole, split = splitRest(mode, paidText, whole - used, used);
+  return { ...split, favour: used };
+}
+function splitRest(mode, paidText, total, used) {
+  if (used > 0n && total === 0n) return { paid: 0n, credit: 0n, error: null };
   if (mode === "CREDIT") return total > 0n ? { paid: 0n, credit: total, error: null } : { paid: null, credit: null, error: "La compra vale $ 0: no queda nada por deber. Elige «De contado»." };
   if (mode !== "MIXED") return { paid: total, credit: 0n, error: null };
   const paid = parsePesos(paidText);
   if (paid === null) return { paid: null, credit: null, error: "Escribe cuánto pagaste, en pesos y sin decimales." };
   if (paid === 0n) return { paid: null, credit: null, error: "Si no pagaste nada, elige «Fiado»." };
-  if (paid >= total) return { paid: null, credit: null, error: `Lo que pagaste debe ser menor que el total (${formatCop(total)}). Si pagaste todo, elige «De contado».` };
+  if (paid >= total) return { paid: null, credit: null, error: `Lo que pagaste debe ser menor que ${used > 0n ? "lo que falta" : "el total"} (${formatCop(total)}). Si pagaste todo, elige «De contado».` };
   return { paid, credit: total - paid, error: null };
 }
 /**
@@ -128,6 +134,12 @@ export function splitPayment(mode, paidText, total) {
 export function bodyForTotal(body, total) {
   const payment = body.payment;
   if (payment.creditAmount === undefined) return { ...body, expectedTotal: total };
+  if (payment.supplierCreditAmount !== undefined) {
+    // With the credit in favour: what was not owed stays so, and the money takes the difference.
+    const rest = BigInt(total) - BigInt(payment.supplierCreditAmount);
+    if (payment.creditAmount === "0") return rest > 0n && payment.method ? { ...body, expectedTotal: total, payment: { ...payment, paidAmount: rest.toString() } } : null;
+    const owed = rest - BigInt(payment.paidAmount); return owed > 0n ? { ...body, expectedTotal: total, payment: { ...payment, creditAmount: owed.toString() } } : null;
+  }
   const credit = BigInt(total) - BigInt(payment.paidAmount);
   return credit > 0n ? { ...body, expectedTotal: total, payment: { ...payment, creditAmount: credit.toString() } } : null;
 }
@@ -144,8 +156,11 @@ export function validatePurchase(form, today = bogotaToday()) {
   if (form.lines.length > PURCHASE_LINES_MAX) errors.push(`Una compra lleva hasta ${PURCHASE_LINES_MAX} productos. Divídela en varias.`);
   const freight = parsePesos(form.freight, { empty: 0n });
   if (freight === null) errors.push("Escribe el flete en pesos, sin decimales.");
+  const preview = purchasePreview(form.lines, form.freight), split = splitPayment(form.mode ?? "CASH", form.paidAmount, preview.total, form.useCredit && pesos(form.credit) ? BigInt(form.credit) : 0n);
+  // The credit in favour pays all of it: there is no method, no debt and no due date.
+  const covered = split.favour > 0n && split.paid === 0n && split.credit === 0n;
   // «Fiado» pays nothing now: it has no payment method. The due date is optional and only for what is owed.
-  const mode = form.mode ?? "CASH", pays = mode !== "CREDIT", dueDate = mode === "CASH" ? "" : String(form.dueDate ?? "");
+  const mode = form.mode ?? "CASH", pays = mode !== "CREDIT" && !covered, dueDate = mode === "CASH" || covered ? "" : String(form.dueDate ?? "");
   if (pays && !PAYMENT_METHODS.includes(form.method)) errors.push("Elige el medio de pago.");
   const methodNote = String(form.methodNote ?? "").trim();
   if (dueDate && (!isDay(dueDate) || dueDate < form.purchasedOn || dueDate > DUE_DATE_MAX)) errors.push("El vencimiento no puede ser anterior a la compra.");
@@ -186,15 +201,13 @@ export function validatePurchase(form, today = bogotaToday()) {
     return { itemId: line.itemId, quantity: quantity ?? 0, unitCost: (cost ?? 0n).toString(), ...(price ? { newSalePrice: price.toString() } : {}), ...(unitsBody ? { units: unitsBody } : {}) };
   });
   if (units > PURCHASE_UNITS_MAX) errors.push(`Una compra lleva hasta ${PURCHASE_UNITS_MAX} equipos con IMEI. Divídela en varias.`);
-  const preview = purchasePreview(form.lines, form.freight);
   if (preview.complete && preview.total > PURCHASE_AMOUNT_MAX) errors.push("El valor de la compra supera el límite permitido. Divídela en varias compras.");
-  const split = splitPayment(mode, form.paidAmount, preview.total);
   if (split.error) errors.push(split.error);
   const ok = !errors.length && !Object.keys(lineErrors).length && preview.complete;
   const body = ok ? { supplierId: form.supplierId, purchasedOn: form.purchasedOn, freight: freight.toString(),
     // «De contado» sends what the published panel sends, so an API before F2c-4 takes it too.
     payment: { ...(pays ? { method: form.method, ...(form.method === "OTHER" ? { methodNote } : {}) } : {}),
-      ...(mode === "CASH" ? {} : { paidAmount: split.paid.toString(), creditAmount: split.credit.toString(), ...(dueDate ? { dueDate } : {}) }) },
+      ...(mode === "CASH" && split.favour === 0n ? {} : { paidAmount: split.paid.toString(), creditAmount: split.credit.toString(), ...(split.favour > 0n ? { supplierCreditAmount: split.favour.toString() } : {}), ...(dueDate ? { dueDate } : {}) }) },
     ...(invoice ? { invoiceReference: invoice } : {}), ...(note ? { note } : {}),
     expectedTotal: preview.total.toString(), lines: bodyLines } : null;
   return { errors, lineErrors, warnings, preview, split, body };
@@ -228,6 +241,15 @@ export function validatePayment(form, documents, today = bogotaToday(), total = 
   return { errors, body: errors.length ? null : { amount: amount.toString(), method: form.method, ...(form.method === "OTHER" ? { methodNote } : {}), ...(reference ? { reference } : {}), paidOn: form.paidOn,
     ...(target ? (target.type === "PURCHASE" ? { purchaseId: target.id } : { openingDebtId: target.id }) : {}), ...(total !== null ? { expectedDebt: total } : {}) } };
 }
+/** F2c-7: an abono with the credit in favour with the supplier: up to what there is in favour and to what is owed. */
+export function validateCreditPayment(form, documents, credit) {
+  const errors = [], target = documents.find(document => documentKey(document) === form.target) ?? null, owed = target ? BigInt(target.balance) : documents.reduce((sum, document) => sum + BigInt(document.balance), 0n);
+  const amount = parsePesos(form.amount);
+  if (amount === null || amount < 1n) errors.push("Escribe cuánto usas de tu saldo a favor, en pesos y sin decimales.");
+  else if (amount > BigInt(credit)) errors.push(`Tu saldo a favor es de ${formatCop(credit)}.`);
+  else if (amount > owed) errors.push(`Supera lo que debes${target ? ` en ${target.label}` : ""} (${formatCop(owed)}).`);
+  return { errors, body: errors.length ? null : { amount: amount.toString(), fromCredit: true, ...(target ? (target.type === "PURCHASE" ? { purchaseId: target.id } : { openingDebtId: target.id }) : {}) } };
+}
 export function validateOpeningDebt(form) {
   const errors = [], amount = parsePesos(form.amount), dueDate = String(form.dueDate ?? ""), note = String(form.note ?? "").trim();
   if (amount === null || amount < 1n) errors.push("Escribe el monto de la deuda, en pesos y sin decimales.");
@@ -253,7 +275,7 @@ export function movementRows(statement) {
   const undone = new Set(statement.movements.filter(row => row.kind === "PURCHASE_VOIDED").map(row => row.id));
   return statement.movements.map(row => {
     const payment = row.kind === "PAYMENT" ? payments.get(row.id) ?? null : null, debt = row.kind === "OPENING_DEBT" ? debts.get(row.id) ?? null : null;
-    return { key: `${row.kind}:${row.id}`, kind: row.kind, id: row.id, date: row.date, label: MOVEMENT_TEXT[row.kind](row.label), adds: !row.amount.startsWith("-"), amount: row.amount.replace("-", ""), balance: row.balance,
+    return { key: `${row.kind}:${row.id}`, kind: row.kind, id: row.id, date: row.date, label: payment?.supplierReturn ? `Devolución ${payment.supplierReturn.label}` : payment?.fromCredit ? "Pago con saldo a favor" : MOVEMENT_TEXT[row.kind](row.label), adds: !row.amount.startsWith("-"), amount: row.amount.replace("-", ""), balance: row.balance,
       payment, debt, reversed: Boolean(payment?.reversal || debt?.voided || (row.kind === "PURCHASE" && undone.has(row.id))) };
   }).reverse();
 }
@@ -321,6 +343,7 @@ export function parsePurchaseDetail(value) {
     return { id: text(line.id) ? line.id : `${p.id}:${line.position}`, position: int(line.position) ? line.position : 0, itemId: line.itemId, itemName: text(line.itemName) ? line.itemName : "", sku: text(line.sku) ? line.sku : "",
       /** F2c-6: for the link to its ficha; null with an API before it. */ productId: text(line.productId) ? line.productId : null, part: line.part === true,
       quantity: line.quantity, unitCost: line.unitCost, lineValue: pesos(line.lineValue) ? line.lineValue : "0", freightShare: pesos(line.freightShare) ? line.freightShare : "0", landedTotal: line.landedTotal,
+      /** F2c-7: units given back to the supplier. */ returned: int(line.returned) ? line.returned : 0,
       landedUnitCost: pesos(line.landedUnitCost) ? line.landedUnitCost : "0", stockBefore: int(line.stockBefore) ? line.stockBefore : 0,
       costBefore: pesos(line.costBefore) ? line.costBefore : null, costAfter: pesos(line.costAfter) ? line.costAfter : null, newSalePrice: pesos(line.newSalePrice) ? line.newSalePrice : null,
       /** F2c-5: what voiding did to the line; null while registered or with an API before it. */ voided: object(line.voided) && int(line.voided.stockAfter) ? { stockAfter: line.voided.stockAfter, costBefore: pesos(line.voided.costBefore) ? line.voided.costBefore : null, costAfter: pesos(line.voided.costAfter) ? line.voided.costAfter : null } : null,
@@ -330,9 +353,16 @@ export function parsePurchaseDetail(value) {
     supplier: { id: p.supplier.id, name: p.supplier.name, active: p.supplier.active !== false }, invoiceReference: text(p.invoiceReference) ? p.invoiceReference : null, note: text(p.note) ? p.note : null,
     subtotal: pesos(p.subtotal) ? p.subtotal : "0", freight: pesos(p.freight) ? p.freight : "0", total: p.total, paidAmount: pesos(p.paidAmount) ? p.paidAmount : "0",
     creditAmount: pesos(p.creditAmount) ? p.creditAmount : "0", balance: pesos(p.balance) ? p.balance : "0", dueDate: text(p.dueDate) ? p.dueDate : null,
+    /** F2c-7: what the credit in favour paid of it, and its returns; null with an API before it («Devolver» is then not offered). */
+    paidWithCredit: pesos(p.paidWithCredit) ? p.paidWithCredit : "0", returns: Array.isArray(p.returns) ? p.returns.map(parseReturnRow) : null,
     voidedOn: dayOf(p.voidedAt), voidReason: text(p.voidReason) ? p.voidReason : null,
     paidMethod: text(p.paidMethod) ? p.paidMethod : null, paidMethodNote: text(p.paidMethodNote) ? p.paidMethodNote : null, createdAt: text(p.createdAt) ? p.createdAt : null, lines },
     idempotent: r.idempotent === true };
+}
+/** A return to the supplier as its purchase and the account of the supplier list it (F2c-7). */
+function parseReturnRow(raw) {
+  if (!object(raw) || !text(raw.id) || !text(raw.label) || !pesos(raw.amount) || !text(raw.returnedOn)) invalid("una devolución");
+  return { id: raw.id, label: raw.label, status: raw.status === "REVERSED" ? "REVERSED" : "REGISTERED", settlement: raw.settlement === "REFUND" ? "REFUND" : "CREDIT", amount: raw.amount, returnedOn: raw.returnedOn };
 }
 /** The day in Bogotá of a moment of the API; null when it brings none. */
 const dayOf = value => text(value) && !Number.isNaN(Date.parse(value)) ? bogotaToday(new Date(value)) : null;
@@ -346,6 +376,7 @@ export function parseVoidPreview(value) {
   const cost = raw => pesos(raw) ? raw : null;
   return { purchaseId: r.purchaseId, label: text(r.label) ? r.label : "", version: r.version, revision: r.revision, status: r.status === "VOIDED" ? "VOIDED" : "REGISTERED", canVoid: r.canVoid,
     supplier: { id: r.supplier.id, name: text(r.supplier.name) ? r.supplier.name : "" }, paidAmount: cost(r.paidAmount) ?? "0", creditAmount: cost(r.creditAmount) ?? "0", appliedPayments: cost(r.appliedPayments) ?? "0",
+    /** F2c-7: returns in force: they are reversed first. */ activeReturns: Array.isArray(r.activeReturns) ? r.activeReturns.filter(row => object(row) && text(row.label)).map(row => ({ id: row.id, label: row.label })) : [],
     blockers: r.blockers.map(row => { if (!object(row) || !text(row.itemId) || !text(row.message)) invalid("un motivo"); return { itemId: row.itemId, productId: text(row.productId) ? row.productId : "", itemName: text(row.itemName) ? row.itemName : "", part: row.part === true, message: row.message }; }),
     lines: r.lines.map(row => {
       if (!object(row) || !text(row.itemId) || !int(row.quantity) || !int(row.stockBefore) || (r.canVoid && (!int(row.stockAfter) || !OUTCOMES.includes(row.outcome)))) invalid("una línea");
@@ -378,7 +409,9 @@ function parseOwedSupplier(raw) {
 export function parsePayables(value) {
   const r = resultOf(value);
   if (!pesos(r.total) || !int(r.suppliers) || !Array.isArray(r.items)) invalid("lo que debes");
-  return { total: r.total, suppliers: r.suppliers, page: int(r.page) ? r.page : 1, hasMore: r.hasMore === true, items: r.items.map(row => {
+  // F2c-7: the credit in favour with each supplier, also with those to whom nothing is owed.
+  const favour = object(r.credit) && pesos(r.credit.total) && Array.isArray(r.credit.items) ? { total: r.credit.total, items: r.credit.items.filter(row => object(row) && text(row.supplierId) && text(row.name) && pesos(row.credit)).map(row => ({ supplierId: row.supplierId, name: row.name, credit: row.credit })) } : { total: "0", items: [] };
+  return { total: r.total, suppliers: r.suppliers, credit: favour, page: int(r.page) ? r.page : 1, hasMore: r.hasMore === true, items: r.items.map(row => {
     if (!object(row) || !pesos(row.debt)) invalid("una deuda");
     const last = object(row.lastPayment) && pesos(row.lastPayment.amount) && text(row.lastPayment.paidOn) ? { id: row.lastPayment.id, amount: row.lastPayment.amount, paidOn: row.lastPayment.paidOn } : null;
     return { supplier: parseOwedSupplier(row.supplier), debt: row.debt, overdue: pesos(row.overdue) ? row.overdue : "0", documents: int(row.documents) ? row.documents : 0, oldest: parseDocument(row.oldest),
@@ -388,6 +421,7 @@ export function parsePayables(value) {
 function parsePayment(raw) {
   if (!object(raw) || !text(raw.id) || !pesos(raw.amount) || !text(raw.method) || !text(raw.paidOn)) invalid("un abono");
   return { id: raw.id, amount: raw.amount, method: raw.method, methodNote: text(raw.methodNote) ? raw.methodNote : null, reference: text(raw.reference) ? raw.reference : null, paidOn: raw.paidOn,
+    /** F2c-7: with the credit in favour, not with money; and the return that applied it, if it was one. */ fromCredit: raw.fromCredit === true, supplierReturn: object(raw.supplierReturn) && text(raw.supplierReturn.label) ? { id: raw.supplierReturn.id, label: raw.supplierReturn.label } : null,
     allocations: Array.isArray(raw.allocations) ? raw.allocations.filter(object).map(part => ({ type: part.type, id: part.id, label: text(part.label) ? part.label : "", amount: text(part.amount) ? part.amount : "0" })) : [],
     reversal: object(raw.reversal) ? { reason: text(raw.reversal.reason) ? raw.reversal.reason : "", date: text(raw.reversal.date) ? raw.reversal.date : null } : null };
 }
@@ -402,7 +436,7 @@ function parseOpeningDebt(raw) {
 export function parseSupplierPayables(value) {
   const r = resultOf(value);
   if (!pesos(r.debt) || !Array.isArray(r.documents) || !Array.isArray(r.movements) || !Array.isArray(r.payments)) invalid("la cuenta del proveedor");
-  return { supplier: parseOwedSupplier(r.supplier), debt: r.debt, overdue: pesos(r.overdue) ? r.overdue : "0", documents: r.documents.map(parseDocument), payments: r.payments.map(parsePayment), openingDebts: Array.isArray(r.openingDebts) ? r.openingDebts.map(parseOpeningDebt) : [],
+  return { supplier: parseOwedSupplier(r.supplier), credit: object(r.credit) && pesos(r.credit.balance) ? r.credit.balance : "0", returns: Array.isArray(r.returns) ? r.returns.map(parseReturnRow) : [], debt: r.debt, overdue: pesos(r.overdue) ? r.overdue : "0", documents: r.documents.map(parseDocument), payments: r.payments.map(parsePayment), openingDebts: Array.isArray(r.openingDebts) ? r.openingDebts.map(parseOpeningDebt) : [],
     movements: r.movements.map(row => {
       if (!object(row) || !Object.hasOwn(MOVEMENT_TEXT, row.kind) || !text(row.id) || !text(row.date) || !text(row.amount) || !/^-?\d+$/.test(row.amount) || !pesos(row.balance)) invalid("un movimiento");
       return { kind: row.kind, id: row.id, date: row.date, label: text(row.label) ? row.label : "", amount: row.amount, balance: row.balance };
@@ -458,10 +492,15 @@ const TITLES = {
   PAYMENT_EXCEEDS_DEBT: "El abono supera lo que debes", NO_OPEN_DEBT: "No hay nada que abonar", BALANCE_CHANGED: "Lo que debes cambió", ALREADY_REVERSED: "Ese abono ya se revirtió", PAYMENT_NOT_REVERSIBLE: "Ese movimiento no se revierte",
   INVALID_VOID_INPUT: "Revisa el motivo", PURCHASE_ALREADY_VOIDED: "Esa compra ya estaba anulada", PURCHASE_HAS_PAYMENTS: "La compra tiene abonos", PURCHASE_STOCK_GONE: "Ya no tienes todo lo que entró",
   VOID_PREVIEW_CHANGED: "Algo cambió desde que la revisaste", OPENING_DEBT_ALREADY_VOIDED: "Esa deuda ya estaba anulada", OPENING_DEBT_HAS_PAYMENTS: "La deuda tiene abonos",
+  INVALID_RETURN_INPUT: "Revisa la devolución", INVALID_RETURN_DATE: "Fecha no válida", INVALID_RETURN_REVERSAL_INPUT: "Revisa el motivo", RETURN_NOT_FOUND: "Devolución no encontrada", RETURN_LINE_NOT_FOUND: "Ese producto no está en la compra",
+  RETURN_UNIT_NOT_FOUND: "Ese equipo no está en la compra", RETURN_UNITS_REQUIRED: "Elige los equipos por su IMEI", RETURN_STOCK_GONE: "Ya no tienes esas unidades", RETURN_NOT_AT_SUPPLIER: "Aún no está donde el proveedor", RETURN_HAS_PURCHASE: "Ese equipo tiene su compra",
+  RETURN_EXCEEDS_PURCHASE: "Es más de lo que queda por devolver", RETURN_COST_REQUIRED: "Ese producto no tiene costo", RETURN_VARIANT_CHANGED: "El producto cambió", RETURN_AMOUNT_EXCEEDS: "Es más de lo que vale", RETURN_PREVIEW_CHANGED: "Algo cambió desde que la revisaste",
+  RETURN_ALREADY_REVERSED: "Esa devolución ya se revirtió", RETURN_CREDIT_USED: "Ya usaste ese saldo a favor", CREDIT_EXCEEDED: "No te alcanza el saldo a favor", PURCHASE_HAS_RETURNS: "La compra tiene devoluciones",
 };
 const ACTIONS = { SUPPLIER_INACTIVE: "reactivate", TOTAL_CHANGED: "confirmTotal", VERSION_CONFLICT: "reload", IDEMPOTENCY_CONFLICT: "list", INVALID_SUPPLIER_TRANSITION: "reload", SUPPLIER_DUPLICATE: "useExisting",
   CREDIT_AMOUNT_MISMATCH: "confirmTotal", NO_OPEN_DEBT: "reload", BALANCE_CHANGED: "reload", ALREADY_REVERSED: "reload", PAYMENT_NOT_REVERSIBLE: "reload", PAYMENT_NOT_FOUND: "reload", OPENING_DEBT_NOT_FOUND: "reload",
-  PURCHASE_ALREADY_VOIDED: "reload", PURCHASE_HAS_PAYMENTS: "reload", PURCHASE_STOCK_GONE: "reload", VOID_PREVIEW_CHANGED: "reload", OPENING_DEBT_ALREADY_VOIDED: "reload", OPENING_DEBT_HAS_PAYMENTS: "reload" };
+  PURCHASE_ALREADY_VOIDED: "reload", PURCHASE_HAS_PAYMENTS: "reload", PURCHASE_STOCK_GONE: "reload", VOID_PREVIEW_CHANGED: "reload", OPENING_DEBT_ALREADY_VOIDED: "reload", OPENING_DEBT_HAS_PAYMENTS: "reload",
+  RETURN_STOCK_GONE: "reload", RETURN_UNIT_NOT_FOUND: "reload", RETURN_EXCEEDS_PURCHASE: "reload", RETURN_PREVIEW_CHANGED: "reload", RETURN_ALREADY_REVERSED: "reload", RETURN_VARIANT_CHANGED: "reload", PURCHASE_HAS_RETURNS: "reload", CREDIT_EXCEEDED: "reload" };
 /**
  * A failure of Compras: { title, detail, action, code, details }. `detail` is the server's sentence when it sends one for a known code
  * (never a raw code); without connection or with a 5xx, «Reintentar» resends the same operation.

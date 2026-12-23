@@ -165,10 +165,16 @@ export function dashboardPurchasesSql(ownerId: string, asOf: Date, query: Period
           FROM purchases p WHERE p."ownerId" = ${ownerId} AND p.status = 'REGISTERED' AND ${inside(Prisma.sql`p."purchasedOn"`)}
         UNION ALL
         SELECT a."paidOn", 0, CASE WHEN a."reversesPaymentId" IS NULL THEN a.amount::numeric ELSE -a.amount::numeric END, 0
-          FROM supplier_payments a WHERE a."ownerId" = ${ownerId} AND ${inside(Prisma.sql`a."paidOn"`)}
+          FROM supplier_payments a WHERE a."ownerId" = ${ownerId} AND NOT a."fromCredit" AND ${inside(Prisma.sql`a."paidOn"`)}
       ) e GROUP BY e.day
+    ), returned AS (
+      SELECT r."returnedOn" AS day, sum(r.amount::numeric) FILTER (WHERE r.settlement = 'CREDIT') AS credited, sum(r.amount::numeric) FILTER (WHERE r.settlement = 'REFUND') AS refunded, count(*) AS n
+        FROM supplier_returns r WHERE r."ownerId" = ${ownerId} AND r.status = 'REGISTERED' AND ${inside(Prisma.sql`r."returnedOn"`)} GROUP BY 1
     )
     SELECT jsonb_build_object(
+      'returnDays', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', r.day::text, 'credited', coalesce(r.credited, 0)::text, 'refunded', coalesce(r.refunded, 0)::text, 'count', r.n) ORDER BY r.day), '[]'::jsonb) FROM returned r),
+      'hasOpeningDebts', EXISTS (SELECT 1 FROM supplier_opening_debts d WHERE d."ownerId" = ${ownerId} AND d.status = 'ACTIVE'),
+      'credit', (SELECT coalesce(sum(e.amount::numeric), 0)::text FROM supplier_credit_entries e WHERE e."ownerId" = ${ownerId}),
       'hasPurchases', EXISTS (SELECT 1 FROM purchases p WHERE p."ownerId" = ${ownerId}),
       'days', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', d.day::text, 'invested', d.invested::text, 'paid', d.paid::text, 'count', d.n) ORDER BY d.day), '[]'::jsonb) FROM daily d),
       'balance', (SELECT coalesce(sum(d.balance::numeric), 0)::text FROM docs d),

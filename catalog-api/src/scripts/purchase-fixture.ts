@@ -95,5 +95,22 @@ export async function seedPurchases(db: PrismaClient, owner: string, itemId: str
   await db.$transaction(tx => pay(tx, { owner, supplierId, amount: 5000n, parts: [{ openingDebtId: debtId, amount: 5000n }] }));
   await db.$executeRaw`INSERT INTO purchase_operations ("ownerId", "operationId", "requestId", kind, "resourceId", "requestHash", "responseSnapshot")
     VALUES (${owner}, ${randomUUID()}, ${randomUUID()}, 'PURCHASE_REGISTER', ${first.id}, ${randomBytes(32).toString("hex")}, ${JSON.stringify({ purchaseId: first.id, status: "REGISTERED", lines: 1 })}::jsonb)`;
-  return { supplierId, purchaseId: first.id, lineId: first.line, voidedId: second.id, debtId, paymentId: payment, debt: 32000n };
+  // F2c-7: only where its migration is applied (the rehearsals of older migrations seed before it).
+  const [{ ready }] = await db.$queryRaw<{ ready: boolean }[]>`SELECT to_regclass('supplier_returns') IS NOT NULL AS ready`;
+  const returned = ready ? await seedReturns(db, owner, first.id, itemId, marks) : 0n;
+  return { supplierId, purchaseId: first.id, lineId: first.line, voidedId: second.id, debtId, paymentId: payment, debt: 32000n - returned, returned };
+}
+
+/**
+ * F2c-7, through the repository: one unit given back with a refund and reversed (its four texts), and another on credit, in force, that pays
+ * its purchase. Returns what the credit lowered of the debt.
+ */
+async function seedReturns(db: PrismaClient, owner: string, purchaseId: string, itemId: string, marks: PurchaseMarks) {
+  const { makeSupplierReturnRepository } = await import("../repositories/supplier-returns.repository.js"), returns = makeSupplierReturnRepository(db as never);
+  const keys = () => ({ operationId: randomUUID(), requestId: randomUUID() }), lines = [{ itemId, available: 1 }];
+  type Saved = { supplierReturn: { id: string; version: number; amount: unknown } };
+  const send = async (work: Promise<unknown>) => { const answer = await work as { result?: Saved } & Saved; return (answer.result ?? answer).supplierReturn; };
+  const refund = await send(returns.register(owner, { ...keys(), purchaseId, lines, settlement: "REFUND", refund: { method: "OTHER", methodNote: marks.methodNote, reference: marks.reference }, reason: marks.reason }));
+  await send(returns.reverse(owner, refund.id, { ...keys(), expectedVersion: refund.version, reason: marks.voidReason }));
+  return BigInt(String((await send(returns.register(owner, { ...keys(), purchaseId, lines, settlement: "CREDIT", reason: marks.reason }))).amount));
 }

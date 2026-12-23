@@ -326,3 +326,16 @@ Una línea que ya estaba desactualizada (con una versión más vieja) no se toca
 **Límite conocido:** si un borrador se guarda justo mientras la compra está en curso y no tenía antes esa variante, puede quedar con la versión anterior y responder `PRICE_CHANGED` al confirmar. Es el comportamiento de antes, así que no hay riesgo de vender con un precio equivocado; basta con «Actualizar precios».
 
 **Pruebas:** `test:purchases-postgres` (un borrador se confirma tras una compra, tras «Editar costo» y tras la ficha con el mismo precio; un cambio de precio, o de precio y costo, sigue con `PRICE_CHANGED`) y `test:account-lock-postgres` (una venta en borrador se confirma mientras dos compras la tocan, sin `PRICE_CHANGED` ni bloqueos mutuos).
+
+## 19. El costo propio de cada equipo (F2c-7)
+
+**Decisión del dueño (3A).** Al confirmar una venta, la línea de un producto con IMEI toma como `unitCost` el costo propio de los equipos elegidos, no el promedio de la variante. Lo calcula `unitLineCost` y lo escribe `sellLineUnits` ([sale-units.ts](../catalog-api/src/services/sale-units.ts)), en la misma transacción.
+
+- **Un equipo:** su costo de compra, con el flete que le tocó.
+- **Varios en la misma línea:** el promedio de sus costos, redondeado al peso.
+- **Si alguno no tiene costo propio:** la línea conserva el costo de referencia de la variante.
+- **Por cantidad y servicios:** sin cambios.
+- En el borrador se ve el costo de la variante, porque aún no se eligió el equipo. `BELOW_COST` se sigue midiendo contra ese costo.
+- Las ventas ya confirmadas no se recalculan.
+
+**Ejemplo:** la variante promedia $ 400.000 y se vende por $ 700.000 un equipo comprado a $ 300.000. La línea guarda $ 300.000 y la utilidad es $ 400.000 (antes, $ 300.000). Prueba: `test:supplier-returns-postgres`.

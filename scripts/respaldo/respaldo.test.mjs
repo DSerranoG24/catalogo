@@ -64,6 +64,9 @@ test("huella de Compras (F2c-1): una copia anterior sin esas cifras sigue sirvie
   assert.deepEqual(compareFingerprints(now, before).map(d => [d.label, d.found]), [["Compras", "(falta)"], ["Total comprado", "(falta)"], ["Deuda con proveedores", "(falta)"]],
     "si la huella guardada las tiene, la copia también debe tenerlas");
   assert.deepEqual(compareFingerprints({ ...now, compras: null }, now).map(d => d.label), ["Compras"], "null antes de migrar y una cifra después no son la misma base");
+  const later = { ...now, devueltoProveedores: "9400", saldoAFavorProveedores: "0" };
+  assert.deepEqual(compareFingerprints(now, later), [], "huella guardada antes de F2c-7");
+  assert.deepEqual(compareFingerprints(later, { ...later, saldoAFavorProveedores: "1" }).map(d => d.label), ["Saldo a favor con proveedores"]);
 });
 
 test("conexión: URL sin parámetros de Prisma, puerto 6543 rechazado y contraseña fuera de los mensajes", () => {

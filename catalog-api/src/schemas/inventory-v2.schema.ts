@@ -231,12 +231,15 @@ export const bucketActionSchema = z.object({
   reason: z.string().trim().min(3).max(300),
   supplierName: optionalText(120).optional(),
   supplierNote: optionalText(300).optional(),
+  /** F2c-7: a registered supplier, instead of its name written by hand (the server copies the name). */
+  supplierId: z.uuid().optional(),
   /** I-5a: on a UNIT variant, the units the action takes (as many as quantity). */
   unitIds: z.array(z.uuid()).min(1).max(100).optional(),
   /** I-5a: back from the supplier as a replacement: the new phone. Only with RETURN_FROM_SUPPLIER and one unit. */
   replacement: unitInputSchema.optional(),
-}).strict().refine(value => ["SEND_TO_SUPPLIER", "RETURN_FROM_SUPPLIER", "SUPPLIER_WRITE_OFF"].includes(value.action) || (value.supplierName == null && value.supplierNote == null),
+}).strict().refine(value => ["SEND_TO_SUPPLIER", "RETURN_FROM_SUPPLIER", "SUPPLIER_WRITE_OFF"].includes(value.action) || (value.supplierName == null && value.supplierNote == null && value.supplierId === undefined),
   { message: "El proveedor solo aplica a lo que va o viene del proveedor", path: ["supplierName"] })
+  .refine(value => value.supplierId === undefined || value.supplierName == null, { message: "Elige un proveedor registrado o escribe su nombre, no los dos", path: ["supplierId"] })
   .refine(value => !value.unitIds || (new Set(value.unitIds).size === value.unitIds.length && value.unitIds.length === value.quantity), { message: "Un equipo por unidad", path: ["unitIds"] })
   .refine(value => !value.replacement || (value.action === "RETURN_FROM_SUPPLIER" && value.unitIds?.length === 1), { message: "La reposición es de un equipo que vuelve del proveedor", path: ["replacement"] });
 

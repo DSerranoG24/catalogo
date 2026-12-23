@@ -122,6 +122,7 @@ async function main() {
       { table: "purchases", where: `"ownerId" = $1 AND "invoiceReference" IS NOT NULL`, personal: `"invoiceReference" = privacy_text(id)`, wrong: `"invoiceReference" = 'Otra'`, other: `"dueDate" = "dueDate" + 1` },
       { table: "supplier_payments", where: `"ownerId" = $1 AND reference IS NOT NULL`, personal: `reference = privacy_text(id)`, wrong: `reference = 'Otra'`, other: `"paidOn" = "paidOn" - 1` },
       { table: "supplier_opening_debts", where: `"ownerId" = $1 AND note IS NOT NULL`, personal: `note = privacy_text(id)`, wrong: `note = 'Otra nota'`, other: `amount = amount + 1` },
+      { table: "supplier_returns", where: `"ownerId" = $1 AND "refundReference" IS NOT NULL`, personal: `"refundReference" = privacy_text(id)`, wrong: `"refundReference" = 'Otra'`, other: `amount = amount - 1` },
     ];
     const account = (owner: string) => `account:${owner}`;
     for (const c of cases) {
@@ -156,7 +157,7 @@ async function main() {
     }
     await check("Trigger: documents with money, claims, expenses and movements are never deleted, not even in the closure", async () => {
       for (const table of ["sale_payment_entries", "customer_receipts", "warranty_claims", "warranty_claim_events", "inventory_unit_events", "sale_line_units", "expenses", "customer_opening_debts",
-        "purchases", "purchase_lines", "supplier_payments", "supplier_payment_allocations", "supplier_opening_debts"])
+        "purchases", "purchase_lines", "supplier_payments", "supplier_payment_allocations", "supplier_opening_debts", "supplier_returns", "supplier_return_lines", "supplier_credit_entries"])
         assert.notEqual(await attempt(account(P.owner), `DELETE FROM "${table}" WHERE id = ${one(table, `"ownerId" = $1`)}`, P.owner), "OK", table);
       assert.notEqual(await attempt(account(P.owner), `DELETE FROM inventory_movements WHERE id = ${one("inventory_movements", `"itemId" IN (SELECT id FROM inventory_items WHERE "userId" = $1)`)}`, P.owner), "OK");
     });
@@ -187,6 +188,7 @@ async function main() {
       suppliers: ["name", "normalizedKey", "phone", "note"], purchases: ["supplierNameSnapshot", "invoiceReference", "note", "paidMethodNote", "voidReason"],
       supplier_payments: ["methodNote", "reference", "reason"], supplier_opening_debts: ["note", "voidReason"],
       purchase_lines: [], purchase_line_units: [], supplier_payment_allocations: [], supplier_items: [],
+      supplier_returns: ["reason", "refundMethodNote", "refundReference", "reversalReason"], supplier_return_lines: [], supplier_return_units: [], supplier_credit_entries: [],
       SaleReturnLine: [], sale_line_warranties: [], inventory_items: [], item_commercial_terms: [], customer_privacy_events: [],
     };
     /** Every other column of these tables, for every account: amounts, dates, quantities, states, versions and ids. */
@@ -235,7 +237,7 @@ async function main() {
         "receivable_due_date_changes", "warranty_claims", "warranty_claim_events", "inventory_units", "sale_line_units", "inventory_movements", "expenses",
         "scheduled_expense_payments", "recurring_expense_templates", "SaleOperation", "sale_money_operations", "compatibility_operations", "expense_operations",
         "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks", "item_compatibilities", "service_settings", "service_orders", "service_order_events",
-        "service_order_notes", "service_order_costs", "suppliers", "purchases", "supplier_payments", "supplier_opening_debts"])
+        "service_order_notes", "service_order_costs", "suppliers", "purchases", "supplier_payments", "supplier_opening_debts", "supplier_returns"])
         assert.ok(found.some(f => f.startsWith(`${table}:`)), `A has personal data in ${table}`);
     });
 

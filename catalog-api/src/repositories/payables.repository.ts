@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type SupplierPayment, type SupplierPaymentAllocation } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { readRetryFor } from "../config/database-recovery";
 import { jsonSafe, refText } from "../services/receipt-ref";
@@ -6,6 +6,7 @@ import { bogotaToday, fromDbDate, toDbDate } from "../services/expense-dates";
 import { allocate } from "../services/receivables";
 import { documentLabel, oldestDebt, payableMovements, payableStatus, payOrder, type PayableDocument, type PayableType } from "../services/payables";
 import { payablesListSchema, supplierOpeningDebtSchema, supplierPaymentReversalSchema, supplierPaymentSchema, voidOpeningDebtSchema } from "../schemas/purchase.schema";
+import { returnLabel } from "../services/supplier-returns";
 import { fail, lockSupplier, purchaseTransactions, type Tx } from "./purchase-core";
 
 /**
@@ -32,12 +33,12 @@ export function documentsSql(ownerId: string, supplierIds: string[] | null) {
 }
 type DocumentRow = { type: PayableType; id: string; supplierId: string; number: number | null; since: Date; dueDate: Date | null; createdAt: Date; amount: bigint; balance: bigint };
 /** What is owed to some suppliers, in the order in which an abono pays it. */
-async function openDocuments(tx: Tx, ownerId: string, supplierIds: string[]): Promise<PayableDocument[]> {
+export async function openDocuments(tx: Tx, ownerId: string, supplierIds: string[]): Promise<PayableDocument[]> {
   if (!supplierIds.length) return [];
   const rows = await tx.$queryRaw<DocumentRow[]>(Prisma.sql`SELECT * FROM (${documentsSql(ownerId, supplierIds)}) d WHERE d.balance > 0`);
   return rows.map(row => ({ ...row, since: fromDbDate(row.since), dueDate: row.dueDate ? fromDbDate(row.dueDate) : null })).sort(payOrder);
 }
-const sum = (documents: PayableDocument[]) => documents.reduce((total, d) => total + d.balance, 0n);
+export const sum = (documents: PayableDocument[]) => documents.reduce((total, d) => total + d.balance, 0n);
 
 /** What is still owed of each purchase (0 for one in cash, paid or voided), for the list and the detail of Compras. */
 export async function purchaseBalances(tx: Tx, ownerId: string, ids: string[]) {
@@ -57,10 +58,41 @@ export async function openSupplierDebts(tx: Tx, ownerId: string) {
 const documentView = (document: PayableDocument, today: string) => ({ type: document.type, id: document.id, label: documentLabel(document.type, document.number), since: document.since,
   dueDate: document.dueDate, ...payableStatus(document.dueDate, today), amount: document.amount, balance: document.balance });
 
-type PaymentRow = Prisma.SupplierPaymentGetPayload<{ include: { allocations: { include: { purchase: { select: { number: true } } } }; reversedBy: { select: { id: true; reason: true; createdAt: true; paidOn: true } } } }>;
-const paymentInclude = { allocations: { orderBy: { position: "asc" }, include: { purchase: { select: { number: true } } } }, reversedBy: { select: { id: true, reason: true, createdAt: true, paidOn: true } } } as const;
+// ---- F2c-7: the credit in favour with a supplier (contract 23.4). Its balance is the sum of supplier_credit_entries, never stored. ----
+export async function supplierCredit(tx: Tx, ownerId: string, supplierId: string) {
+  return (await tx.supplierCreditEntry.aggregate({ where: { ownerId, supplierId }, _sum: { amount: true } }))._sum.amount ?? 0n;
+}
+/** Rows FOR UPDATE by kind and then by id (Agents.md): purchases, then opening debts. */
+export async function lockDocuments(tx: Tx, ownerId: string, documents: { type: PayableType; id: string }[]) {
+  const ids = (type: PayableType) => [...new Set(documents.filter(d => d.type === type).map(d => d.id))].sort();
+  const purchases = ids("PURCHASE"), debts = ids("OPENING_DEBT");
+  if (purchases.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM purchases WHERE "ownerId" = ${ownerId} AND id IN (${Prisma.join(purchases)}) ORDER BY id FOR UPDATE`);
+  if (debts.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM supplier_opening_debts WHERE "ownerId" = ${ownerId} AND id IN (${Prisma.join(debts)}) ORDER BY id FOR UPDATE`);
+}
+type Part = { document: Pick<PayableDocument, "type" | "id">; amount: bigint };
+/** The row of an abono with its parts. With `fromCredit` it spends the credit in favour instead of money. The caller locked the documents. */
+export async function writePayment(tx: Tx, ownerId: string, supplierId: string, data: Omit<Prisma.SupplierPaymentUncheckedCreateInput, "ownerId" | "supplierId" | "createdAt">, parts: Part[]) {
+  const payment = await tx.supplierPayment.create({ data: { ...data, ownerId, supplierId, createdAt: new Date() } });
+  await tx.supplierPaymentAllocation.createMany({ data: parts.map((part, position) => ({ ownerId, supplierId, paymentId: payment.id, position, amount: part.amount,
+    ...(part.document.type === "PURCHASE" ? { purchaseId: part.document.id } : { openingDebtId: part.document.id }) })) });
+  if (data.fromCredit) await tx.supplierCreditEntry.create({ data: { ownerId, supplierId, kind: data.reversesPaymentId ? "USE_REVERSED" : "USED", amount: data.reversesPaymentId ? payment.amount : -payment.amount, paymentId: payment.id, createdAt: new Date() } });
+  return payment;
+}
+/** A payment made with the credit in favour: today, without a method of its own. */
+export const creditPayment = (input: { amount: bigint; note: string; operationId: string; paidOn: string }) =>
+  ({ amount: input.amount, method: "OTHER" as const, methodNote: input.note, fromCredit: true, operationId: input.operationId, paidOn: toDbDate(input.paidOn) });
+/** Undoes an abono whole: another row that gives back each of its parts (and the credit it spent). The caller locked the supplier. */
+export async function undoPayment(tx: Tx, original: SupplierPayment & { allocations: SupplierPaymentAllocation[] }, reason: string, operationId: string) {
+  const parts = original.allocations.map((a): Part => ({ document: { type: a.purchaseId ? "PURCHASE" : "OPENING_DEBT", id: a.purchaseId ?? a.openingDebtId! }, amount: -a.amount }));
+  await lockDocuments(tx, original.ownerId, parts.map(part => part.document));
+  return writePayment(tx, original.ownerId, original.supplierId, { amount: original.amount, method: original.method, paidOn: toDbDate(bogotaToday()), reversesPaymentId: original.id, reason, operationId, fromCredit: original.fromCredit }, parts);
+}
+
+type PaymentRow = Prisma.SupplierPaymentGetPayload<{ include: { supplierReturn: { select: { id: true; number: true } }; allocations: { include: { purchase: { select: { number: true } } } }; reversedBy: { select: { id: true; reason: true; createdAt: true; paidOn: true } } } }>;
+const paymentInclude = { supplierReturn: { select: { id: true, number: true } }, allocations: { orderBy: { position: "asc" }, include: { purchase: { select: { number: true } } } }, reversedBy: { select: { id: true, reason: true, createdAt: true, paidOn: true } } } as const;
 const paymentView = (p: PaymentRow) => ({ id: p.id, supplierId: p.supplierId, amount: p.amount, method: p.method, methodNote: p.methodNote, reference: p.reference, paidOn: fromDbDate(p.paidOn),
   createdAt: p.createdAt.toISOString(), reversesPaymentId: p.reversesPaymentId, reason: p.reason,
+  /** F2c-7: paid with the credit in favour, not with money; and the return that applied it, if it was one. */ fromCredit: p.fromCredit, supplierReturn: p.supplierReturn && { id: p.supplierReturn.id, label: returnLabel(p.supplierReturn.number) },
   allocations: p.allocations.map(a => { const type: PayableType = a.purchaseId ? "PURCHASE" : "OPENING_DEBT"; return { type, id: a.purchaseId ?? a.openingDebtId!, label: documentLabel(type, a.purchase?.number ?? null), amount: a.amount }; }),
   reversal: p.reversedBy[0] ? { id: p.reversedBy[0].id, reason: p.reversedBy[0].reason, date: fromDbDate(p.reversedBy[0].paidOn), at: p.reversedBy[0].createdAt.toISOString() } : null });
 
@@ -75,13 +107,6 @@ export function makePayablesRepository(database = prisma) {
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
 
   const debtOf = async (tx: Tx, ownerId: string, supplierId: string) => sum(await openDocuments(tx, ownerId, [supplierId]));
-  /** Rows FOR UPDATE by kind and then by id (Agents.md): purchases, then opening debts. */
-  async function lockDocuments(tx: Tx, ownerId: string, documents: { type: PayableType; id: string }[]) {
-    const ids = (type: PayableType) => [...new Set(documents.filter(d => d.type === type).map(d => d.id))].sort();
-    const purchases = ids("PURCHASE"), debts = ids("OPENING_DEBT");
-    if (purchases.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM purchases WHERE "ownerId" = ${ownerId} AND id IN (${Prisma.join(purchases)}) ORDER BY id FOR UPDATE`);
-    if (debts.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM supplier_opening_debts WHERE "ownerId" = ${ownerId} AND id IN (${Prisma.join(debts)}) ORDER BY id FOR UPDATE`);
-  }
   /** What an abono may pay: the chosen document, or every one of the supplier from the oldest. One of another supplier or account is missing. */
   async function payable(tx: Tx, ownerId: string, supplierId: string, target: { purchaseId?: string; openingDebtId?: string }) {
     const documents = await openDocuments(tx, ownerId, [supplierId]);
@@ -121,13 +146,17 @@ export function makePayablesRepository(database = prisma) {
         const documents = await openDocuments(tx, ownerId, ids);
         const last = new Map(ids.length ? (await tx.$queryRaw<{ supplierId: string; id: string; amount: bigint; paidOn: Date }[]>(Prisma.sql`
           SELECT DISTINCT ON (p."supplierId") p."supplierId", p.id, p.amount, p."paidOn" FROM supplier_payments p
-           WHERE p."ownerId" = ${ownerId} AND p."supplierId" IN (${Prisma.join(ids)}) AND p."reversesPaymentId" IS NULL
+           WHERE p."ownerId" = ${ownerId} AND p."supplierId" IN (${Prisma.join(ids)}) AND p."reversesPaymentId" IS NULL AND NOT p."fromCredit"
              AND NOT EXISTS (SELECT 1 FROM supplier_payments r WHERE r."reversesPaymentId" = p.id)
            ORDER BY p."supplierId", p."paidOn" DESC, p."createdAt" DESC, p.id`)).map(row => [row.supplierId, { id: row.id, amount: row.amount, paidOn: fromDbDate(row.paidOn) }]) : []);
-        return { asOf: today, total, suppliers, page: query.page, hasMore: rows.length > PAGE, items: shown.map(supplier => {
+        // F2c-7: the suppliers with a credit in favour, also those to whom nothing is owed.
+        const favour = await tx.$queryRaw<{ supplierId: string; name: string; credit: bigint }[]>`SELECT e."supplierId", s.name, sum(e.amount)::bigint AS credit FROM supplier_credit_entries e JOIN suppliers s ON s.id = e."supplierId"
+          WHERE e."ownerId" = ${ownerId} GROUP BY e."supplierId", s.name HAVING sum(e.amount) > 0 ORDER BY 3 DESC, s.name LIMIT 200`;
+        const credits = new Map(favour.map(row => [row.supplierId, row.credit]));
+        return { asOf: today, total, suppliers, credit: { total: favour.reduce((all, row) => all + row.credit, 0n), items: favour }, page: query.page, hasMore: rows.length > PAGE, items: shown.map(supplier => {
           const own = documents.filter(d => d.supplierId === supplier.id), oldest = oldestDebt(own)!, purchase = oldestDebt(own.filter(d => d.type === "PURCHASE"));
           return { supplier, debt: sum(own), overdue: sum(own.filter(d => d.dueDate !== null && d.dueDate < today)), documents: own.length, oldest: documentView(oldest, today),
-            oldestPurchase: purchase && documentView(purchase, today), lastPayment: last.get(supplier.id) ?? null };
+            credit: credits.get(supplier.id) ?? 0n, oldestPurchase: purchase && documentView(purchase, today), lastPayment: last.get(supplier.id) ?? null };
         }) };
       });
     },
@@ -142,7 +171,13 @@ export function makePayablesRepository(database = prisma) {
         const debts = await tx.supplierOpeningDebt.findMany({ where: { ownerId, supplierId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, amount: true, createdAt: true, voidedAt: true } });
         const payments = await tx.supplierPayment.findMany({ where: { ownerId, supplierId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: paymentInclude });
         const day = (value: Date | null) => value ? bogotaToday(value) : null;
-        return { asOf: today, supplier, debt: sum(documents), overdue: sum(documents.filter(d => d.dueDate !== null && d.dueDate < today)), documents: documents.map(d => documentView(d, today)),
+        // F2c-7: its returns (credit and refunds) and the credit in favour with every change.
+        const returns = await tx.supplierReturn.findMany({ where: { ownerId, supplierId }, orderBy: { number: "desc" }, take: 100, select: { id: true, number: true, status: true, settlement: true, value: true, amount: true, returnedOn: true, refundMethod: true, refundMethodNote: true } });
+        const entries = await tx.supplierCreditEntry.findMany({ where: { ownerId, supplierId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { supplierReturn: { select: { number: true } } } });
+        return { asOf: today, supplier, credit: { balance: entries.reduce((all, e) => all + e.amount, 0n), entries: entries.map(e => ({ id: e.id, kind: e.kind, amount: e.amount, date: bogotaToday(e.createdAt),
+            label: e.supplierReturn && returnLabel(e.supplierReturn.number), returnId: e.returnId, paymentId: e.paymentId })) },
+          returns: returns.map(r => ({ id: r.id, label: returnLabel(r.number), status: r.status, settlement: r.settlement, value: r.value, amount: r.amount, returnedOn: fromDbDate(r.returnedOn), refundMethod: r.refundMethod, refundMethodNote: r.refundMethodNote })),
+          debt: sum(documents), overdue: sum(documents.filter(d => d.dueDate !== null && d.dueDate < today)), documents: documents.map(d => documentView(d, today)),
           movements: payableMovements(purchases.map(p => ({ ...p, purchasedOn: fromDbDate(p.purchasedOn), voidedOn: day(p.voidedAt) })),
             debts.map(d => ({ ...d, createdOn: bogotaToday(d.createdAt), voidedOn: day(d.voidedAt) })), payments.map(p => ({ ...p, paidOn: fromDbDate(p.paidOn) }))),
           openingDebts: await Promise.all(debts.map(d => openingDebtView(tx, ownerId, d.id))), payments: payments.map(paymentView) };
@@ -187,12 +222,12 @@ export function makePayablesRepository(database = prisma) {
         const documents = await payable(tx, ownerId, supplierId, input), debt = sum(documents), amount = BigInt(input.amount);
         if (input.expectedDebt !== undefined && BigInt(input.expectedDebt) !== debt) fail("BALANCE_CHANGED", { debt: debt.toString() });
         if (amount > debt) fail("PAYMENT_EXCEEDS_DEBT", { debt: debt.toString() });
+        if (input.fromCredit) { const credit = await supplierCredit(tx, ownerId, supplierId); if (amount > credit) fail("CREDIT_EXCEEDED", { credit: credit.toString() }); }
         const parts = allocate(amount, documents, payOrder);
         await lockDocuments(tx, ownerId, parts.map(part => part.document));
-        const payment = await tx.supplierPayment.create({ data: { ownerId, supplierId, amount, method: input.method, methodNote: input.methodNote ?? null, reference: input.reference ?? null, paidOn: toDbDate(paidOn),
-          targetPurchaseId: input.purchaseId ?? null, targetOpeningDebtId: input.openingDebtId ?? null, operationId: input.operationId, createdAt: new Date() } });
-        await tx.supplierPaymentAllocation.createMany({ data: parts.map((part, position) => ({ ownerId, supplierId, paymentId: payment.id, position, amount: part.amount,
-          ...(part.document.type === "PURCHASE" ? { purchaseId: part.document.id } : { openingDebtId: part.document.id }) })) });
+        const payment = await writePayment(tx, ownerId, supplierId, { ...(input.fromCredit ? creditPayment({ amount, note: "Saldo a favor", operationId: input.operationId, paidOn })
+          : { amount, method: input.method!, methodNote: input.methodNote ?? null, operationId: input.operationId, paidOn: toDbDate(paidOn) }),
+          reference: input.reference ?? null, targetPurchaseId: input.purchaseId ?? null, targetOpeningDebtId: input.openingDebtId ?? null }, parts);
         return { payment: await paymentOf(tx, ownerId, payment.id), supplier: { id: supplierId, debt: await debtOf(tx, ownerId, supplierId) } } as Answer;
       }, paymentRef, paymentReplay(ownerId));
     },
@@ -205,10 +240,7 @@ export function makePayablesRepository(database = prisma) {
         const original = await tx.supplierPayment.findFirst({ where: { id: paymentId, ownerId, supplierId }, include: { allocations: { orderBy: { position: "asc" } }, reversedBy: { select: { id: true } } } }) ?? fail("PAYMENT_NOT_FOUND");
         if (original.reversesPaymentId) fail("PAYMENT_NOT_REVERSIBLE");
         if (original.reversedBy.length) fail("ALREADY_REVERSED");
-        await lockDocuments(tx, ownerId, original.allocations.map(a => ({ type: a.purchaseId ? "PURCHASE" : "OPENING_DEBT", id: a.purchaseId ?? a.openingDebtId! })));
-        const reversal = await tx.supplierPayment.create({ data: { ownerId, supplierId, amount: original.amount, method: original.method, paidOn: toDbDate(bogotaToday()), reversesPaymentId: original.id, reason: input.reason,
-          operationId: input.operationId, createdAt: new Date() } });
-        await tx.supplierPaymentAllocation.createMany({ data: original.allocations.map((a, position) => ({ ownerId, supplierId, paymentId: reversal.id, position, amount: -a.amount, purchaseId: a.purchaseId, openingDebtId: a.openingDebtId })) });
+        await undoPayment(tx, original, input.reason, input.operationId);
         // The answer is the abono with its reversal, as the screen shows it.
         return { payment: await paymentOf(tx, ownerId, original.id), supplier: { id: supplierId, debt: await debtOf(tx, ownerId, supplierId) } } as Answer;
       }, paymentRef, paymentReplay(ownerId));

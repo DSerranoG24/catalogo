@@ -58,7 +58,7 @@ Toda operación nueva o modificada que mueva dinero o existencias (ventas, pagos
 1. `lockAccountForMoney(tx, ownerId)` (`catalog-api/src/repositories/account-lock.ts`), siempre lo primero. Toma `pg_advisory_xact_lock(hashtext('account-money-v1'), hashtext(ownerId))` y después `users` `FOR SHARE` de una cuenta abierta.
 2. Otros bloqueos de asesoría por cuenta, si hacen falta (`inventory-identity-v1`…).
 3. Recibo de idempotencia.
-4. Filas `FOR UPDATE`, por tipo y después por `id`: pedido → cliente → venta o deuda inicial → reclamo de garantía (`warranty_claims`, desde I-6) → orden de servicio (`service_orders`, desde F4-1) → proveedor (`suppliers`, desde F2c-1) → compra (`purchases`) → deuda inicial con un proveedor (`supplier_opening_debts`) → filas de gastos → lote → artículos de inventario → unidades con IMEI (`inventory_units`, desde I-5a).
+4. Filas `FOR UPDATE`, por tipo y después por `id`: pedido → cliente → venta o deuda inicial → reclamo de garantía (`warranty_claims`, desde I-6) → orden de servicio (`service_orders`, desde F4-1) → proveedor (`suppliers`, desde F2c-1) → compra (`purchases`) → deuda inicial con un proveedor (`supplier_opening_debts`) → devolución al proveedor (`supplier_returns`, desde F2c-7) → filas de gastos → lote → artículos de inventario → unidades con IMEI (`inventory_units`, desde I-5a).
 
 Reglas:
 - El cierre de cuenta toma `accountClosureMoneyLock` y después pedidos → catálogos → `users` `FOR UPDATE`. No muevas `users` al principio del cierre: el trigger `guard_closed_catalog_write` toma `users` después del pedido o del catálogo.

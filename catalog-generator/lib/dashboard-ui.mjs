@@ -42,8 +42,9 @@ export function parseDashboardSummary(value, days) {
   // F2c-6: Compras, optional too. An older API sends neither the blocks nor setup.hasPurchases, and the panel hides them.
   const { purchases, payables } = value, plus = v => money(v) && !v.startsWith("-"), spent = v => object(v) && plus(v.invested) && money(v.paid) && count(v.purchasesCount);
   const due = v => object(v) && count(v.count) && plus(v.total) && count(v.suppliers) && Array.isArray(v.items) && v.items.every(row => object(row) && typeof row.supplierId === "string" && typeof row.name === "string" && count(row.count) && plus(row.total) && isoDay(row.dueDate));
-  if ((purchases === undefined) !== (payables === undefined) || (setup.hasPurchases !== undefined && typeof setup.hasPurchases !== "boolean")) fail();
-  if (purchases !== undefined && (!spent(purchases) || !spent(purchases.previous) || !object(payables) || !plus(payables.balance) || !count(payables.suppliers) || !due(payables.overdue) || !due(payables.dueSoon))) fail();
+  const given = v => v === undefined || (object(v) && plus(v.total) && plus(v.credited) && plus(v.refunded) && count(v.returnsCount)); // F2c-7
+  if ((purchases === undefined) !== (payables === undefined) || (setup.hasPurchases !== undefined && typeof setup.hasPurchases !== "boolean") || (setup.hasSupplierDebts !== undefined && typeof setup.hasSupplierDebts !== "boolean")) fail();
+  if (purchases !== undefined && (!spent(purchases) || !given(purchases.returned) || !(payables?.credit === undefined || plus(payables.credit)) || !spent(purchases.previous) || !object(payables) || !plus(payables.balance) || !count(payables.suppliers) || !due(payables.overdue) || !due(payables.dueSoon))) fail();
   // R2b: the figures of the period chosen. An API before R2b does not send them: Inicio shows today and the month.
   const { period } = value, range = v => object(v) && isoDay(v.from) && isoDay(v.to) && v.from <= v.to;
   const figures = v => range(v) && [v.salesTotal, v.costOfSales, v.grossProfit, v.netProfit].every(money) && count(v.salesCount) && expenses(v.expensesTotal);

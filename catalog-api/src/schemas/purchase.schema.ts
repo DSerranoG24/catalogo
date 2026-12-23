@@ -53,10 +53,12 @@ export const purchaseLineSchema = z.object({
  * How it was paid (contract 6.4). Cash (F2c-2, what the published panel sends): only the method; the server pays its total with it. On
  * credit or part and part (F2c-4): paidAmount and creditAmount together, whose sum must be the total, and an optional due date.
  */
-const purchasePaymentSchema = z.object({ method: z.enum(PAYMENT_METHODS).optional(), methodNote: nullableText(80), paidAmount: pesos.optional(), creditAmount: pesos.optional(), dueDate: isoDate.optional() }).strict()
+const purchasePaymentSchema = z.object({ method: z.enum(PAYMENT_METHODS).optional(), methodNote: nullableText(80), paidAmount: pesos.optional(), creditAmount: pesos.optional(),
+  /** F2c-7: what is paid with the credit in favour with this supplier; paid + credit + this = total. */ supplierCreditAmount: pesos.refine(value => value !== "0").optional(), dueDate: isoDate.optional() }).strict()
   .superRefine((value, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     if ((value.paidAmount === undefined) !== (value.creditAmount === undefined)) issue("creditAmount", "Lo pagado y lo fiado van juntos");
+    if (value.supplierCreditAmount !== undefined && value.creditAmount === undefined) issue("supplierCreditAmount", "Con saldo a favor, di también lo pagado y lo fiado");
     const nothingPaid = value.paidAmount === "0";
     if (nothingPaid && (value.method !== undefined || value.methodNote)) issue("method", "Sin pago no hay medio de pago");
     if (!nothingPaid && value.method === undefined) issue("method", "Elige el medio de pago");
@@ -93,8 +95,9 @@ const debtAmount = pesos.refine(value => value !== "0", "El monto debe ser mayor
 /** What was owed before the app: an amount, an optional due date and note. */
 export const supplierOpeningDebtSchema = z.object({ ...keys, amount: debtAmount, dueDate: isoDate.optional(), note: nullableText(300) }).strict();
 /** An abono: to the chosen purchase or opening debt, or to the oldest first. `reference` is its note («Nota o referencia»). expectedDebt: what the screen showed. */
-export const supplierPaymentSchema = z.object({ ...keys, amount: debtAmount, method: z.enum(PAYMENT_METHODS), methodNote: text(3, 80).optional(), reference: nullableText(100), paidOn: isoDate.optional(),
+export const supplierPaymentSchema = z.object({ ...keys, amount: debtAmount, method: z.enum(PAYMENT_METHODS).optional(), /** F2c-7: with the credit in favour, not with money. */ fromCredit: z.literal(true).optional(), methodNote: text(3, 80).optional(), reference: nullableText(100), paidOn: isoDate.optional(),
   purchaseId: uuid.optional(), openingDebtId: uuid.optional(), expectedDebt: pesos.optional() }).strict()
+  .refine(value => (value.method === undefined) === (value.fromCredit === true), { message: "Elige el medio de pago o el saldo a favor", path: ["method"] })
   .refine(value => (value.method === "OTHER") === (value.methodNote !== undefined), { message: "La nota del medio es obligatoria con «Otro» y solo con «Otro»", path: ["methodNote"] })
   .refine(value => value.purchaseId === undefined || value.openingDebtId === undefined, { message: "Elige una compra o una deuda inicial, no las dos", path: ["openingDebtId"] });
 export const supplierPaymentReversalSchema = z.object({ ...keys, reason: z.string().trim().min(3).max(300) }).strict();
@@ -104,3 +107,26 @@ export const payablesListSchema = z.object({ page: z.coerce.number().int().min(1
 const voidReason = z.string().trim().min(3).max(300);
 export const voidPurchaseSchema = z.object({ ...keys, expectedVersion: z.number().int().min(1), reason: voidReason, expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
 export const voidOpeningDebtSchema = z.object({ ...keys, reason: voidReason }).strict();
+
+// ---- F2c-7: returns to the supplier (contract 23). Values, costs and who is the supplier of a purchase are computed by the server. ----
+const count = z.number().int().min(0).max(PURCHASE_LINE_QUANTITY_MAX);
+/** Units of a variant: how many leave the available ones and how many were at the supplier; or the phones, by id. */
+const returnLineSchema = z.object({ itemId: uuid, available: count.optional(), atSupplier: count.optional(), unitIds: z.array(uuid).min(1).max(100).optional() }).strict()
+  .refine(value => value.unitIds ? value.available === undefined && value.atSupplier === undefined && new Set(value.unitIds).size === value.unitIds.length : (value.available ?? 0) + (value.atSupplier ?? 0) > 0, "Elige qué devuelves");
+const returnFields = {
+  /** Exactly one: the purchase it comes from, or the supplier of goods that were not registered in Compras. */
+  purchaseId: uuid.optional(), supplierId: uuid.optional(),
+  lines: z.array(returnLineSchema).min(1).max(PURCHASE_LINES_MAX).refine(lines => new Set(lines.map(line => line.itemId)).size === lines.length, "Variantes repetidas"),
+  settlement: z.enum(["CREDIT", "REFUND"]),
+  /** What the supplier recognises, up to the value of the goods (the default). */ amount: pesos.optional(),
+};
+const oneSource = (value: { purchaseId?: string | undefined; supplierId?: string | undefined }) => (value.purchaseId === undefined) !== (value.supplierId === undefined);
+export const previewReturnSchema = z.object(returnFields).strict().refine(oneSource, "Elige la compra o el proveedor");
+export const registerReturnSchema = z.object({ ...keys, ...returnFields, reason: voidReason, returnedOn: isoDate.optional(),
+  refund: z.object({ method: z.enum(PAYMENT_METHODS), methodNote: text(3, 80).optional(), reference: nullableText(100) }).strict().optional(),
+  expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().refine(oneSource, "Elige la compra o el proveedor")
+  .refine(value => (value.settlement === "REFUND") === (value.refund !== undefined), { message: "El medio del reembolso va solo con un reembolso", path: ["refund"] })
+  .refine(value => !value.refund || (value.refund.method === "OTHER") === (value.refund.methodNote !== undefined), { message: "«Otro» necesita una nota", path: ["refund"] });
+export const reverseReturnSchema = z.object({ ...keys, expectedVersion: version, reason: voidReason }).strict();
+export const returnListSchema = z.object({ supplierId: uuid.optional(), purchaseId: uuid.optional(), page: z.coerce.number().int().min(1).max(10000).default(1) }).strict();
+export const returnOptionsSchema = z.object({ purchaseId: uuid.optional(), itemId: uuid.optional() }).strict().refine(value => (value.purchaseId === undefined) !== (value.itemId === undefined));

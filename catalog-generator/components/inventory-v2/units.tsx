@@ -8,6 +8,7 @@ import { formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKETS, BUCKET_ACTIONS, CONDITIONS, inventoryFailure, variantLabel, writeResult, type BucketAction, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
 import { addScan, checkUnitRows, normalizeImei, parseUnitDetail, parseUnitList, UNIT_ACTION_FROM, UNIT_EVENTS, UNIT_FILTERS, UNIT_STATUS, unitsBody,
   type RowCheck, type Unit, type UnitDetail, type UnitRow, type UnitStatus } from "@/lib/inventory-units-ui.mjs";
+import { noSupplier, supplierBody, SupplierChoice } from "./SupplierChoice";
 import { Notice, Pill, field, focus, ghost, label, primary, secondary, useInventoryCommand } from "./shared";
 
 // Inventario v2, I-5b (docs/inventory-v2-contract.md 9.6): phones by IMEI in the ficha of a product. Every write goes through
@@ -117,7 +118,7 @@ function UnitHistory({ unitId, revision }: { unitId: string; revision: number })
  * «Equipos» tab of a UNIT product: the variant's figures, «Registrar equipos», the six actions by phone, the list with status and
  * filter, and the history of each phone. `focusUnitId` (from a search by IMEI) opens that phone's history.
  */
-export function UnitsTab({ product, variant, focusUnitId, revision, onChanged }: { product: Product; variant: Variant; focusUnitId: string | null; revision: number; onChanged: (message: string) => void }) {
+export function UnitsTab({ product, variant, focusUnitId, revision, onChanged, onReturnGoods }: { product: Product; variant: Variant; focusUnitId: string | null; revision: number; onChanged: (message: string) => void; /** F2c-7: what is at the supplier goes back for good. */ onReturnGoods?: () => void }) {
   const [status, setStatus] = useState(""), [page, setPage] = useState(1), [openUnit, setOpenUnit] = useState<string | null>(focusUnitId);
   const [dialog, setDialog] = useState<null | { kind: "receive"; nonce: number } | { kind: "action"; action: BucketAction; nonce: number }>(null);
   const key = `${variant.id}:${status}:${page}:${revision}`;
@@ -143,6 +144,7 @@ export function UnitsTab({ product, variant, focusUnitId, revision, onChanged }:
     {!archived && <div className="grid grid-cols-2 gap-2">
       {(Object.keys(BUCKET_ACTIONS) as BucketAction[]).map(action => <button key={action} type="button" data-unit-action-open={action} disabled={fromCount(action) < 1}
         onClick={() => setDialog({ kind: "action", action, nonce: Date.now() })} className={`${secondary} min-h-11 text-sm ${action === "WRITE_OFF" || action === "SUPPLIER_WRITE_OFF" || action === "DAMAGE" ? "text-[#B42318]" : ""}`}>{BUCKET_ACTIONS[action].label}</button>)}
+      {onReturnGoods && <button type="button" data-return-goods-open disabled={(counts?.atSupplier ?? 0) < 1} onClick={onReturnGoods} className={`${secondary} col-span-2 min-h-11 text-sm`}>Devolver al proveedor (crédito o reembolso)</button>}
     </div>}
     <div className="flex flex-wrap items-end justify-between gap-2">
       <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Equipos</h3>
@@ -182,7 +184,7 @@ export function UnitsTab({ product, variant, focusUnitId, revision, onChanged }:
 export function UnitActionDialog({ variant, action, onClose, onDone }: { variant: Variant; action: BucketAction; onClose: () => void; onDone: (message: string) => void }) {
   const rule = BUCKET_ACTIONS[action];
   const [units, setUnits] = useState<Unit[] | null>(null), [loadError, setLoadError] = useState("");
-  const [chosen, setChosen] = useState<Set<string>>(new Set()), [reason, setReason] = useState(""), [supplier, setSupplier] = useState(""), [note, setNote] = useState("");
+  const [chosen, setChosen] = useState<Set<string>>(new Set()), [reason, setReason] = useState(""), [supplier, setSupplier] = useState(noSupplier), [note, setNote] = useState("");
   const [replace, setReplace] = useState(false), [replacement, setReplacement] = useState<UnitRow[]>([]), [errors, setErrors] = useState<string[]>([]);
   const command = useInventoryCommand();
   useEffect(() => {
@@ -206,7 +208,7 @@ export function UnitActionDialog({ variant, action, onClose, onDone }: { variant
     setErrors(problems);
     if (problems.length) return;
     void command.send({ action: `unitBucket:${action}`, resourceId: variant.id, path: `/inventory/variants/${variant.id}/buckets`, label: "Guardando…",
-      body: { action, quantity: picked.length, unitIds: picked.map(unit => unit.id), reason: reason.trim(), ...(rule.supplier ? { supplierName: supplier.trim() || null, supplierNote: note.trim() || null } : {}),
+      body: { action, quantity: picked.length, unitIds: picked.map(unit => unit.id), reason: reason.trim(), ...(rule.supplier ? { ...supplierBody(supplier), supplierNote: note.trim() || null } : {}),
         ...(replace ? { replacement: unitsBody(replacement, parseCost)[0] } : {}) } }, reply => {
       const result = writeResult(reply) as { loss: { total: string } | null; replacement: { imei1: string } | null };
       onDone(result.replacement ? `Reposición registrada: el equipo ${result.replacement.imei1} queda disponible y el anterior, dado de baja (reemplazado por el proveedor).`
@@ -227,7 +229,7 @@ export function UnitActionDialog({ variant, action, onClose, onDone }: { variant
       <label htmlFor="unit-action-reason" className={label}>Motivo (obligatorio)<input id="unit-action-reason" maxLength={300} value={reason} onChange={e => setReason(e.target.value)}
         placeholder={action === "DAMAGE" ? "No enciende" : action === "WRITE_OFF" ? "Placa dañada, no tiene arreglo" : "Garantía del proveedor"} className={field} /></label>
       {rule.supplier && <div className="grid gap-3 sm:grid-cols-2">
-        <label htmlFor="unit-action-supplier" className={label}>Proveedor (opcional)<input id="unit-action-supplier" maxLength={120} value={supplier} onChange={e => setSupplier(e.target.value)} className={field} /></label>
+        <SupplierChoice id="unit-action-supplier" value={supplier} onChange={setSupplier} />
         <label htmlFor="unit-action-note" className={label}>Nota (opcional)<input id="unit-action-note" maxLength={300} value={note} onChange={e => setNote(e.target.value)} placeholder="Guía de envío" className={field} /></label></div>}
       {action === "RETURN_FROM_SUPPLIER" && <fieldset className="space-y-3 rounded-2xl border border-[var(--vy-border)] p-3"><legend className="px-1 text-sm font-bold">¿Cómo vuelve?</legend>
         <label className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="return-kind" checked={!replace} onChange={() => setReplace(false)} className="size-4" />Reparado: el mismo equipo vuelve a disponible</label>

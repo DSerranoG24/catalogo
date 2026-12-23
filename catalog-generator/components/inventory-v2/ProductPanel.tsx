@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { Archive, Link2, Minus, Plus, RotateCcw, Smartphone, Tag, Trash2, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { isEnabled } from "@/lib/panel-navigation";
-import { AmountInput, panelSelect } from "@/components/expenses/Sheet";
+import { AmountInput, panelSelect, Sheet } from "@/components/expenses/Sheet";
 import { amountText, formatPesos, parseAmountText } from "@/lib/pos-ui.mjs";
 import { BUCKET_ACTIONS, CONDITIONS, KINDS, bucketAvailable, bucketsText, inventoryFailure, movementLines, parseMovements, parseProductDetail, stockTone, variantLabel, variantStoreText,
   type BucketAction, type Category, type Condition, type Movement, type Product, type Variant } from "@/lib/inventory-v2-ui.mjs";
@@ -20,6 +20,7 @@ import { partEntryInput } from "@/lib/spare-parts-ui.mjs";
 import { entryCostMove, entryInput } from "@/lib/entry-cost-ui.mjs";
 import { OfferSection, OfferState, PauseNotice, StoreSwitch } from "./store";
 import VariantSuppliers from "@/components/purchases/VariantSuppliers";
+import { ReturnGoods } from "@/components/purchases/SupplierReturns";
 
 // I-5b: a UNIT product shows «Equipos» where a QUANTITY one shows «Existencias» (same tab id: the link and the tests keep working).
 const TAB_SETS = {
@@ -90,6 +91,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
   const [movement, setMovement] = useState<{ type: string; quantity: string; reason: string; cost: string | null; price?: string }>({ type: "IN", quantity: "1", reason: "", cost: null });
   const [convert, setConvert] = useState<number | null>(null);
   // I-12: «Quitar variante», a key per opening.
+  const [returning, setReturning] = useState<{ variant: Variant; nonce: number } | null>(null);
   const [removing, setRemoving] = useState<{ variant: Variant; nonce: number } | null>(null);
   const reload = useCallback(() => setRevision(value => value + 1), []);
   const command = useInventoryCommand(reload);
@@ -221,7 +223,7 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
     {tab === "stock" && variant && unitKind && <div role="tabpanel" id="panel-stock" aria-labelledby="tab-stock" className="space-y-4">
       {product.variants.length > 1 && <label htmlFor="units-variant" className={label}>Variante<select id="units-variant" value={variant.id} onChange={e => setCurrentId(e.target.value)} className={panelSelect}>
         {product.variants.map(row => <option key={row.id} value={row.id}>{variantLabel(row, product)} · {row.sku}</option>)}</select></label>}
-      <UnitsTab key={variant.id} product={product} variant={variant} focusUnitId={unitId} revision={revision} onChanged={changed} />
+      <UnitsTab key={variant.id} product={product} variant={variant} focusUnitId={unitId} revision={revision} onChanged={changed} onReturnGoods={isEnabled("compras") ? () => setReturning({ variant, nonce: Date.now() }) : undefined} />
       <h3 className="text-sm font-bold uppercase tracking-wide text-[var(--vy-text-muted)]">Últimos movimientos</h3>
       <MovementList key={`m-${variant.id}`} itemId={variant.id} revision={revision} limit={5} />
     </div>}
@@ -248,6 +250,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
         {product.kind === "QUANTITY" && !archived && <div className="grid grid-cols-2 gap-2">
           {(Object.keys(BUCKET_ACTIONS) as BucketAction[]).map(action => <button key={action} type="button" data-bucket-open={action} disabled={bucketAvailable(variant, action) < 1}
             onClick={() => setBucket({ variant, action, nonce: Date.now() })} className={`${secondary} min-h-11 text-sm ${action === "WRITE_OFF" || action === "SUPPLIER_WRITE_OFF" || action === "DAMAGE" ? "text-[#B42318]" : ""}`}>{BUCKET_ACTIONS[action].label}</button>)}
+          {/* F2c-7: what is at the supplier and does not come back. */}
+          {isEnabled("compras") && <button type="button" data-return-goods-open disabled={variant.atSupplierStock < 1} onClick={() => setReturning({ variant, nonce: Date.now() })} className={`${secondary} col-span-2 min-h-11 text-sm`}>Devolver al proveedor (crédito o reembolso)</button>}
         </div>}
       </section>
       <form data-movement-form onSubmit={event => { event.preventDefault(); saveMovement(); }} className="grid gap-3 sm:grid-cols-2">
@@ -301,6 +305,8 @@ export default function ProductPanel({ productId, variantId, unitId = null, cate
 
     {/* C-1: «Publicar en la tienda» is hidden because it never worked (docs/catalog-diagnosis.md, 4.2 and 4.3). C-7 brings the new one. */}
     {bucket && <BucketActionDialog key={`${bucket.variant.id}:${bucket.action}:${bucket.nonce}`} variant={bucket.variant} action={bucket.action} onClose={() => setBucket(null)} onDone={text => { setBucket(null); changed(text); }} />}
+    {returning && <Sheet key={returning.nonce} open onOpenChange={value => { if (!value) setReturning(null); }} title={returning.variant.name} description={`${returning.variant.units?.atSupplier ?? returning.variant.atSupplierStock} donde el proveedor`}>
+      <ReturnGoods itemId={returning.variant.id} onDone={text => { setReturning(null); changed(text); }} /></Sheet>}
     {convert !== null && <ConvertDialog key={convert} product={product} onClose={() => setConvert(null)} onDone={text => { setConvert(null); setTab("stock"); changed(text); }} />}
     {removing && <RemoveVariantDialog key={`${removing.variant.id}:${removing.nonce}`} product={product} variant={removing.variant} onClose={() => setRemoving(null)}
       onDone={text => { setRemoving(null); setCurrentId(null); changed(text); }} />}

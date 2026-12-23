@@ -42,7 +42,7 @@ export function movementLines(movements: Movement[]): MovementLine[];
 export type Category = { id: string; name: string; icon: string | null; position: number; version: number; productCount: number };
 export type PriceChange = { mode: "SET"; price: string } | { mode: "ADD"; amount: string } | { mode: "PERCENT"; percent: string };
 export type Movement = { id: string; type: "IN" | "OUT" | "ADJUSTMENT" | "TRANSFER"; quantity: number; previousStock: number; resultingStock: number; reason: string; createdAt: string;
-  bucket: Bucket; transferId: string | null; lossTotal: string | null; supplierName: string | null; unitCost: string | null; costBefore: string | null; costAfter: string | null; purchaseId?: string | null; saleMovementRole: string | null };
+  bucket: Bucket; transferId: string | null; lossTotal: string | null; supplierName: string | null; unitCost: string | null; costBefore: string | null; costAfter: string | null; purchaseId?: string | null; supplierReturnId?: string | null; saleMovementRole: string | null };
 export type Tone = "ok" | "low" | "out" | "muted";
 export const CONDITIONS: Record<Condition, string>;
 export const KINDS: Record<Kind, string>;

@@ -28,6 +28,7 @@ export const INVENTORY_V2_ERRORS: Record<string, [number, string]> = {
   CATEGORY_NOT_FOUND: [404, "No encontramos esa categoría."],
   PRODUCT_NOT_FOUND: [404, "No encontramos ese producto."],
   VARIANT_NOT_FOUND: [404, "No encontramos una de las variantes."],
+  SUPPLIER_NOT_FOUND: [404, "No encontramos ese proveedor. Recarga la lista y elígelo otra vez."],
   IMAGE_NOT_FOUND: [404, "No encontramos esa foto en este producto. Recarga la ficha."],
   CATEGORY_NAME_TAKEN: [409, "Ya tienes una categoría con ese nombre."],
   CATEGORY_IN_USE: [409, "La categoría tiene productos. Cámbialos de categoría antes de eliminarla."],

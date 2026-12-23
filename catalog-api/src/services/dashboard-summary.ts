@@ -130,7 +130,7 @@ export function presentSummary(rawData: unknown, rawExpenses: unknown | null, ge
       serviceRemindersCount: raw.attention.serviceRemind, serviceAbandonCount: raw.attention.serviceAbandon, ...buying?.attention },
     salesSeries: fillSeries(raw.today, days, raw.days.filter(row => row.date >= seriesStart && row.date <= raw.today).map(row => ({ date: row.date, total: (BigInt(row.sales) - BigInt(row.returns)).toString() }))),
     recent: raw.recent.map(sale => ({ kind: "SALE" as const, ...sale })),
-    setup: { ...raw.setup, ...(buying ? { hasPurchases: buying.hasPurchases } : {}) },
+    setup: { ...raw.setup, ...(buying ? { hasPurchases: buying.hasPurchases, hasSupplierDebts: buying.hasOpeningDebts } : {}) },
     // Optional (F2-3): absent when the module is off. A client must work without it.
     ...(receivables ? { receivables: { debtTotal: receivables.debtTotal, debtCustomers: receivables.debtCustomers, overdueTotal: receivables.overdueTotal,
       overdueCount: receivables.overdueCustomers, pendingOrderBalance: receivables.pendingOrderBalance, creditTotal: receivables.creditTotal } } : {}),

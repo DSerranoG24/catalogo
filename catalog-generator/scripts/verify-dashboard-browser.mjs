@@ -225,8 +225,11 @@ try {
     checks.push("New account: «Primeros pasos» with three pending tasks and links, figures in zero below");
 
     // F2c-6: hasPurchases false → fourth step; with purchases, the card; more suppliers than the ones named, one row with «Ver».
-    scenario = days => summary(days, base => ({ ...base, setup: { ...base.setup, hasPurchases: false } }));
-    await open(); await waitText("Registra tu primera compra"); assert.equal(await evaluate(`document.querySelectorAll('[data-home-purchases]').length`), 0);
+    // F2c-7: the purchase never brings «Primeros pasos» back to who finished the others: one discreet line.
+    const zero = { count: 0, total: "0", suppliers: 0, items: [] }, noPurchase = setup => (days, q) => { const base = withPeriod(days, q); return { ...base, setup: { ...base.setup, hasInventoryItems: true, hasPublishedCatalog: true, hasSales: true, hasPurchases: false, ...setup }, purchases: { invested: "0", paid: "0", purchasesCount: 0, previous: { invested: "0", paid: "0", purchasesCount: 0 } }, payables: { balance: "0", suppliers: 0, overdue: zero, dueSoon: zero } }; };
+    const seen = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`), steps = 'section[aria-labelledby="first-steps-title"]';
+    scenario = noPurchase({}); await open(); await waitText("Registra tu primera compra"); assert.deepEqual([await seen("[data-home-purchases]"), await seen("[data-suggest-purchase]"), await seen(steps)], [0, 1, 0]);
+    scenario = noPurchase({ hasSales: false }); await open(); await waitText("Registra tu primera compra"); assert.deepEqual([await seen("[data-home-purchases]"), await seen("[data-suggest-purchase]"), await seen(steps)], [0, 0, 1]);
     const debts = { count: 6, total: "900000", suppliers: 5, items: ["Uno", "Dos", "Tres"].map((name, i) => ({ supplierId: `s${i}`, name, count: 1, total: "100000", dueDate: "2026-11-20" })) };
     scenario = (days, q) => { const base = withPeriod(days, q); return { ...base, setup: { ...base.setup, hasPurchases: true }, purchases: { invested: "3000000", paid: "-20000", purchasesCount: 1, previous: { invested: "2000000", paid: "10000", purchasesCount: 1 } }, payables: { balance: "1200000", suppliers: 5, overdue: debts, dueSoon: { count: 0, total: "0", suppliers: 0, items: [] } } }; };
     scenario.r2b = true;

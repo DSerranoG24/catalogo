@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { averageBase, averageCost, bodyForTotal, debtAfter, describePurchaseFailure, fichaPath, movementRows, parsePayables, parseVoidPreview, voidCostNote, parseSupplierPayables, payablesUnavailable, payableStatusLabel, reversalReasonError, serverDebt, splitPayment, validateOpeningDebt, validatePayment, failedItems, lastWith, parsePesos, parsePurchaseDetail, parsePurchaseList, parseQuantity, parseSupplierList, parseSupplierReply,
+import { averageBase, averageCost, bodyForTotal, debtAfter, describePurchaseFailure, fichaPath, movementRows, parsePayables, parseVoidPreview, voidCostNote, parseSupplierPayables, payablesUnavailable, payableStatusLabel, reversalReasonError, serverDebt, splitPayment, validateCreditPayment, validateOpeningDebt, validatePayment, failedItems, lastWith, parsePesos, parsePurchaseDetail, parsePurchaseList, parseQuantity, parseSupplierList, parseSupplierReply,
   parseVariantSearch, parseVariantSuppliers, PAYMENT_MODES, periodRange, purchaseLabel, purchasePreview, roundHalfUp, serverTotal, shareFreight, unitCosts, validatePurchase, validateSupplier } from "../lib/purchases-ui.mjs";
 
 // Compras F2c-3: the summary repeats the server's arithmetic (docs/purchases-contract.md, 6.1 to 6.3) with the examples of the contract.
@@ -146,7 +146,7 @@ check("Fiado and mixed (F2c-4): paid + owed is the total; «De contado» sends t
   }
   assert.match(payment({ mode: "CREDIT", dueDate: "2026-12-21" }).errors.join(" "), /vencimiento/);
   assert.match(payment({ mode: "CREDIT", lines: [line({ unitCost: "0" })] }).errors.join(" "), /no queda nada por deber/);
-  assert.deepEqual(splitPayment("MIXED", "1", null), { paid: null, credit: null, error: null }, "no total yet: nothing to split");
+  assert.deepEqual(splitPayment("MIXED", "1", null), { paid: null, credit: null, favour: 0n, error: null }, "no total yet: nothing to split");
   const mixed = payment({ mode: "MIXED", paidAmount: "20.000" }).body;
   assert.deepEqual([bodyForTotal(mixed, "50000").payment.creditAmount, bodyForTotal(mixed, "50000").expectedTotal, bodyForTotal(mixed, "20000")], ["30000", "50000", null], "another total: what was paid stays");
   assert.deepEqual(bodyForTotal(payment({}).body, "50000"), { ...payment({}).body, expectedTotal: "50000" });
@@ -203,6 +203,22 @@ check("Anular (F2c-5): the preview, its notes, the ficha, the detail of a voided
   assert.deepEqual([account([debt({ voidedAt: null })]).openingDebts[0].applied, account([debt({ voidedAt: null })]).openingDebts[0].canVoid, account([debt()]).openingDebts[0].canVoid, account(undefined).openingDebts], ["10000", true, false, []], "an API before F2c-5 does not offer it");
   assert.deepEqual(movementRows(account([debt({ status: "VOIDED", balance: "0", voidedAt: "2026-12-22T15:00:00.000Z", voidReason: "un cero de más" })])).map(row => [row.kind, row.reversed, row.debt?.voided?.reason ?? null]), [["OPENING_DEBT", true, "un cero de más"], ["PURCHASE_VOIDED", false, null], ["PURCHASE", true, null]]);
   for (const code of ["PURCHASE_HAS_PAYMENTS", "PURCHASE_STOCK_GONE", "VOID_PREVIEW_CHANGED", "PURCHASE_ALREADY_VOIDED", "OPENING_DEBT_HAS_PAYMENTS"]) assert.equal(describePurchaseFailure({ status: 409, code, details: {} }).action, "reload", code);
+});
+
+check("Saldo a favor (F2c-7): it pays first; the rest is paid or owed; all of it hides the method; an older API gives none", () => {
+  const favoured = (extra = {}) => validatePurchase(form({ useCredit: true, credit: "20000", ...extra }), today);
+  assert.deepEqual(favoured().body.payment, { method: "CASH", paidAmount: "27500", creditAmount: "0", supplierCreditAmount: "20000" });
+  assert.deepEqual(favoured({ mode: "CREDIT" }).body.payment, { paidAmount: "0", creditAmount: "27500", supplierCreditAmount: "20000" });
+  assert.deepEqual(favoured({ mode: "MIXED", paidAmount: "7.500", dueDate: "2027-01-15" }).body.payment, { method: "CASH", paidAmount: "7500", creditAmount: "20000", supplierCreditAmount: "20000", dueDate: "2027-01-15" });
+  assert.match(favoured({ mode: "MIXED", paidAmount: "27.500" }).errors.join(" "), /menor que lo que falta/);
+  for (const mode of ["CASH", "CREDIT", "MIXED"]) assert.deepEqual(favoured({ mode, credit: "90000", method: "OTHER", dueDate: "2027-01-15" }).body.payment, { paidAmount: "0", creditAmount: "0", supplierCreditAmount: "47500" }, mode);
+  assert.deepEqual(favoured({ useCredit: false }).body.payment, { method: "CASH" }, "not used: the body of always");
+  assert.deepEqual([bodyForTotal(favoured().body, "50000").payment.paidAmount, bodyForTotal(favoured({ mode: "CREDIT" }).body, "50000").payment.creditAmount, bodyForTotal(favoured({ credit: "90000" }).body, "50000")], ["30000", "30000", null]);
+  const docs = [{ type: "PURCHASE", id: id(5), label: "CP-0001", balance: "6000" }, { type: "OPENING_DEBT", id: id(6), label: "Deuda inicial", balance: "4000" }], use = (amount, target = "", credit = "8000") => validateCreditPayment({ amount, target }, docs, credit);
+  assert.deepEqual(use("8.000").body, { amount: "8000", fromCredit: true }); assert.deepEqual(use("6.000", `PURCHASE:${id(5)}`).body, { amount: "6000", fromCredit: true, purchaseId: id(5) });
+  assert.match(use("8.001").errors[0], /saldo a favor es de/); assert.match(use("6.001", `PURCHASE:${id(5)}`).errors[0], /CP-0001/); assert.match(use("10.001", "", "50000").errors[0], /Supera lo que debes/); assert.ok(use("0").errors.length);
+  const older = parsePayables({ result: { asOf: today, total: "0", suppliers: 0, page: 1, hasMore: false, items: [] } }); assert.deepEqual(older.credit, { total: "0", items: [] });
+  for (const code of ["PURCHASE_HAS_RETURNS", "CREDIT_EXCEEDED"]) assert.equal(describePurchaseFailure({ status: 409, code, details: {} }).action, "reload", code);
 });
 
 console.log(passed.map(name => `PASS ${name}`).join("\n"));

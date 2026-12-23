@@ -279,7 +279,7 @@ export function parseMovements(value) {
       bucket: row.bucket ?? "AVAILABLE", transferId: text(row.transferId) ? row.transferId : null, lossTotal: row.lossTotal ?? null, supplierName: text(row.supplierName) ? row.supplierName : null,
       // The cost of an entry (F2c-2) and, since F2c-2b, how it moved the one of the variant; absent with an API before them.
       unitCost: row.unitCost ?? null, costBefore: row.costBefore ?? null, costAfter: row.costAfter ?? null,
-      /** F2c-6: the purchase it came from, or was voided with. */ purchaseId: text(row.purchaseId) ? row.purchaseId : null,
+      /** F2c-6: the purchase it came from, or was voided with. */ purchaseId: text(row.purchaseId) ? row.purchaseId : null, /** F2c-7. */ supplierReturnId: text(row.supplierReturnId) ? row.supplierReturnId : null,
       saleMovementRole: text(row.saleMovementRole) ? row.saleMovementRole : null };
   }) };
 }
@@ -325,8 +325,8 @@ export function movementLines(movements) {
       }
     }
     const delta = row.resultingStock - row.previousStock;
-    const writeOff = row.type === "OUT" && row.bucket !== "AVAILABLE";
-    const title = writeOff ? (row.bucket === "AT_SUPPLIER" ? "Baja (proveedor)" : "Dado de baja") : row.saleMovementRole === "SALE_RETURN_DAMAGED" ? "Devolución dañada" : row.type === "TRANSFER" ? "Traslado" : MOVEMENT_LABELS[row.type];
+    const returned = Boolean(row.supplierReturnId), writeOff = row.type === "OUT" && row.bucket !== "AVAILABLE" && !returned;
+    const title = returned ? (row.type === "OUT" ? "Devuelto al proveedor" : "Devolución revertida") : writeOff ? (row.bucket === "AT_SUPPLIER" ? "Baja (proveedor)" : "Dado de baja") : row.saleMovementRole === "SALE_RETURN_DAMAGED" ? "Devolución dañada" : row.type === "TRANSFER" ? "Traslado" : MOVEMENT_LABELS[row.type];
     lines.push({ id: row.id, title: row.type === "ADJUSTMENT" ? `Ajuste · conteo ${row.quantity}` : title, detail: `${row.bucket === "AVAILABLE" ? "" : `${BUCKETS[row.bucket]} · `}${row.previousStock} → ${row.resultingStock}`,
       delta: Math.abs(delta), sign: delta >= 0 ? "in" : "out", reason: row.reason, createdAt: row.createdAt, loss: writeOff ? row.lossTotal : null, writeOffWithoutCost: writeOff && row.lossTotal === null, supplierName: row.supplierName, cost: entryCostText(row), purchaseId: row.purchaseId ?? null });
   }
@@ -426,6 +426,7 @@ const ERRORS = {
   CATEGORY_NOT_FOUND: { title: "No encontramos esa categoría", detail: "Recarga la lista de categorías.", action: "reload" },
   PRODUCT_NOT_FOUND: { title: "No encontramos ese producto", detail: "Puede que se haya archivado o agrupado. Recarga la lista.", action: "reload" },
   VARIANT_NOT_FOUND: { title: "No encontramos una de las variantes", detail: "Recarga el producto y vuelve a intentarlo.", action: "reload" },
+  SUPPLIER_NOT_FOUND: { title: "No encontramos ese proveedor", detail: "Cierra, vuelve a abrir la acción y elígelo otra vez.", action: null },
   IMAGE_NOT_FOUND: { title: "No encontramos esa foto", detail: "Puede que ya se haya quitado. Recarga el producto.", action: "reload" },
   // I-8a: photos for all the variants.
   // I-8c: the same code for the 8 general photos and the 8 of a variant.

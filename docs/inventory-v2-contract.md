@@ -123,6 +123,7 @@ Registro de un `TRANSFER`: **dos filas enlazadas por un mismo `transferId`**, un
 | Reparar | TRANSFER averiado → disponible | DAMAGED/IN_REPAIR → AVAILABLE |
 | Enviar al proveedor | TRANSFER averiado → en proveedor | DAMAGED → AT_SUPPLIER |
 | Vuelve del proveedor (reparado o reposición) | TRANSFER en proveedor → disponible | AT_SUPPLIER → AVAILABLE (reposición = unidad nueva con su IMEI; la anterior queda `WRITTEN_OFF` con motivo «reemplazada por el proveedor») |
+| Devolver al proveedor (F2c-7, con crédito o reembolso) | OUT de disponible o en proveedor, origen `SUPPLIER_RETURN` ([9.25](#925-f2c-7-devolver-al-proveedor)) | AVAILABLE o AT_SUPPLIER → WRITTEN_OFF; al revertir, vuelve donde estaba |
 | Proveedor no responde o rechaza | OUT del cubo en proveedor (baja) | AT_SUPPLIER → WRITTEN_OFF |
 | Dar de baja | OUT del cubo averiado (baja) | DAMAGED → WRITTEN_OFF |
 | Devolución de venta «dañada» (desde v2) | IN al cubo averiado | SOLD → DAMAGED |
@@ -130,7 +131,7 @@ Registro de un `TRANSFER`: **dos filas enlazadas por un mismo `transferId`**, un
 Reglas:
 - La **pérdida** de una baja se valora con el costo de la unidad si lo tiene, o si no con el costo de referencia vigente. Se guarda en el movimiento como copia. Reportes la muestra como «Pérdidas por daños». Sin costo: «n bajas sin costo».
 - Las devoluciones dañadas anteriores a v2 no se migran.
-- «Enviar al proveedor» no exige proveedor registrado hasta F2c: es texto libre (nombre y nota). Con F2c se enlaza al proveedor.
+- «Enviar al proveedor» no exige proveedor registrado hasta F2c: es texto libre (nombre y nota). Desde F2c-7 se puede elegir uno registrado (`supplierId`; el nombre se copia), y sigue siendo opcional.
 - Nada se borra. Un error se corrige con el movimiento contrario y su motivo.
 
 ## 5. Ventas, garantías y catálogo
@@ -1357,6 +1358,10 @@ Las dos transacciones tienen 30 s de límite. En producción, con la base por re
 - El IMEI y el serial son únicos entre los equipos que los ocupan. No los ocupa el que salió porque se anuló su compra; una baja por otra causa, sí.
 - Volver a registrarlo crea un equipo nuevo. El anulado conserva su IMEI y su historial.
 - La búsqueda abre el equipo que lo ocupa y dice aparte en qué compras anuladas estuvo.
+
+### 9.25 F2c-7: devolver al proveedor
+
+Una devolución saca existencias de «Disponible» o «En proveedor» con el origen `SUPPLIER_RETURN`, al costo con flete de la compra, y ajusta el costo de referencia con la regla de la anulación. Un equipo queda `WRITTEN_OFF` con el evento `SUPPLIER_RETURNED` y sigue ocupando su IMEI. Revertir crea los movimientos contrarios (`SUPPLIER_RETURN_REVERSED`). Lo averiado se envía primero al proveedor. Reglas, ejemplos y rutas: [contrato de Compras, 23](purchases-contract.md#23-f2c-7-devoluciones-al-proveedor-saldo-a-favor-y-costo-por-equipo).
 
 ## 10. Criterios de salida
 - Ninguna lectura ni escritura cruza cuentas (pruebas con dos dueños en PostgreSQL desechable).

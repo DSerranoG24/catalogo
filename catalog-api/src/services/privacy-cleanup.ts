@@ -93,6 +93,8 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
       ORDER BY id LIMIT $2 FOR UPDATE)` },
   update("purchases", `"ownerId" = $1`, PURCHASE_TEXTS),
   update("supplier_opening_debts", `"ownerId" = $1`, ["note", "voidReason"]),
+  // F2c-7: the reason of a return, the method and reference of a refund and the reason to reverse it. Its lines and the credit have no texts.
+  update("supplier_returns", `"ownerId" = $1`, ["reason", "refundMethodNote", "refundReference", "reversalReason"]),
   update("supplier_payments", `"ownerId" = $1`, ["methodNote", "reference", "reason"]),
   // The owner's own text goes too (decision of 10/12/2026): descriptions of expenses, reasons to skip, void or cancel them.
   update("expenses", `"ownerId" = $1`, ["supplierName", "paymentReference", "paymentMethodNote", "description", "skipReason", "voidReason"]),

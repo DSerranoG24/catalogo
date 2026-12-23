@@ -448,6 +448,13 @@ export function makeInventoryV2Repository(database = prisma) {
     toRef: async (tx, r) => ({ productId: r.product.id, warnings: await warningRefs(tx, ownerId, r.warnings) }),
     fromRef: async (tx, ref) => ({ product: await productResult(tx, ownerId, refText(ref, "productId")), warnings: await warningsOf(tx, ownerId, ref.warnings) }) });
 
+  /** The supplier of a row of the at-supplier bucket: free text or, since F2c-7, a registered one of the account with its name copied. */
+  async function supplierOf(tx: Tx, ownerId: string, input: z.infer<typeof bucketActionSchema>) {
+    if (!BUCKET_ACTIONS[input.action as BucketAction].supplier) return { supplierName: null, supplierNote: null };
+    const registered = input.supplierId ? await tx.supplier.findFirst({ where: { id: input.supplierId, ownerId }, select: { id: true, name: true } }) ?? fail("SUPPLIER_NOT_FOUND") : null;
+    return { supplierName: registered?.name ?? input.supplierName ?? null, supplierNote: input.supplierNote ?? null, ...(registered ? { supplierId: registered.id } : {}) };
+  }
+
   /**
    * I-5a: one action of section 4 on chosen units of a UNIT variant (the «Unidad» column). Each unit moves alone: a TRANSFER of two
    * rows (its own transferId) or a write-off OUT with the loss at the unit's cost, else the reference cost. RETURN_FROM_SUPPLIER with
@@ -466,7 +473,7 @@ export function makeInventoryV2Repository(database = prisma) {
     const terms = await tx.itemCommercialTerms.findUnique({ where: { itemId: locked.id } });
     const variant = await tx.inventoryItem.findUniqueOrThrow({ where: { id: locked.id }, select: { condition: true } });
     const counters = { stock: locked.stock, damagedStock: locked.damagedStock, atSupplierStock: locked.atSupplierStock };
-    const supplier = rule.supplier ? { supplierName: input.supplierName ?? null, supplierNote: input.supplierNote ?? null } : { supplierName: null, supplierNote: null };
+    const supplier = await supplierOf(tx, ownerId, input);
     const movements: MovementRow[] = [];
     const results: { id: string; status: string; loss: string | null; replacedBy: string | null }[] = [];
     let lossTotal = 0n, withoutCost = 0, replacementId: string | null = null;
@@ -1216,7 +1223,7 @@ export function makeInventoryV2Repository(database = prisma) {
         if ("error" in plan) return fail(plan.error!, { bucket: plan.bucket, available: plan.available });
         if (plan.loss && plan.loss.total > PRICE_MAX) fail("BUCKET_LIMIT");
         const transferId = plan.writeOff ? null : randomUUID();
-        const supplier = BUCKET_ACTIONS[input.action].supplier ? { supplierName: input.supplierName ?? null, supplierNote: input.supplierNote ?? null } : { supplierName: null, supplierNote: null };
+        const supplier = await supplierOf(tx, ownerId, input);
         const movements = [];
         for (const [index, row] of plan.rows.entries()) {
           movements.push(await tx.inventoryMovement.create({ data: {

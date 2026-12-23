@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, UnitOperationError, type LockedUnit, type NewUnit } from "../repositories/inventory-units";
 import { repeatedIdentifier } from "./inventory-units";
+import { unitLineCost } from "./supplier-returns";
 
 /**
  * Inventario v2, I-5a (docs/inventory-v2-contract.md 1.2 #2 and 5.1): the units of the UNIT lines of a sale. The unit is chosen on
@@ -45,6 +46,8 @@ export async function takeUnits(tx: Tx, userId: string, picks: Map<string, strin
 /**
  * Sells the chosen units of one line: an OUT of 1 per unit from the available bucket, the item's stock lowered once, each unit to
  * RESERVED (deliver later) or SOLD (delivered now) with its event, and its sale_line_units row with a copy of IMEI, serial and cost.
+ * F2c-7 (decision 3A, docs/sales-contract.md): the line takes the cost of its own phones instead of the average of the variant, while the
+ * sale is still in draft; when one of them has no cost of its own, the line keeps the one of the variant.
  * Returns the item's stock after the line.
  */
 export async function sellLineUnits(tx: Tx, userId: string, input: { saleId: string; saleLineId: string; operationId: string; item: { id: string; stock: number }; units: LockedUnit[]; deliver: boolean; reason: string }) {
@@ -57,6 +60,8 @@ export async function sellLineUnits(tx: Tx, userId: string, input: { saleId: str
     await tx.saleLineUnit.create({ data: { ownerId: userId, saleId: input.saleId, saleLineId: input.saleLineId, itemId: input.item.id, unitId: unit.id,
       imei1: unit.imei1, imei2: unit.imei2, serial: unit.serial, unitCost: unit.purchaseCost } });
   }
+  const ownCost = unitLineCost(input.units.map(unit => unit.purchaseCost));
+  if (ownCost !== null) await tx.saleLine.update({ where: { id: input.saleLineId }, data: { unitCost: ownCost } });
   await tx.inventoryItem.update({ where: { id: input.item.id }, data: { stock: { decrement: input.units.length }, stockVersion: { increment: 1 } } });
   return stock;
 }

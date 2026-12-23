@@ -385,6 +385,7 @@ function read(url) {
       atSupplierUnits: vs.reduce((t, v) => t + v.atSupplierStock, 0), lossesThisMonth: writeOffs.reduce((t, x) => t + (x ? BigInt(x) : 0n), 0n).toString(),
       writeOffsThisMonth: writeOffs.length, writeOffsWithoutCostThisMonth: writeOffs.filter(x => !x).length, lowStock: vs.filter(v => v.minimumStock > 0 && v.stock > 0 && v.stock <= v.minimumStock).length, outOfStock: vs.filter(v => v.stock === 0).length } };
   }
+  if (p === "/api/suppliers") return { result: { items: [], page: 1, hasMore: false } }; // F2c-7: no registered supplier, so the name is typed
   if (p === "/api/inventory/categories") return { result: { categories: [...categories].sort((a, b) => a.position - b.position).map(categoryView) } };
   if (p === "/api/inventory/products") {
     if ([...q.keys()].some(k => !["q", "categoryId", "condition", "lowStock", "outOfStock", "damaged", "noPrice", "compatibleModelId", "status", "page", "kind"].includes(k))) throw new Fail(400, "INVALID_INVENTORY_QUERY");

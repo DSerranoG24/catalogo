@@ -52,7 +52,8 @@ export default function VoidPurchase({ purchaseId, onVoided, onStale, onCancel }
 
     {p && !p.canVoid && <div role="alert" data-void-blocked className="space-y-3 rounded-xl border border-[#F9DBAF] bg-[#FFF6ED] p-4 text-sm text-[#7A2E0E]">
       <p className="text-base font-semibold">Esta compra no se puede anular</p>
-      {p.appliedPayments !== "0" && <div className="space-y-1" data-void-payments><p>Ya le abonaste {formatCop(p.appliedPayments)}. Primero revierte esos abonos en la cuenta de {p.supplier.name}.</p>
+      {p.activeReturns.length > 0 && <p data-void-returns>Tiene {p.activeReturns.length === 1 ? "una devolución" : "devoluciones"} al proveedor: {p.activeReturns.map(row => row.label).join(", ")}. Primero {p.activeReturns.length === 1 ? "reviértela" : "reviértelas"}, aquí en el detalle de la compra.</p>}
+      {p.appliedPayments !== "0" && !p.activeReturns.length && <div className="space-y-1" data-void-payments><p>Ya le abonaste {formatCop(p.appliedPayments)}. Primero revierte esos abonos en la cuenta de {p.supplier.name}.</p>
         <Link href={`/dashboard/compras/debo?proveedor=${p.supplier.id}`} className="inline-flex min-h-11 items-center font-semibold text-[var(--vy-blue-700)] underline">Ir a la cuenta de {p.supplier.name}</Link></div>}
       {p.blockers.length > 0 && <div className="space-y-2">
         <p>Solo se anula mientras todo lo que entró siga en tus existencias:</p>

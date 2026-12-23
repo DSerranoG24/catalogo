@@ -8,6 +8,7 @@ import { formatPesos } from "@/lib/pos-ui.mjs";
 import { bulkEditRequest } from "@/lib/inventory-quick-ui.mjs";
 import { BUCKETS, BUCKET_ACTIONS, bucketAvailable, inventoryFailure, lossPreview, offerPausedBy, parseCategories, parseVariantRemoval, previewPrice, priceChange, removalBody, removalUnavailable, removalView, variantLabel, writeResult,
   type BucketAction, type Category, type PriceChange, type Product, type Variant, type VariantRemoval } from "@/lib/inventory-v2-ui.mjs";
+import { noSupplier, supplierBody, SupplierChoice } from "./SupplierChoice";
 import { field, focus, label, primary, secondary, ghost, useInventoryCommand, Notice } from "./shared";
 
 
@@ -169,7 +170,7 @@ export function RemoveVariantDialog({ product, variant, onClose, onDone }: { pro
  */
 export function BucketActionDialog({ variant, action, onClose, onDone }: { variant: Variant; action: BucketAction; onClose: () => void; onDone: (message: string) => void }) {
   const rule = BUCKET_ACTIONS[action], available = bucketAvailable(variant, action);
-  const [quantity, setQuantity] = useState(String(Math.min(1, available))), [reason, setReason] = useState(""), [supplier, setSupplier] = useState(""), [note, setNote] = useState(""), [errors, setErrors] = useState<string[]>([]);
+  const [quantity, setQuantity] = useState(String(Math.min(1, available))), [reason, setReason] = useState(""), [supplier, setSupplier] = useState(noSupplier), [note, setNote] = useState(""), [errors, setErrors] = useState<string[]>([]);
   const command = useInventoryCommand();
   const amount = /^\d{1,9}$/.test(quantity.trim()) ? Number(quantity.trim()) : NaN;
   const loss = rule.to === null ? lossPreview(variant.cost, amount) : null;
@@ -181,7 +182,7 @@ export function BucketActionDialog({ variant, action, onClose, onDone }: { varia
     setErrors(problems);
     if (problems.length) return;
     void command.send({ action: `bucket:${action}`, resourceId: variant.id, path: `/inventory/variants/${variant.id}/buckets`, label: "Guardando…",
-      body: { action, quantity: amount, reason: reason.trim(), ...(rule.supplier ? { supplierName: supplier.trim() || null, supplierNote: note.trim() || null } : {}) } },
+      body: { action, quantity: amount, reason: reason.trim(), ...(rule.supplier ? { ...supplierBody(supplier), supplierNote: note.trim() || null } : {}) } },
       reply => { const result = writeResult(reply) as { loss: { total: string } | null }; onDone(`${rule.done}: ${amount} ${amount === 1 ? "unidad" : "unidades"}${result.loss ? ` · pérdida ${formatPesos(result.loss.total)}` : ""}.`); });
   }
   return <Sheet open onOpenChange={value => { if (!value) onClose(); }} title={rule.label} description={`${variant.name} · ${BUCKETS[rule.from]}: ${available}`}>
@@ -191,7 +192,7 @@ export function BucketActionDialog({ variant, action, onClose, onDone }: { varia
       <label htmlFor="bucket-reason" className={label}>Motivo (obligatorio)<input id="bucket-reason" maxLength={300} value={reason} onChange={e => { setReason(e.target.value); setErrors([]); }}
         placeholder={action === "DAMAGE" ? "Se cayó en vitrina" : action === "WRITE_OFF" ? "Pantalla rota, no tiene arreglo" : "Garantía del proveedor"} className={field} /></label>
       {rule.supplier && <div className="grid gap-3 sm:grid-cols-2">
-        <label htmlFor="bucket-supplier" className={label}>Proveedor (opcional)<input id="bucket-supplier" maxLength={120} value={supplier} onChange={e => setSupplier(e.target.value)} className={field} /></label>
+        <SupplierChoice id="bucket-supplier" value={supplier} onChange={setSupplier} />
         <label htmlFor="bucket-note" className={label}>Nota (opcional)<input id="bucket-note" maxLength={300} value={note} onChange={e => setNote(e.target.value)} placeholder="Guía de envío" className={field} /></label>
       </div>}
       {rule.to === null && <p data-loss-preview className={`rounded-2xl px-4 py-3 text-sm font-semibold ${loss ? "bg-[#FEF3F2] text-[#B42318]" : "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]"}`}>

@@ -49,8 +49,8 @@ async function main() {
 
     await check("Without a purchase: hasPurchases false and figures in zero; a debt from before Vitrinaya is owed, but it is not a purchase", async () => {
       const fresh = await home(); assert.deepEqual([fresh.setup.hasPurchases, fresh.modules.purchases], [false, true]);
-      assert.deepEqual(fresh.purchases, { invested: "0", paid: "0", purchasesCount: 0, previous: { invested: "0", paid: "0", purchasesCount: 0 } });
-      const none = { count: 0, total: "0", suppliers: 0, items: [] }; assert.deepEqual(fresh.payables, { balance: "0", suppliers: 0, overdue: none, dueSoon: none });
+      assert.deepEqual(fresh.purchases, { invested: "0", paid: "0", purchasesCount: 0, returned: { total: "0", credited: "0", refunded: "0", returnsCount: 0 }, previous: { invested: "0", paid: "0", purchasesCount: 0 } });
+      const none = { count: 0, total: "0", suppliers: 0, items: [] }; assert.deepEqual(fresh.payables, { balance: "0", suppliers: 0, credit: "0", overdue: none, dueSoon: none });
       const old = await supplier("Deuda vieja"), debt = (await ok("POST", `/suppliers/${old}/opening-debts`, { ...op(), amount: "40000", dueDate: day(-30) })).openingDebt, after = await home();
       assert.deepEqual([after.setup.hasPurchases, after.purchases.invested, after.payables.balance, after.attention.payablesOverdueCount], [false, "0", "40000", 1]);
       await ok("POST", `/suppliers/${old}/opening-debts/${debt.id}/void`, { ...op(), reason: "Ya estaba paga" }); assert.equal((await home()).payables.balance, "0");

@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownLeft, Ban, ArrowUpRight, FilePlus2, HandCoins, Undo2 } from "lucide-react";
+import { ArrowDownLeft, Ban, ArrowUpRight, FilePlus2, HandCoins, Undo2, WalletCards } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { AmountInput, focusRing as focus, panelSelect } from "@/components/expenses/Sheet";
 import { Input } from "@/components/ui/Input";
 import { bogotaToday, debtAfter, describePurchaseFailure, documentKey, DUE_DATE_MAX, formatCop, formatDay, movementRows, parseSupplierPayables, payablesUnavailable, payableStatusLabel, PAYMENT_LABELS, PAYMENT_METHODS,
-  reversalReasonError, serverDebt, validateOpeningDebt, validatePayment, type OpeningDebt, type PayableDocument, type PaymentForm, type PurchaseFailure, type SupplierPayables, type SupplierPayment } from "@/lib/purchases-ui.mjs";
+  reversalReasonError, serverDebt, validateCreditPayment, validateOpeningDebt, validatePayment, type OpeningDebt, type PayableDocument, type PaymentForm, type PurchaseFailure, type SupplierPayables, type SupplierPayment } from "@/lib/purchases-ui.mjs";
 import { dangerButton, primaryButton, secondaryButton } from "./PurchasesHeader";
+import { ReturnList } from "./SupplierReturns";
 import { PurchaseNotice, usePurchaseCommand } from "./shared";
 
 const TONES: Record<PayableDocument["status"], string> = { OVERDUE: "bg-[#FEF3F2] text-[#B42318]", DUE_SOON: "bg-[#FFF6ED] text-[#B93815]", CURRENT: "bg-[#ECFDF3] text-[#067647]", NO_DUE_DATE: "bg-[var(--vy-surface-soft)] text-[var(--vy-text-muted)]" };
@@ -21,10 +22,10 @@ export function PayablesUnavailable({ onRetry }: { onRetry: () => void }) {
   return <div role="status" data-payables-unavailable className="space-y-2 rounded-xl bg-[var(--vy-surface-soft)] p-4 text-sm"><p>«Lo que debo» aún no está disponible en el servidor. Vuelve a intentarlo en unos minutos.</p>
     <button type="button" onClick={onRetry} className={secondaryButton}>Volver a intentar</button></div>;
 }
-const methodText = (payment: SupplierPayment) => `${PAYMENT_LABELS[payment.method as keyof typeof PAYMENT_LABELS] ?? payment.method}${payment.methodNote ? ` (${payment.methodNote})` : ""}`;
+const methodText = (payment: SupplierPayment) => payment.fromCredit ? "Sin dinero: con tu saldo a favor" : `${PAYMENT_LABELS[payment.method as keyof typeof PAYMENT_LABELS] ?? payment.method}${payment.methodNote ? ` (${payment.methodNote})` : ""}`;
 const typed = (value: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 
-type Mode = "pay" | "debt" | { reverse: string } | { voidDebt: string } | null;
+type Mode = "pay" | "credit" | "debt" | { reverse: string } | { voidDebt: string } | null;
 
 /**
  * What is owed to one supplier (F2c-4, docs/purchases-contract.md, 18): the balance, «Abonar», «Registrar deuda inicial», the open debts and
@@ -81,6 +82,13 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
     void command.run({ action: "supplierPayment", resourceId: supplierId, path: `/suppliers/${supplierId}/payments`, method: "POST", body, withRequestId: true, label: "Registrando abono…" },
       reply => finish(value => `Abono de ${formatCop(String(body.amount))} registrado.${left(value)}`, reply));
   }
+  /** F2c-7: the credit in favour with this supplier pays what is owed. */
+  function useCredit() {
+    const checked = validateCreditPayment(payment, data.documents, data.credit); setErrors(checked.errors);
+    const body = checked.body; if (!body) return;
+    void command.run({ action: "supplierCreditPayment", resourceId: supplierId, path: `/suppliers/${supplierId}/payments`, method: "POST", body, withRequestId: true, label: "Usando tu saldo a favor…" },
+      reply => finish(value => `Pagaste ${formatCop(String(body.amount))} con tu saldo a favor.${left(value)}`, reply));
+  }
   function registerDebt() {
     const checked = validateOpeningDebt(debt); setErrors(checked.errors);
     const body = checked.body; if (!body) return;
@@ -115,6 +123,7 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
       <p data-account-debt className="text-4xl font-bold tracking-tight text-[var(--vy-text)]">{formatCop(data.debt)}</p>
       {data.overdue !== "0" && <p className="text-sm font-semibold text-[#B42318]">Vencido: {formatCop(data.overdue)}</p>}
     </div>
+    {data.credit !== "0" && <p data-account-credit className="rounded-xl bg-[#ECFDF3] px-3 py-2 text-sm font-semibold text-[#067647]">Tienes {formatCop(data.credit)} a favor con {data.supplier.name}.{!owes && " Se usa en tu próxima compra o en un abono."}</p>}
     <p role="status" data-account-message className="text-sm font-medium text-[#067647] empty:hidden">{notice}</p>
     {command.busy && <p role="status" className="text-sm font-semibold text-[var(--vy-blue-700)]">{command.busy}</p>}
 
@@ -142,6 +151,16 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
         <button type="button" onClick={() => { setPayment(current => ({ ...current, amount: typed(exceeded) })); setTotal(exceeded); pay(exceeded); }} className={`${secondaryButton} w-full`}>Abonar {formatCop(exceeded)}</button></div>}
       <button type="submit" data-submit-payment className={`${primaryButton} w-full`}><HandCoins aria-hidden="true" className="size-5" />Registrar abono</button>
     </>)}
+    {mode === "credit" && panel("Usar saldo a favor", useCredit, <>
+      <p className="text-sm text-[var(--vy-text-muted)]">Tienes {formatCop(data.credit)} a favor. Pagar con él no mueve dinero.</p>
+      <label htmlFor="credit-amount" className="grid gap-1 text-sm font-medium">¿Cuánto usas?
+        <AmountInput id="credit-amount" value={payment.amount} onChange={value => editPayment({ amount: value })} placeholder="0" /></label>
+      {data.documents.length > 1 && <label htmlFor="credit-target" className="grid min-w-0 gap-1 text-sm font-medium">¿A qué deuda?
+        <select id="credit-target" value={payment.target} onChange={e => editPayment({ target: e.target.value })} className={panelSelect}>
+          <option value="">Empezar por la más antigua</option>
+          {data.documents.map(d => <option key={documentKey(d)} value={documentKey(d)}>{d.label} · {formatDay(d.since)} · {formatCop(d.balance)}</option>)}</select></label>}
+      <button type="submit" data-submit-credit className={`${primaryButton} w-full`}><WalletCards aria-hidden="true" className="size-5" />Pagar con saldo a favor</button>
+    </>)}
     {mode === "debt" && panel("Registrar deuda inicial", registerDebt, <>
       <p className="text-sm text-[var(--vy-text-muted)]">Lo que ya le debías a {data.supplier.name} antes de usar la app. No cambia tu inventario ni tus costos. Si te equivocas, la puedes anular mientras no tenga abonos.</p>
       <label htmlFor="debt-amount" className="grid gap-1 text-sm font-medium">Monto
@@ -153,7 +172,7 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
       <button type="submit" data-submit-debt className={`${primaryButton} w-full`}><FilePlus2 aria-hidden="true" className="size-5" />Registrar deuda inicial</button>
     </>)}
     {reversing && panel(`Revertir el abono de ${formatCop(reversing.amount)}`, () => reverse(reversing), <>
-      <p className="text-sm text-[var(--vy-text-muted)]">Del {formatDay(reversing.paidOn)}, {methodText(reversing)}. No se borra: queda en el historial con su motivo y le vuelves a deber {formatCop(reversing.amount)} a {data.supplier.name}. Solo se puede hacer una vez.</p>
+      <p className="text-sm text-[var(--vy-text-muted)]">Del {formatDay(reversing.paidOn)}, {methodText(reversing)}. No se borra: queda en el historial con su motivo y le vuelves a deber {formatCop(reversing.amount)} a {data.supplier.name}{reversing.fromCredit ? "; ese monto vuelve a tu saldo a favor" : ""}. Solo se puede hacer una vez.</p>
       <label htmlFor="reversal-reason" className="grid gap-1 text-sm font-medium">Motivo (obligatorio)
         <textarea id="reversal-reason" rows={2} maxLength={300} value={reason} onChange={e => { setReason(e.target.value); setErrors([]); }} className={`${panelSelect} py-2`} placeholder="Ej.: lo registré dos veces" /></label>
       <button type="submit" data-submit-reversal className={dangerButton}><Undo2 aria-hidden="true" className="size-5" />Sí, revertir el abono</button>
@@ -169,6 +188,7 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
 
     {mode === null && <div className="grid gap-2 sm:grid-cols-2">
       {owes && <button type="button" data-open-payment onClick={() => open("pay")} className={primaryButton}><HandCoins aria-hidden="true" className="size-5" />Abonar</button>}
+      {owes && data.credit !== "0" && <button type="button" data-open-credit onClick={() => { open("credit"); const most = BigInt(data.credit) < BigInt(data.debt) ? data.credit : data.debt; editPayment({ amount: typed(most) }); }} className={`${secondaryButton} min-h-12 text-[#067647]`}><WalletCards aria-hidden="true" className="size-5" />Usar saldo a favor</button>}
       <button type="button" data-open-debt onClick={() => open("debt")} className={`${secondaryButton} min-h-12`}><FilePlus2 aria-hidden="true" className="size-5" />Registrar deuda inicial</button>
     </div>}
 
@@ -178,6 +198,8 @@ export default function SupplierAccount({ supplierId, startPaying = false, onCha
         <span className="min-w-0"><span className="font-semibold">{d.type === "PURCHASE" ? <Link href={`/dashboard/compras?compra=${d.id}`} className={`text-[var(--vy-blue-600)] underline ${focus}`}>{d.label}</Link> : d.label}</span> <span className="text-[var(--vy-text-muted)]">· {formatDay(d.since)}{d.dueDate ? ` · vence ${formatDay(d.dueDate)}` : ""}</span></span>
         <span className="flex flex-wrap items-center gap-2"><PayablePill document={d} /><span className="font-semibold">{formatCop(d.balance)}</span></span></li>)}</ul>
     </section>}
+
+    <ReturnList returns={data.returns} onChanged={text => { setNotice(text); reload(); onChanged(text); }} />
 
     <section aria-labelledby="account-movements" className="space-y-2">
       <h4 id="account-movements" className="font-semibold">Movimientos</h4>

@@ -23,7 +23,7 @@ export const UNIT_EVENTS = {
   SALE_RESERVED: "Apartado en una venta", SALE_SOLD: "Vendido", SALE_DELIVERED: "Entregado", SALE_CANCELLED: "Venta cancelada: vuelve a disponible",
   SALE_RETURN_RESELLABLE: "Devuelto, revendible", SALE_RETURN_DAMAGED: "Devuelto dañado", DAMAGE: "Marcado como averiado", REPAIR: "Reparado",
   SEND_TO_SUPPLIER: "Enviado al proveedor", RETURN_FROM_SUPPLIER: "Volvió del proveedor", SUPPLIER_WRITE_OFF: "Baja (proveedor no respondió)", WRITE_OFF: "Dado de baja",
-  REPLACED_BY_SUPPLIER: "Reemplazado por el proveedor", PURCHASE_VOIDED: "Baja por anular su compra",
+  REPLACED_BY_SUPPLIER: "Reemplazado por el proveedor", PURCHASE_VOIDED: "Baja por anular su compra", SUPPLIER_RETURNED: "Devuelto al proveedor", SUPPLIER_RETURN_REVERSED: "Volvió: se revirtió la devolución",
   SEND_TO_SERVICE: "Entró a servicio técnico por garantía", RETURN_FROM_SERVICE: "Salió de servicio técnico", SERVICE_REENTRY: "Volvió a ingresar: lo abandonaron en el taller",
 };
 

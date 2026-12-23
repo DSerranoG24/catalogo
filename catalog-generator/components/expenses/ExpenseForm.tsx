@@ -1,9 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Input";
 import { selectClass } from "@/components/sales/CustomerPicker";
+import { isEnabled } from "@/lib/panel-navigation";
+import { looksLikeGoods } from "@/lib/supplier-returns-ui.mjs";
 import { formatAmountInput, minExpenseDate, PAYMENT_LABELS, PAYMENT_METHODS, possibleDuplicate, validateExpenseForm,
   type Expense, type ExpenseCategory, type ExpenseForm as Form, type ExpensePayload } from "@/lib/expenses-ui.mjs";
 
@@ -28,6 +31,9 @@ export default function ExpenseForm({ idPrefix, categories, today, initial, rece
   const set = (patch: Partial<Form>) => { setForm(current => ({ ...current, ...patch })); setErrors([]); setDuplicate(false); };
   const id = (name: string) => `${idPrefix}-${name}`;
   const payroll = active.find(c => c.id === form.categoryId)?.seedKey === "payroll-fees";
+
+  // F2c-7: goods registered as an expense would lower the profit twice (now and when they are sold). Only a suggestion.
+  const goods = isEnabled("compras") && looksLikeGoods(form.description, active.find(c => c.id === form.categoryId)?.name);
 
   function submit() {
     const { errors: problems, payload } = validateExpenseForm(form, today);
@@ -65,6 +71,7 @@ export default function ExpenseForm({ idPrefix, categories, today, initial, rece
       <label htmlFor={id("reference")} className="grid gap-1 text-sm font-medium">Referencia de pago (opcional, privada)
         <Input id={id("reference")} maxLength={100} placeholder="Nº de transacción" value={form.paymentReference} onChange={e => set({ paymentReference: e.target.value })} /></label>
     </fieldset>
+    <div role="status">{goods && <p data-goods-notice className="rounded-xl border border-[#D6E2FF] bg-[#F3F7FF] p-3 text-sm text-[var(--vy-text)]">¿Es una compra de mercancía? <Link href="/dashboard/compras/nueva" className="font-semibold text-[var(--vy-blue-700)] underline">Regístrala en Compras</Link>: entra a tu inventario con su costo y no resta de tu utilidad hasta que la vendas.</p>}</div>
     <p className="text-xs text-[var(--vy-text-muted)]">No escribas números de documento, cuentas completas ni datos de salud.{payroll && " En nómina y honorarios, identifica a la persona sin datos sensibles."}</p>
     {errors.length > 0 && <ul role="alert" className="list-disc space-y-1 rounded-xl border border-[#efc2bd] bg-[#fdf0ee] p-4 pl-8 text-sm text-[#5e1f17]">{errors.map(e => <li key={e}>{e}</li>)}</ul>}
     {duplicate && <p role="alert" className="rounded-xl border border-[#ecd3a3] bg-[#fdf5e6] p-3 text-sm text-[#7a4f0b]">Ya hay un gasto confirmado de este monto en esa fecha. Si es otro gasto distinto, pulsa de nuevo para registrarlo.</p>}

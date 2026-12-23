@@ -109,6 +109,10 @@ assert.deepEqual(parseDashboardSummary(bought(spent, owed), 7).payables, owed); 
 for (const bad of [bought(spent), bought(undefined, owed), bought({ ...spent, invested: "-1" }, owed), bought({ ...spent, paid: 5 }, owed), bought({ ...spent, previous: undefined }, owed), bought(spent, { ...owed, balance: "-1" }), bought(spent, { ...owed, overdue: { ...nothing, items: [{ supplierId: "a" }] } }), bought(spent, owed, { hasPurchases: 1 })])
   assert.throws(() => parseDashboardSummary(bad, 7), /no es válida/, JSON.stringify(bad));
 assert.deepEqual(payableRows(owed, "2026-11-25").map(row => [row.overdue, row.supplierId, row.detail || row.text]), [[true, "a", "2 deudas vencidas, la primera el 20 de noviembre"], [true, "b", "Venció el 31 de diciembre de 2025"], [true, null, "1 proveedor más con deudas vencidas"], [false, "a", "Vence hoy"]]);
+// F2c-7: what was given back, the credit in favour and the opening debts; without them (API of F2c-6), the same as before.
+const back = { total: "37500", credited: "30000", refunded: "7500", returnsCount: 2 };
+const given = parseDashboardSummary(bought({ ...spent, returned: back }, { ...owed, credit: "2500" }, { hasSupplierDebts: true }), 7); assert.deepEqual([given.purchases.returned, given.payables.credit, given.setup.hasSupplierDebts], [back, "2500", true]);
+for (const bad of [bought({ ...spent, returned: { ...back, total: "-1" } }, owed), bought({ ...spent, returned: { ...back, returnsCount: "2" } }, owed), bought(spent, { ...owed, credit: 5 }), bought(spent, owed, { hasSupplierDebts: 1 })]) assert.throws(() => parseDashboardSummary(bad, 7), /no es válida/, JSON.stringify(bad));
 assert.deepEqual(payableRows({ ...owed, overdue: nothing, dueSoon: nothing }, "2026-11-25"), []);
 
 console.log("PASS dashboard UI: BigInt formatting and abbreviations, comparisons, Bogotá times, strict summary validation, optional Cartera block");

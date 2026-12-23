@@ -120,6 +120,9 @@ Código:
 - `purchases.previous`: lo mismo en el periodo anterior de `period`.
 - `payables.balance` y `suppliers`: lo que se debe **hoy**, igual que `GET /payables`. No depende del periodo ni se compara.
 - `payables.overdue` (vence antes de hoy) y `payables.dueSoon` (de hoy a hoy + 7): cuántas deudas, cuánto suman, a cuántos proveedores y hasta tres de ellos, por vencimiento. Una deuda sin vencimiento no entra. `attention.payablesOverdueCount` y `payablesDueSoonCount` repiten los conteos.
+- `purchases.returned` (F2c-7): lo devuelto a proveedores con `returnedOn` en el periodo, sin las devoluciones revertidas: `total`, `credited`, `refunded` y `returnsCount`. **No baja `invested`.** Lo pagado con saldo a favor o con una devolución no cuenta en `paid`: no es dinero.
+- `payables.credit` (F2c-7): el saldo a favor de hoy con todos los proveedores.
+- `setup.hasSupplierDebts` (F2c-7): alguna deuda inicial con un proveedor; la tarjeta de Compras sale también con ella.
 - `setup.hasPurchases`: alguna compra en cualquier estado.
 - Vienen con `modules.purchases: true`. **Nunca suman ni restan en la utilidad.** Ejemplo con números: [contrato de Compras, 22.1](purchases-contract.md#221-definiciones).
 

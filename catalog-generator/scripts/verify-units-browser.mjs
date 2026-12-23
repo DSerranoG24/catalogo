@@ -191,6 +191,7 @@ function read(url) {
   if (m) { const s = sales.get(m[1]); if (!s) throw new Fail(404, "NOT_FOUND"); return { result: saleView(s) }; }
   if (p === "/api/inventory/summary") { sync(); return { result: { products: products.length, variants: items.length, valueAtCost: "0", valueAtPrice: "0", withoutCost: 0, withoutPrice: 0, lowStock: 0, outOfStock: 0,
     damagedUnits: items.reduce((t, v) => t + v.damagedStock, 0), damagedValueAtCost: "0", atSupplierUnits: 0, lossesThisMonth: "0", writeOffsThisMonth: 0, writeOffsWithoutCostThisMonth: 0 } }; }
+  if (p === "/api/suppliers") return { result: { items: [], page: 1, hasMore: false } }; // F2c-7: no registered supplier, so the name is typed
   if (p === "/api/inventory/categories") return { result: { categories: [] } };
   if (p === "/api/inventory/products") {
     const kind = q.get("kind"), term = (q.get("q") ?? "").toLowerCase();
