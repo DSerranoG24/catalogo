@@ -1,6 +1,6 @@
 # Contrato de Negocio, miembros, roles y módulos (Bloque A) — v1
 
-Estado: **propuesta, pendiente de aprobación del dueño** (23/12/2026). Tres preguntas abiertas: [sección 18](#18-preguntas-para-el-dueño).
+Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está hecha en la rama `a-1`, sin publicar y con la migración sin aplicar ([runbook](despliegue-a-1a.md)). A-1b, A-1c, A-2 y A-3 siguen pendientes.
 Depende del [diagnóstico A-0](s-a-diagnostico.md), de los contratos de [ventas](sales-contract.md), [pagos y Cartera](sales-payments-cartera-contract.md), [inventario](inventory-v2-contract.md), [catálogo](catalog-contract.md), [Servicio técnico](service-contract.md), [Compras](purchases-contract.md) y [Gastos](expenses-contract.md), y de la privacidad ([S-1 a S-3](s-1-diagnostico.md)).
 
 ## 1. Propósito
@@ -20,6 +20,9 @@ Que un negocio pueda tener **varias personas**, cada una con su rol, y que cada 
 | D5 | **La migración no borra nada.** Cada usuario actual pasa a ser dueño de su negocio y la app le queda idéntica. |
 | D6 | Siguen todas las reglas: FK compuestas, historial inmutable, idempotencia, dinero en `BigInt`, orden de bloqueos y privacidad del cierre. |
 | D7 | Apagar un módulo **nunca borra datos**, y la API lo hace cumplir. |
+| D8 | **El técnico, por defecto, no entrega ni cobra.** El dueño puede darle el permiso sensible **«Cobrar al entregar»** (24/12/2026, 1b). |
+| D9 | **Los permisos sensibles se ajustan por rol**, no por persona (24/12/2026, 2a). |
+| D10 | **No se puede apagar un módulo con pendientes.** La app muestra la lista de pendientes, con enlaces para cerrarlos (24/12/2026, 3a). |
 
 ### 2.2 Técnicas (propuestas aquí)
 
@@ -86,7 +89,7 @@ Negocio:    abierto → cerrado (definitivo)
 
 ## 5. Roles y permisos
 
-Hay 37 permisos por acción y 3 exclusivos del dueño. **Sensibles son cinco**, los que el dueño puede encender o apagar: costos, rebajas, anular, ajustar stock y reportes. Los demás son fijos por rol en la beta. `P1` depende de la primera pregunta.
+Hay 37 permisos por acción y 3 exclusivos del dueño. **Sensibles son seis**, los que el dueño puede encender o apagar **por rol**: costos, rebajas, anular, ajustar stock, reportes y «Cobrar al entregar». Los demás son fijos por rol en la beta.
 
 | Permiso | Qué permite | Dueño | Admin. | Vendedor | Técnico | Inventario | Contador |
 |---|---|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -115,7 +118,7 @@ Hay 37 permisos por acción y 3 exclusivos del dueño. **Sensibles son cinco**, 
 | `servicio.ver` | Ver órdenes del taller | ✓ | ✓ | ✓ | ✓ | – | ✓ |
 | `servicio.recibir` | Recibir, anotar, tomar fotos y registrar la aprobación | ✓ | ✓ | ✓ | ✓ | – | – |
 | `servicio.reparar` | Diagnosticar, presupuestar, usar repuestos y marcar lista | ✓ | ✓ | – | ✓ | – | – |
-| `servicio.cobrar` | Entregar, cobrar y recibir abonos del taller | ✓ | ✓ | ✓ | P1 | – | – |
+| `servicio.cobrar` | **Sensible.** «Cobrar al entregar»: entregar, cobrar y recibir abonos del taller | ✓ | ✓ | ✓ | – | – | – |
 | `servicio.clave` | Guardar, ver y borrar la contraseña del equipo | ✓ | ✓ | – | ✓ | – | – |
 | `servicio.ajustes` | Ajustes del taller, abandono y pasar a inventario | ✓ | ✓ | – | – | – | – |
 | `compras.ver` | Ver compras, proveedores y lo que se debe | ✓ | ✓ | – | – | ✓ | ✓ |
@@ -134,6 +137,7 @@ Hay 37 permisos por acción y 3 exclusivos del dueño. **Sensibles son cinco**, 
 **Reglas:**
 - El dueño lo puede todo y sus permisos no se ajustan.
 - Al contador solo se le pueden ajustar los de ver. Nunca escribe.
+- «Cobrar al entregar» no trae consigo rebajar ni dar fiado: cada uno sigue pidiendo su permiso.
 - Sin `costos.ver` no hay Compras: todas sus pantallas son costos. Al apagarlo, la pantalla lo avisa.
 - **Un mismo endpoint puede pedir más de un permiso según el contenido:** rebajar en una venta, dar fiado, crear un producto con stock inicial o con costo. Lo decide el servidor al ver los datos.
 - La rebaja se comprueba **cuando se aplica**. Si el dueño rebajó un borrador, el vendedor lo puede confirmar.
@@ -181,6 +185,22 @@ La matriz completa, con los 285 endpoints, está en el [Anexo A](#anexo-a-matriz
 | Campos de tecnología | IMEI, «También sirve para» | — | Por IMEI y por modelo | Unidades, marcas, modelos y compatibilidades | Filtro «¿Para qué celular buscas?» | Un producto que ya se maneja por IMEI lo sigue pidiendo al vender. |
 
 **Regla general:** apagar impide **empezar** cosas nuevas; nunca impide ver ni terminar lo que toca dinero.
+
+**Con pendientes no se apaga (D10).** El servidor los busca dentro de la misma transacción que apaga. Si hay alguno, responde 409 `MODULE_HAS_PENDING` con la cuenta de cada tipo, y la pantalla los lista con un enlace a cada uno. Pendiente es lo que quedó a medias con otra persona:
+
+| Módulo | Pendientes |
+|---|---|
+| Vender | Ventas confirmadas sin entregar |
+| Tienda | Pedidos sin atender |
+| Servicio técnico | Órdenes sin entregar ni cerrar |
+| Compras | Deudas y saldos a favor con proveedores |
+| Gastos | Pagos programados ya vencidos |
+| Inventario | Los de los módulos que lo necesitan |
+| Repuestos | Órdenes abiertas con repuestos puestos |
+| Fiado | Ninguno: lo que te deben se sigue cobrando siempre en Cartera |
+| Campos de tecnología | Equipos con IMEI reservados o donde el proveedor |
+
+Los borradores, los productos y las plantillas de gastos fijos no son pendientes: se guardan. A-3a confirma esta lista con el dueño antes de programarla.
 
 ### 6.2 Dependencias
 
@@ -247,7 +267,7 @@ Con un solo negocio no aparece ningún selector. Con varios, el nombre del negoc
 ## 10. Bloqueos, idempotencia y concurrencia
 
 - `lockAccountForMoney(tx, businessId)` sigue siendo lo primero, con **la misma clave**. En el paso 2 toma `businesses FOR SHARE` en vez de `users`, y comprueba ahí mismo que el autor siga activo.
-- El cierre toma el bloqueo, y después pedidos → catálogos → `businesses` → `users`, `FOR UPDATE`. El orden de filas de `Agents.md` no cambia.
+- El cierre toma el bloqueo, y después pedidos → catálogos → `users` → `businesses`, `FOR UPDATE`. **Primero la persona y después el negocio**: es el orden de `guard_closed_catalog_write` desde A-1a, y al revés habría interbloqueo. El orden de filas de `Agents.md` no cambia.
 - Desactivar, cambiar de rol y ajustar permisos toman también ese bloqueo. Cuando responden «listo», no queda ninguna operación de dinero de esa persona a medias.
 - Aceptar una invitación, nombrar dueño y cambiar permisos o módulos usan `operationId` y versión esperada.
 - El permiso se mira **antes** que el recibo: quien ya no lo tiene no recupera una respuesta anterior.
@@ -291,7 +311,7 @@ Con un solo negocio no aparece ningún selector. Con varios, el nombre del negoc
 
 ## 13. Plan de migración
 
-**Ninguna de estas migraciones existe todavía.** Los borradores probados están en [`sql/a-1-borrador.sql`](sql/a-1-borrador.sql) y [`sql/a-1-borrador-vuelta.sql`](sql/a-1-borrador-vuelta.sql); no se aplican.
+**Los pasos 1 a 3 son A-1a:** cinco migraciones reales en la rama `a-1`, **sin aplicar en producción** ([runbook](despliegue-a-1a.md), [vuelta atrás](sql/a-1a-vuelta.sql)). Los pasos 4 y 5 siguen siendo borradores que no se aplican: [`sql/a-1-borrador.sql`](sql/a-1-borrador.sql) y [`sql/a-1-borrador-vuelta.sql`](sql/a-1-borrador-vuelta.sql).
 
 ### 13.1 Reglas de cada paso
 
@@ -314,15 +334,15 @@ Con un solo negocio no aparece ningún selector. Con varios, el nombre del negoc
 
 Los pasos 2a, 2b y 2c van separados para que cada uno bloquee menos tablas.
 
-**El borrador todavía no trae**, y las migraciones reales sí: el trigger del último dueño, la inmutabilidad de `business_activity`, y el correo de las invitaciones y el nombre para mostrar en las funciones de privacidad. No cambian ninguna tabla existente.
+**A-1a añadió al borrador** la protección del último dueño, la de no borrar ni reabrir un negocio y la de no borrar ni mover a un miembro. **A los borradores de los pasos 4 y 5 les falta** la inmutabilidad de `business_activity`, y el correo de las invitaciones y el nombre para mostrar en las funciones de privacidad.
 
 ### 13.3 Orden con el código
 
 | Orden | Despliegue | Volver atrás |
 |---|---|---|
-| 1 | Pasos 1, 2a, 2b, 2c y 3, el mismo día y con la API publicada | SQL de vuelta, del 3 al 1 |
-| 2 | API que lee el negocio y escribe el autor. Cada quien sigue solo | Publicar la API anterior |
-| 3 | Paso 4 y después la API que lo usa | Publicar la API anterior; las columnas pueden quedarse |
+| 1 (A-1a) | Pasos 1, 2a, 2b, 2c y 3, el mismo día y con la API publicada. Después, la API de `a-1`, que solo lee el nombre del autor por la tabla nueva | Publicar la API anterior. La base puede quedarse; si hace falta, SQL de vuelta, del 3 al 1 |
+| 2 (A-1b) | API que lee el negocio y escribe el autor. Cada quien sigue solo | Publicar la API anterior |
+| 3 (A-1c) | Paso 4 y después la API que lo usa | Publicar la API anterior; las columnas pueden quedarse |
 | 4 | API con permisos en los 285 endpoints. Todos son dueños: nadie nota nada | Igual |
 | 5 | Paso 5 y después la API y las pantallas, con el **interruptor de miembros apagado** | Igual |
 | 6 | Encender el interruptor para el negocio del dueño, y luego para todos | Apagarlo |
@@ -422,6 +442,23 @@ El caso extremo se hace **un 17 % más lento**. La causa probable, sin aislar, e
 
 **Sin probar:** la red y el pooler de Supabase, y las pantallas. Eso es de cada fase.
 
+### 14.6 A-1a con las migraciones reales (24/12/2026)
+
+Mismo computador y mismos datos de la 14.1. Lo que sigue reemplaza las medidas del borrador para los pasos 1 a 3.
+
+| Prueba | Resultado |
+|---|---|
+| Sin tráfico, datos como producción (3 veces) | 2,0 a 2,1 s las cinco, con el arranque de Prisma. Cada paso, entre 41 y 112 ms |
+| Sin tráfico, cien veces los datos | 2,2 s. Cada paso, entre 78 y 163 ms |
+| Con tres cajas vendiendo cada medio segundo, sobre la API publicada (5 veces) | 2,4 a 2,7 s. Cada paso, hasta 0,4 s esperando un hueco. **Ninguna venta con error**; la respuesta más lenta, 0,13 s |
+| Con tres cajas **sin ninguna pausa** (3 veces) | Dos veces terminó, en 8,1 y 8,5 s. Una vez no hubo hueco en 20 s: `A1_TABLAS_OCUPADAS`, ese paso quedó sin aplicar. En las tres, ninguna venta falló por la migración |
+| Conexión cortada en cada uno de los cinco pasos | Los anteriores quedan puestos y el cortado, sin rastro. Prisma dice `P3009`, se marca como revertida y el reintento termina en 1,7 a 1,9 s. Misma huella las cinco veces |
+| Cifras antes y después | 162 respuestas de Inicio, Inventario, Cartera, Compras y Servicio técnico (146 con datos), de dos cuentas: idénticas byte a byte entre la API publicada antes de migrar, la misma después y la API de `a-1` |
+| Volver atrás y aplicar otra vez | Las reglas de la base quedan idénticas a las de partida y ninguna fila cambia |
+| Importar 200 filas con 30 modelos cada una | 16,0 s sin la migración; 15,8 s la API publicada y 16,3 s la de `a-1` con ella. **El 17 % más lento que midió A-0 no se repite** |
+
+Aislamiento entre dos cuentas en las 285 rutas y compatibilidad: [runbook, Ensayos](despliegue-a-1a.md#ensayos-locales).
+
 ## 15. Fases
 
 Cada fase se publica sola y funciona con la otra mitad anterior.
@@ -430,9 +467,17 @@ Cada fase se publica sola y funciona con la otra mitad anterior.
 
 | Fase | Contenido | Migración |
 |---|---|---|
-| A-1a | Pasos 1, 2a, 2b, 2c y 3, con runbook, consulta previa, SQL de vuelta y prueba de migración. Modelos de Prisma. Privacidad y siembra | Sí (5) |
-| A-1b | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 95 escrituras de autor usan a la persona. Suite de aislamiento con dos negocios | No |
+| **A-1a** (hecha en `a-1`, 24/12/2026) | Pasos 1, 2a, 2b, 2c y 3, con runbook, consulta previa, SQL de vuelta y prueba de migración. Modelos de Prisma. Cierre de cuenta y copia de seguridad. Suite de aislamiento entre dos cuentas en las 285 rutas | Sí (5) |
+| A-1b | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 95 escrituras de autor usan a la persona. La suite de aislamiento suma un miembro con dos negocios y otro desactivado | No |
 | A-1c | Paso 4: autor en las 22 tablas y actividad. El panel dice quién lo hizo | Sí (1) |
+
+**Lo que recibe A-1b de A-1a.** La base ya acepta que el autor sea cualquier miembro del negocio de la fila, y rechaza a los demás. La API todavía no: toma como negocio el id del usuario de la sesión y como autor al mismo usuario. A-1b tiene que:
+
+1. Resolver en `auth.middleware.ts` la persona y su negocio activo, y pasar los dos por separado a los servicios.
+2. Cambiar `lockAccountForMoney` para que tome `businesses FOR SHARE` con la misma clave, y el cierre para que siga el orden de la [sección 10](#10-bloqueos-idempotencia-y-concurrencia).
+3. Medir de nuevo la importación de Excel grande ([14.6](#146-a-1a-con-las-migraciones-reales-24122026)).
+
+**Lo que recibe A-1c.** El paso 4 en borrador, probado. Antes de aplicarlo hay que añadirle la inmutabilidad de `business_activity`.
 
 ### A-2: roles, permisos y personas
 
@@ -441,13 +486,13 @@ Cada fase se publica sola y funciona con la otra mitad anterior.
 | A-2a | Permiso declarado en cada endpoint, rechazo por defecto y prueba que los recorre todos con los seis roles. Límite de peticiones por persona | No |
 | A-2b | Ocultar costos y utilidad, con la prueba de valores secretos. Permisos que dependen del contenido: rebaja, fiado, stock y costo | No |
 | A-2c | Paso 5. Invitaciones, miembros, salir, cerrar negocio frente a cerrar cuenta y anonimizar a un exempleado. API con el interruptor apagado | Sí (1) |
-| A-2d | Pantallas: «Personas», aceptar la invitación, selector de negocio, menú según permisos y ajuste de los cinco sensibles. Se enciende primero solo en el negocio del dueño | No |
+| A-2d | Pantallas: «Personas», aceptar la invitación, selector de negocio, menú según permisos y ajuste de los seis sensibles, por rol. Se enciende primero solo en el negocio del dueño | No |
 
 ### A-3: módulos y perfiles
 
 | Fase | Contenido | Migración |
 |---|---|---|
-| A-3a | La API hace cumplir los módulos, con dependencias y vista previa de lo pendiente. Tienda pública incluida | No |
+| A-3a | La API hace cumplir los módulos, con dependencias y lista de pendientes, que impiden apagar (6.1). Tienda pública incluida | No |
 | A-3b | Pantalla de módulos; menú, Inicio y búsqueda según lo encendido | No |
 | A-3c | Perfiles al crear un negocio, segundo negocio y cambio de dueño (punto sin retorno, con su interruptor) | Tal vez: solo si hace falta un dato del perfil |
 
@@ -473,43 +518,21 @@ La más grande y delicada es A-2b, porque toca 45 archivos. Si crece, se parte p
 - Autorización en el momento («pide la clave del dueño para rebajar»).
 - Aprobación de acciones por un segundo miembro.
 
-## 18. Preguntas para el dueño
+## 18. Respuestas del dueño
 
-### P1. ¿El técnico puede entregar y cobrar?
+Dadas el 24/12/2026. Las tres están aplicadas en las secciones 2.1, 5, 6 y el Anexo A.
 
-| Opción | A favor | En contra |
+| Pregunta | Respuesta | Dónde queda |
 |---|---|---|
-| **A. No: repara y marca «Lista»; cobra el vendedor, el administrador o el dueño** (recomendada) | La plata pasa por menos manos y queda claro quién cobró. | En un taller donde el técnico está solo, hay que darle el rol de administrador, que abre mucho más. |
-| B. Sí, siempre | Sirve para el taller de una sola persona al frente. | Todo técnico maneja dinero, aunque el negocio no lo quiera. |
-| C. Un sexto permiso ajustable, apagado por defecto | Cada negocio decide. | Una opción más que explicar. |
-
-Recomiendo **A** para salir. Pasar a C después no cambia la base.
-
-### P2. ¿Los permisos sensibles se ajustan por rol o por persona?
-
-| Opción | A favor | En contra |
-|---|---|---|
-| **A. Por rol: «los vendedores pueden rebajar»** (recomendada) | Una sola tabla, fácil de entender y de revisar. | No se puede confiar más en un vendedor que en otro. |
-| B. Por persona: «Ana puede rebajar, Luis no» | Se ajusta a la confianza en cada uno. | Hay que revisar persona por persona, y es fácil olvidar uno encendido. |
-
-Recomiendo **A**. Con pocos empleados suele bastar. B se puede añadir después sin rehacer nada.
-
-### P3. ¿Se puede apagar un módulo con cosas pendientes?
-
-Por ejemplo, apagar Servicio técnico con equipos en el taller, o Compras con deudas a proveedores.
-
-| Opción | A favor | En contra |
-|---|---|---|
-| A. Sí, con un aviso de lo que queda pendiente | Nunca te frena. | Se puede olvidar un equipo de un cliente que ya no aparece en ninguna pantalla. |
-| **B. No, hasta terminar lo que involucra a otra persona: equipos sin entregar y deudas a proveedores** (recomendada) | Nadie queda sin su equipo ni sin su pago por un ajuste. | Hay que cerrar esos casos antes. |
-
-Recomiendo **B**. Lo demás (borradores, productos, gastos fijos) se apaga con aviso. Lo que te deben los clientes se sigue cobrando siempre, con cualquiera de las dos.
+| P1. ¿El técnico puede entregar y cobrar? | **1b.** Por defecto no. El dueño puede darle el permiso sensible «Cobrar al entregar». | D8; `servicio.cobrar` pasa a ser el sexto permiso sensible |
+| P2. ¿Los permisos sensibles se ajustan por rol o por persona? | **2a.** Por rol. | D9; `business_role_permissions` guarda rol y permiso, sin persona |
+| P3. ¿Se puede apagar un módulo con cosas pendientes? | **3a.** No. La app muestra la lista de pendientes con enlaces para cerrarlos. | D10; tabla de pendientes en 6.1 y 409 `MODULE_HAS_PENDING` |
 
 ## Anexo A. Matriz rol × endpoint
 
 285 endpoints, leídos de la API de `main` el 23/12/2026. Todas las rutas van bajo `/api`, salvo `/`.
-D dueño, A administrador, V vendedor, T técnico, I inventario, C contador. ✓ sí, – no, `P1` según la primera pregunta, · no depende del rol. La nota indica un permiso adicional según el contenido.
-Son los valores por defecto: los cinco sensibles se ajustan, y el cambio arrastra a sus endpoints.
+D dueño, A administrador, V vendedor, T técnico, I inventario, C contador. ✓ sí, – no, · no depende del rol. La nota indica un permiso adicional según el contenido.
+Son los valores por defecto: los seis sensibles se ajustan, y el cambio arrastra a sus endpoints.
 
 ### Públicos y de cuenta (22)
 
@@ -758,10 +781,10 @@ Son los valores por defecto: los cinco sensibles se ajustan, y el cambio arrastr
 | POST `/service-orders/:id/cancel` | `servicio.recibir` | Servicio | ✓ | ✓ | ✓ | ✓ | – | – |  |
 | POST `/service-orders/:id/price` | `servicio.reparar` | Servicio | ✓ | ✓ | – | ✓ | – | – | Bajarlo, `ventas.rebajar` |
 | POST `/service-orders/:id/intake` | `servicio.recibir` | Servicio | ✓ | ✓ | ✓ | ✓ | – | – |  |
-| POST `/service-orders/quick-sale` | `servicio.cobrar` | Servicio | ✓ | ✓ | ✓ | P1 | – | – | Con rebaja, `ventas.rebajar` |
-| POST `/service-orders/:id/deliver` | `servicio.cobrar` | Servicio | ✓ | ✓ | ✓ | P1 | – | – | Con fiado, `fiado.cobrar` y su módulo |
+| POST `/service-orders/quick-sale` | `servicio.cobrar` | Servicio | ✓ | ✓ | ✓ | – | – | – | Con rebaja, `ventas.rebajar` |
+| POST `/service-orders/:id/deliver` | `servicio.cobrar` | Servicio | ✓ | ✓ | ✓ | – | – | – | Con fiado, `fiado.cobrar` y su módulo |
 | POST `/service-orders/:id/device` | `servicio.recibir` | Servicio | ✓ | ✓ | ✓ | ✓ | – | – |  |
-| POST `/service-orders/:id/advances` | `servicio.cobrar` | Servicio | ✓ | ✓ | ✓ | P1 | – | – |  |
+| POST `/service-orders/:id/advances` | `servicio.cobrar` | Servicio | ✓ | ✓ | ✓ | – | – | – |  |
 | POST `/service-orders/:id/advances/:entryId/void` | `ventas.anular` | Servicio | ✓ | ✓ | – | – | – | – |  |
 | POST `/service-orders/:id/notes` | `servicio.recibir` | Servicio | ✓ | ✓ | ✓ | ✓ | – | – |  |
 | GET `/service-orders/:id/part-options` | `servicio.ver` | Servicio | ✓ | ✓ | ✓ | ✓ | – | ✓ |  |

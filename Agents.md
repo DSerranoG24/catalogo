@@ -51,6 +51,18 @@ Este proyecto está en producción.
 - Las pruebas nunca deben usar producción.
 - Toda tabla o columna nueva con datos personales (nombres, teléfonos, correos, direcciones, documentos, notas, motivos escritos por el cliente, proveedores, referencias de pago, IMEI o seriales; por ejemplo, las de F4) debe entrar en la fase de privacidad del cierre de cuenta (`ACCOUNT_PRIVACY_STEPS` en `catalog-api/src/services/privacy-cleanup.ts`), en «Anonimizar cliente» (`customer-privacy.service.ts`) si guarda datos de un cliente, y, si la tabla es inmutable, en `privacy_update_ok` / `privacy_delete_ok` de una migración nueva. Siémbrala en `src/scripts/privacy-fixture.ts` para que `test:s-3-migration-postgres` la compruebe. Detalle: [diagnóstico S-1, 11](docs/s-1-diagnostico.md#11-s-3-limpieza-de-privacidad-al-cerrar-y-anonimizar-cliente-implementada-rama-s-3).
 
+## Propiedad de los datos (desde A-1a)
+
+Los datos son de un **negocio** (`businesses`), no de una persona. Contrato: [business-contract.md](docs/business-contract.md).
+
+- `ownerId` y `userId` en las tablas de datos son el **id del negocio** y apuntan a `businesses`. El negocio propio de cada cuenta tiene el mismo id que su usuario, por eso las columnas conservan el nombre. En código nuevo llámalo `businessId`.
+- Una tabla nueva con datos lleva su columna de negocio con FK a `businesses`, nunca a `users`. Entre tablas del mismo negocio, la FK es compuesta e incluye esa columna.
+- El autor de un cambio lleva una FK **compuesta** (negocio, persona) a `business_members ("businessId", "userId")`. Sale de la sesión, nunca del cuerpo de la petición.
+- Un miembro **nunca se borra ni se mueve**: se desactiva. Un negocio no se borra ni se reabre, y abierto siempre tiene un dueño activo. Lo hace cumplir la base (`BUSINESS_MEMBER_IMMUTABLE`, `BUSINESS_IMMUTABLE`, `LAST_OWNER`).
+- Solo apuntan a `users` las cosas de la propia persona: `account_action_tokens`, `account_closure_jobs`, `business_members` y el autor de `inventory_movements`, que valida el trigger `inventory_movement_audit`.
+- Todo endpoint privado nuevo entra en `src/scripts/business-isolation-cases.ts`. `test:business-isolation-postgres` falla si una ruta no está declarada.
+- Hasta A-1b la API trata a la persona y a su negocio como el mismo id. No supongas esa igualdad en código nuevo.
+
 ## Orden de bloqueo (dinero y existencias)
 
 Toda operación nueva o modificada que mueva dinero o existencias (ventas, pagos, abonos, saldos a favor, gastos, movimientos y lotes de inventario, conversión de pedidos) sigue este orden dentro de **una sola transacción**:
@@ -61,7 +73,7 @@ Toda operación nueva o modificada que mueva dinero o existencias (ventas, pagos
 4. Filas `FOR UPDATE`, por tipo y después por `id`: pedido → cliente → venta o deuda inicial → reclamo de garantía (`warranty_claims`, desde I-6) → orden de servicio (`service_orders`, desde F4-1) → proveedor (`suppliers`, desde F2c-1) → compra (`purchases`) → deuda inicial con un proveedor (`supplier_opening_debts`) → devolución al proveedor (`supplier_returns`, desde F2c-7) → filas de gastos → lote → artículos de inventario → unidades con IMEI (`inventory_units`, desde I-5a).
 
 Reglas:
-- El cierre de cuenta toma `accountClosureMoneyLock` y después pedidos → catálogos → `users` `FOR UPDATE`. No muevas `users` al principio del cierre: el trigger `guard_closed_catalog_write` toma `users` después del pedido o del catálogo.
+- El cierre de cuenta toma `accountClosureMoneyLock` y después pedidos → catálogos → `users` `FOR UPDATE` → `businesses` (desde A-1a, el trigger `user_closes_business` cierra el negocio). **Siempre `users` antes que `businesses`:** `guard_closed_catalog_write` los toma en ese orden. No muevas `users` al principio del cierre: el trigger `guard_closed_catalog_write` toma `users` después del pedido o del catálogo.
 - No crees bloqueos de asesoría nuevos para dinero o existencias (como el antiguo `expenses-v1`): usa el de la cuenta.
 - No bloquees un pedido, un catálogo ni otra fila antes del paso 1 en una operación de dinero o existencias.
 - Las lecturas no toman este bloqueo.
