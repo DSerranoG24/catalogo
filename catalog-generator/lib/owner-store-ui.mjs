@@ -17,7 +17,8 @@ const PROFILE = ["description", "logoUrl", "nit", "quotationTerms", "whatsappPho
 
 function parseStoreRow(raw) {
   if (!object(raw) || ![raw.id, raw.publicId, raw.name, raw.slug, raw.template].every(text) || !PROFILE.every(key => optional(raw[key])) || typeof raw.published !== "boolean" || !Array.isArray(raw.missing)) invalid("la tienda");
-  return { ...raw, missing: raw.missing.filter(code => code === "NAME" || code === "WHATSAPP") };
+  // M-1: `template` is the one an older panel can show; the store has the design with its own brand.
+  return { ...raw, ...(raw.designTemplate === "TECNOLOGICA" ? { template: "TECNOLOGICA" } : {}), missing: raw.missing.filter(code => code === "NAME" || code === "WHATSAPP") };
 }
 /** GET /store → the only store of the account, or null. */
 export function parseOwnerStore(value) {
@@ -93,6 +94,10 @@ const ERRORS = {
   FEATURED_LIMIT: { title: "Ya tienes 5 destacados", detail: "Quita uno para destacar otro.", action: "reload" },
   FEATURED_NOT_ALLOWED: { title: "Ese producto no se puede destacar", detail: "Los servicios y los productos archivados no salen en la tienda.", action: "reload" },
   INVALID_STORE_INPUT: { title: "Revisa los datos", detail: "Algún campo no es válido.", action: null },
+  INVALID_BRAND: { title: "Revisa los campos marcados", detail: "Algún texto o color no es válido.", action: null },
+  BRAND_COLOR_CONTRAST: { title: "Uno de los colores no se leería bien", detail: "Usa el que te sugerimos o elige otro.", action: null },
+  BRAND_TARGET_INVALID: { title: "Un botón o la imagen ya no existe", detail: "Elige otra categoría u otra imagen.", action: null },
+  BRAND_VERSION_CONFLICT: { title: "La apariencia cambió en otra parte", detail: "Recarga para ver la actual. Lo que escribiste aquí se pierde.", action: "reload" },
   STORE_UNAVAILABLE: { title: "El servidor no pudo completar la acción", detail: "Reintenta: se enviará la misma operación y no se duplicará.", action: "retry" },
   // This screen can arrive before its API during a deployment.
   ROUTE_NOT_FOUND: { title: "Esta pantalla se está publicando", detail: "Inténtalo de nuevo en unos minutos.", action: "reload" },

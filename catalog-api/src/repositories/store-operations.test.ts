@@ -95,7 +95,7 @@ test("the rule of the receipts: flat, numbers and booleans, identifiers only und
   for (const ok of [{ storeId }, { published: true }, { productId, featured: false, count: 3 }, { version: 2 }, { products: 1, photos: 0, files: 5 }, {}]) assert.doesNotThrow(() => assertStoreReceipt(ok));
   for (const bad of [{ name: "Tienda" }, { storeId: "Mi Tienda" }, { storeId: "a".repeat(65) }, { whatsappPhone: "+573001234567" }, { store: { id: storeId } }, { categories: [] },
     { count: Number.NaN }, { published: null }, [], null, "texto"]) assert.throws(() => assertStoreReceipt(bad), /STORE_RECEIPT_NOT_ALLOWED/, JSON.stringify(bad));
-  assert.deepEqual(STORE_OPERATION_KINDS, ["CATALOG_DELETE", "STORE_CREATE", "STORE_PUBLICATION", "STORE_FEATURED", "STORE_CATEGORIES", "BUSINESS_PROFILE", "BUSINESS_LOGO"]);
+  assert.deepEqual(STORE_OPERATION_KINDS, ["CATALOG_DELETE", "STORE_CREATE", "STORE_PUBLICATION", "STORE_FEATURED", "STORE_CATEGORIES", "STORE_BRAND", "BUSINESS_PROFILE", "BUSINESS_LOGO"]);
 });
 
 test("«Mi negocio»: the receipt keeps the version; repeating answers the same and writes nothing", async () => {

@@ -8,6 +8,7 @@ import { PublicCatalog, PublicProduct, rememberPublicCatalogTemplate } from "@/l
 import FloatingWhatsAppButton from "@/components/public/FloatingWhatsAppButton";
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
+import brandStyles from "./brand-pages.module.css";
 import { CATALOG_CART, VARIANT_CART, parsePublicCart, serializePublicCart, setPublicCartQuantity } from "@/lib/public-cart.mjs";
 import { cartAvailabilityText } from "@/lib/public-cart-quote.mjs";
 import { MANY_VARIANTS } from "@/lib/public-search";
@@ -74,7 +75,8 @@ export default function PublicProductDetailPage({
 
   const image = shown.images[selectedImage];
   const isOnSale = shown.regularPrice !== null && shown.discountPercent !== null;
-  const isTech = catalog.template === "TECH" || catalog.template === "GRID";
+  const isTech = catalog.template === "TECH" || catalog.template === "GRID" || catalog.template === "TECNOLOGICA";
+  const isBrand = catalog.template === "TECNOLOGICA";
   const isBeauty = catalog.template === "BEAUTY" || catalog.template === "BOUTIQUE" || catalog.template === "GLAMOUR";
   const isFashion = catalog.template === "FASHION" || catalog.template === "EDITORIAL";
   const surface = isTech ? "bg-[var(--catalog-background,#081421)]" : isBeauty ? "bg-[var(--catalog-background,#fff8f6)]" : isFashion ? "bg-[var(--catalog-background,#f7f2ec)]" : "bg-[var(--catalog-background,#f4f3eb)]";
@@ -88,7 +90,7 @@ export default function PublicProductDetailPage({
   const mutedText = isTech ? "text-[var(--catalog-text-muted,#a9bccd)]" : isBeauty ? "text-[var(--catalog-text-muted,#896879)]" : "text-[var(--catalog-text-muted,#766b64)]";
 
   return (
-    <main style={themeStyle} data-catalog-themed={themeStyle ? "true" : undefined} className={`${themeStyles.root} min-h-screen ${surface} ${foreground}`}>
+    <main style={themeStyle} data-catalog-themed={themeStyle ? "true" : undefined} className={`${themeStyles.root} ${isBrand ? brandStyles.page : ""} min-h-screen ${surface} ${foreground}`}>
       <div className="mx-auto max-w-7xl px-5 pb-16 pt-6 sm:px-8 sm:pt-9">
         <Link href={`/c/${encodeURIComponent(publicId)}#productos`} className={`inline-flex min-h-10 items-center gap-2 text-sm font-semibold transition ${isTech ? "text-[var(--catalog-text-muted,#a9bccd)] hover:text-[var(--catalog-primary,#56e0c0)]" : "text-[var(--catalog-text-muted,#41574b)] hover:text-[var(--catalog-primary,#bd4d36)]"}`}>
           <span aria-hidden="true">←</span> Volver a {catalog.name}
@@ -99,7 +101,7 @@ export default function PublicProductDetailPage({
 
         <section className="grid gap-8 pb-8 pt-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)] lg:gap-14 lg:pt-10">
           <div className="min-w-0">
-            <div className={`relative aspect-[4/3] overflow-hidden border border-[var(--catalog-border-subtle-alpha-5,color-mix(in_oklab,var(--color-black)_5%,transparent))] ${isTech ? "bg-[var(--catalog-soft,#182c3c)]" : isBeauty ? "bg-[var(--catalog-soft,#f5dfe6)]" : isFashion ? "bg-[var(--catalog-soft,#e9ddd2)]" : "bg-[var(--catalog-soft,#e8e9dc)]"}`}>
+            <div className={`${isBrand ? brandStyles.photo : ""} relative aspect-[4/3] overflow-hidden border border-[var(--catalog-border-subtle-alpha-5,color-mix(in_oklab,var(--color-black)_5%,transparent))] ${isTech ? "bg-[var(--catalog-soft,#182c3c)]" : isBeauty ? "bg-[var(--catalog-soft,#f5dfe6)]" : isFashion ? "bg-[var(--catalog-soft,#e9ddd2)]" : "bg-[var(--catalog-soft,#e8e9dc)]"}`}>
               {image ? (
                 <Image src={image.url} alt={image.alt || productName} fill unoptimized sizes="(max-width: 1024px) 100vw, 60vw" className="object-cover" priority />
               ) : (

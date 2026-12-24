@@ -56,7 +56,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, cl
     await poll(() => evaluate(`document.querySelectorAll('${group} input').length===9&&!document.querySelector('${group} input[value=""]').disabled`));
     await evaluate("window.__paletteForm=document.querySelector('form');true");
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"), width + " fits");
-    for (const [index, id] of [[1, "FASHION"], [2, "BEAUTY"], [3, "GLAMOUR"], [0, "TECH"]]) {
+    for (const [index, id] of [[2, "FASHION"], [3, "BEAUTY"], [4, "GLAMOUR"], [1, "TECH"]]) {
       await template(index);
       const compatible = id === "TECH" ? values.slice(6) : values;
       for (const preset of compatible) { await choose(preset); await save(id, preset); }
@@ -87,9 +87,9 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, cl
     }
 
     // Preserve a persisted palette, then reject an incompatible template draft.
-    await template(1); await choose("forest"); await save("FASHION", "forest");
+    await template(2); await choose("forest"); await save("FASHION", "forest");
     await chooseLayout("sidebar");
-    await template(0);
+    await template(1);
     assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("forest"))}).checked&&document.querySelector(${JSON.stringify(input("forest"))}).disabled&&document.querySelector('form button[type=submit]').disabled&&document.getElementById('catalog-palette-warning').textContent.includes('Tu selección se conserva')`));
     const count = saves.length;
     await evaluate("document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
@@ -103,7 +103,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, cl
     await clickText("Restablecer colores");
     assert.ok(await evaluate(`document.querySelector(${JSON.stringify(input("night-mint"))}).checked&&window.__paletteForm===document.querySelector('form')&&document.querySelector('${layoutInput("")}').checked`), "Reset keeps persisted palette and unrelated draft");
 
-    await template(1); await choose(null);
+    await template(2); await choose(null);
     await evaluate(`document.querySelector(${JSON.stringify(input(null))}).focus()`);
     await key("ArrowRight");
     await poll(() => evaluate(`document.querySelector(${JSON.stringify(input("forest"))}).checked`));

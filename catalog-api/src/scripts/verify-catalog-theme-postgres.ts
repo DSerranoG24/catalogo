@@ -119,10 +119,10 @@ async function main() {
   const { generateToken } = await import("../utils/jwt.js");
   const { updateCatalogController } = await import("../controllers/catalog.controller.js");
   const { makePublicStoreController } = await import("../controllers/public-store.controller.js");
-  const { findStoreCatalog, findStoreReferences, findStoreReference, quoteVariantCart } = await import("../repositories/public-store.repository.js");
+  const { findDesignData, findStoreCatalog, findStoreReferences, findStoreReference, quoteVariantCart } = await import("../repositories/public-store.repository.js");
   const { bogotaToday } = await import("../services/expense-dates.js");
   // C-8: the public store reads the inventory. Nothing to sign: these catalogs have no logo or references.
-  const store = makePublicStoreController({ catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart,
+  const store = makePublicStoreController({ catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart, design: findDesignData,
     signAll: async () => new Map<string, string>(), signThumbnails: async () => new Map<string, string>(), today: bogotaToday });
   const app = express(); app.use(express.json());
   app.get("/api/public/catalogs/:publicId", store.store);

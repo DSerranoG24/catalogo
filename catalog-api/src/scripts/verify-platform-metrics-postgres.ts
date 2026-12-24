@@ -111,7 +111,8 @@ async function main() {
   assert.equal(Number(columns[0]?.n), 0);
   stage = "PRE_MIGRATION_FIXTURES";
   const owner = await db.user.create({ data: { email: `${prefix}legacy@example.invalid`, role: "ADMIN" }, select: { id: true } });
-  const catalog = await db.catalog.create({ data: { userId: owner.id, name: "Fixture", slug: prefix }, select: { id: true } });
+  // In SQL: here the table does not have yet the columns that Prisma writes (M-1).
+  const [catalog] = await db.$queryRaw<[{ id: string }]>`INSERT INTO catalogs (id, "userId", name, slug, "publicId", "updatedAt") VALUES (gen_random_uuid()::text, ${owner.id}, 'Fixture', ${prefix}, gen_random_uuid()::text, now()) RETURNING id`;
   const oldOrders = [];
   for (const status of ["PENDING", "CONFIRMED", "CANCELLED"] as const) oldOrders.push(await db.order.create({ data: { catalogId: catalog.id, customerName: "PRIVATE_CANARY", customerPhone: "PRIVATE_PHONE", total: 100, status }, select: { id: true } }));
   passed(stage);

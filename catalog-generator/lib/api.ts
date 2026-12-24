@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { StoredCatalogTemplate } from "@/lib/catalogTemplates";
+import type { PublicDesign } from "./store-brand.mjs";
 
 export type Session = {
   user: {
@@ -143,6 +144,8 @@ export type PublicCatalog = Pick<
   | "themePreset"
   | "layoutPreset"
 > & {
+  /** M-1: the store with its own brand; then `template` is «TECNOLOGICA». */
+  design?: PublicDesign;
   /** C-4: the store read from the inventory. Without it, the products of the catalog. */
   source?: "INVENTORY";
   categories: Category[];

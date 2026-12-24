@@ -464,3 +464,19 @@ pantalla real. La migración nullable de 2A sigue sin aplicar y no hay variables
 nuevas. Orden coordinado: migración → API → frontend, con verificación de sesión,
 guardado y catálogo público. Rollback de aplicación: conservar la columna
 nullable y sus elecciones; no hace falta eliminarla.
+
+## M-1: «Tecnológica» y los colores propios
+
+Desde M-1 (rama `m-1`, 23/12/2026) hay una quinta plantilla, `TECNOLOGICA`, distinta de TECH. No usa `themePreset`: sus colores los elige el dueño.
+Contrato completo: [catálogo, 13](../../docs/catalog-contract.md#13-m-1-tienda-con-marca-propia-y-plantilla-tecnológica).
+
+- **Datos.** La API pública responde `template: "GRID"` y además `design`. `lib/public-store.ts` lo convierte en `template: "TECNOLOGICA"`; con un `design`
+  que no entiende, la tienda se ve con la plantilla de respaldo.
+- **Tonos.** `brandPalette()` (`lib/store-brand.mjs`) los deriva de la marca, el resalte y el fondo. Con `#2F6BFF`, `#C8FF2E` y fondo oscuro son los de la
+  maqueta. `TecnologicaTemplate.tsx` los recibe como variables `--b-*`.
+- **Ficha y carrito.** Usan las variables `--catalog-*` de siempre: `catalogTheme(catalog)` (`lib/catalog-theme.ts`) elige entre la paleta y la marca. El color
+  principal es el resalte en fondo oscuro y la marca en fondo claro. La letra, los bordes redondos y la foto completa están en
+  `brand-pages.module.css`, que solo se aplica con esta plantilla.
+- **Las 8 paletas son atajos** en el editor de la marca (`BRAND_SHORTCUTS`, en `lib/store-brand-editor.mjs`, que la tienda no descarga): llenan los tres colores y se pueden seguir cambiando.
+- **Las otras plantillas no cambian**: mismos IDs, paletas y colores. `verify-catalog-theme.mjs` lo comprueba.
+- La plantilla se descarga aparte (`next/dynamic`): una tienda con otra plantilla no la carga.

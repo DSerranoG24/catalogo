@@ -10,7 +10,7 @@ Module._extensions[".ts"] = (module, filename) => module._compile(ts.transpileMo
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, filename);
 try {
-  const { resolveCatalogTheme } = require("../lib/catalog-theme.ts");
+  const { catalogTheme, resolveBrandTheme, resolveCatalogTheme } = require("../lib/catalog-theme.ts");
   const { isCatalogThemeCompatible } = require("../lib/catalog-theme-choice.ts");
   const templates = ["TECH", "FASHION", "BEAUTY", "GLAMOUR", "EDITORIAL", "GRID", "BOUTIQUE"];
   const presets = ["forest", "ocean", "terracotta", "rose", "violet", "graphite", "night-mint", "night-amber"];
@@ -43,6 +43,19 @@ try {
       assert.equal(theme["--cart-accent"], get("primary"));
       combinations++;
     }
+  }
+  // M-1: the page of a product and the cart of a store with its own brand, whatever its colours.
+  const { colorProblems } = await import("../lib/store-brand.mjs"), { BRAND_SHORTCUTS } = await import("../lib/store-brand-editor.mjs");
+  const custom = ["#E11D48", "#FACC15", "#22C55E", "#FF00FF", "#00FF00", "#0A0F1E", "#FFFFFF"].flatMap(brand => ["DARK", "LIGHT"].map(background => { const colors = { brand, accent: brand, background }; return { ...colors, ...Object.fromEntries(colorProblems(colors).map(row => [row.field, row.suggestion])) }; }));
+  for (const colors of [...BRAND_SHORTCUTS, ...custom]) {
+    const theme = resolveBrandTheme(colors), get = role => theme[`--catalog-${role}`], about = JSON.stringify(colors);
+    for (const surface of ["background", "surface", "soft"]) {
+      for (const text of ["text", "text-muted", "primary", "accent", "danger"]) assert.ok(ratio(get(text), get(surface)) >= 4.5, `${about}: ${text}/${surface} ${ratio(get(text), get(surface))}`);
+      assert.ok(ratio(get("border"), get(surface)) >= 3, `${about}: border/${surface}`);
+    }
+    for (const role of ["primary", "primary-hover"]) assert.ok(ratio(get("on-primary"), get(role)) >= 4.5, `${about}: action ${role}`);
+    assert.deepEqual(Object.keys(theme).sort(), Object.keys(resolveCatalogTheme("FASHION", "forest")).sort(), "the same variables as a palette");
+    assert.deepEqual(catalogTheme({ template: "TECNOLOGICA", themePreset: null, design: { colors } }), theme);
   }
   for (const [legacy, current] of [["GRID", "TECH"], ["EDITORIAL", "FASHION"], ["BOUTIQUE", "BEAUTY"]]) {
     for (const preset of presets) assert.deepEqual(resolveCatalogTheme(legacy, preset), resolveCatalogTheme(current, preset));

@@ -1,0 +1,6 @@
+/* M-1: the page of a product and the cart, in a store with its own brand. Their classes are shared with the other templates and stay as they are. */
+.page :global(.font-serif) { font-family: inherit; font-weight: 800; letter-spacing: -.03em; }
+.page button:not(:global(.fixed)), .page a:global(.border) { border-radius: 14px; }
+.photo { border-radius: 22px; background: #fff; }
+.photo img { object-fit: contain; }
+.photo > span:last-child { border-radius: 9px; }

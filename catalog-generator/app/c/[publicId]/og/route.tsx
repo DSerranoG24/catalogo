@@ -1,45 +1,28 @@
 import { ImageResponse } from "next/og";
 import { readPublicCatalog, readPublicProduct } from "@/lib/public-catalog.server";
-import { sharedImageUrl } from "@/lib/shared-image-source.mjs";
+import { dataUrl, downloadImage, resizeImage } from "@/lib/shared-image.server";
+import { brandPalette, type PublicDesign } from "@/lib/store-brand.mjs";
+import type { PublicCatalog } from "@/lib/api";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store, max-age=0", "X-Content-Type-Options": "nosniff" };
-const MAX_BYTES = 5 * 1024 * 1024;
 
-function imageMime(bytes: Uint8Array): string | null {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
-  if ([137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v)) return "image/png";
-  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.slice(start,end));
-  if (ascii(0,4) === "RIFF" && ascii(8,12) === "WEBP") return "image/webp";
-  if (["GIF87a", "GIF89a"].includes(ascii(0,6))) return "image/gif";
-  return null;
-}
-async function downloadImage(source: string) {
-  const url = sharedImageUrl(source);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetch(url, { signal: controller.signal, cache: "no-store", redirect: "error", credentials: "omit" });
-    if (!response.ok || !response.body) throw new Error("Image unavailable");
-    if (Number(response.headers.get("content-length")) > MAX_BYTES) { await response.body.cancel(); throw new Error("Image too large"); }
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > MAX_BYTES) throw new Error("Image too large");
-        chunks.push(value);
-      }
-    } finally { await reader.cancel(); }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-    const mime = imageMime(bytes);
-    if (!mime) throw new Error("Unsupported image");
-    return new Response(bytes, { headers: { ...headers, "Content-Type": mime } });
-  } finally { clearTimeout(timer); }
+/** M-1: the card of a store with its own brand: its name, its cover and its colours. */
+async function brandCard(catalog: PublicCatalog, design: PublicDesign) {
+  const read = async (source: string | null | undefined, width: number, height: number, fit: "contain" | "cover") => { if (!source) return null; try { return dataUrl(await resizeImage(await downloadImage(source), width, height, fit)); } catch { return null; } };
+  const [logo, photo] = await Promise.all([read(catalog.logoUrl, 96, 96, "contain"), read(design.cover?.imageUrl, 1200, 630, "cover")]);
+  const p = brandPalette(design.colors), name = design.identity.name ?? catalog.name, title = design.cover?.title ?? design.identity.slogan ?? catalog.name, text = design.cover?.subtitle ?? catalog.description;
+  return new ImageResponse(<div style={{ display: "flex", position: "relative", width: "100%", height: "100%", color: "#E8ECF7", background: "#0E1630", backgroundImage: `radial-gradient(circle at 100% 0%, ${p.coverTop} 0%, ${p.coverMid} 35%, #0E1630 75%)` }}>
+    {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- It is drawn into a picture, not a page. */}
+    {photo && <img src={photo} width={1200} height={630} style={{ position: "absolute", top: 0, left: 0 }} />}
+    <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", width: "100%", height: "100%", padding: 72, ...(photo ? { backgroundImage: "linear-gradient(90deg, rgba(14,22,48,0.95) 0%, rgba(14,22,48,0.86) 60%, rgba(14,22,48,0.25) 100%)" } : {}) }}>
+      <div style={{ display: "flex", alignItems: "center", fontSize: 44 }}>
+        {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- The same. */}
+        {logo && <img src={logo} width={96} height={96} style={{ marginRight: 24 }} />}{name}</div>
+      <div style={{ display: "flex", flexDirection: "column", width: 860 }}>
+        <div style={{ display: "flex", fontSize: 76, lineHeight: 1.05 }}>{title}</div>
+        {design.cover?.highlight && <div style={{ display: "flex", fontSize: 76, lineHeight: 1.05, color: p.accentText }}>{design.cover.highlight}</div>}
+        {text && <div style={{ display: "flex", marginTop: 24, fontSize: 30, lineHeight: 1.4, color: "#C5D2F5" }}>{text.slice(0, 160)}</div>}
+      </div></div></div>, { width: 1200, height: 630 });
 }
 export async function GET(request: Request, { params }: { params: Promise<{ publicId: string }> }) {
   try {
@@ -49,8 +32,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ publ
     const catalog = slug === null ? await readPublicCatalog(publicId) : page?.catalog, product = page?.product;
     if (!catalog) return new Response(null, { status: 404, headers });
     const source = product ? product.images[0]?.url ?? catalog.logoUrl : catalog.logoUrl;
+    if (catalog.design && !product) {
+      try { return new Response(await (await brandCard(catalog, catalog.design)).arrayBuffer(), { headers: { ...headers, "Content-Type": "image/png" } }); }
+      catch { /* The card of any store is still there. */ }
+    }
     if (source) {
-      try { return await downloadImage(source); }
+      try { const { bytes, mime } = await downloadImage(source); return new Response(bytes, { headers: { ...headers, "Content-Type": mime } }); }
       catch { /* A broken logo must not prevent a generated sharing card. */ }
     }
     const generated = new ImageResponse(

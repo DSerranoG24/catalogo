@@ -30,6 +30,7 @@ export default function CatalogPaletteSelector({ template, value, persistedValue
   const original = catalogTemplateOptions.find(option => option.id === templateId) ?? catalogTemplateOptions[0];
   // Null emits no overrides; these chips describe the existing design itself.
   const defaultColors = {
+    TECNOLOGICA: ["#070B18", "#111A36", "#2F6BFF", "#C8FF2E"],
     TECH: ["#081421", "#101e2d", "#56e0c0", "#79f0d0"],
     FASHION: ["#f7f2ec", "#fffdfa", "#322c29", "#9a554b"],
     BEAUTY: ["#fff8f6", "#fffaf9", "#b55271", "#a04e6e"],

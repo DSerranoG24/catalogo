@@ -6,6 +6,8 @@ import uiStyles from "@/components/ui/ui.module.css";
 import { FormEvent, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { apiRequest, Catalog } from "@/lib/api";
+import BrandEditor from "@/components/store/BrandEditor";
+import type { OwnerStore } from "@/lib/owner-store-ui.mjs";
 import type { Design } from "@/components/store/StorePreview";
 import { TemplatePreview } from "@/components/store/TemplatePreview";
 import { catalogTemplateOptions } from "@/lib/catalogTemplates";
@@ -26,8 +28,9 @@ function initialTemplate(value: Template): Template {
 }
 
 /** Design of the store, with «Guardar cambios». `chosen`: a template picked in the preview; `onDesign`: what is chosen here and not saved yet. */
-export default function CatalogSettings({ catalog, chosen, onDesign, onUpdated }: {
-  catalog: Catalog;
+export default function CatalogSettings({ catalog, shown, chosen, onDesign, onUpdated }: {
+  catalog: OwnerStore;
+  shown: boolean;
   chosen: { template: Template } | null;
   onDesign: (design: Design | null) => void;
   onUpdated: (patch: Partial<Catalog>) => void;
@@ -43,9 +46,12 @@ export default function CatalogSettings({ catalog, chosen, onDesign, onUpdated }
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const savedTemplate = initialTemplate(catalog.template), savedLayout = normalizeCatalogLayout(catalog.layoutPreset), savedTheme = catalog.themePreset ?? null;
+  // M-1: «Tecnológica» has its own editor, with its own «Guardar». Once opened it stays: what was written survives a look at another template.
+  const branded = template === "TECNOLOGICA", [brandOpened, setBrandOpened] = useState(branded);
+  if (branded && !brandOpened) setBrandOpened(true);
   useEffect(() => {
-    onDesign(template === savedTemplate && layoutPreset === savedLayout && themePreset === savedTheme ? null : { template, themePreset, layoutPreset });
-  }, [template, layoutPreset, themePreset, savedTemplate, savedLayout, savedTheme, onDesign]);
+    if (!branded) onDesign(template === savedTemplate && layoutPreset === savedLayout && themePreset === savedTheme ? null : { template, themePreset, layoutPreset });
+  }, [template, layoutPreset, themePreset, savedTemplate, savedLayout, savedTheme, branded, onDesign]);
 
   function focusPaletteSelector(preset?: string) {
     const fieldset = document.getElementById("catalog-palette-title")?.closest("fieldset");
@@ -79,7 +85,8 @@ export default function CatalogSettings({ catalog, chosen, onDesign, onUpdated }
   }
 
   return (
-      <form onSubmit={saveSettings} aria-label="Diseño de la tienda" className="min-w-0 space-y-7 rounded-3xl bg-white p-4 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] sm:p-6">
+    <div className="space-y-5">
+      <form onSubmit={saveSettings} aria-label="Plantilla de la tienda" className="min-w-0 space-y-7 rounded-3xl bg-white p-4 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] sm:p-6">
         <div>
           <h2 className="text-lg font-bold text-[var(--vy-text)]">Elige cómo se ve tu tienda</h2>
           <p className="mt-1 text-sm leading-6 text-[var(--vy-text-muted)]">La vista previa muestra los cambios antes de guardarlos.</p>
@@ -111,7 +118,7 @@ export default function CatalogSettings({ catalog, chosen, onDesign, onUpdated }
           ))}
         </div>
 
-        <CatalogPaletteSelector template={template} value={themePreset} persistedValue={persistedThemePreset} onChange={setThemePreset} disabled={saving} />
+        {!branded && <><CatalogPaletteSelector template={template} value={themePreset} persistedValue={persistedThemePreset} onChange={setThemePreset} disabled={saving} />
 
         {catalog.logoUrl && <CatalogLogoPaletteSuggestion logoUrl={catalog.logoUrl} template={template} value={themePreset} persistedValue={persistedThemePreset} disabled={saving} onUse={preset => {
           setThemePreset(preset);
@@ -124,7 +131,9 @@ export default function CatalogSettings({ catalog, chosen, onDesign, onUpdated }
         {message && <p role="status" className="text-sm text-[#067647]">{message}</p>}
         <Button variant="primary" size="lg" type="submit" disabled={saving || !themeCompatible} >
           {saving ? "Guardando..." : "Guardar cambios"}
-        </Button>
+        </Button></>}
       </form>
+      {(branded || brandOpened) && <BrandEditor store={catalog} hidden={!branded || !shown} onDesign={onDesign} onSaved={() => { setThemePreset(null); setPersistedThemePreset(null); onUpdated({ template: "TECNOLOGICA", themePreset: null }); }} />}
+    </div>
   );
 }

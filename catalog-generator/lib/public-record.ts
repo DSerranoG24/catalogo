@@ -10,7 +10,7 @@ export function isPublicBusiness(v: unknown): v is Omit<PublicCatalog, "banners"
   return publicRecord(v) && [v.publicId, v.name, v.slug].every(text)
     && [v.description, v.logoUrl, v.whatsappPhone, v.whatsappMessage, v.phone, v.address,
       v.businessHours, v.instagramUrl, v.facebookUrl, v.tiktokUrl, v.email, v.mapUrl].every(optionalText)
-    && ["TECH", "FASHION", "BEAUTY", "GLAMOUR", "EDITORIAL", "GRID", "BOUTIQUE"].includes(String(v.template))
+    && ["TECNOLOGICA", "TECH", "FASHION", "BEAUTY", "GLAMOUR", "EDITORIAL", "GRID", "BOUTIQUE"].includes(String(v.template))
     && (v.themePreset === undefined || optionalText(v.themePreset));
 }
 

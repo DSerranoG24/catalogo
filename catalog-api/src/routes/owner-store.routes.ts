@@ -5,6 +5,8 @@ import { authenticate } from "../middlewares/auth.middleware";
 import { InventoryV2Error } from "../repositories/inventory-v2.repository";
 import { makeOwnerStoreRepository, MAX_FEATURED, type OwnerStoreRepository } from "../repositories/owner-store.repository";
 import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storeLinkQuerySchema, storeProductsQuerySchema, storePublicationSchema } from "../schemas/owner-store.schema";
+import { saveBrandSchema } from "../schemas/store-brand.schema";
+import { coverImages } from "../services/store-brand";
 import { incompleteMessage, type StoreMissing } from "../services/owner-store";
 import { storePage, storePaths, type SignedUrl } from "../services/public-store";
 import { createThumbnailSignedUrls } from "../services/storage.service";
@@ -20,10 +22,18 @@ export const OWNER_STORE_ERRORS: Record<string, [number, string]> = {
   STORE_INCOMPLETE: [409, "A la tienda le faltan datos para publicarla."],
   FEATURED_LIMIT: [409, `Puedes destacar hasta ${MAX_FEATURED} productos. Quita uno para destacar otro.`],
   FEATURED_NOT_ALLOWED: [409, "Los servicios y los productos archivados no salen en la tienda, así que no se pueden destacar."],
+  INVALID_BRAND: [400, "Revisa los campos marcados."],
+  BRAND_COLOR_CONTRAST: [400, "Uno de los colores no se leería bien. Usa el que te sugerimos o elige otro."],
+  BRAND_TARGET_INVALID: [400, "Revisa los campos marcados."],
+  BRAND_VERSION_CONFLICT: [409, "La apariencia cambió en otra parte. Recarga para ver la actual."],
   PRODUCT_NOT_FOUND: INVENTORY_V2_ERRORS.PRODUCT_NOT_FOUND!,
   CATEGORY_LIST_CHANGED: INVENTORY_V2_ERRORS.CATEGORY_LIST_CHANGED!,
   IDEMPOTENCY_CONFLICT: INVENTORY_V2_ERRORS.IDEMPOTENCY_CONFLICT!,
 };
+
+/** What a field of the brand accepts, for the person who writes it. */
+const brandFieldMessage = (path: string) => /^colors\.(brand|accent)$/.test(path) ? "Escribe el color como #2F6BFF." : /categoryId$/.test(path) ? "Elige la categoría a la que lleva el botón."
+  : /(title|name|text|message|slogan|highlight|subtitle|detail)$/.test(path) ? "Escribe un texto más corto y sin saltos de línea; no lo dejes vacío si es obligatorio." : "Este valor no es válido.";
 
 type Signer = (paths: string[]) => Promise<Map<string, string>>;
 
@@ -68,8 +78,16 @@ export function makeOwnerStoreRouter(repository: OwnerStoreRepository = makeOwne
   router.get("/categories", route(owner => repository.categories(owner)));
   router.put("/categories", route((owner, req) => repository.setCategories(owner, storeCategoriesSchema.parse(req.body))));
   router.get("/preview", route(async owner => {
-    const { catalog, references, day } = await repository.preview(owner);
-    return { catalog: storePage(catalog, references, day, await signed(storePaths(catalog, references))) };
+    const { catalog, references, day, data } = await repository.preview(owner), url = await signed(storePaths(catalog, references));
+    // M-1: what the editor of Apariencia needs to show the brand while it is written, also the sections that are off.
+    return { catalog: storePage(catalog, references, day, url, data), designData: { ...data, images: coverImages(catalog, url) } };
+  }));
+  router.get("/brand", route(owner => repository.brand(owner)));
+  router.put("/brand", route((owner, req) => {
+    const parsed = saveBrandSchema.safeParse(req.body);
+    if (parsed.success) return repository.setBrand(owner, parsed.data);
+    const fields = Object.fromEntries(parsed.error.issues.filter(issue => issue.path[0] === "brand").map(issue => { const path = issue.path.slice(1).join("."); return [path, brandFieldMessage(path)]; }));
+    throw new InventoryV2Error("INVALID_BRAND", { fields });
   }));
   return router;
 }

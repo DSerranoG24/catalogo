@@ -5,7 +5,8 @@ import { bogotaToday } from "../services/expense-dates";
 import { resolveVariantCart, storeCatalogSelect, storeReferenceSelect, storeVariantSelect, type StoreReferenceWithVariants, type VariantCartItem } from "../services/public-store";
 import { datosDelNegocio, withBusiness } from "./business-profile.repository";
 import { visibleReferenceWhere } from "../services/store-eligibility";
-import { compatibleModelsFor } from "./item-compatibilities.repository";
+import { compatibleModelsFor, modelsInUse } from "./item-compatibilities.repository";
+import { bestSellerIds, phoneModels, resolveBrand, SALES_DAYS, type DesignData, type SoldUnits } from "../services/store-brand";
 import { storeLabels, type CompatibleModel } from "../services/item-compatibilities";
 
 type Reader = Pick<Prisma.TransactionClient, "$queryRaw" | "inventoryProduct" | "inventoryCategory" | "inventoryItem" | "itemCommercialTerms" | "inventoryItemImage" | "inventoryProductImage">;
@@ -56,6 +57,28 @@ export async function findStoreReferences(ownerId: string, database: Reader = pr
     if (category === undefined) return [];
     return [{ ...reference, category, images: (generalByReference.get(reference.id) ?? []).map(({ productId: _productId, ...image }) => image), variants: (variantsByReference.get(reference.id) ?? []).map(variant => ({ ...variant, commercialTerms: termsByItem.get(variant.id) ?? null, images: imagesByItem.get(variant.id) ?? [], compatibleModels: storeModels(models.get(variant.id)) })) }];
   });
+}
+
+/** M-1: the units of each variant sold in the last days, less the returned ones. A cancelled or fully returned sale does not count. */
+async function soldUnits(database: Pick<Prisma.TransactionClient, "$queryRaw">, ownerId: string, now: Date): Promise<SoldUnits> {
+  const since = new Date(now.getTime() - SALES_DAYS * 86_400_000);
+  const rows = await database.$queryRaw<{ itemId: string; units: bigint }[]>`SELECT l."inventoryItemId" AS "itemId", sum(l.quantity - coalesce((SELECT sum(r."receivedQuantity") FROM "SaleReturnLine" r WHERE r."saleLineId" = l.id), 0))::bigint AS units
+      FROM "Sale" s JOIN "SaleLine" l ON l."saleId" = s.id
+     WHERE s."userId" = ${ownerId} AND s.status IN ('CONFIRMED', 'DELIVERED') AND coalesce(s."confirmedAt", s."deliveredAt", s."createdAt") >= ${since} AND l."inventoryItemId" IS NOT NULL
+     GROUP BY 1`;
+  return new Map(rows.map(row => [row.itemId, Number(row.units)]));
+}
+/** The business repairs phones: it has a service in Inventario, or the workshop of Servicio técnico in use. */
+async function repairsPhones(database: Pick<Prisma.TransactionClient, "$queryRaw">, ownerId: string) {
+  const [row] = await database.$queryRaw<{ found: boolean }[]>`SELECT (EXISTS (SELECT 1 FROM inventory_products WHERE "ownerId" = ${ownerId} AND kind = 'SERVICE' AND status = 'ACTIVE')
+    OR EXISTS (SELECT 1 FROM service_orders WHERE "ownerId" = ${ownerId}) OR EXISTS (SELECT 1 FROM service_settings WHERE "ownerId" = ${ownerId})) AS found`;
+  return row?.found ?? false;
+}
+/** What the sections of the brand need. `all`: for its owner, who sees in the preview also what is switched off; the public store reads only what it shows. */
+export async function findDesignData(ownerId: string, brand: unknown, references: StoreReferenceWithVariants[], database: Prisma.TransactionClient = prisma, { all = false, now = new Date() } = {}): Promise<DesignData> {
+  const { bestSellers, phones, service } = resolveBrand(brand), fits = (all || phones.enabled) && references.some(reference => reference.variants.some(variant => variant.compatibleModels?.length));
+  const [sold, hasService, known] = await Promise.all([all || bestSellers.enabled || fits ? soldUnits(database, ownerId, now) : new Map<string, number>(), all || service.enabled ? repairsPhones(database, ownerId) : false, fits ? modelsInUse(database, ownerId) : null]);
+  return { bestSellerIds: all || bestSellers.enabled ? bestSellerIds(references, sold) : [], models: fits ? phoneModels(references, sold, known?.models ?? []) : [], hasService };
 }
 
 export async function findStoreReference(ownerId: string, id: string, database = prisma) {

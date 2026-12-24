@@ -1,6 +1,7 @@
 import { normalizeCatalogLayout } from "./catalog-layout";
 import { isPublicBusiness, optionalText, publicBanners, publicRecord, text } from "./public-record";
 import type { PublicAvailability, PublicCatalog, PublicProduct, PublicVariant } from "./api";
+import { BRAND_TEMPLATE, normalizeDesign } from "./store-brand.mjs";
 import type { CartQuote } from "./public-cart-quote.mjs";
 
 /**
@@ -54,7 +55,9 @@ function product(value: unknown): PublicProduct | null {
 /** The business and the design, without products: what the product page and the cart receive. */
 export function normalizeStoreBusiness(value: unknown): PublicCatalog | null {
   if (!isInventoryStore(value) || !isPublicBusiness(value)) return null;
-  return { ...value, source: "INVENTORY", layoutPreset: normalizeCatalogLayout(value.layoutPreset), categories: [], products: [], featuredProducts: [], banners: [] };
+  // M-1: with a design this page does not know, the store has its `template`, as before.
+  const design = normalizeDesign(value.design);
+  return { ...value, source: "INVENTORY", layoutPreset: normalizeCatalogLayout(value.layoutPreset), categories: [], products: [], featuredProducts: [], banners: [], design: design ?? undefined, ...(design ? { template: BRAND_TEMPLATE } : {}) };
 }
 
 export function normalizeStore(value: unknown): PublicCatalog | null {
@@ -65,7 +68,7 @@ export function normalizeStore(value: unknown): PublicCatalog | null {
   const byId = new Map(products.map(item => [item.id, item]));
   const featured = Array.isArray(value.featuredProductIds) ? [...new Set(value.featuredProductIds)].flatMap(id => byId.get(id as string) ?? []).slice(0, 5) : [];
   return {
-    ...business, products,
+    ...business, products, ...(business.design ? { design: normalizeDesign(value.design, products.map(item => item.id)) ?? undefined } : {}),
     categories: value.categories.map(({ id, name }, position) => ({ id, name, slug: id, imageUrl: null, position })),
     featuredProducts: featured.length >= 3 ? featured : [],
     banners: publicBanners(value.banners, id => byId.has(id), new Set(value.categories.map(({ id }) => id))),

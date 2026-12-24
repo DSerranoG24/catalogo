@@ -99,7 +99,7 @@ function workerStore(initial?: JobState, reconcileComplete = false) {
     if (key === "catalogBanner") return { deleteMany: async () => { actions.push(String(key)); return { count: 1 }; } };
     if (key === "catalog") return {
       deleteMany: async (args: Prisma.CatalogDeleteManyArgs) => { assert.deepEqual(args.where, { userId: "owner", orders: { none: {} } }); actions.push("deleteEmptyCatalogs"); return { count: 1 }; },
-      updateMany: async () => { actions.push("scrubCatalogs"); return { count: 1 }; },
+      updateMany: async (args: Prisma.CatalogUpdateManyArgs) => { assert.equal(args.data.brand, Prisma.DbNull); assert.equal(args.data.designTemplate, null); actions.push("scrubCatalogs"); return { count: 1 }; },
     };
     if (key === "user") return { update: async (args: Prisma.UserUpdateArgs) => { assert.equal(args.data.passwordHash, null); assert.equal(args.data.googleId, null); actions.push("scrubUser"); return {}; } };
     throw new Error("Unexpected worker operation");

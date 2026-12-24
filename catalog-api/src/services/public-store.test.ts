@@ -28,7 +28,7 @@ const reference = (id: string, change: Partial<StoreReferenceWithVariants> = {})
 const category = (id: string, position: number, setting?: { hidden: boolean; position: number }) => ({ id, name: `Categoría ${id}`, position, storeSettings: setting ? [setting] : [] });
 const catalog = (change: Partial<StoreCatalog> = {}): StoreCatalog => ({
   id: "catalog", userId: "owner", publicId: "public", name: "Tienda", slug: "tienda", description: null, logoUrl: null, whatsappPhone: "+573000000000", whatsappMessage: null, phone: null, address: null,
-  businessHours: null, instagramUrl: null, facebookUrl: null, tiktokUrl: null, email: null, mapUrl: null, template: "TECH", themePreset: null, layoutPreset: null, banners: [], ...change,
+  businessHours: null, instagramUrl: null, facebookUrl: null, tiktokUrl: null, email: null, mapUrl: null, template: "TECH", themePreset: null, layoutPreset: null, designTemplate: null, brand: null, brandVersion: 0, banners: [], ...change,
 });
 const url = (path: string) => `https://example.invalid/${path}`;
 
@@ -154,6 +154,7 @@ async function withStore(work: (call: (path: string, body?: object) => Promise<{
     catalog: (async (publicId: string) => publicId === "public" ? rows.catalog : null) as never,
     references: (async () => [rows.row]) as never,
     reference: (async (_owner: string, id: string) => id === rows.row.id ? rows.row : null) as never,
+    design: (async () => { throw new Error("only a store with its own brand reads the sales"); }) as never,
     quote: (async (_publicId: string, items: never, day: string) => resolveVariantCart(items, [{ ...rows.item, product: rows.row }] as CartVariant[], day)) as never,
     signAll: async paths => new Map(paths.map((path, index) => [path, `https://example.invalid/signed-${index}`])),
     signThumbnails: async paths => new Map(paths.map((path, index) => [path, `https://example.invalid/small-${index}`])),

@@ -5,6 +5,7 @@ import { bestAvailability, publicAvailability } from "./public-availability";
 import { resolvePublicHighlights } from "./public-catalog-highlights";
 import { eligibleVariants, variantExclusions } from "./store-eligibility";
 import { cardPhoto, PHOTO_ORDER, variantPhotos } from "./inventory-photos";
+import { coverImages, designSummary, hasOwnBrand, publicDesign, type DesignData } from "./store-brand";
 
 /**
  * The public store read from the inventory (docs/catalog-contract.md, 4.1). Every answer is built here field by field: a column
@@ -29,7 +30,7 @@ export const storeCatalogSelect = {
   id: true, userId: true, publicId: true, name: true, slug: true, description: true, logoUrl: true,
   whatsappPhone: true, whatsappMessage: true, phone: true, address: true, businessHours: true,
   instagramUrl: true, facebookUrl: true, tiktokUrl: true, email: true, mapUrl: true,
-  template: true, themePreset: true, layoutPreset: true,
+  template: true, themePreset: true, layoutPreset: true, designTemplate: true, brand: true, brandVersion: true,
   banners: {
     where: { active: true },
     select: { id: true, imagePath: true, title: true, subtitle: true, linkType: true, linkValue: true, position: true },
@@ -110,7 +111,9 @@ function variantView(reference: StoreReference, variant: StoreVariant, day: stri
 /** The business and the design of the store. The query already put the data of «Mi negocio» (C-7). */
 export function storeView(catalog: StoreCatalog, url: SignedUrl) {
   const { publicId, name, slug, description, logoUrl, whatsappPhone, whatsappMessage, phone, address, businessHours, instagramUrl, facebookUrl, tiktokUrl, email, mapUrl, template, themePreset, layoutPreset } = catalog;
-  return { source: "INVENTORY" as const, publicId, name, slug, description, logoUrl: logoUrl ? url(logoUrl) : null, whatsappPhone, whatsappMessage, phone, address, businessHours, instagramUrl, facebookUrl, tiktokUrl, email, mapUrl, template, themePreset, layoutPreset };
+  return { source: "INVENTORY" as const, publicId, name, slug, description, logoUrl: logoUrl ? url(logoUrl) : null, whatsappPhone, whatsappMessage, phone, address, businessHours, instagramUrl, facebookUrl, tiktokUrl, email, mapUrl, template, themePreset, layoutPreset,
+    // M-1: the store with its own brand. `template` stays as one that a page before M-1 can show.
+    ...(hasOwnBrand(catalog) ? { design: designSummary(catalog) } : {}) };
 }
 
 const inStore = (references: StoreReferenceWithVariants[]) => references.flatMap(reference => {
@@ -139,7 +142,8 @@ export function storePaths(catalog: StoreCatalog, references: StoreReferenceWith
   ];
 }
 
-export function storePage(catalog: StoreCatalog, references: StoreReferenceWithVariants[], day: string, url: SignedUrl) {
+/** `data`: what the sales say, only read for a store with its own brand (M-1). */
+export function storePage(catalog: StoreCatalog, references: StoreReferenceWithVariants[], day: string, url: SignedUrl, data: DesignData | null = null) {
   const shown = inStore(references);
   const categories = categoriesOf(shown.map(({ reference }) => reference));
   const products = shown.map(({ reference, variants }) => referenceView(reference, variants, day, url));
@@ -148,7 +152,7 @@ export function storePage(catalog: StoreCatalog, references: StoreReferenceWithV
     .sort((left, right) => right.at - left.at).slice(0, 5);
   const { banners } = resolvePublicHighlights(products, categories, catalog.banners);
   return {
-    ...storeView(catalog, url), categories, products,
+    ...storeView(catalog, url), ...(data && hasOwnBrand(catalog) ? { design: publicDesign(catalog, data, coverImages(catalog, url)) } : {}), categories, products,
     featuredProductIds: featured.length >= 3 ? featured.map(({ id }) => id) : [],
     banners: banners.flatMap(({ id, imagePath, title, subtitle, linkType, linkValue, position }) => { const imageUrl = url(imagePath); return imageUrl ? [{ id, title, subtitle, linkType, linkValue, position, imageUrl }] : []; }),
   };

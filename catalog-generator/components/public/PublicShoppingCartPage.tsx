@@ -8,6 +8,7 @@ import FloatingWhatsAppButton from "@/components/public/FloatingWhatsAppButton";
 import PublicRouteLoading from "@/components/public/PublicRouteLoading";
 import type { CatalogThemeStyle } from "@/lib/catalog-theme";
 import themeStyles from "./catalog-theme.module.css";
+import brandStyles from "./brand-pages.module.css";
 import { cartAvailabilityText, parsePublicCartQuote, isConfirmedCartQuote, type CartQuote } from "@/lib/public-cart-quote.mjs";
 import { CUSTOMER_CONSENT } from "@/lib/customer-consent";
 import { asksNewQuote, normalizeStoreBusiness, requestStoreQuote } from "@/lib/public-store";
@@ -65,9 +66,9 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
         const loadedCatalog = answer.source === "INVENTORY" ? normalizeStoreBusiness(answer) : answer;
         if (!loadedCatalog) throw new Error("No se pudo cargar el carrito.");
         // A cosmetic chunk failure must not prevent the buyer from opening checkout.
-        const resolvedTheme = loadedCatalog.themePreset
+        const resolvedTheme = loadedCatalog.themePreset || loadedCatalog.design
           ? await import("@/lib/catalog-theme")
-            .then(({ resolveCatalogTheme }) => resolveCatalogTheme(loadedCatalog.template, loadedCatalog.themePreset))
+            .then(({ catalogTheme }) => catalogTheme(loadedCatalog))
             .catch(() => undefined)
           : undefined;
         if (!active) return;
@@ -253,7 +254,7 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
     return <main className="grid min-h-screen place-items-center bg-[#f4f3eb] px-5 text-center"><div><h1 className="font-serif text-3xl text-[#263b31]">No pudimos abrir el carrito.</h1><p className="mt-2 text-sm text-[#68756e]">{error}</p></div></main>;
   }
 
-  const normalizedTemplate = catalog.template === "GRID" ? "TECH"
+  const normalizedTemplate = catalog.template === "GRID" || catalog.template === "TECNOLOGICA" ? "TECH"
     : catalog.template === "EDITORIAL" ? "FASHION"
       : catalog.template === "BOUTIQUE" ? "BEAUTY"
         : catalog.template;
@@ -277,7 +278,7 @@ export default function PublicShoppingCartPage({ publicId }: { publicId: string 
   const areaClass = "mt-1.5 w-full rounded-xl border border-[var(--catalog-border,var(--cart-border))] bg-[var(--cart-bg)] px-3 py-2 text-[var(--cart-fg)] outline-none transition placeholder:text-[var(--cart-muted)] focus:border-[var(--cart-accent)] focus:ring-4 focus:ring-[var(--catalog-focus-ring,color-mix(in_oklab,var(--cart-accent)_10%,transparent))]";
 
   return (
-    <main data-cart-theme={normalizedTemplate} data-catalog-themed={catalogTheme ? "true" : undefined} style={themeStyle} className={`${themeStyles.root} min-h-screen bg-[var(--cart-bg)] text-[var(--cart-fg)] transition-colors duration-300`}>
+    <main data-cart-theme={normalizedTemplate} data-catalog-themed={catalogTheme ? "true" : undefined} style={themeStyle} className={`${themeStyles.root} ${catalog.template === "TECNOLOGICA" ? brandStyles.page : ""} min-h-screen bg-[var(--cart-bg)] text-[var(--cart-fg)] transition-colors duration-300`}>
       <div className="mx-auto max-w-7xl px-5 pb-16 pt-6 sm:px-8 sm:pt-9">
         <Link href={`/c/${encodeURIComponent(publicId)}`} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-[var(--cart-muted)] transition hover:text-[var(--cart-accent)]">
           <span aria-hidden="true">←</span> Seguir comprando

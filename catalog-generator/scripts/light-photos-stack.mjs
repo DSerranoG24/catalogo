@@ -64,7 +64,7 @@ export async function phonePhoto(hue = 210, { width = 4000, height = 3000, quali
 }
 
 /** `apiEnv`: more variables for the API, only test values (F4-4: the key of the passwords). Starts everything, calls `run` and removes what it created: its schema, its folder and its processes. */
-export async function lightPhotosStack(run, { r2 = false, apiEnv = {} } = {}) {
+export async function lightPhotosStack(run, { r2 = false, apiEnv = {}, production = false } = {}) {
   let folder, schema, db, backend, app, ui, chrome, socket, storage, cloud, serial = 0;
   const pending = new Map(), errors = [];
   async function poll(work, timeout = 60000, label = "") {
@@ -109,7 +109,18 @@ export async function lightPhotosStack(run, { r2 = false, apiEnv = {} } = {}) {
     for (const name of ["app", "components", "lib", "public", "package.json", "package-lock.json", "tsconfig.json", "postcss.config.mjs", "next.config.ts"]) if (existsSync(path.join(root, name))) await fs.cp(path.join(root, name), path.join(frontend, name), { recursive: true });
     await fs.symlink(path.join(root, "node_modules"), path.join(frontend, "node_modules"), "junction");
     Object.assign(process.env, { NODE_ENV: "development", CATALOG_API_URL: `http://127.0.0.1:${apiPort}/api`, NEXT_PUBLIC_CATALOG_API_URL: `http://127.0.0.1:${apiPort}/api`, NEXT_PUBLIC_GOOGLE_CLIENT_ID: "", NEXT_TELEMETRY_DISABLED: "1" });
-    app = require("next")({ dir: frontend, dev: true, webpack: true, hostname: "localhost", port: uiPort }); await app.prepare();
+    // M-1: what a customer downloads is the compiled page, not the one of development.
+    if (production) {
+      process.env.NODE_ENV = "production";
+      // Compiled, the panel only speaks https with its API, and the one of the tests is local: only in this copy, that check is off.
+      for (const name of ["app/api/backend/[...path]/route.ts", "lib/api.ts"]) {
+        const at = path.join(frontend, name), text = await fs.readFile(at, "utf8"), check = 'process.env.NODE_ENV === "production" &&'; assert.ok(text.includes(check), name);
+        await fs.writeFile(at, text.replaceAll(check, "false &&"));
+      }
+      const built = spawnSync(process.execPath, [require.resolve("next/dist/bin/next"), "build", "--webpack"], { cwd: frontend, env: process.env, encoding: "utf8", timeout: 300000, windowsHide: true });
+      assert.equal(built.status, 0, `NEXT_BUILD_FAILED ${built.stderr?.slice(-1500)}`);
+    }
+    app = require("next")({ dir: frontend, dev: !production, webpack: true, hostname: "localhost", port: uiPort }); await app.prepare();
     ui = http.createServer(app.getRequestHandler()); ui.listen(uiPort, "127.0.0.1"); await once(ui, "listening");
     const executable = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(existsSync); assert.ok(executable, "CHROME_OR_EDGE_REQUIRED");
     const profile = path.join(folder, "browser-profile");

@@ -87,11 +87,11 @@ try {
   stage='workspace';await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});
   await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await pause(150);
   report.weights.initial=weight();
-  stage='settings';assert.equal(await click('Diseño'),true);await poll(()=>evaluate(`Boolean(document.querySelector('[data-business-summary]'))`));await pause(300);
+  stage='settings';assert.equal(await click('Apariencia'),true);await poll(()=>evaluate(`Boolean(document.querySelector('[data-business-summary]'))`));await pause(300);
   report.weights.settings=weight();
   report.weights.modules={};for(const url of scriptUrls){const file=path.join(root,'.next',new URL(url).pathname.replace('/_next/',''));if(fs.existsSync(file)){const b=fs.readFileSync(file);if(b.includes(Buffer.from('#FCD34D')))report.weights.modules.paletteRegistry={bytes:b.length,gzip:gzipSync(b).length};}}
   const suggestion = `[data-logo-suggestion]`;
-  async function openSettings(){await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await click('Diseño');await poll(()=>evaluate(`Boolean(document.querySelector('[data-logo-palette]'))`));}
+  async function openSettings(){await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await click('Apariencia');await poll(()=>evaluate(`Boolean(document.querySelector('[data-logo-palette]'))`));}
   async function makePng(kind='green',size=10){return evaluate(`(async()=>{const c=document.createElement('canvas');c.width=c.height=${size};const x=c.getContext('2d');if(${JSON.stringify(kind)}==='white-background'){x.fillStyle='#ffffff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#166534';x.fillRect(2,2,6,6);}else if(${JSON.stringify(kind)}==='transparent'){x.fillStyle='#166534';x.fillRect(2,2,6,6);}else if(${JSON.stringify(kind)}!=='empty'){x.fillStyle=({white:'#ffffff',black:'#000000',gray:'#888888',green:'#166534',mint:'#5EEAD4',multi:'#166534'})[${JSON.stringify(kind)}];x.fillRect(0,0,c.width,c.height);if(${JSON.stringify(kind)}==='multi'){x.fillStyle='#1D4ED8';x.fillRect(0,0,2,c.height)}}return c.toDataURL('image/png').split(',')[1]})()`);}
   async function upload(kind,size=10){logoBytes=Buffer.from(await makePng(kind,size),'base64');catalog.logoUrl='https://127.0.0.1:4339/logo.png?upload='+ ++uploads;await openSettings();await pause(500);}
   async function suggested(name='Bosque'){await poll(()=>evaluate(`document.querySelector('${suggestion}')?.textContent.includes(${JSON.stringify(name)})`));}
@@ -118,7 +118,7 @@ try {
   await click('Recalcular paleta según el logo');await suggested();assert.ok(await evaluate(`document.querySelector('input[name="themePreset"][value="ocean"]').checked`));assert.equal(layoutSaves.length,1);
   for(const change of ['template','palette']){
     stage='late-result:'+change;logoDelay=700;await click('Recalcular paleta según el logo');await pause(80);
-    if(change==='template')await evaluate(`document.querySelectorAll('[role="radiogroup"][aria-label="Plantilla de la tienda"] button')[2].click()`);
+    if(change==='template')await evaluate(`document.querySelectorAll('[role="radiogroup"][aria-label="Plantilla de la tienda"] button')[3].click()`);
     if(change==='palette')await evaluate(`document.querySelector('input[name="themePreset"][value="violet"]').click()`);
     await pause(900);assert.equal(await evaluate(`document.querySelectorAll('${suggestion}').length`),0);assert.equal(layoutSaves.length,1);logoDelay=0;
   }

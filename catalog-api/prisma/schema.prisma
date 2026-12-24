@@ -907,6 +907,11 @@ model Catalog {
   template      String          @default("EDITORIAL")
   themePreset   String?
   layoutPreset  String?
+  /// M-1 (contract 13): the template with its own brand (TECNOLOGICA). `template` keeps one that an API or a panel before M-1 knows.
+  designTemplate String?        @db.VarChar(20)
+  /// M-1: colours, texts and sections of the store (store-brand.ts). Null: the ones by default. CHECK catalogs_brand_check: an object, at most 16 KB.
+  brand         Json?
+  brandVersion  Int             @default(0)
   active        Boolean         @default(true)
    archivedAt    DateTime?
   createdAt     DateTime        @default(now())

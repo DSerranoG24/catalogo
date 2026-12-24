@@ -5,6 +5,7 @@ import { registerSchema, loginSchema } from "../schemas/auth.schema";
 import { updateCatalogSchema } from "../schemas/catalog.schema";
 import { deleteCatalogPermanentlySchema, deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
 import { saveBusinessProfileSchema } from "../schemas/business-profile.schema";
+import { saveBrandSchema } from "../schemas/store-brand.schema";
 import { createStoreSchema, storeCategoriesSchema, storeFeaturedSchema, storePublicationSchema } from "../schemas/owner-store.schema";
 import { createPublicOrderSchema, storeQuoteSchema, updateOrderSchema } from "../schemas/order.schema";
 import { createCustomerSchema, updateCustomerSchema, customerListSchema } from "../schemas/customer.schema";
@@ -35,6 +36,7 @@ const schemas = {
   StorePublication: storePublicationSchema,
   StoreFeatured: storeFeaturedSchema,
   StoreCategories: storeCategoriesSchema,
+  StoreBrand: saveBrandSchema,
   CreatePublicOrder: createPublicOrderSchema,
   StoreQuote: storeQuoteSchema,
   UpdateOrder: updateOrderSchema,
@@ -498,6 +500,11 @@ const paths = {
     get: operation("Listar las categorías en el orden de la tienda. No escribe", { security: secured }),
     put: operation("Guardar el orden y la visibilidad de todas las categorías", { security: secured, requestBody: jsonBody("StoreCategories"),
       responses: { "200": response, "400": { description: "INVALID_STORE_INPUT" }, "409": { description: "CATEGORY_LIST_CHANGED o IDEMPOTENCY_CONFLICT" } } }),
+  },
+  "/api/store/brand": {
+    get: operation("Leer la marca propia de la tienda (M-1). No escribe", { security: secured, description: "{result: {active, saved, version, brand}}; sin guardar, brand trae los valores de fábrica.", responses: { "200": response, "404": { description: "STORE_NOT_FOUND" } } }),
+    put: operation("Guardar la marca y usar la plantilla «Tecnológica». Idempotente por operationId", { security: secured, requestBody: jsonBody("StoreBrand"),
+      responses: { "200": response, "400": { description: "INVALID_BRAND, con fields; BRAND_COLOR_CONTRAST, con fields y suggestions: el color más cercano que sirve" }, "404": { description: "STORE_NOT_FOUND" }, "409": { description: "BRAND_VERSION_CONFLICT o IDEMPOTENCY_CONFLICT" } } }),
   },
   "/api/store/preview": {
     get: operation("Vista previa de la tienda, también en borrador. No escribe", { security: secured, description: "Misma forma que la lectura pública.", responses: { "200": response, "404": { description: "STORE_NOT_FOUND" } } }),

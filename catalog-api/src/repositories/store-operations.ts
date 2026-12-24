@@ -10,7 +10,7 @@ import { InventoryV2Error, lockInventoryWrite } from "./inventory-v2.repository"
  * answers the same receipt, and what the screen shows is read again (the store, the ficha, the categories). The database refuses
  * anything else (CHECK store_operations_valid), and the closure of the account deletes them.
  */
-export const STORE_OPERATION_KINDS = ["CATALOG_DELETE", "STORE_CREATE", "STORE_PUBLICATION", "STORE_FEATURED", "STORE_CATEGORIES", "BUSINESS_PROFILE", "BUSINESS_LOGO"] as const;
+export const STORE_OPERATION_KINDS = ["CATALOG_DELETE", "STORE_CREATE", "STORE_PUBLICATION", "STORE_FEATURED", "STORE_CATEGORIES", "STORE_BRAND", "BUSINESS_PROFILE", "BUSINESS_LOGO"] as const;
 export type StoreOperationKind = typeof STORE_OPERATION_KINDS[number];
 /** Flat: numbers, booleans and, only under a key ending in «Id», an identifier. */
 export type StoreReceipt = Record<string, number | boolean | string>;

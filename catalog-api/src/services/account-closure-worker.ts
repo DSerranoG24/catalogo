@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma, readWithRetry } from "../config/prisma";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
 import { isStoredFilePath } from "./storage-path";
@@ -84,6 +85,8 @@ export async function runAccountClosureBatch(storage: ClosureStorage, database =
         name: "Catálogo cerrado", description: null, logoUrl: null, nit: null, quotationTerms: null,
         whatsappPhone: null, whatsappMessage: null, phone: null, address: null, businessHours: null,
         email: null, instagramUrl: null, facebookUrl: null, tiktokUrl: null, mapUrl: null,
+        // M-1: the texts of its brand.
+        designTemplate: null, brand: Prisma.DbNull,
       } });
       await tx.user.update({ where: { id: job.userId }, data: {
         email: `${job.userId}@closed.invalid`, passwordHash: null, googleId: null, emailVerifiedAt: null, name: null, role: "USER",

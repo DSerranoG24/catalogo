@@ -3,6 +3,7 @@
 import PublicCatalogCartLink from "./PublicCatalogCartLink";
 import LegalLinks from "@/components/legal/LegalLinks";
 
+import dynamic from "next/dynamic";
 import { startTransition, use, useDeferredValue, useEffect, useState, type ComponentType } from "react";
 import { PublicCatalog, PublicProduct, rememberPublicCatalogTemplate } from "@/lib/api";
 import EditorialTemplate from "@/components/public/EditorialTemplate";
@@ -21,7 +22,10 @@ import { StorePreviewContext } from "./store-preview";
 import { validPublicCategory } from "@/lib/public-category";
 import { CATALOG_CART, VARIANT_CART, parsePublicCart, publicCartQuantities, serializePublicCart, setPublicCartQuantity, type PublicCart } from "@/lib/public-cart.mjs";
 
-const templateComponents: Record<CatalogTemplateId, ComponentType<PublicCatalogTemplateProps>> = {
+// Only the stores that use it download it (M-1).
+const TecnologicaTemplate = dynamic(() => import("@/components/public/TecnologicaTemplate"));
+
+const templateComponents: Record<Exclude<CatalogTemplateId, "TECNOLOGICA">, ComponentType<PublicCatalogTemplateProps>> = {
   TECH: TechnologyTemplate,
   FASHION: FashionTemplate,
   BEAUTY: BeautyTemplate,
@@ -31,11 +35,13 @@ const templateComponents: Record<CatalogTemplateId, ComponentType<PublicCatalogT
 export default function PublicCatalogPage({ publicId, initialCatalog: catalog, themeStyle, initialCategory = "" }: { publicId: string; initialCatalog: PublicCatalog; themeStyle?: CatalogThemeStyle; initialCategory?: string }) {
   // In the store from the inventory the cart keeps variants: the only one of a product, or the one chosen in its page.
   const fromInventory = catalog.source === "INVENTORY", cartVersion = fromInventory ? VARIANT_CART : CATALOG_CART;
-  const preview = use(StorePreviewContext);
+  const preview = use(StorePreviewContext), design = catalog.design;
   const [cart, setCart] = useState<PublicCart>({ version: cartVersion, items: {} });
   const [cartReady, setCartReady] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(() => validPublicCategory(catalog.categories, initialCategory));
   const [searchQuery, setSearchQuery] = useState("");
+  // M-1, only in the store with its own brand: the phone and the offers.
+  const [model, setModel] = useState(""), [onlyOffers, setOnlyOffers] = useState(false);
   const [sortOrder, setSortOrder] = useState<ProductSortOrder>("store");
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [page, setPage] = useState(1);
@@ -58,7 +64,9 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
     if (category) url.searchParams.set("category", category); else url.searchParams.delete("category");
     url.hash = "productos";
     window.history.pushState(null, "", url);
-    document.getElementById("productos")?.scrollIntoView({ behavior: "auto" });
+    const show = () => document.getElementById("productos")?.scrollIntoView({ behavior: "auto" });
+    // There the list takes the place of the sections: first it is drawn.
+    if (!design) show(); else { setModel(""); setOnlyOffers(false); if (category) requestAnimationFrame(show); }
   }
 
   useEffect(() => {
@@ -89,8 +97,10 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
     if (!preview) rememberPublicCatalogTemplate(publicId, catalog.template);
   }, [publicId, catalog.template, preview]);
 
+  const fits = model ? new Set(design?.phones?.models.find(item => item.name === model)?.productIds) : null;
+  const inOffer = (product: PublicProduct) => product.regularPrice !== null || product.hasOffer === true;
   const filteredProducts = [...(catalog?.products ?? [])]
-    .filter(product => (!selectedCategory || product.categoryId === selectedCategory) && matchesStoreSearch(product, deferredSearchQuery))
+    .filter(product => (!selectedCategory || product.categoryId === selectedCategory) && matchesStoreSearch(product, deferredSearchQuery) && (!fits || fits.has(product.id)) && (!onlyOffers || inOffer(product)))
     .sort((left, right) => {
       if (sortOrder === "price-asc") return left.price - right.price;
       if (sortOrder === "price-desc") return right.price - left.price;
@@ -136,8 +146,12 @@ export default function PublicCatalogPage({ publicId, initialCatalog: catalog, t
     onSelectCategory: selectCategory,
     onAdd: (product: PublicProduct) => changeQuantity(product, 1),
   };
+  if (design) return <main style={themeStyle} data-catalog-themed="true" className={`${themeStyles.root} min-h-screen`}>
+    <TecnologicaTemplate {...templateProps} design={design} cartCount={cartCount} hasOffers={catalog.products.some(inOffer)} model={model} onlyOffers={onlyOffers}
+      onSelectModel={name => { setModel(name); setPage(1); }} onSelectOffers={on => { setOnlyOffers(on); setPage(1); }} />
+  </main>;
   const templateId = normalizeCatalogTemplate(catalog.template);
-  const Template = templateComponents[templateId] ?? EditorialTemplate;
+  const Template = templateId === "TECNOLOGICA" ? TechnologyTemplate : templateComponents[templateId] ?? EditorialTemplate;
 
   return (
     <main style={themeStyle} data-catalog-themed={themeStyle ? "true" : undefined} className={`${themeStyles.root} min-h-screen pb-12 bg-[var(--catalog-background)] text-[var(--catalog-text)]`}>

@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
-import { findStoreCatalog, findStoreReference, findStoreReferences, quoteVariantCart } from "../repositories/public-store.repository";
+import { findDesignData, findStoreCatalog, findStoreReference, findStoreReferences, quoteVariantCart } from "../repositories/public-store.repository";
 import { storeQuoteSchema } from "../schemas/order.schema";
 import { bogotaToday } from "../services/expense-dates";
-import { assertSeenPrices, cartPaths, cartQuoteView, productPage, productPaths, StoreCartError, storePage, storePaths, storeUpdated, storeView, type SignedUrl } from "../services/public-store";
+import { assertSeenPrices, cartPaths, cartQuoteView, productPage, productPaths, StoreCartError, storePage, storePaths, storeUpdated, storeView, type SignedUrl, type StoreReferenceWithVariants } from "../services/public-store";
+import { hasOwnBrand } from "../services/store-brand";
 import { createProductImageSignedUrls, createThumbnailSignedUrls } from "../services/storage.service";
 
 export function sendStoreCartError(res: Response, error: StoreCartError) {
@@ -11,7 +12,7 @@ export function sendStoreCartError(res: Response, error: StoreCartError) {
 
 /** Public store read from the inventory (docs/catalog-contract.md, 4.1). Since C-8 it is the only one. */
 export function makePublicStoreController(deps = {
-  catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, quote: quoteVariantCart,
+  catalog: findStoreCatalog, references: findStoreReferences, reference: findStoreReference, design: (ownerId: string, brand: unknown, references: StoreReferenceWithVariants[]) => findDesignData(ownerId, brand, references), quote: quoteVariantCart,
   signAll: (paths: string[]) => createProductImageSignedUrls(paths), signThumbnails: (paths: string[]) => createThumbnailSignedUrls(paths), today: () => bogotaToday(),
 }) {
   const lookup = (urls: Map<string, string>): SignedUrl => path => urls.get(path) ?? null;
@@ -26,7 +27,8 @@ export function makePublicStoreController(deps = {
         if (!catalog) return notFound(res, "Catálogo no encontrado");
         if (req.query.view === "store") return res.json({ success: true, catalog: storeView(catalog, await small(catalog.logoUrl ? [catalog.logoUrl] : [])) });
         const references = await deps.references(catalog.userId);
-        return res.json({ success: true, catalog: storePage(catalog, references, deps.today(), await small(storePaths(catalog, references))) });
+        const [url, data] = await Promise.all([small(storePaths(catalog, references)), hasOwnBrand(catalog) ? deps.design(catalog.userId, catalog.brand, references) : null]);
+        return res.json({ success: true, catalog: storePage(catalog, references, deps.today(), url, data) });
       } catch { return res.status(500).json({ success: false, message: "No se pudo cargar el catálogo" }); }
     },
     async product(req: Request, res: Response) {

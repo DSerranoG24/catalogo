@@ -19,7 +19,7 @@ import StorePreview, { type Design } from "./StorePreview";
 import StoreWizard from "./StoreWizard";
 import { plural } from "./ui";
 
-const TABS = [{ id: "productos", text: "Productos" }, { id: "diseno", text: "Diseño" }, { id: "banners", text: "Banners y destacados" }, { id: "categorias", text: "Categorías" }] as const;
+const TABS = [{ id: "productos", text: "Productos" }, { id: "diseno", text: "Apariencia" }, { id: "banners", text: "Banners y destacados" }, { id: "categorias", text: "Categorías" }] as const;
 type TabId = (typeof TABS)[number]["id"];
 export type ProductQuery = { q: string; filter: StoreFilter; categoryId: string; page: number };
 export type ProductList = { key: string; data: StoreProducts | null; failure: ReturnType<typeof storeFailure> | null };
@@ -55,7 +55,7 @@ export default function StorePage() {
   // Every saved change refreshes the figures, the list and the preview, once the owner stops for a moment.
   const [revision, setRevision] = useState(0), pending = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [design, setDesign] = useState<Design | null>(null), [chosen, setChosen] = useState<{ template: Catalog["template"] } | null>(null);
-  // Once opened, Diseño stays mounted: what was typed and not saved survives a look at another tab.
+  // Once opened, Apariencia stays mounted: what was typed and not saved survives a look at another tab.
   const [designOpened, setDesignOpened] = useState(false);
   const [notice, setNotice] = useState(""), [previewOpen, setPreviewOpen] = useState(false);
   const publication = useSafeCommand(storeFailure);

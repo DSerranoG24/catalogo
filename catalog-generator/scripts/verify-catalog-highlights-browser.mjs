@@ -81,7 +81,7 @@ try {
   stage='workspace';await command('Page.navigate',{url:`http://localhost:4338/dashboard/catalogo`});
   await poll(()=>evaluate(`document.querySelectorAll('[data-store-row]').length===24`));await pause(150);
   report.weights.initial=weight();
-  stage='settings';assert.equal(await click('Diseño'),true);await poll(()=>evaluate(`Boolean(document.querySelector('[data-business-summary]'))`));await pause(300);
+  stage='settings';assert.equal(await click('Apariencia'),true);await poll(()=>evaluate(`Boolean(document.querySelector('[data-business-summary]'))`));await pause(300);
   report.weights.settings=weight();
   if(layoutSettings){
     await command('Accessibility.enable');

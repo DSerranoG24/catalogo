@@ -34,7 +34,7 @@ export default function DesignTab({ shown, store, chosen, publishing, onDesign, 
 }) {
   const [deleting, setDeleting] = useState(false);
   return <div hidden={!shown} className="space-y-5">
-    <CatalogSettings catalog={store} chosen={chosen} onDesign={onDesign} onUpdated={onUpdated} />
+    <CatalogSettings catalog={store} shown={shown} chosen={chosen} onDesign={onDesign} onUpdated={onUpdated} />
     <BusinessSummary store={store} />
     <section data-danger-zone aria-labelledby="store-danger-title" className="space-y-4 rounded-3xl border border-[#FDA29B] bg-white p-4 sm:p-6"><h2 id="store-danger-title" className={`${heading} text-[#B42318]`}>Zona de peligro</h2>
       {store.published && <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 flex-1 basis-64"><h3 className="font-semibold text-[var(--vy-text)]">Pasar a borrador</h3><p className="text-sm text-[var(--vy-text-muted)]">Tus clientes dejan de ver la tienda. No se borra nada y la puedes publicar otra vez.</p></div>

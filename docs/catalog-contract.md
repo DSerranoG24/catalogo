@@ -314,3 +314,89 @@ Ninguna.
 **Oferta frente a precio de lista** (decisión del dueño, 2026-12-07): la base valida la oferta solo al crearla o cambiarla, con un trigger. Bajar el precio de lista se permite y la oferta deja de aplicar sin borrarse (4.2).
 
 Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).
+
+## 13. M-1: tienda con marca propia y plantilla «Tecnológica»
+
+Implementada en la rama `m-1` (23/12/2026), con la migración aditiva `20261225100000_store_brand`. Referencia visual exacta: `docs/diseno/voltinix-tienda.html`. Paletas y plantillas en general: [paletas del catálogo](../catalog-generator/docs/catalog-themes.md).
+
+Cada negocio puede poner en su tienda su nombre, su logo, sus colores y sus textos, y encender o apagar cada sección. Solo la plantilla «Tecnológica» usa la marca; las demás no cambian. **No cambia ninguna regla de la tienda:** los productos, el precio vigente (4.3), las existencias informativas (4.5) y los pedidos (4.8) son los de siempre, y los servicios siguen sin venderse aquí.
+
+### 13.1 Qué se guarda y dónde
+
+En `catalogs`, la fila de la tienda:
+
+| Columna | Qué guarda |
+|---|---|
+| `designTemplate` | `TECNOLOGICA`, o vacía con las demás plantillas. |
+| `brand` (JSONB, hasta 16 KB) | Lo que el dueño escribe en Apariencia. Vacía hasta que guarda. |
+| `brandVersion` | Sube en cada guardado. Dos pestañas no se pisan: la segunda recibe `BRAND_VERSION_CONFLICT`. |
+
+Con «Tecnológica», `template` guarda la equivalente de TECH: una versión anterior del código muestra esa y la tienda sigue arriba. Elegir otra plantilla vacía `designTemplate` y **conserva la marca** para volver a ella.
+
+| Sección de `brand` | Campos | Cuándo la muestra la tienda |
+|---|---|---|
+| `colors` | Marca, resalte y fondo claro u oscuro | Siempre |
+| `identity` | Nombre visible, parte del nombre en color y lema | Siempre. Sin nombre visible usa el de «Mi negocio» |
+| `notice` | Texto de la barra de aviso | Encendida y con texto |
+| `cover` | Título, parte en color, subtítulo, hasta 2 botones (productos, una categoría, ofertas o WhatsApp) e imagen | Encendida. Un botón sin destino (sin ofertas, categoría sin productos o sin WhatsApp) no sale |
+| `benefits` | Hasta 4: icono de una lista, título y detalle | Encendida y con al menos uno |
+| `phones` | Título de «¿Para qué celular buscas?» | Encendida y con compatibilidades en productos de la tienda |
+| `bestSellers` | Título de «Lo más vendido» | Encendida y con ventas en los últimos 30 días |
+| `service` | Tarjeta junto a la portada, bloque con hasta 4 servicios y mensaje de WhatsApp | Encendida y con servicio técnico: un servicio activo en Inventario, una orden o los ajustes del taller |
+| `footer` | Encendido o apagado | Dirección, horario, redes y WhatsApp salen de «Mi negocio», sin copiarlos |
+
+- **El logo es el de «Mi negocio».** No se guarda otro. El icono de la pestaña (`/c/<tienda>/icono`) se genera desde él; sin logo es la inicial del nombre con el color de marca.
+- **La imagen de la portada es uno de los banners activos.** Mientras está en la portada no se repite abajo. Los demás banners siguen saliendo en su sitio.
+- Los textos son planos: la tienda nunca interpreta HTML.
+- «Tienda creada con Vitrinaya» y los enlaces legales salen siempre, aunque el pie esté apagado.
+- Antes de guardar por primera vez, el editor propone textos que valen para cualquier tienda. No promete domicilios ni garantías: eso lo escribe el dueño.
+
+**API** (sesión y dueño de la tienda): `GET /store/brand` y `PUT /store/brand` con `operationId`, `expectedVersion` y `brand`. Es idempotente. El recibo guarda solo la versión, nunca los textos. Una categoría o un banner de otra cuenta se rechaza (`BRAND_TARGET_INVALID`). La lectura pública añade `design` a la respuesta solo con «Tecnológica» y no incluye el texto de una sección que no se ve. El carrito y la ficha reciben solo los colores y el nombre.
+
+**SEO y redes:** título «nombre | lema», descripción con el subtítulo de la portada, e imagen para compartir con el logo, el título, los colores y la foto de la portada.
+
+**Privacidad:** son textos del negocio. El cierre de cuenta los borra de la fila de la tienda.
+
+### 13.2 Colores
+
+El servidor decide (`services/brand-colors.ts`) y el editor aplica las mismas reglas mientras se elige (`lib/store-brand.mjs`). Las dos se prueban con [los mismos casos](store-brand-color-cases.json).
+
+- El formato es `#RRGGBB`.
+- **El color del texto de un botón se calcula** (blanco o casi negro) para que tenga al menos 4,5:1. Si con blanco le falta muy poco, el relleno se oscurece lo justo: con `#2F6BFF` queda `#2F6AFC`.
+- **Un color que no se vería se rechaza**: el de marca necesita 3:1 contra el fondo elegido y el de resalte 3:1 contra la portada, que siempre es oscura. La respuesta (`BRAND_COLOR_CONTRAST`) explica el motivo en español y trae el color más cercano que sirve; el editor lo ofrece con un botón.
+- Los demás tonos (enlaces, degradado de la portada, insignias) se derivan de esos dos colores y se corrigen hasta leerse.
+- Las 8 paletas de siempre son atajos que llenan los tres campos, junto a «Eléctrica», la de la maqueta.
+
+### 13.3 «¿Para qué celular buscas?» y «Lo más vendido»
+
+- **Lo más vendido:** hasta 4 productos visibles, por unidades vendidas y no devueltas en los últimos 30 días. Las cantidades **nunca salen del servidor**: la respuesta trae solo el orden.
+- **Celulares:** los modelos con algún producto visible compatible, primero los de productos más vendidos. Se ven 6 y «Ver todos» abre el buscador, hasta 60.
+- Qué productos sirven a cada modelo lo decide el servidor con la regla del inventario: «iPhone 15» no trae los forros del «iPhone 15 Pro».
+- Las dos listas se calculan al leer; no se guardan.
+
+### 13.4 Editor
+
+Catálogo → **Apariencia** (antes «Diseño»). Al elegir «Tecnológica» aparece «Tu marca», un formulario por secciones. La vista previa, con marco de celular o de computador, cambia al escribir y muestra también lo que está apagado al encenderlo. **Nada se publica hasta «Guardar»**; «Descartar» vuelve a lo guardado.
+
+### 13.5 Diferencias con la maqueta
+
+Capturas de la maqueta (izquierda) junto a la tienda (derecha): [1440 px](diseno/m-1-maqueta-y-tienda-1440.webp) y [375 px](diseno/m-1-maqueta-y-tienda-375.webp).
+
+- «Todos los productos», con orden y páginas, va después del servicio técnico: la maqueta no muestra dónde está el resto.
+- Sin etiqueta «Nuevo»: el inventario no guarda ese dato.
+- Los textos de existencias, el precio tachado y el pie son un tono más oscuros o más claros que en la maqueta, para que se lean (4,5:1). Los puntos de color son los exactos.
+- En celular quedan fijos el logo, el buscador y el carrito; las categorías no, para no tapar la pantalla.
+- Las fotos con fondo blanco se funden con el fondo de la tarjeta. Un producto blanco toma un poco de ese tono.
+
+### 13.6 Compatibilidad y pruebas
+
+| Combinación | Qué pasa |
+|---|---|
+| Migración aplicada + API anterior | Igual que antes. |
+| API nueva + panel anterior | Las tiendas no cambian. Una con «Tecnológica» se ve con TECH. |
+| Panel nuevo + API anterior | Las tiendas no cambian. El editor de la marca avisa de que no pudo cargar y no guarda nada. |
+| API nueva sin la migración | **Falla la tienda.** Por eso la migración va antes del push. |
+
+Pruebas: `store-brand.test.ts`, `verify-store-brand-ui.mjs`, `test:store-brand-postgres`, `test:m-1-migration-postgres`, `test:store-brand-browser` y `measure:store-brand` ([pruebas](testing.md)). Despliegue: [runbook](despliegue-m-1.md).
+
+**Fuera de M-1:** el nombre de la plataforma, la página de entrada (M-2), el dominio propio, los pagos en línea y editar las demás plantillas.

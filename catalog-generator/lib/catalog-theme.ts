@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { brandPalette, buttonOf, readable, type BrandColors } from "./store-brand.mjs";
 import { normalizeCatalogTemplate, type StoredCatalogTemplate } from "./catalogTemplates";
 
 export type CatalogThemeStyle = CSSProperties & Record<`--${string}`, string>;
@@ -36,14 +37,27 @@ export function resolveCatalogTheme(template: StoredCatalogTemplate, themePreset
   if (typeof themePreset !== "string" || !Object.hasOwn(palettes, themePreset)) return undefined;
   const palette = Object.entries(palettes).find(([id]) => id === themePreset)?.[1];
   if (!palette || (normalizeCatalogTemplate(template) === "TECH" && !palette.dark)) return undefined;
-  const p = palette;
-  const soft = p.dark ? "#334155" : "#E2E8F0";
-  const borderSubtle = p.dark ? "#475569" : "#CBD5E1";
+  return themeVariables(palette, palette.dark ? "#334155" : "#E2E8F0", palette.dark ? "#475569" : "#CBD5E1");
+}
+
+/**
+ * M-1: the theme of the page of a product, the cart and the shared parts of a store with its own brand. `--catalog-primary` is also used for letters,
+ * so it is the offer colour on a dark page (the calls to action of the design) and the brand on a light one, always read at 4.5:1.
+ */
+export function resolveBrandTheme(colors: BrandColors): CatalogThemeStyle {
+  const p = brandPalette(colors), soft = p.dark ? "#1B2650" : "#E7ECF7", primary = readable(p.dark ? p.accent : p.brand, soft);
+  return themeVariables({ background: p.page, surface: p.panel, text: p.text, textMuted: p.muted, primary, onPrimary: buttonOf(primary).text, border: p.dark ? "#7886AE" : "#64748B", accent: readable(p.link, soft), dark: p.dark }, soft, p.dark ? "#26325C" : "#D3DAE8",
+    primary);
+}
+/** The whole theme of a store: of its brand or of its palette. Undefined: the colours of its template. */
+export const catalogTheme = (catalog: { template: StoredCatalogTemplate; themePreset?: string | null; design?: { colors: BrandColors } }) => catalog.design ? resolveBrandTheme(catalog.design.colors) : resolveCatalogTheme(catalog.template, catalog.themePreset);
+
+function themeVariables(p: Palette, soft: string, borderSubtle: string, hoverColor?: string): CatalogThemeStyle {
   const danger = p.dark ? "#FDA4AF" : "#9F1239";
   const dangerSurface = p.dark ? "#4C0519" : "#FFF1F2";
   const dangerLabel = p.dark ? "#0F172A" : "#FFFFFF";
   // Keep hover opaque and prevalidated rather than reducing opacity/brightness.
-  const hover = p.dark ? p.accent : p.text;
+  const hover = hoverColor ?? (p.dark ? p.accent : p.text);
   const variables: CatalogThemeStyle = {
     colorScheme: p.dark ? "dark" : "light",
     "--catalog-background": p.background,

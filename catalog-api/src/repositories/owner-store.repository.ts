@@ -10,7 +10,10 @@ import { matchesFilter, ownerStoreCategories, ownerStoreRow, storeCounts, storeM
 import { storeCatalogSelect } from "../services/public-store";
 import { datosDelNegocio, withBusiness, type BusinessData } from "./business-profile.repository";
 import { InventoryV2Error, searchCondition } from "./inventory-v2.repository";
-import { findStoreReferences } from "./public-store.repository";
+import { findDesignData, findStoreReferences } from "./public-store.repository";
+import type { saveBrandSchema } from "../schemas/store-brand.schema";
+import { colorProblems } from "../services/brand-colors";
+import { DESIGN_TEMPLATE, FALLBACK_TEMPLATE, hasOwnBrand, resolveBrand } from "../services/store-brand";
 import { makeStoreWrite } from "./store-operations";
 
 /**
@@ -29,7 +32,7 @@ const candidates = { status: "ACTIVE", kind: { not: "SERVICE" }, ...NOT_A_PART }
 
 const storeSelect = {
   id: true, publicId: true, name: true, slug: true, description: true, logoUrl: true, nit: true, quotationTerms: true, whatsappPhone: true, whatsappMessage: true, phone: true, address: true,
-  businessHours: true, instagramUrl: true, facebookUrl: true, tiktokUrl: true, email: true, mapUrl: true, template: true, themePreset: true, layoutPreset: true, active: true, archivedAt: true,
+  businessHours: true, instagramUrl: true, facebookUrl: true, tiktokUrl: true, email: true, mapUrl: true, template: true, themePreset: true, layoutPreset: true, designTemplate: true, brandVersion: true, active: true, archivedAt: true,
 } satisfies Prisma.CatalogSelect;
 type StoreRow = Prisma.CatalogGetPayload<{ select: typeof storeSelect }>;
 /** `logoUrl` is the private path: the route signs it. The data of the business are the ones of «Mi negocio» (C-7). */
@@ -74,7 +77,7 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
         if (!business.saved) await tx.businessProfile.create({ data: { ownerId, businessName: name, whatsappPhone } });
         else if (name !== business.name || whatsappPhone !== business.whatsappPhone) await tx.businessProfile.update({ where: { ownerId }, data: { businessName: name, whatsappPhone, version: { increment: 1 } } });
         // The table asks for a name; nobody reads it while there is a ficha.
-        const store = await tx.catalog.create({ data: { userId: ownerId, name, slug: input.link, publicId: input.link, template: toPersistedTemplate(input.template)!, active: false }, select: { id: true } });
+        const store = await tx.catalog.create({ data: { userId: ownerId, name, slug: input.link, publicId: input.link, template: toPersistedTemplate(input.template === DESIGN_TEMPLATE ? FALLBACK_TEMPLATE : input.template)!, ...(input.template === DESIGN_TEMPLATE ? { designTemplate: DESIGN_TEMPLATE } : {}), active: false }, select: { id: true } });
         return { result: { storeId: store.id } };
       });
       return saved(ownerId, idempotent);
@@ -147,8 +150,34 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
       return read(async tx => {
         const catalog = await tx.catalog.findFirst({ where: { userId: ownerId }, select: storeCatalogSelect });
         if (!catalog) return fail("STORE_NOT_FOUND");
-        return { catalog: withBusiness(catalog, await datosDelNegocio(ownerId, tx)), references: await findStoreReferences(ownerId, tx), day: today() };
+        const references = await findStoreReferences(ownerId, tx);
+        return { catalog: withBusiness(catalog, await datosDelNegocio(ownerId, tx)), references, day: today(), data: await findDesignData(ownerId, catalog.brand, references, tx, { all: true }) };
       });
+    },
+
+    /** M-1 (contract 13): the brand as it is saved, or the one by default. A read: it neither creates nor changes anything. */
+    brand(ownerId: string) {
+      return read(async tx => {
+        const store = await tx.catalog.findFirst({ where: { userId: ownerId }, select: { designTemplate: true, brand: true, brandVersion: true } });
+        return store ? { active: hasOwnBrand(store), saved: store.brand !== null, version: store.brandVersion, brand: resolveBrand(store.brand) } : fail("STORE_NOT_FOUND");
+      });
+    },
+    /** Saves the brand and leaves the store with «Tecnológica». The receipt keeps only the version: the texts are of the business. */
+    async setBrand(ownerId: string, input: z.infer<typeof saveBrandSchema>) {
+      const { idempotent } = await write(ownerId, input.operationId, "STORE_BRAND", ownerId, { expectedVersion: input.expectedVersion, brand: input.brand }, "money", async tx => {
+        const [store] = await tx.$queryRaw<{ id: string; brandVersion: number }[]>`SELECT id, "brandVersion" FROM catalogs WHERE "userId" = ${ownerId} FOR UPDATE`;
+        if (!store) return fail("STORE_NOT_FOUND");
+        if (store.brandVersion !== input.expectedVersion) fail("BRAND_VERSION_CONFLICT");
+        const problems = colorProblems(input.brand.colors);
+        if (problems.length) fail("BRAND_COLOR_CONTRAST", { fields: Object.fromEntries(problems.map(({ field, message }) => [`colors.${field}`, message])), suggestions: Object.fromEntries(problems.map(({ field, suggestion }) => [field, suggestion])) });
+        // The destinations are of this account: neither a category nor a banner of another one is ever saved.
+        const categoryIds = [...new Set(input.brand.cover.buttons.flatMap(button => button.categoryId ?? []))], { bannerId } = input.brand.cover;
+        if (categoryIds.length && await tx.inventoryCategory.count({ where: { ownerId, id: { in: categoryIds } } }) !== categoryIds.length) fail("BRAND_TARGET_INVALID", { fields: { "cover.buttons": "Una de las categorías ya no existe. Elige otra." } });
+        if (bannerId && !await tx.catalogBanner.findFirst({ where: { id: bannerId, catalogId: store.id }, select: { id: true } })) fail("BRAND_TARGET_INVALID", { fields: { "cover.bannerId": "Ese banner ya no existe. Elige otra imagen." } });
+        await tx.catalog.update({ where: { id: store.id }, data: { designTemplate: DESIGN_TEMPLATE, template: toPersistedTemplate(FALLBACK_TEMPLATE)!, themePreset: null, brand: input.brand, brandVersion: { increment: 1 } } });
+        return { result: { version: store.brandVersion + 1 } };
+      });
+      return { result: await this.brand(ownerId), idempotent };
     },
   };
 }

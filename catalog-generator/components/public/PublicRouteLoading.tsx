@@ -7,6 +7,7 @@ type Template = Catalog["template"];
 type LoadingKind = "catalog" | "product" | "cart";
 
 const palettes: Record<string, { background: string; foreground: string; muted: string; border: string; surface: string; accent: string }> = {
+  TECNOLOGICA: { background: "#070b18", foreground: "#e8ecf7", muted: "#8a97b8", border: "#1b2547", surface: "#111a36", accent: "#2f6bff" },
   TECH: { background: "#07111d", foreground: "#e5edf5", muted: "#9aafc1", border: "#26394b", surface: "#102033", accent: "#4de0c1" },
   GRID: { background: "#07111d", foreground: "#e5edf5", muted: "#9aafc1", border: "#26394b", surface: "#102033", accent: "#4de0c1" },
   FASHION: { background: "#f5eee7", foreground: "#322c29", muted: "#776b64", border: "#dfd2c5", surface: "#eadfd5", accent: "#9a554b" },

@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { catalogTemplateOptions, normalizeCatalogTemplate, type CatalogTemplateId } from "@/lib/catalogTemplates";
 import { focus } from "@/components/inventory-v2/shared";
+import type { StoreBrand } from "@/lib/store-brand.mjs";
 import type { OwnerStore } from "@/lib/owner-store-ui.mjs";
 import { useWidth } from "./ui";
 
-export type Design = { template: string; themePreset: string | null; layoutPreset: string | null };
+/** `brand`: the one that is being written in Apariencia (M-1). */
+export type Design = { template: string; themePreset: string | null; layoutPreset: string | null; brand?: StoreBrand };
 const DEVICES = { phone: { text: "Celular", width: 390, height: 800 }, computer: { text: "Computador", width: 1280, height: 1500 } } as const;
 type Device = keyof typeof DEVICES;
 
@@ -18,7 +20,16 @@ export default function StorePreview({ store, design, revision, onTemplate, onAl
   const [device, setDevice] = useState<Device>("phone"), [box, width] = useWidth<HTMLDivElement>();
   const size = DEVICES[device], phone = device === "phone", inner = (phone ? Math.min(width, 280) - 16 : width - 2), scale = inner / size.width;
   const shown = design ?? store, current = normalizeCatalogTemplate(shown.template as OwnerStore["template"]);
-  const query = new URLSearchParams({ v: String(revision), ...(design ? { plantilla: design.template, tema: design.themePreset ?? "", distribucion: design.layoutPreset ?? "" } : {}) });
+  const query = new URLSearchParams({ v: String(revision), ...(design?.brand ? { marca: "1" } : design ? { plantilla: design.template, tema: design.themePreset ?? "", distribucion: design.layoutPreset ?? "" } : {}) });
+  // The brand travels as a message, so each letter is seen without loading the frame again.
+  const frame = useRef<HTMLIFrameElement>(null), brand = design?.brand;
+  useEffect(() => {
+    if (!brand) return;
+    const send = () => frame.current?.contentWindow?.postMessage({ type: "store-brand", brand }, window.location.origin);
+    const ready = (event: MessageEvent) => { if (event.origin === window.location.origin && event.source === frame.current?.contentWindow && (event.data as { type?: unknown } | null)?.type === "store-preview-ready") send(); };
+    send(); window.addEventListener("message", ready);
+    return () => window.removeEventListener("message", ready);
+  }, [brand, device, revision, width]);
   // The current one always among the three.
   const templates = [...catalogTemplateOptions].sort((left, right) => Number(right.id === current) - Number(left.id === current)).slice(0, 3);
   return <div data-store-preview className="space-y-5">
@@ -29,7 +40,7 @@ export default function StorePreview({ store, design, revision, onTemplate, onAl
     </div>
     <div className={`rounded-3xl bg-[#EEF3FB] ${phone ? "px-4 py-4" : "p-3"}`}><div ref={box}>
       {width > 0 && <div className={`mx-auto overflow-hidden bg-white shadow-[0_24px_40px_-24px_rgba(1,28,79,0.6)] ${phone ? "box-content rounded-[2.25rem] border-8 border-[#0B1737]" : "rounded-xl border border-[var(--vy-border)]"}`} style={{ width: inner, height: size.height * scale }}>
-        <iframe key={query.toString()} title={`Vista previa de ${store.name} en ${size.text.toLowerCase()}`} src={`/vista-previa?${query}`} loading="lazy" className="origin-top-left border-0" style={{ width: size.width, height: size.height, transform: `scale(${scale})` }} />
+        <iframe ref={frame} key={query.toString()} title={`Vista previa de ${store.name} en ${size.text.toLowerCase()}`} src={`/vista-previa?${query}`} loading="lazy" className="origin-top-left border-0" style={{ width: size.width, height: size.height, transform: `scale(${scale})` }} />
       </div>}
     </div></div>
     {design && <p role="status" className="text-sm text-[var(--vy-text-muted)]">Es una prueba: tus clientes la verán cuando guardes los cambios.</p>}
