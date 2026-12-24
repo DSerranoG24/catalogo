@@ -10,6 +10,7 @@ import { CANDIDATES_PAGE, compatibleView, deviceNameFold, findKnownName, resolve
 import { attributesOf, searchNormalize } from "../services/inventory-v2";
 import { modelMatcher, ownModelRule } from "../services/model-match";
 import { sectionSql } from "../services/spare-parts";
+import { authorIn } from "../config/business-context";
 
 type Tx = Prisma.TransactionClient;
 export type EventDraft = { setId?: string; entityKind: string; entityId: string; eventType: string; before?: unknown; after: unknown };
@@ -147,7 +148,7 @@ async function resolveModels(tx: Tx, ownerId: string, inputs: CompatibleModelInp
       const view = { modelId: model.id, name: model.label, brand: brandLabel.get(brandId) ?? "" };
       views.set(model.id, view); createdModels.push(view); idOf.set(input, model.id);
     }
-    const by = { createdById: ownerId, updatedById: ownerId };
+    const by = { createdById: authorIn(ownerId), updatedById: authorIn(ownerId) };
     if (newBrands.length) {
       await tx.deviceBrand.createMany({ data: newBrands.map(brand => ({ id: brand.id, ownerId, ...by })) });
       await tx.deviceBrandName.createMany({ data: newBrands.map(brand => ({ id: brand.nameId, ownerId, brandId: brand.id, label: brand.label, normalizedKey: brand.key, isCanonical: true })) });
@@ -175,7 +176,7 @@ export async function findOrCreateModel(tx: Tx, ownerId: string, input: { brandN
   return { modelId: models[0]!.modelId, events };
 }
 /** What a compatibility added by the owner keeps: VERIFIED with the seller's test. */
-const verifiedBy = (ownerId: string, now: Date) => ({ status: "VERIFIED" as const, evidenceType: SIMPLE_EVIDENCE.evidenceType, evidenceReference: null, note: SIMPLE_EVIDENCE.note, reviewReason: null, verifiedAt: now, verifiedById: ownerId, updatedById: ownerId });
+const verifiedBy = (ownerId: string, now: Date) => ({ status: "VERIFIED" as const, evidenceType: SIMPLE_EVIDENCE.evidenceType, evidenceReference: null, note: SIMPLE_EVIDENCE.note, reviewReason: null, verifiedAt: now, verifiedById: authorIn(ownerId), updatedById: authorIn(ownerId) });
 
 /**
  * I-10b (contract 9.16): the models of variants just created in this same transaction. `own` goes with `variantIds` by position and
@@ -200,10 +201,10 @@ export async function addModelsToNewVariants(tx: Tx, ownerId: string, variantIds
   const sets = variantIds.flatMap((itemId, index) => perVariant[index]!.length ? [{ id: randomUUID(), itemId, models: perVariant[index]! }] : []);
   // The database recomputes the search key of a variant on every compatibility. While its set is retired the key does not change, so
   // the sets are put in use after their rows: one rewrite per variant, not one per model (this same transaction: nobody sees them retired).
-  await tx.compatibilitySet.createMany({ data: sets.map(set => ({ id: set.id, ownerId, inventoryItemId: set.itemId, createdById: ownerId, updatedById: ownerId, retiredAt: now })) });
+  await tx.compatibilitySet.createMany({ data: sets.map(set => ({ id: set.id, ownerId, inventoryItemId: set.itemId, createdById: authorIn(ownerId), updatedById: authorIn(ownerId), retiredAt: now })) });
   for (const set of sets) events.push({ setId: set.id, entityKind: "SET", entityId: set.id, eventType: "CREATED", after: { id: set.id, version: 1, inventoryItemId: set.itemId } });
   // One millisecond apart, so the ficha lists them in the order they were written.
-  const rows = sets.flatMap(set => set.models.map((model, index) => ({ model, data: { id: randomUUID(), ownerId, setId: set.id, modelId: model.modelId, createdById: ownerId, createdAt: new Date(now.getTime() + index), ...verified } })));
+  const rows = sets.flatMap(set => set.models.map((model, index) => ({ model, data: { id: randomUUID(), ownerId, setId: set.id, modelId: model.modelId, createdById: authorIn(ownerId), createdAt: new Date(now.getTime() + index), ...verified } })));
   for (let start = 0; start < rows.length; start += 500) await tx.itemCompatibility.createMany({ data: rows.slice(start, start + 500).map(row => row.data) });
   if (sets.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: sets.map(set => set.id) } }, data: { retiredAt: null } });
   for (const { model, data } of rows) events.push({ setId: data.setId, entityKind: "COMPATIBILITY", entityId: data.id, eventType: "CREATED", after: rowView({ ...data, version: 1 }, model) });
@@ -238,13 +239,13 @@ export async function addModelsToVariants(tx: Tx, ownerId: string, variants: { i
     for (const [index, model] of missing.entries()) {
       const row = rows.get(`${setId}|${model.modelId}`); added++;
       if (row) { changed.push(row.id); events.push({ setId, entityKind: "COMPATIBILITY", entityId: row.id, eventType: "STATUS_CHANGED", before: rowView(row, model), after: rowView({ ...row, ...verified, version: row.version + 1 }, model) }); continue; }
-      const data = { id: randomUUID(), ownerId, setId, modelId: model.modelId, createdById: ownerId, createdAt: new Date(now.getTime() + index), ...verified };
+      const data = { id: randomUUID(), ownerId, setId, modelId: model.modelId, createdById: authorIn(ownerId), createdAt: new Date(now.getTime() + index), ...verified };
       created.push(data); events.push({ setId, entityKind: "COMPATIBILITY", entityId: data.id, eventType: "CREATED", after: rowView({ ...data, version: 1 }, model) });
     }
   }
   // A new set is put in use after its rows, so the search key of its variant is computed once (see addModelsToNewVariants).
-  if (freshSets.length) await tx.compatibilitySet.createMany({ data: freshSets.map(set => ({ id: set.id, ownerId, inventoryItemId: set.itemId, createdById: ownerId, updatedById: ownerId, retiredAt: now })) });
-  if (touched.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: touched } }, data: { version: { increment: 1 }, updatedById: ownerId } });
+  if (freshSets.length) await tx.compatibilitySet.createMany({ data: freshSets.map(set => ({ id: set.id, ownerId, inventoryItemId: set.itemId, createdById: authorIn(ownerId), updatedById: authorIn(ownerId), retiredAt: now })) });
+  if (touched.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: touched } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } });
   if (changed.length) await tx.itemCompatibility.updateMany({ where: { ownerId, id: { in: changed } }, data: { ...verified, version: { increment: 1 } } });
   for (let start = 0; start < created.length; start += 500) await tx.itemCompatibility.createMany({ data: created.slice(start, start + 500) });
   if (freshSets.length) await tx.compatibilitySet.updateMany({ where: { ownerId, id: { in: freshSets.map(set => set.id) } }, data: { retiredAt: null } });
@@ -302,8 +303,8 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
     const set = await tx.compatibilitySet.findFirst({ where: { ownerId, inventoryItemId: itemId } });
     if (set?.retiredAt) fail("DEVICE_RETIRED");
     const next = set
-      ? await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: ownerId } })
-      : await tx.compatibilitySet.create({ data: { ownerId, inventoryItemId: itemId, createdById: ownerId, updatedById: ownerId } });
+      ? await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } })
+      : await tx.compatibilitySet.create({ data: { ownerId, inventoryItemId: itemId, createdById: authorIn(ownerId), updatedById: authorIn(ownerId) } });
     events.push({ setId: next.id, entityKind: "SET", entityId: next.id, eventType: set ? "UPDATED" : "CREATED", before: set ? { id: set.id, version: set.version } : undefined, after: { id: next.id, version: next.version, inventoryItemId: itemId } });
     return next;
   }
@@ -429,7 +430,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
             const updated = await tx.itemCompatibility.update({ where: { id_ownerId: { id: row.id, ownerId } }, data: { ...verified, version: { increment: 1 } } });
             events.push({ setId: set.id, entityKind: "COMPATIBILITY", entityId: row.id, eventType: "STATUS_CHANGED", before: rowView(row, model), after: rowView(updated, model) });
           } else {
-            const createdRow = await tx.itemCompatibility.create({ data: { ownerId, setId: set.id, modelId: model.modelId, createdById: ownerId, ...verified } });
+            const createdRow = await tx.itemCompatibility.create({ data: { ownerId, setId: set.id, modelId: model.modelId, createdById: authorIn(ownerId), ...verified } });
             events.push({ setId: set.id, entityKind: "COMPATIBILITY", entityId: createdRow.id, eventType: "CREATED", after: rowView(createdRow, model) });
           }
           added++;
@@ -453,7 +454,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
           const names = { name: model.names[0]?.label ?? "", brand: model.brand.names[0]?.label ?? "" };
           const set = await touchSet(tx, ownerId, itemId, events);
           const updated = await tx.itemCompatibility.update({ where: { id_ownerId: { id: row!.id, ownerId } }, data: {
-            status: "WITHDRAWN", reviewReason: SIMPLE_REMOVAL_REASON, verifiedAt: null, verifiedById: null, updatedById: ownerId, version: { increment: 1 } } });
+            status: "WITHDRAWN", reviewReason: SIMPLE_REMOVAL_REASON, verifiedAt: null, verifiedById: null, updatedById: authorIn(ownerId), version: { increment: 1 } } });
           events.push({ setId: set.id, entityKind: "COMPATIBILITY", entityId: row!.id, eventType: "STATUS_CHANGED", before: rowView(row!, names), after: rowView(updated, names) });
           removed = true;
         }
@@ -479,7 +480,7 @@ export function makeItemCompatibilityMethods(write: Write, read: Read, fail: Fai
           if (!row) { notThere.push(itemId); continue; }
           const set = await touchSet(tx, ownerId, itemId, events);
           const updated = await tx.itemCompatibility.update({ where: { id_ownerId: { id: row.id, ownerId } }, data: {
-            status: "WITHDRAWN", reviewReason: SIMPLE_REMOVAL_REASON, verifiedAt: null, verifiedById: null, updatedById: ownerId, version: { increment: 1 } } });
+            status: "WITHDRAWN", reviewReason: SIMPLE_REMOVAL_REASON, verifiedAt: null, verifiedById: null, updatedById: authorIn(ownerId), version: { increment: 1 } } });
           events.push({ setId: set.id, entityKind: "COMPATIBILITY", entityId: row.id, eventType: "STATUS_CHANGED", before: rowView(row, names), after: rowView(updated, names) });
         }
         return { result: { model: { modelId: input.modelId, ...names }, removed: input.itemIds.length - notThere.length, notThere }, events };

@@ -324,7 +324,7 @@ async function main() {
   passed("Concurrency: three simultaneous receipts serialize on the account lock; the others get RECEIPT_EXCEEDS_DEBT, no 40P01");
 
   stage = "HTTP_BIGINT";
-  const fakeAuth = (owner: string) => (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: owner } as AuthenticatedRequest["user"]; next(); };
+  const fakeAuth = (owner: string) => (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: owner } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); };
   const app = express();
   app.use("/api", makeSalesRouter(sales, fakeAuth(a) as never, money));
   app.use("/api", makeReceivablesRouter(rec, fakeAuth(a) as never));

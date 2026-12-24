@@ -39,7 +39,7 @@ function fixture() {
     if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
       const query = sql.join("?"); queries.push(query);
       if (query.includes("FROM orders")) { assert.match(query, /FOR UPDATE OF o/); return orders.filter(order => order.id === values[0] && order.ownerId === values[1]).map(order => ({ id: order.id })); }
-      if (query.includes("FROM users")) return [{ id: values[0] }];
+      if (query.includes("FROM businesses")) return [{ id: values[0] }];
       if (query.includes("FROM customers")) { assert.match(query, /ownerId.*FOR SHARE/); return []; }
       if (query.includes('FROM "Sale"')) { assert.match(query, /sourceOrderId.*userId.*FOR UPDATE/); return []; }
       throw new Error("Unexpected query");
@@ -285,7 +285,7 @@ test("owner-scoped operation keys remain isolated and repeated explicit associat
 test("private HTTP preview/confirm validates, exposes matches and protects against missing authentication", async () => {
   const f = fixture(); const controller = makeOrderCustomerController(f.service);
   const app = express(); app.use(express.json());
-  app.use((req: AuthenticatedRequest, _res, next) => { if (req.headers["x-owner"]) req.user = { id: String(req.headers["x-owner"]), email: "test@example.invalid" }; next(); });
+  app.use((req: AuthenticatedRequest, _res, next) => { if (req.headers["x-owner"]) req.user = { id: String(req.headers["x-owner"]), email: "test@example.invalid" }; req.business = req.user && { id: req.user.id }; next(); });
   app.post("/orders/:orderId/customer-preview", controller.preview); app.post("/orders/:orderId/customer-confirm", controller.confirm);
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address !== "string");
   const post = (path: string, body: unknown, who: string = owner) => fetch(`http://127.0.0.1:${address.port}/orders/${f.orders[0].id}/${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(who ? { "x-owner": who } : {}) }, body: JSON.stringify(body) });

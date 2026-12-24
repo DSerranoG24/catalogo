@@ -71,6 +71,8 @@ async function main() {
       await no(() => move("", "'SUPPLIER_RETURN'"), /inventory_movements_supplier_return_check/); await no(() => move(`, "supplierReturnId"`, "'MANUAL', 'x'"), /inventory_movements_supplier_return_check/); await no(() => move(`, "supplierId"`, `'MANUAL', '${s}'`), /inventory_movements_supplier_id_check/);
     });
     await check("The model of Prisma is the one of the database: a return on credit is written and reversed through the API code", async () => {
+      // The API of today works on the database of today: since A-1b it reads the business.
+      assert.equal((await release(later)).status, 0);
       const { makeSupplierReturnRepository } = await import("../repositories/supplier-returns.repository.js"), returns = makeSupplierReturnRepository(db as never), op = () => ({ operationId: randomUUID(), requestId: randomUUID() });
       const saved = json(await returns.register(owner, { ...op(), purchaseId: seeded.purchaseId, lines: [{ itemId: item, available: 1 }], settlement: "CREDIT", reason: "Prueba" })), r = (saved.result ?? saved).supplierReturn; assert.equal(r.amount, "9400");
       assert.deepEqual((await preflight())[6], [{ devoluciones: "1", devuelto: "9400", saldo_a_favor: "0", saldos_negativos: "0" }]); await returns.reverse(owner, r.id, { ...op(), expectedVersion: 1, reason: "Prueba" }); assert.equal((await preflight())[6]![0].devuelto, "0");

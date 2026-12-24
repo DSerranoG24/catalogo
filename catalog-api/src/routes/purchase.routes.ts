@@ -9,6 +9,7 @@ import { makePurchaseRepository, PurchaseError, type PurchaseRepository } from "
 import { makePayablesRepository, type PayablesRepository } from "../repositories/payables.repository";
 import { makeSupplierReturnRepository, type SupplierReturnRepository } from "../repositories/supplier-returns.repository";
 import { UnitOperationError } from "../repositories/inventory-units";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /**
  * Compras F2c-2 and F2c-4 (docs/purchases-contract.md): suppliers, purchases, «a quién le compro esto» and «Lo que debo». Every error answers its stable code
@@ -101,10 +102,11 @@ export function makePurchaseRouter(repository: PurchaseRepository = makePurchase
     const answer = (status: number, code: string, details?: Record<string, unknown>) => res.status(status).json({ error: code, message: PURCHASE_ERRORS[code]![1], ...(details ? { details } : {}) });
     try {
       for (const key of ["id", "paymentId", "debtId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
-      const result = await work(req.user.id, req);
+      const result = await inBusiness(req, business => work(business, req));
       const created = typeof result === "object" && result !== null && (result as { idempotent?: unknown }).idempotent === false;
       return res.status(created && req.method === "POST" ? 201 : 200).json({ result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return answer(400, invalid);
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
       const code = error instanceof PurchaseError || error instanceof UnitOperationError ? (error as PurchaseError).code : undefined;

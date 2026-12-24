@@ -4,6 +4,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import { readDashboardSummary } from "../repositories/dashboard-summary.repository";
 import { DashboardQueryError, parseDashboardQuery, type DashboardDays, type DashboardSummary } from "../services/dashboard-summary";
 import type { PeriodQuery } from "../services/dashboard-period";
+import { inBusiness } from "../config/business-context";
 
 type Reader = (ownerId: string, days: DashboardDays, period: PeriodQuery) => Promise<DashboardSummary>;
 
@@ -14,7 +15,7 @@ export function makeDashboardRouter(authentication: RequestHandler = authenticat
   router.use(authentication);
   router.get("/summary", async (req: AuthenticatedRequest, res) => {
     if (!req.user) return res.status(401).json({ success: false, error: "AUTH_REQUIRED", message: "Sesión requerida." });
-    try { const { days, period } = parseDashboardQuery(req.query); return res.json(await read(req.user.id, days, period)); }
+    try { const { days, period } = parseDashboardQuery(req.query); return res.json(await inBusiness(req, business => read(business, days, period))); }
     catch (error) {
       // Also from the read: a range that ends after today, with the clock of the database.
       if (error instanceof DashboardQueryError) return res.status(400).json({ success: false, error: "INVALID_DASHBOARD_QUERY",

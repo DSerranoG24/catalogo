@@ -73,7 +73,7 @@ test("route GET /api/expenses/overview: 401, strict 400, owner from the session,
   } } as unknown as ExpenseService;
   const auth = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (req.headers.authorization !== "Bearer ok") return res.status(401).json({ success: false, error: "AUTH_REQUIRED" });
-    (req as unknown as { user: { id: string; email: string } }).user = { id: "owner-a", email: "owner@example.invalid" }; next(); return undefined;
+    Object.assign(req, { user: { id: "owner-a", email: "owner@example.invalid" }, business: { id: "owner-a" } }); next(); return undefined;
   };
   const app = express(); app.use("/api", makeExpenseRouter(makeExpenseController(service), auth));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");

@@ -35,7 +35,7 @@ function fixture() {
       },
       async $queryRaw(first: any, ...rest: unknown[]) {
         const sql: string = Array.isArray(first) ? first.join("?") : first.sql; const values: unknown[] = Array.isArray(first) ? rest : first.values;
-        if (sql.includes("FROM users")) { assert.match(sql, /FOR SHARE/); return [{ id: values[0] }]; }
+        if (sql.includes("FROM businesses")) { assert.match(sql, /FOR SHARE/); return [{ id: values[0] }]; }
         if (sql.includes('FROM "Sale"')) { assert.match(sql, /FOR UPDATE/); await acquire(`sale:${values[0]}`, tx); return []; }
         if (sql.includes("FROM inventory_items")) {
           assert.match(sql, /ORDER BY id FOR UPDATE/); const [user, ...ids] = values as string[]; assert.equal(user, values[0]);

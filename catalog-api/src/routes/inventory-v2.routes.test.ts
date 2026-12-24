@@ -29,7 +29,7 @@ function strictRepository(methods: Partial<Record<keyof InventoryV2Repository, (
 }
 async function serve(repository: InventoryV2Repository, sign: (paths: string[]) => Promise<Map<string, string>> = async () => { throw new Error("UNEXPECTED_SIGN"); }, signedIn = true) {
   const app = express();
-  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: owner } as AuthenticatedRequest["user"]; next(); return undefined; };
+  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: owner } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
   app.use("/api/inventory", makeInventoryV2Router(repository, auth, sign));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inventory`;
@@ -133,7 +133,7 @@ test("bulk price rejects the whole operation on a stale version without writing 
     if (key === "$executeRaw") return async (sql: TemplateStringsArray) => { assert.match(sql.join("?"), /pg_advisory_xact_lock/); return 1; };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => {
       const text = "sql" in sql ? sql.sql : sql.join("?");
-      if (/FROM users/.test(text)) return [{ id: values[0] }];
+      if (/FROM businesses/.test(text)) return [{ id: values[0] }];
       if (/FROM inventory_items/.test(text)) return [{ id: itemA, productId, stock: 1, dataVersion: 1 }, { id: itemB, productId, stock: 1, dataVersion: 1 }];
       throw new Error(`UNEXPECTED_QUERY ${text}`);
     };
@@ -394,7 +394,7 @@ test("I-8a: a general photo goes to Storage under the account and the reference;
   let reply: { result: object; idempotent: boolean } | Error = { result: { product: { id: productId } }, idempotent: false };
   const { repository, calls } = strictRepository({ addGeneralPhoto: async () => { if (reply instanceof Error) throw reply; return reply; } });
   const app = express();
-  app.use("/api/inventory", makeInventoryV2Router(repository, async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: owner } as AuthenticatedRequest["user"]; next(); },
+  app.use("/api/inventory", makeInventoryV2Router(repository, async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: owner } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); },
     async () => new Map(), { upload: async (_buffer, path) => { files.push(`upload:${path}`); }, remove: async path => { files.push(`remove:${path}`); } }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inventory/products/${productId}/images`;

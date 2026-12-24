@@ -235,7 +235,7 @@ async function main() {
 
   stage = "HTTP";
   const app = express();
-  app.use("/api", makeSalesRouter(sales, (async (req: { user?: unknown; headers: Record<string, unknown> }, _res: unknown, next: () => void) => { req.user = { id: String(req.headers["x-test-owner"]), email: "owner@example.invalid" }; next(); }) as never));
+  app.use("/api", makeSalesRouter(sales, (async (req: { user?: unknown; business?: unknown; headers: Record<string, unknown> }, _res: unknown, next: () => void) => { const id = String(req.headers["x-test-owner"]); Object.assign(req, { user: { id, email: "owner@example.invalid" }, business: { id } }); next(); }) as never));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
   try {

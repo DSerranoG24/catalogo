@@ -39,7 +39,7 @@ async function withApi(work: (base: string, f: ReturnType<typeof fixture>) => Pr
   const f = fixture(), app = express(); app.use(express.json());
   app.use("/auth", makeAccountActionRouter((req: AuthenticatedRequest, res, next) => {
     if (req.headers["x-owner"] !== f.user.id) return res.status(401).json({ success: false });
-    req.user = { id: f.user.id, email: f.user.email }; next();
+    req.user = { id: f.user.id, email: f.user.email }; req.business = req.user && { id: req.user.id }; next();
   }, f.service));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -156,7 +156,7 @@ test("registration survives email failure; version claim revokes previous JWTs w
   const { generateToken } = await import("../utils/jwt.js");
   const f = fixture();
   const session = await registerUser({ email: f.user.email, password: "valid-password" }, { findUserByEmail: async () => null, createUser: async () => f.user }, { ...f.service, requestVerification() { throw new Error("simulated-mail-failure"); } });
-  const app = express(); app.get("/me", makeAuthenticate(async id => id === f.user.id ? f.user : null), (_req, res) => res.json({ success: true }));
+  const app = express(); app.get("/me", makeAuthenticate(async id => id === f.user.id ? { ...f.user, businessOpen: true } : null), (_req, res) => res.json({ success: true }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address !== "string");
   const request = (token: string) => fetch(`http://127.0.0.1:${address.port}/me`, { headers: { authorization: `Bearer ${token}` } });
   try {
@@ -182,7 +182,7 @@ test("explicit Google linking requires the authenticated user's password and mat
   const bcrypt = (await import("bcrypt")).default;
   const f = fixture(); f.user.passwordHash = await bcrypt.hash("local-password", 12);
   let links = 0;
-  const store = { findUserById: async (id: string) => id === f.user.id ? f.user : null, linkGoogleUser: async () => { links++; return f.user; } };
+  const store = { findUserById: async (id: string) => id === f.user.id ? { ...f.user, businessOpen: true } : null, linkGoogleUser: async () => { links++; return f.user; } };
   const verify = async () => ({ googleId: "google-owner", email: f.user.email, name: undefined, authoritative: true });
   await assert.rejects(linkGoogleAccount("other-user", "test-only", "local-password", store, verify), /GOOGLE_LINK_REJECTED/);
   await assert.rejects(linkGoogleAccount(f.user.id, "test-only", "wrong-password", store, verify), /GOOGLE_LINK_REJECTED/);

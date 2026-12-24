@@ -4,6 +4,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import { customerIdSchema } from "../schemas/customer.schema";
 import { CustomerPrivacyError, makeCustomerPrivacyService } from "../services/customer-privacy.service";
 import { logServerError } from "../utils/safe-log";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 const MESSAGES: Record<string, string> = {
   ANONYMIZE_CONFIRMATION_REQUIRED: "Escribe ANONIMIZAR para confirmar.",
@@ -20,8 +21,9 @@ export function makeCustomerPrivacyController(service = makeCustomerPrivacyServi
     if (!req.user) return res.status(401).json({ success: false, error: "AUTH_REQUIRED", message: "Sesión requerida" });
     try {
       const id = customerIdSchema.parse(req.params.id);
-      return res.json({ success: true, ...await work(req, req.user.id, id) });
+      return res.json({ success: true, ...await inBusiness(req, business => work(req, business, id)) });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return res.status(400).json({ success: false, error: "INVALID_CUSTOMER_INPUT", message: "Revisa los datos enviados." });
       if (error instanceof CustomerPrivacyError) {
         const code = error.code === "ACCOUNT_CLOSED" ? "AUTH_REQUIRED" : error.code;

@@ -37,7 +37,7 @@ function fixture() {
     };
     if (key === "$queryRaw") return async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?"); locks.push(sql);
-      if (sql.includes("FROM users")) return [{ id: values[0] }];
+      if (sql.includes("FROM businesses")) return [{ id: values[0] }];
       if (sql.includes("FROM customers")) { assert.ok(values.includes(owner)); assert.match(sql, /ownerId.*FOR SHARE/); return []; }
       if (sql.includes('FROM "Sale"')) { assert.ok(values.includes(owner) || values.includes(otherOwner)); assert.match(sql, /userId.*FOR UPDATE/); return []; }
       throw new Error("Unexpected SQL");
@@ -229,7 +229,7 @@ test("sales HTTP serializes monetary values, protects ownership and returns cont
   const { makeSalesRouter } = await import("../routes/sales.routes.js");
   const f = fixture();
   const app = express();
-  const authentication: Parameters<typeof makeSalesRouter>[1] = async (req, _res, next) => { if (req.headers["x-test-owner"]) req.user = { id: String(req.headers["x-test-owner"]), email: "owner@example.invalid" }; next(); };
+  const authentication: Parameters<typeof makeSalesRouter>[1] = async (req, _res, next) => { if (req.headers["x-test-owner"]) req.user = { id: String(req.headers["x-test-owner"]), email: "owner@example.invalid" }; req.business = req.user && { id: req.user.id }; next(); };
   app.use("/api", makeSalesRouter(f.service, authentication));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}/api/sales`;

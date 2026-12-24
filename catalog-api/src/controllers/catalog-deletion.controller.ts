@@ -2,6 +2,7 @@ import type { Response } from "express";
 import { deleteCatalogPermanently, readCatalogDeletionPreview } from "../repositories/catalog-deletion.repository";
 import { catalogIdSchema, deleteCatalogPermanentlySchema } from "../schemas/catalog-deletion.schema";
 import type { AuthenticatedRequest } from "../types/auth.types";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 const answers: Record<string, [number, string]> = {
   CATALOG_NOT_FOUND: [404, "Catálogo no encontrado."],
@@ -17,8 +18,9 @@ export function makeCatalogDeletionController(deps = { preview: readCatalogDelet
     if (!req.user) return res.status(401).json({ success: false, message: "Inicia sesión." });
     const id = catalogIdSchema.safeParse(req.params.id);
     if (!id.success) return res.status(404).json({ success: false, error: "CATALOG_NOT_FOUND", message: answers.CATALOG_NOT_FOUND![1] });
-    try { return await work(req, res, id.data, req.user.id); }
+    try { return await inBusiness(req, business => work(req, res, id.data, business)); }
     catch (error) {
+      if (businessUnavailable(error, res)) return res;
       const code = error instanceof Error ? error.message : "", answer = answers[code];
       if (answer) return res.status(answer[0]).json({ success: false, error: code, message: answer[1] });
       // Neither the provider error nor any name reaches the log.

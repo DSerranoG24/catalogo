@@ -23,6 +23,7 @@ import { costsView, partOptions, returnPart, settleParts, touch, usePart, type P
 import { chargeOrder, moneyView, monthProfit, recordAdvance, voidAdvance } from "./service-order-charge";
 import type { ServiceDeliveryReceipt, ServiceReceipt } from "./service-receipt-pdf";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
+import { authorIn } from "../config/business-context";
 
 /**
  * Servicio técnico (docs/service-contract.md): the owner's orders. Receive, statuses, price, logbook, private photos, password of the device,
@@ -87,7 +88,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     return { order: await lockOrder(tx, ownerId, id, expectedVersion), claim };
   }
   const event = (tx: Tx, ownerId: string, orderId: string, operationId: string, data: Pick<Prisma.ServiceOrderEventUncheckedCreateInput, "action" | "statusVersion" | "fromStatus" | "toStatus" | "reason" | "changes">) =>
-    tx.serviceOrderEvent.create({ data: { ...data, ownerId, orderId, operationId, actorId: ownerId } });
+    tx.serviceOrderEvent.create({ data: { ...data, ownerId, orderId, operationId, actorId: authorIn(ownerId) } });
   const receipt = (order: Pick<ServiceOrder, "id" | "status" | "version">) => ({ orderId: order.id, status: order.status, version: order.version });
 
   /** A change of status with its event. The total of READY (and of a quick service delivered at once) is calculated here, never received. */
@@ -199,7 +200,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     const [counter] = await tx.$queryRaw<{ number: number; abandonDays: number; printedTerms: string | null }[]>`INSERT INTO service_settings ("ownerId", "lastOrderNumber", "updatedAt") VALUES (${ownerId}, 1, CURRENT_TIMESTAMP)
       ON CONFLICT ("ownerId") DO UPDATE SET "lastOrderNumber" = service_settings."lastOrderNumber" + 1 RETURNING "lastOrderNumber" AS number, "abandonDays", "printedTerms"`;
     const order = await tx.serviceOrder.create({ data: {
-      id, ownerId, createdById: ownerId, number: counter!.number, type: input.type, ...device,
+      id, ownerId, createdById: authorIn(ownerId), number: counter!.number, type: input.type, ...device,
       ...(customer ? { customerId: customer.id, customerNameSnapshot: customer.fullName, customerPhoneSnapshot: customer.phone } : {}),
       ...(input.type !== "QUICK"
         ? { reportedFault: input.reportedFault, intakeNotes: input.intakeNotes ?? null, accessories: input.accessories, accessoriesNote: input.accessoriesNote ?? null, intakeChecklist: input.checklist,
@@ -501,7 +502,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
           if (!await tx.serviceOrderNote.findFirst({ where: { id: input.annulsId, orderId: id, ownerId }, select: { id: true } })) fail("SERVICE_NOTE_NOT_FOUND");
           if (await tx.serviceOrderNote.findUnique({ where: { id: annullingNoteId(input.annulsId) }, select: { id: true } })) fail("SERVICE_NOTE_ANNULLED");
         }
-        const note = await tx.serviceOrderNote.create({ data: { id: input.annulsId ? annullingNoteId(input.annulsId) : randomUUID(), ownerId, orderId: id, visibility: input.visibility, body: input.body, authorId: ownerId } });
+        const note = await tx.serviceOrderNote.create({ data: { id: input.annulsId ? annullingNoteId(input.annulsId) : randomUUID(), ownerId, orderId: id, visibility: input.visibility, body: input.body, authorId: authorIn(ownerId) } });
         return { orderId: id, noteId: note.id };
       });
       return { order: await detail(ownerId, id), noteId: refText(ref, "noteId"), idempotent };
@@ -556,7 +557,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         const used = new Set((await tx.serviceOrderPhoto.findMany({ where: { orderId: id }, select: { position: true } })).map(photo => photo.position));
         const position = Array.from({ length: PHOTO_LIMIT }, (_, index) => index).find(index => !used.has(index));
         if (position === undefined) return fail("SERVICE_PHOTO_LIMIT");
-        const photo = await tx.serviceOrderPhoto.create({ data: { ownerId, orderId: id, storagePath, position, createdById: ownerId } });
+        const photo = await tx.serviceOrderPhoto.create({ data: { ownerId, orderId: id, storagePath, position, createdById: authorIn(ownerId) } });
         return { orderId: id, photoId: photo.id };
       });
       return { order: await detail(ownerId, id), photoId: refText(ref, "photoId"), idempotent };

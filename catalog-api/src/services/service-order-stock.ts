@@ -6,6 +6,7 @@ import type { passToStockSchema } from "../schemas/service-order.schema";
 import { defaultWarrantyDays } from "./inventory-v2";
 import { orderCode, ServiceOrderError } from "./service-orders";
 import { PART_OPTIONS_MAX } from "./service-order-parts";
+import { authorIn } from "../config/business-context";
 
 /**
  * «Pasar a inventario» of an abandoned device, F4-6 (docs/service-contract.md, 7, 16.5 and 22.5): one entry of 1, linked to the order, and only once.
@@ -64,10 +65,10 @@ export async function passToStock(tx: Tx, order: ServiceOrder, input: Input) {
     if (unit.status !== "SOLD") fail("SERVICE_STOCK_UNIT_STATUS");
     await tx.saleLineUnit.updateMany({ where: { ownerId, unitId: unit.id, releasedAt: null }, data: { releasedAt: new Date(), releaseKind: "SERVICE_REENTRY" } });
     await tx.inventoryUnit.update({ where: { id: unit.id }, data: { condition: "USED", purchaseCost: 0n } });
-    await moveUnit(tx, ownerId, unit, "AVAILABLE", { action: "SERVICE_REENTRY", reason, operationId, actorId: ownerId });
+    await moveUnit(tx, ownerId, unit, "AVAILABLE", { action: "SERVICE_REENTRY", reason, operationId, actorId: authorIn(ownerId) });
     unitId = unit.id;
-  } else if (kind === "UNIT") unitId = (await insertUnit(tx, ownerId, itemId, { imei1: imei!, serial: order.deviceSerial, condition: "USED", purchaseCost: "0" }, { action: "RECEIVED", reason, operationId, actorId: ownerId })).id;
-  await tx.inventoryMovement.create({ data: { itemId, unitId, key: unitId ? `${operationId}:${unitId}` : operationId, type: "IN", quantity: 1, previousStock: item.stock, resultingStock: item.stock + 1, delta: 1, reason, actorUserId: ownerId, origin: "SERVICE_ORDER", serviceOrderId: order.id } });
+  } else if (kind === "UNIT") unitId = (await insertUnit(tx, ownerId, itemId, { imei1: imei!, serial: order.deviceSerial, condition: "USED", purchaseCost: "0" }, { action: "RECEIVED", reason, operationId, actorId: authorIn(ownerId) })).id;
+  await tx.inventoryMovement.create({ data: { itemId, unitId, key: unitId ? `${operationId}:${unitId}` : operationId, type: "IN", quantity: 1, previousStock: item.stock, resultingStock: item.stock + 1, delta: 1, reason, actorUserId: authorIn(ownerId), origin: "SERVICE_ORDER", serviceOrderId: order.id } });
   await tx.inventoryItem.update({ where: { id: itemId }, data: { stock: item.stock + 1, stockVersion: { increment: 1 } } });
   const after = await tx.serviceOrder.update({ where: { id: order.id }, data: { stockItemId: itemId, stockUnitId: unitId } });
   return { after, name: item.name };

@@ -26,7 +26,7 @@ async function main() {
     disconnect = () => prisma.$disconnect();
     const account = async (name: string) => (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name } })).id;
     const owner = await account("Dueña"), other = await account("Otra"), DAY = "2026-12-23";
-    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; next(); return undefined; };
+    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
     const sign = async (paths: string[]) => new Map(paths.map(path => [path, `https://example.invalid/${path}`]));
     const store = makePublicStoreController({ catalog: id => findStoreCatalog(id, db), references: id => findStoreReferences(id, db), reference: (id, product) => findStoreReference(id, product, db), quote: (id, items, day) => quoteVariantCart(id, items, day, db),
       design: (id, brand, rows) => findDesignData(id, brand, rows, db), signAll: sign, signThumbnails: sign, today: () => DAY });

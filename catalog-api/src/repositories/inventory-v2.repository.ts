@@ -29,6 +29,7 @@ import type {
   archiveProductSchema, bucketActionSchema, reactivateVariantSchema, removeVariantSchema, bulkPriceSchema, convertProductSchema, createCategorySchema, createProductSchema, createVariantSchema, deleteCategorySchema, groupVariantsSchema,
   photoOperationSchema, photoOrderSchema, ProductListQuery, QuickVariantInput, addVariantsSchema, quickCreateSchema, skuSuggestSchema, receiveUnitsSchema, removeOfferSchema, reorderCategoriesSchema, setOfferSchema, storeVisibilitySchema, UnitInput, unitListSchema, updateCategorySchema, updateProductSchema, updateVariantSchema, VariantInput, internalUseSchema, partEntrySchema,
 } from "../schemas/inventory-v2.schema";
+import { authorIn } from "../config/business-context";
 
 /**
  * Inventario v2, I-2 (docs/inventory-v2-contract.md, section 9.2): categories, references, variants, grouping, quick
@@ -195,7 +196,7 @@ export type InventoryReceiptCodec<T> = { toRef: (tx: Tx, result: T) => Promise<R
 export async function writeDictionaryEvents(tx: Tx, ownerId: string, operationId: string, events: EventDraft[]) {
   // In parts: a quick creation with models (I-10b) writes one event per compatibility.
   for (let start = 0; start < events.length; start += 500) await tx.compatibilityEvent.createMany({ data: events.slice(start, start + 500).map(event => ({
-    ownerId, operationId, setId: event.setId, actorId: ownerId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
+    ownerId, operationId, setId: event.setId, actorId: authorIn(ownerId), entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
     before: event.before === undefined ? Prisma.DbNull : json(event.before), after: json(event.after),
   })) });
 }
@@ -477,7 +478,7 @@ export function makeInventoryV2Repository(database = prisma) {
     const movements: MovementRow[] = [];
     const results: { id: string; status: string; loss: string | null; replacedBy: string | null }[] = [];
     let lossTotal = 0n, withoutCost = 0, replacementId: string | null = null;
-    const event = (action: string, reason = input.reason) => ({ action, reason, operationId: input.operationId, actorId: ownerId });
+    const event = (action: string, reason = input.reason) => ({ action, reason, operationId: input.operationId, actorId: authorIn(ownerId) });
     for (const id of [...input.unitIds].sort()) {
       const unit: LockedUnit = units.get(id)!;
       const from = bucketOf(unit.status)!;
@@ -486,7 +487,7 @@ export function makeInventoryV2Repository(database = prisma) {
         // Write-off: OUT of its bucket, the loss at the unit's cost, else the reference cost (copied).
         const cost = unit.purchaseCost ?? terms?.referenceUnitCost ?? null;
         movements.push(await tx.inventoryMovement.create({ data: unitMovement(locked.id, id, `${input.operationId}:${id}`, { type: "OUT", bucket: from, previousStock: counters[fromColumn],
-          resultingStock: counters[fromColumn] - 1, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", lossUnitCost: cost, lossTotal: cost,
+          resultingStock: counters[fromColumn] - 1, reason: input.reason, actorUserId: authorIn(ownerId), origin: "MANUAL", lossUnitCost: cost, lossTotal: cost,
           ...(from === "AT_SUPPLIER" ? supplier : {}) }) }));
         counters[fromColumn] -= 1;
         if (cost === null) withoutCost++; else lossTotal += cost;
@@ -503,10 +504,10 @@ export function makeInventoryV2Repository(database = prisma) {
             purchaseCost: input.replacement.purchaseCost === undefined ? unit.purchaseCost?.toString() ?? null : input.replacement.purchaseCost }, event("SUPPLIER_REPLACEMENT"))
         : unit;
       movements.push(await tx.inventoryMovement.create({ data: unitMovement(locked.id, id, `${input.operationId}:${id}`, { type: "TRANSFER", bucket: from, previousStock: counters[fromColumn],
-        resultingStock: counters[fromColumn] - 1, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", transferId, ...(from === "AT_SUPPLIER" ? supplier : {}) }) }));
+        resultingStock: counters[fromColumn] - 1, reason: input.reason, actorUserId: authorIn(ownerId), origin: "MANUAL", transferId, ...(from === "AT_SUPPLIER" ? supplier : {}) }) }));
       counters[fromColumn] -= 1;
       movements.push(await tx.inventoryMovement.create({ data: unitMovement(locked.id, incoming.id, `${input.operationId}:${id}:2`, { type: "TRANSFER", bucket: rule.to, previousStock: counters[toColumn],
-        resultingStock: counters[toColumn] + 1, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", transferId, ...(rule.to === "AT_SUPPLIER" ? supplier : {}) }) }));
+        resultingStock: counters[toColumn] + 1, reason: input.reason, actorUserId: authorIn(ownerId), origin: "MANUAL", transferId, ...(rule.to === "AT_SUPPLIER" ? supplier : {}) }) }));
       counters[toColumn] += 1;
       if (input.replacement) {
         replacementId = incoming.id;
@@ -981,7 +982,7 @@ export function makeInventoryV2Repository(database = prisma) {
         } else {
           // «Corrección de alta»: its only movement was the initial entry; it is not deleted, an adjustment to 0 follows it.
           if (plan.action === "CORRECT_AND_ARCHIVE" && plan.stock > 0) await applyInventoryMovement(tx, ownerId, id, { key: input.operationId, type: "ADJUSTMENT", quantity: 0, reason: INITIAL_CORRECTION_REASON });
-          await tx.inventoryItem.update({ where: { id }, data: { archivedAt: new Date(), archivedById: ownerId } });
+          await tx.inventoryItem.update({ where: { id }, data: { archivedAt: new Date(), archivedById: authorIn(ownerId) } });
         }
         await tx.inventoryProduct.update({ where: { id: item!.productId }, data: { version: { increment: 1 } } });
         return { result: { action: plan.action, variantId: id, product: await productResult(tx, ownerId, item!.productId) } };
@@ -1057,14 +1058,14 @@ export function makeInventoryV2Repository(database = prisma) {
           let set = setOf.get(itemId);
           if (set?.retiredAt) { for (const copy of copies) conflicts.push({ itemId, modelId: copy.source.modelId, reason: "SET_RETIRED", sourceCompatibilityId: copy.source.id }); continue; }
           const before = set ? { id: set.id, version: set.version } : undefined;
-          set = set ? await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: ownerId } })
-            : await tx.compatibilitySet.create({ data: { ownerId, inventoryItemId: itemId, createdById: ownerId, updatedById: ownerId } });
+          set = set ? await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } })
+            : await tx.compatibilitySet.create({ data: { ownerId, inventoryItemId: itemId, createdById: authorIn(ownerId), updatedById: authorIn(ownerId) } });
           events.push({ setId: set.id, entityKind: "SET", entityId: set.id, eventType: before ? "UPDATED" : "CREATED", before, after: { id: set.id, version: set.version, inventoryItemId: itemId } });
           for (const copy of copies) {
             const source = full.get(copy.source.id)!;
             const row = await tx.itemCompatibility.create({ data: {
               id: randomUUID(), ownerId, setId: set.id, modelId: source.modelId, status: source.status, evidenceType: source.evidenceType, evidenceReference: source.evidenceReference,
-              note: source.note, verifiedById: source.verifiedById, verifiedAt: source.verifiedAt, createdById: ownerId, updatedById: ownerId,
+              note: source.note, verifiedById: source.verifiedById, verifiedAt: source.verifiedAt, createdById: authorIn(ownerId), updatedById: authorIn(ownerId),
             } });
             copied++;
             events.push({ setId: set.id, entityKind: "COMPATIBILITY", entityId: row.id, eventType: "COPIED_FROM",
@@ -1228,7 +1229,7 @@ export function makeInventoryV2Repository(database = prisma) {
         for (const [index, row] of plan.rows.entries()) {
           movements.push(await tx.inventoryMovement.create({ data: {
             itemId, key: index === 0 ? input.operationId : `${input.operationId}:2`, type: row.type, quantity: input.quantity, previousStock: row.previousStock, resultingStock: row.resultingStock,
-            delta: row.resultingStock - row.previousStock, reason: input.reason, actorUserId: ownerId, origin: "MANUAL", bucket: row.bucket, transferId,
+            delta: row.resultingStock - row.previousStock, reason: input.reason, actorUserId: authorIn(ownerId), origin: "MANUAL", bucket: row.bucket, transferId,
             ...(row.bucket === "AT_SUPPLIER" ? supplier : {}), ...(plan.writeOff && plan.loss ? { lossUnitCost: plan.loss.unitCost, lossTotal: plan.loss.total } : {}),
           } }));
         }
@@ -1265,8 +1266,8 @@ export function makeInventoryV2Repository(database = prisma) {
         let stock = locked!.stock;
         const created: LockedUnit[] = [], movements: MovementRow[] = [];
         for (const entry of input.units) {
-          const unit = await insertUnit(tx, ownerId, itemId, { ...entry, condition: entry.condition ?? item.condition }, { action: "RECEIVED", reason, operationId: input.operationId, actorId: ownerId });
-          movements.push(await tx.inventoryMovement.create({ data: unitMovement(itemId, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1, reason, actorUserId: ownerId, origin: "MANUAL" }) }));
+          const unit = await insertUnit(tx, ownerId, itemId, { ...entry, condition: entry.condition ?? item.condition }, { action: "RECEIVED", reason, operationId: input.operationId, actorId: authorIn(ownerId) });
+          movements.push(await tx.inventoryMovement.create({ data: unitMovement(itemId, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1, reason, actorUserId: authorIn(ownerId), origin: "MANUAL" }) }));
           stock += 1; created.push(unit);
         }
         await tx.inventoryItem.update({ where: { id: itemId }, data: { stock } });
@@ -1314,7 +1315,7 @@ export function makeInventoryV2Repository(database = prisma) {
         for (const variant of [...input.variants].sort((a, b) => a.itemId.localeCompare(b.itemId))) {
           const stock = lockedById.get(variant.itemId)!.stock;
           if (stock > 0) await tx.inventoryMovement.create({ data: { itemId: variant.itemId, key: input.operationId, type: "OUT", quantity: stock, previousStock: stock, resultingStock: 0, delta: -stock,
-            reason, actorUserId: ownerId, origin: "MANUAL" } });
+            reason, actorUserId: authorIn(ownerId), origin: "MANUAL" } });
         }
         await tx.inventoryProduct.update({ where: { id: productId }, data: { kind: "UNIT", version: { increment: 1 } } });
         const warnings = [];
@@ -1322,8 +1323,8 @@ export function makeInventoryV2Repository(database = prisma) {
           const row = versions.find(entry => entry.id === variant.itemId)!;
           let stock = 0;
           for (const entry of variant.units) {
-            const unit = await insertUnit(tx, ownerId, variant.itemId, { ...entry, condition: entry.condition ?? row.condition }, { action: "CONVERTED", reason, operationId: input.operationId, actorId: ownerId });
-            await tx.inventoryMovement.create({ data: unitMovement(variant.itemId, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1, reason, actorUserId: ownerId, origin: "MANUAL" }) });
+            const unit = await insertUnit(tx, ownerId, variant.itemId, { ...entry, condition: entry.condition ?? row.condition }, { action: "CONVERTED", reason, operationId: input.operationId, actorId: authorIn(ownerId) });
+            await tx.inventoryMovement.create({ data: unitMovement(variant.itemId, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1, reason, actorUserId: authorIn(ownerId), origin: "MANUAL" }) });
             stock += 1;
           }
           await tx.inventoryItem.update({ where: { id: variant.itemId }, data: { stock, ...(row.warrantyDays === 0 ? { warrantyDays: defaultWarrantyDays("UNIT", row.condition) } : {}) } });

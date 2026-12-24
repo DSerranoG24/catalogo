@@ -46,7 +46,7 @@ async function main() {
     await db.businessProfile.create({ data: { ownerId: owner, businessName: "Celulares Prueba", phone: "6011234567", nit: "900123456-1" } });
 
     const app = express(); app.use(express.json({ limit: "32kb" }));
-    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; next(); return undefined; };
+    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
     app.use(makeServiceOrderRouter(undefined, auth));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); stop = async () => { server.closeAllConnections(); server.close(); };
     const answers: string[] = [];

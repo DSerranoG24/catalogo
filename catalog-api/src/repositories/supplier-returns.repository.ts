@@ -14,6 +14,7 @@ import { bogotaToday, fromDbDate, isAllowedExpenseDate, toDbDate } from "../serv
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
 import { refText } from "../services/receipt-ref";
 import { previewReturnSchema, registerReturnSchema, returnListSchema, returnOptionsSchema, reverseReturnSchema } from "../schemas/purchase.schema";
+import { authorIn } from "../config/business-context";
 
 /**
  * F2c-7 (docs/purchases-contract.md, 23): goods given back to a supplier. Lock order of Agents.md: account money lock -> receipt -> sales in
@@ -166,7 +167,7 @@ export function makeSupplierReturnRepository(database = prisma) {
         const [{ next }] = await tx.$queryRaw<{ next: number }[]>`SELECT coalesce(max(number), 0)::int + 1 AS next FROM supplier_returns WHERE "ownerId" = ${ownerId}`;
         const id = randomUUID(), label = returnLabel(next), reason = `Devolución al proveedor ${label}`, refund = settlement === "REFUND" && plan.amount > 0n ? input.refund! : null;
         await tx.supplierReturn.create({ data: { id, ownerId, number: next, supplierId, purchaseId: purchaseId ?? null, returnedOn: toDbDate(returnedOn), reason: input.reason, settlement, value: plan.value, amount: plan.amount,
-          refundMethod: refund?.method ?? null, refundMethodNote: refund?.methodNote ?? null, refundReference: refund?.reference ?? null, operationId: input.operationId, actorUserId: ownerId, createdAt: new Date() } });
+          refundMethod: refund?.method ?? null, refundMethodNote: refund?.methodNote ?? null, refundReference: refund?.reference ?? null, operationId: input.operationId, actorUserId: authorIn(ownerId), createdAt: new Date() } });
         for (const [position, line] of plan.lines.entries()) {
           const { item } = line, lineId = randomUUID(), left = { AVAILABLE: item.stock, AT_SUPPLIER: item.atSupplierStock };
           await tx.supplierReturnLine.create({ data: { id: lineId, ownerId, returnId: id, purchaseId: purchaseId ?? null, purchaseLineId: line.bought?.id ?? null, position, itemId: item.id, itemNameSnapshot: item.name, skuSnapshot: item.sku,
@@ -174,11 +175,11 @@ export function makeSupplierReturnRepository(database = prisma) {
           const exit = async (bucket: Place, quantity: number, costTotal: bigint, unitId: string | null) => {
             const previous = left[bucket]; left[bucket] -= quantity;
             await tx.inventoryMovement.create({ data: { itemId: item.id, key: `${input.operationId}:${unitId ?? `${position}:${bucket}`}`, type: "OUT", quantity, previousStock: previous, resultingStock: left[bucket], delta: -quantity,
-              reason, actorUserId: ownerId, origin: "SUPPLIER_RETURN", bucket, supplierReturnId: id, supplierReturnLineId: lineId, unitId, unitCost: roundHalfUp(costTotal, BigInt(quantity)), costTotal } });
+              reason, actorUserId: authorIn(ownerId), origin: "SUPPLIER_RETURN", bucket, supplierReturnId: id, supplierReturnLineId: lineId, unitId, unitCost: roundHalfUp(costTotal, BigInt(quantity)), costTotal } });
           };
           if (line.leaving.length) for (const [index, unit] of line.leaving.entries()) {
             await tx.supplierReturnUnit.create({ data: { lineId, unitId: unit.unitId, ownerId, itemId: item.id, position: index, bucket: unit.bucket, landedUnitCost: unit.cost } });
-            await moveUnit(tx, ownerId, units.get(unit.unitId)!, "WRITTEN_OFF", { action: "SUPPLIER_RETURNED", reason, operationId: input.operationId, actorId: ownerId });
+            await moveUnit(tx, ownerId, units.get(unit.unitId)!, "WRITTEN_OFF", { action: "SUPPLIER_RETURNED", reason, operationId: input.operationId, actorId: authorIn(ownerId) });
             await exit(unit.bucket, 1, unit.cost, unit.unitId);
           } else {
             const costs = exitCosts(line.value, line.available, line.atSupplier);
@@ -239,10 +240,10 @@ export function makeSupplierReturnRepository(database = prisma) {
           const enter = async (bucket: Place, quantity: number, costTotal: bigint, unitId: string | null) => {
             const previous = now[bucket]; now[bucket] += quantity;
             await tx.inventoryMovement.create({ data: { itemId: item.id, key: `${input.operationId}:${unitId ?? `${line.position}:${bucket}`}`, type: "IN", quantity, previousStock: previous, resultingStock: now[bucket], delta: quantity, reason,
-              actorUserId: ownerId, origin: "SUPPLIER_RETURN", bucket, supplierReturnId: id, supplierReturnLineId: line.id, unitId, unitCost: roundHalfUp(costTotal, BigInt(quantity)), costTotal, ...(costAfter === null ? {} : { costBefore: cost, costAfter }) } });
+              actorUserId: authorIn(ownerId), origin: "SUPPLIER_RETURN", bucket, supplierReturnId: id, supplierReturnLineId: line.id, unitId, unitCost: roundHalfUp(costTotal, BigInt(quantity)), costTotal, ...(costAfter === null ? {} : { costBefore: cost, costAfter }) } });
           };
           if (line.units.length) for (const row of line.units) {
-            await moveUnit(tx, ownerId, units.get(row.unitId)!, row.bucket as Place, { action: "SUPPLIER_RETURN_REVERSED", reason, operationId: input.operationId, actorId: ownerId });
+            await moveUnit(tx, ownerId, units.get(row.unitId)!, row.bucket as Place, { action: "SUPPLIER_RETURN_REVERSED", reason, operationId: input.operationId, actorId: authorIn(ownerId) });
             await enter(row.bucket as Place, 1, row.landedUnitCost, row.unitId);
           } else {
             const costs = exitCosts(line.costTotal, line.availableQuantity, line.supplierQuantity);

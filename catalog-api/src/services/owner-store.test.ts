@@ -73,7 +73,7 @@ const store = { id: "s", publicId: "mi-tienda", name: "Mi tienda", slug: "mi-tie
 async function withApi(methods: Record<string, (...args: never[]) => unknown>, run: (call: (method: string, path: string, body?: object) => Promise<{ status: number; cache: string | null; body: Record<string, unknown> }>, calls: string[]) => Promise<void>, signedIn = true) {
   const calls: string[] = [];
   const repository = new Proxy({}, { get: (_target, key) => async (...args: never[]) => { calls.push(String(key)); if (!(String(key) in methods)) throw new Error("UNEXPECTED"); return methods[String(key)]!(...args); } }) as OwnerStoreRepository;
-  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: "owner" } as AuthenticatedRequest["user"]; next(); return undefined; };
+  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: "owner" } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
   const app = express().use(express.json()).use("/store", makeOwnerStoreRouter(repository, auth, async paths => new Map(paths.map(path => [path, `https://example.invalid/${path}`]))));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   try {

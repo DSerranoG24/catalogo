@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { ExpenseError } from "../repositories/expense.repository";
 import { makeExpenseService } from "../services/expense.service";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 // Spanish messages only; never expense texts, references or internal details.
 const errors: Record<string, [number, string]> = {
@@ -30,10 +31,11 @@ export function makeExpenseController(service = makeExpenseService()) {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.status(401).json({ success: false, error: "AUTH_REQUIRED", message: "Sesión requerida." });
     try {
-      const result = await work(req.user.id, req);
+      const result = await inBusiness(req, business => work(business, req));
       const status = created && typeof result === "object" && result !== null && "idempotent" in result && result.idempotent === false ? 201 : 200;
       return res.status(status).json({ success: true, result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return res.status(400).json({ success: false, error: "INVALID_EXPENSE_INPUT", message: errors.INVALID_EXPENSE_INPUT[1] });
       const code = error instanceof ExpenseError || (error instanceof Error && error.message === "ACCOUNT_CLOSED") ? (error as Error).message : undefined;
       if (code && errors[code]) return res.status(errors[code][0]).json({ success: false, error: code, message: errors[code][1], ...(error instanceof ExpenseError && error.details ? { details: error.details } : {}) });

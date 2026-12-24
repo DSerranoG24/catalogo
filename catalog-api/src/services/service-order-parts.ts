@@ -4,6 +4,7 @@ import { compatibleModelsFor, variantsOfModel } from "../repositories/item-compa
 import { compatibleView } from "./item-compatibilities";
 import { customerPays, orderCode, productsPay, ServiceOrderError, servicePays } from "./service-orders";
 import { ONLY_PARTS, sectionSql } from "./spare-parts";
+import { authorIn } from "../config/business-context";
 
 /**
  * Spare parts of a service order, F4-3 (docs/service-contract.md, 19). Each use is a row of service_order_costs with the cost of that day and one
@@ -24,7 +25,7 @@ export async function moveStock(tx: Tx, order: ServiceOrder, cost: { id: string;
   if (resulting < 0) fail("SERVICE_PART_STOCK", { available: previous }, product ? (previous ? `Solo hay ${previous} en existencia de ese producto.` : "No hay existencias de ese producto. Registra la entrada en Inventario antes de agregarlo.") : previous ? `Solo hay ${previous} en existencia. Registra la entrada en Repuestos o usa menos.` : "No hay existencias de ese repuesto. Registra la entrada en Repuestos antes de usarlo.");
   if (resulting > 2147483647) fail("SERVICE_PART_LIMIT");
   await tx.inventoryItem.update({ where: { id: cost.itemId }, data: { stock: resulting, stockVersion: { increment: 1 } } });
-  await tx.inventoryMovement.create({ data: { itemId: cost.itemId, key, type, quantity: cost.quantity, previousStock: previous, resultingStock: resulting, delta: resulting - previous, reason, actorUserId: order.ownerId, origin: "SERVICE_ORDER", serviceOrderId: order.id, serviceOrderCostId: cost.id } });
+  await tx.inventoryMovement.create({ data: { itemId: cost.itemId, key, type, quantity: cost.quantity, previousStock: previous, resultingStock: resulting, delta: resulting - previous, reason, actorUserId: authorIn(order.ownerId), origin: "SERVICE_ORDER", serviceOrderId: order.id, serviceOrderCostId: cost.id } });
 }
 /** The version of the order also rises with its parts: what another tab read is no longer how it is. */
 export const touch = (tx: Tx, id: string) => tx.serviceOrder.update({ where: { id }, data: { updatedAt: new Date() } });
@@ -38,7 +39,7 @@ export async function usePart(tx: Tx, order: ServiceOrder, input: { operationId:
   if (item.product.status === "ARCHIVED" || item.archivedAt) fail("SERVICE_PART_ARCHIVED"); // I-12: also a variant archived with «Quitar variante»
   const unitCost = item.commercialTerms?.referenceUnitCost ?? null, amount = unitCost === null ? null : unitCost * BigInt(input.quantity);
   if (amount !== null && amount > COST_MAX) fail("SERVICE_PART_LIMIT");
-  const cost = await tx.serviceOrderCost.create({ data: { ownerId: order.ownerId, orderId: order.id, kind: "PART", itemId: input.itemId, quantity: input.quantity, unitCost, amount, createdById: order.ownerId } });
+  const cost = await tx.serviceOrderCost.create({ data: { ownerId: order.ownerId, orderId: order.id, kind: "PART", itemId: input.itemId, quantity: input.quantity, unitCost, amount, createdById: authorIn(order.ownerId) } });
   await moveStock(tx, order, { id: cost.id, itemId: input.itemId, quantity: input.quantity }, "OUT", input.operationId, `Repuesto usado en ${orderCode(order.number)}`);
   return { after: await touch(tx, order.id), costId: cost.id };
 }
@@ -74,7 +75,7 @@ export async function settleParts(tx: Tx, order: ServiceOrder, operationId: stri
   for (const part of parts) {
     if (chosen.get(part.id) === "RETURN") { await restock(tx, order, part, reason); continue; }
     await tx.serviceOrderCost.update({ where: { id: part.id }, data: { installedAt: new Date() } });
-    await tx.serviceOrderEvent.create({ data: { ownerId: order.ownerId, orderId: order.id, action: part.kind === "PRODUCT" ? "PRODUCT_KEPT" : "PART_INSTALLED", reason: `${part.quantity} × ${part.item!.name}`.slice(0, 300), operationId, actorId: order.ownerId } });
+    await tx.serviceOrderEvent.create({ data: { ownerId: order.ownerId, orderId: order.id, action: part.kind === "PRODUCT" ? "PRODUCT_KEPT" : "PART_INSTALLED", reason: `${part.quantity} × ${part.item!.name}`.slice(0, 300), operationId, actorId: authorIn(order.ownerId) } });
   }
 }
 

@@ -32,7 +32,7 @@ async function main() {
     const account = async (name: string) => (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name } })).id;
     const owner = await account("Dueña"), other = await account("Otra");
     const storage: string[] = [];
-    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; next(); return undefined; };
+    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
     const app = express();
     app.use("/inventory", makeInventoryV2Router(makeInventoryV2Repository(db), auth, async paths => new Map(paths.map(path => [path, `https://signed.invalid/${path}`])),
       { upload: async (_buffer, path) => { storage.push(`upload ${path}`); }, remove: async path => { storage.push(`remove ${path}`); } }));

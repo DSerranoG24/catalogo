@@ -1,6 +1,7 @@
 import type { Prisma, ServiceOrder } from "@prisma/client";
 import { bogotaToday } from "./receivables";
 import { ServiceOrderError } from "./service-orders";
+import { authorIn } from "../config/business-context";
 
 /**
  * A device at a colleague, F4-6 (docs/service-contract.md, D4 and 22.2): one row of service_order_costs from the day it goes to the day it comes back,
@@ -17,7 +18,7 @@ function past(value: string | undefined, from: Date, code: string) {
   return at;
 }
 export const sendToColleague = (tx: Tx, order: ServiceOrder, input: { name: string; note?: string | null; sentAt?: string }) =>
-  tx.serviceOrderCost.create({ data: { ownerId: order.ownerId, orderId: order.id, kind: "COLLEAGUE", colleagueName: input.name, colleagueNote: input.note ?? null, sentAt: past(input.sentAt, order.createdAt, "SERVICE_COLLEAGUE_DATE"), createdById: order.ownerId } });
+  tx.serviceOrderCost.create({ data: { ownerId: order.ownerId, orderId: order.id, kind: "COLLEAGUE", colleagueName: input.name, colleagueNote: input.note ?? null, sentAt: past(input.sentAt, order.createdAt, "SERVICE_COLLEAGUE_DATE"), createdById: authorIn(order.ownerId) } });
 
 export async function backFromColleague(tx: Tx, order: ServiceOrder, input: { amount?: bigint | null; returnedAt?: string }) {
   const cost = await tx.serviceOrderCost.findFirst({ where: { orderId: order.id, ownerId: order.ownerId, kind: "COLLEAGUE", returnedAt: null }, orderBy: { createdAt: "desc" } });

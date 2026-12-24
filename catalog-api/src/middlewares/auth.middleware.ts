@@ -2,9 +2,18 @@ import { Response, NextFunction } from "express";
 import { isDatabaseFailure } from "../config/database-recovery";
 import { AuthenticatedRequest } from "../types/auth.types";
 import { verifiedSession } from "../services/session-version";
-import { findUserById } from "../repositories/user.repository";
+import { findSession } from "../repositories/user.repository";
+import { BUSINESS_UNAVAILABLE } from "../config/business-context";
 
-export function makeAuthenticate(lookup = findUserById) {
+/** The business that the request asks for (contract, 7). It is no permission: the query says whether the person is in it. */
+export const BUSINESS_HEADER = "x-business-id";
+
+/**
+ * `person`: the routes of the account itself (/me, /auth, /admin), which need no business and ignore the header.
+ * The others need one: the header's or, without it, the own business of the person. A problem of the business is never a 401, which would make the
+ * panel close the session.
+ */
+export function makeAuthenticate(lookup = findSession, scope: "business" | "person" = "business") {
 return async function authenticate(
   req: AuthenticatedRequest,
   res: Response,
@@ -31,7 +40,9 @@ return async function authenticate(
 
     const payload = verifiedSession(token);
 
-    const user = await lookup(payload.userId);
+    const asked = scope === "person" ? undefined : req.headers[BUSINESS_HEADER];
+    const businessId = asked === undefined ? payload.userId : typeof asked === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(asked) ? asked : "";
+    const user = await lookup(payload.userId, businessId);
 
     if (!user || user.closedAt || user.sessionVersion !== payload.sessionVersion) {
       return res.status(401).json({
@@ -47,9 +58,14 @@ return async function authenticate(
       hasLocalPassword: Boolean(user.passwordHash),
     };
 
+    if (scope === "business") {
+      if (!user.businessOpen) return res.status(403).json(BUSINESS_UNAVAILABLE);
+      req.business = { id: businessId };
+    }
+
     next();
   } catch (error) {
-    // T-4: the database, not the session, failed (also after the retry of findUserById). A 401 would make the panel close the session.
+    // T-4: the database, not the session, failed (also after the retry of findSession). A 401 would make the panel close the session.
     if (isDatabaseFailure(error)) {
       return res.status(503).json({
         success: false,
@@ -65,3 +81,4 @@ return async function authenticate(
 }
 }
 export const authenticate = makeAuthenticate();
+export const authenticatePerson = makeAuthenticate(findSession, "person");

@@ -8,6 +8,7 @@ import { InventoryV2Error } from "../repositories/inventory-v2.repository";
 import { businessLogoSchema, saveBusinessProfileSchema } from "../schemas/business-profile.schema";
 import { createThumbnailSignedUrls, deleteProductImageFile, newFileId, uploadInventoryImage } from "../services/storage.service";
 import type { AuthenticatedRequest } from "../types/auth.types";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 const ERRORS: Record<string, [number, string]> = {
   INVALID_BUSINESS_INPUT: [400, "Revisa los datos marcados."],
@@ -43,8 +44,9 @@ export function makeBusinessProfileRouter(repository: BusinessProfileRepository 
   const route = (work: (owner: string, req: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.sendStatus(401);
-    try { return res.json({ result: await work(req.user.id, req) }); }
+    try { return res.json({ result: await inBusiness(req, business => work(business, req)) }); }
     catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return send(res, "INVALID_BUSINESS_INPUT", { fields: Object.fromEntries(error.issues.flatMap(issue => { const field = String(issue.path[0]); return FIELDS[field] ? [[field, FIELDS[field]]] : []; })) });
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
       if (error instanceof InventoryV2Error && ERRORS[error.code]) return send(res, error.code, error.details);
@@ -66,7 +68,7 @@ export function makeBusinessProfileRouter(repository: BusinessProfileRepository 
       const saved = await repository.setLogo(owner, input, path, createHash("sha256").update(buffer).digest("hex"));
       if (saved.idempotent) await discard();
       return await answer(saved);
-    } catch (error) { if (error instanceof InventoryV2Error || (error instanceof Error && error.message === "ACCOUNT_CLOSED")) await discard(); throw error; }
+    } catch (error) { if (error instanceof InventoryV2Error || (error instanceof Error && ["ACCOUNT_CLOSED", "BUSINESS_UNAVAILABLE"].includes(error.message))) await discard(); throw error; }
   }));
   router.delete("/logo", route(async (owner, req) => answer(await repository.setLogo(owner, businessLogoSchema.parse(req.body), null, null))));
   return router;

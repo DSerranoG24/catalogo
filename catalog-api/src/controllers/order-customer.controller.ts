@@ -4,6 +4,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import { makeOrderCustomerService } from "../services/order-customer.service";
 import { OrderCustomerConflict } from "../repositories/order-customer.repository";
 import { orderCustomerPreviewSchema } from "../schemas/order-customer.schema";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 const messages: Record<string, string> = {
   CUSTOMER_PHONE_MATCH: "Ya hay clientes activos con este teléfono. Elige uno expresamente o cancela; no se creó otro cliente.",
@@ -20,9 +21,10 @@ export function makeOrderCustomerController(service = makeOrderCustomerService()
     try {
       const orderId = z.uuid().parse(req.params.orderId);
       if (operation === "preview") orderCustomerPreviewSchema.parse(req.body ?? {});
-      const result = operation === "matches" ? await service.matchingPage(req.user.id, orderId, req.query) : operation === "preview" ? await service.preview(req.user.id, orderId) : await service.confirm(req.user.id, orderId, req.body);
+      const result = await inBusiness<Promise<unknown>>(req, business => operation === "matches" ? service.matchingPage(business, orderId, req.query) : operation === "preview" ? service.preview(business, orderId) : service.confirm(business, orderId, req.body));
       return res.json({ success: true, result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return res.status(400).json({ success: false, error: "INVALID_CUSTOMER_INPUT", message: "Revisa los datos del cliente antes de confirmar." });
       if (error instanceof OrderCustomerConflict) return res.status(409).json({ success: false, error: error.code, message: messages[error.code] ?? "Revisa la operación antes de continuar.", matches: error.matches, hasMore: error.hasMore });
       if (error instanceof Error && ["ORDER_NOT_FOUND", "CUSTOMER_NOT_FOUND"].includes(error.message)) return res.status(404).json({ success: false, error: error.message, message: "Pedido o cliente no encontrado." });

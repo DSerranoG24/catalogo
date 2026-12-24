@@ -8,6 +8,7 @@ import { discountReasonOf } from "./sale-customer";
 import { orderCode, ServiceOrderError } from "./service-orders";
 import { moveStock, PART_OPTIONS_MAX, touch } from "./service-order-parts";
 import { NOT_A_PART, sectionSql } from "./spare-parts";
+import { authorIn } from "../config/business-context";
 
 /**
  * Products of the inventory in a service order, F4-6 (docs/service-contract.md, 22.1). Like a part, each one is a row of service_order_costs with one
@@ -43,7 +44,7 @@ export async function addProduct(tx: Tx, order: ServiceOrder, input: z.infer<typ
     billed = { unitPrice: currentPrice, unitDiscount: cut, offerApplied, termsVersion: terms.version, discountReason: reason?.text ?? null, discountReasonCode: reason?.code ?? null };
   }
   if (amount !== null && amount > LIMIT) fail("SERVICE_PART_LIMIT");
-  const cost = await tx.serviceOrderCost.create({ data: { ownerId, orderId: order.id, kind: "PRODUCT", billing: input.billing, itemId: input.itemId, quantity: input.quantity, unitCost, amount, createdById: ownerId, ...billed } });
+  const cost = await tx.serviceOrderCost.create({ data: { ownerId, orderId: order.id, kind: "PRODUCT", billing: input.billing, itemId: input.itemId, quantity: input.quantity, unitCost, amount, createdById: authorIn(ownerId), ...billed } });
   await moveStock(tx, order, { id: cost.id, kind: "PRODUCT", itemId: input.itemId, quantity: input.quantity }, "OUT", input.operationId, `Producto ${charged ? "vendido" : "incluido"} en ${orderCode(order.number)}`);
   return { after: await touch(tx, order.id), costId: cost.id };
 }

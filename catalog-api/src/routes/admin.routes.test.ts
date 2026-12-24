@@ -15,7 +15,7 @@ test("admin router checks database roles after JWT authentication; degradation, 
   const { generateToken } = await import("../utils/jwt.js");
   const user: User = { id: "owner-a", email: "owner@example.invalid", name: null, passwordHash: null, googleId: null, emailVerifiedAt: null, sessionVersion: 0, closedAt: null, role: "USER", createdAt: new Date(), updatedAt: new Date() };
   let roleReads = 0, broken = false;
-  const auth = makeAuthenticate(async id => id === user.id ? { ...user } : null);
+  const auth = makeAuthenticate(async id => id === user.id ? { ...user, businessOpen: true } : null);
   const authorize = makeRequireAdmin(async id => {
     roleReads++; assert.equal(id, user.id);
     if (broken) throw new Error("private-database-details");

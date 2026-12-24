@@ -63,7 +63,7 @@ function fake() {
     if (key === "$executeRaw") return async (sql: TemplateStringsArray) => { assert.match(sql.join(""), /pg_advisory_xact_lock/); return 0; };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray) => {
       const text = sql.join("?");
-      if (text.includes("FROM users")) return [{ id: owner }];
+      if (text.includes("FROM businesses")) return [{ id: owner }];
       if (text.includes("AS published FROM catalogs")) return state.catalog ? [{ published: Boolean(state.catalog.active) }] : [];
       if (text.includes("FROM catalogs")) return state.catalog ? [{ id: storeId }] : [];
       if (text.includes("FROM business_profiles")) return state.profile ? [{ ownerId: owner }] : [];

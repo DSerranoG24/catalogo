@@ -64,7 +64,7 @@ function fixture() {
       const before = structuredClone(tables);
       try { return await work(db); } catch (e) { tables = before; throw e; } finally { release(); }
     };
-    if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => { assert.match(sql.join("?"), /FROM users.*FOR SHARE/); return closed ? [] : [{ id: values[0] }]; };
+    if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => { assert.match(sql.join("?"), /FROM businesses [\s\S]*FOR SHARE/); return closed ? [] : [{ id: values[0] }]; };
     if (key === "$executeRaw") return async (sql: TemplateStringsArray) => { assert.match(sql.join("?"), /pg_advisory_xact_lock.*compatibility-v1/); return 1; };
     if (typeof key === "string" && Object.hasOwn(tables, key)) return {
       findFirst: async (input: unknown) => { const args = object(input), where = scope(key,args); reads.push(key); const row = tables[key].find(r => matches(key,r,where)); return row ? structuredClone(decorate(key,row)) : null; },
@@ -263,7 +263,7 @@ test("HTTP: actual auth, IDOR, JSON limits, validation, safe failures and no cha
   const { apiErrorHandler } = await import("../middlewares/error.middleware.js");
   const {f,m} = await seed();
   const user: User = {id:owner,email:"fixture@example.invalid",passwordHash:null,googleId:null,emailVerifiedAt:null,sessionVersion:0,closedAt:null,role:"USER",name:null,createdAt:new Date(),updatedAt:new Date()};
-  const app = express(); app.use("/api",makeCompatibilityRouter(makeCompatibilityController(f.service),makeAuthenticate(async id => id === owner ? user : null)));
+  const app = express(); app.use("/api",makeCompatibilityRouter(makeCompatibilityController(f.service),makeAuthenticate(async id => id === owner ? { ...user, businessOpen: true } : null)));
   app.get("/api/public-fixture", (_req,res) => res.json({public:true})); app.use(apiErrorHandler);
   const server = app.listen(0,"127.0.0.1"); await once(server,"listening"); const address=server.address(); assert.ok(address&&typeof address!=="string");
   const token=generateToken({userId:owner,email:user.email});

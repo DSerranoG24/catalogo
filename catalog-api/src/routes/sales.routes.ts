@@ -12,6 +12,7 @@ import { makeSaleMoneyService } from "../services/sale-money.service";
 import { sendReceivablesError } from "./receivables.routes";
 import { UnitOperationError } from "../repositories/inventory-units";
 import { SALE_UNIT_ERRORS } from "../services/sale-units";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 // Payment fields of the existing sale bodies; a Zod error on them answers INVALID_PAYMENT_INPUT instead of INVALID_SALE_INPUT.
 const PAYMENT_FIELDS = new Set(["payments", "customerCreditAmount", "refundNow", "paymentTermDays", "creditAmount", "confirmCreditLimit"]);
@@ -46,9 +47,10 @@ export function makeSalesRouter(service = makeSaleService(), authentication = au
     if (!req.user) return res.sendStatus(401);
     try {
       for (const key of ["id", "entryId", "claimId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
-      const result = await work(req.user.id, req);
+      const result = await inBusiness(req, business => work(business, req));
       return res.type("json").send(JSON.stringify({ result }, (_key, value: unknown) => typeof value === "bigint" ? value.toString() : value));
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) {
         const payment = moneyRoute || error.issues.some(issue => PAYMENT_FIELDS.has(String(issue.path[0])));
         return payment ? res.status(400).json({ error: "INVALID_PAYMENT_INPUT", message: "Revisa los pagos." }) : res.status(400).json({ error: "INVALID_SALE_INPUT", message: "Revisa los datos de la venta." });

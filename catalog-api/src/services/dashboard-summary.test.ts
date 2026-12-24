@@ -154,7 +154,7 @@ test("route: 401 without session, 400 invalid query, owner from the session, pri
   const calls: [string, number, string][] = [];
   let fail = false;
   const app = express();
-  app.use("/api/dashboard", makeDashboardRouter(makeAuthenticate(async id => id === owner.id ? { ...owner } : null), async (ownerId, days, period) => {
+  app.use("/api/dashboard", makeDashboardRouter(makeAuthenticate(async id => id === owner.id ? { ...owner, businessOpen: true } : null), async (ownerId, days, period) => {
     calls.push([ownerId, days, period.key]);
     if (fail) throw new Error("relation \"Sale\" failed for owner@example.invalid owner-a");
     return presentSummary(zero, null, at, days, null, period);

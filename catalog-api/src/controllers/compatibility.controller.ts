@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { makeCompatibilityService } from "../services/compatibility.service";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 const errors: Record<string, [number, string]> = {
   ACCOUNT_CLOSED: [401, "Tu sesión ya no está disponible. Inicia sesión de nuevo."],
@@ -22,10 +23,11 @@ export function makeCompatibilityController(service = makeCompatibilityService()
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.status(401).json({ success: false, error: "AUTH_REQUIRED", message: "Sesión requerida." });
     try {
-      const result = await work(req.user.id, req);
+      const result = await inBusiness(req, business => work(business, req));
       const status = create && result !== null && typeof result === "object" && "idempotent" in result && result.idempotent === false ? 201 : 200;
       return res.status(status).json(envelope === "list" ? { success: true, ...z.record(z.string(), z.unknown()).parse(result) } : { success: true, result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return res.status(400).json({ success: false, error: "INVALID_COMPATIBILITY_INPUT", message: "Revisa los identificadores, nombres, versiones y campos ingresados." });
       const known = error instanceof Error ? errors[error.message] : undefined;
       if (known && error instanceof Error) return res.status(known[0]).json({ success: false, error: error.message, message: known[1] });

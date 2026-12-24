@@ -8,6 +8,7 @@ import { deviceNameKey, dictionaryMutationDto, compatibilityMutationDto,
   type DeviceListQuery, type CompatibilityPageQuery, type AddCompatibilityInput, type UpdateCompatibilityInput,
   type createDeviceBrandSchema, type createDeviceModelSchema, type addDeviceAliasSchema,
 } from "../schemas/compatibility.schema";
+import { authorIn } from "../config/business-context";
 
 const PAGE_SIZE = 25;
 type Tx = Prisma.TransactionClient;
@@ -68,7 +69,7 @@ export function makeCompatibilityRepository(database = prisma) {
       const parsed = schema.parse(result);
       await tx.compatibilityOperation.create({ data: { ownerId, operationId, resourceKind, resourceId, requestHash, responseSnapshot: json(parsed) } });
       for (const event of events) await tx.compatibilityEvent.create({ data: {
-        ownerId, operationId, setId: event.setId, actorId: ownerId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
+        ownerId, operationId, setId: event.setId, actorId: authorIn(ownerId), entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
         before: event.before === undefined ? Prisma.DbNull : json(event.before), after: json(event.after),
       } });
       return { ...parsed, idempotent: false };
@@ -108,7 +109,7 @@ export function makeCompatibilityRepository(database = prisma) {
     createBrand(ownerId: string, input: z.infer<typeof createDeviceBrandSchema>) {
       return mutation(ownerId, input.operationId, "BRAND_CREATE", ownerId, input, dictionaryMutationDto, async tx => {
         if (await tx.deviceBrandName.findFirst({ where: { ownerId, normalizedKey: deviceNameKey(input.name) }, select: { id: true } })) throw new Error("NAME_CONFLICT");
-        const row = await tx.deviceBrand.create({ data: { ownerId, createdById: ownerId, updatedById: ownerId } });
+        const row = await tx.deviceBrand.create({ data: { ownerId, createdById: authorIn(ownerId), updatedById: authorIn(ownerId) } });
         const name = await tx.deviceBrandName.create({ data: { ownerId, brandId: row.id, label: input.name, normalizedKey: deviceNameKey(input.name), isCanonical: true } });
         const entity = brandView(await brand(tx, ownerId, row.id));
         return { result: { entity }, events: [
@@ -123,7 +124,7 @@ export function makeCompatibilityRepository(database = prisma) {
         if (await tx.deviceModelName.findFirst({ where: { ownerId, brandId: input.brandId, normalizedKey: deviceNameKey(input.name) }, select: { id: true } })) throw new Error("NAME_CONFLICT");
         const code = input.manufacturerCode ? deviceNameKey(input.manufacturerCode) : null;
         if (code && await tx.deviceModel.findFirst({ where: { ownerId, brandId: input.brandId, manufacturerCodeKey: code }, select: { id: true } })) throw new Error("MODEL_CODE_CONFLICT");
-        const row = await tx.deviceModel.create({ data: { ownerId, brandId: input.brandId, manufacturerCode: input.manufacturerCode, manufacturerCodeKey: code, createdById: ownerId, updatedById: ownerId } });
+        const row = await tx.deviceModel.create({ data: { ownerId, brandId: input.brandId, manufacturerCode: input.manufacturerCode, manufacturerCodeKey: code, createdById: authorIn(ownerId), updatedById: authorIn(ownerId) } });
         const name = await tx.deviceModelName.create({ data: { ownerId, brandId: input.brandId, modelId: row.id, label: input.name, normalizedKey: deviceNameKey(input.name), isCanonical: true } });
         const entity = modelView(await model(tx, ownerId, row.id));
         return { result: { entity }, events: [
@@ -142,7 +143,7 @@ export function makeCompatibilityRepository(database = prisma) {
         if (kind === "brand") {
           if (await tx.deviceBrandName.findFirst({ where: { ownerId, normalizedKey }, select: { id: true } })) throw new Error("NAME_CONFLICT");
           const name = await tx.deviceBrandName.create({ data: { ownerId, brandId: id, label: input.label, normalizedKey } });
-          await tx.deviceBrand.update({ where: { id_ownerId: { id, ownerId } }, data: { version: { increment: 1 }, updatedById: ownerId } });
+          await tx.deviceBrand.update({ where: { id_ownerId: { id, ownerId } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } });
           const entity = brandView(await brand(tx, ownerId, id));
           return { result: { entity, name: aliasView(name) }, events: [
             { entityKind: "BRAND_NAME", entityId: name.id, eventType: "ALIAS_ADDED", after: { ...aliasView(name), brandId: id } },
@@ -152,7 +153,7 @@ export function makeCompatibilityRepository(database = prisma) {
         const device = await model(tx, ownerId, id);
         if (await tx.deviceModelName.findFirst({ where: { ownerId, brandId: device.brandId, normalizedKey }, select: { id: true } })) throw new Error("NAME_CONFLICT");
         const name = await tx.deviceModelName.create({ data: { ownerId, brandId: device.brandId, modelId: id, label: input.label, normalizedKey } });
-        await tx.deviceModel.update({ where: { id_ownerId: { id, ownerId } }, data: { version: { increment: 1 }, updatedById: ownerId } });
+        await tx.deviceModel.update({ where: { id_ownerId: { id, ownerId } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } });
         const entity = modelView(await model(tx, ownerId, id));
         return { result: { entity, name: aliasView(name) }, events: [
           { entityKind: "MODEL_NAME", entityId: name.id, eventType: "ALIAS_ADDED", after: { ...aliasView(name), modelId: id } },
@@ -179,9 +180,9 @@ export function makeCompatibilityRepository(database = prisma) {
         if (set && await tx.itemCompatibility.findFirst({ where: { ownerId, setId: set.id, modelId: device.id }, select: { id: true } })) throw new Error("COMPATIBILITY_ALREADY_EXISTS");
         if ((set?.version ?? 0) !== input.expectedSetVersion) throw new Error("VERSION_CONFLICT");
         const before = set ? { id: set.id, version: set.version } : undefined;
-        if (!set) set = await tx.compatibilitySet.create({ data: { ownerId, inventoryItemId: itemId, createdById: ownerId, updatedById: ownerId } });
-        else set = await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: ownerId } });
-        const row = await tx.itemCompatibility.create({ data: { ownerId, setId: set.id, modelId: device.id, createdById: ownerId, updatedById: ownerId }, include: relationInclude(ownerId) });
+        if (!set) set = await tx.compatibilitySet.create({ data: { ownerId, inventoryItemId: itemId, createdById: authorIn(ownerId), updatedById: authorIn(ownerId) } });
+        else set = await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } });
+        const row = await tx.itemCompatibility.create({ data: { ownerId, setId: set.id, modelId: device.id, createdById: authorIn(ownerId), updatedById: authorIn(ownerId) }, include: relationInclude(ownerId) });
         const compatibility = relationView(row);
         return { result: { compatibility, setVersion: set.version }, events: [
           { setId: set.id, entityKind: "SET", entityId: set.id, eventType: before ? "UPDATED" : "CREATED", before, after: { id: set.id, version: set.version, inventoryItemId: itemId } },
@@ -198,11 +199,11 @@ export function makeCompatibilityRepository(database = prisma) {
         if (!row) throw new Error("COMPATIBILITY_RESOURCE_NOT_FOUND");
         if (set.retiredAt) throw new Error("DEVICE_RETIRED");
         if (set.version !== input.expectedSetVersion || row.version !== input.expectedVersion) throw new Error("VERSION_CONFLICT");
-        const next = nextCompatibilityReview(row, input, ownerId);
+        const next = nextCompatibilityReview(row, input, authorIn(ownerId));
         if ((next.data.status === "VERIFIED" || next.data.status === "PENDING") && (row.model.retiredAt || row.model.brand.retiredAt)) throw new Error("DEVICE_RETIRED");
         if (!next.changed) return { result: { compatibility: relationView(row), setVersion: set.version }, events: [] };
-        const updated = await tx.itemCompatibility.update({ where: { id_ownerId: { id, ownerId } }, data: { ...next.data, version: { increment: 1 }, updatedById: ownerId }, include: relationInclude(ownerId) });
-        const updatedSet = await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: ownerId } });
+        const updated = await tx.itemCompatibility.update({ where: { id_ownerId: { id, ownerId } }, data: { ...next.data, version: { increment: 1 }, updatedById: authorIn(ownerId) }, include: relationInclude(ownerId) });
+        const updatedSet = await tx.compatibilitySet.update({ where: { id_ownerId: { id: set.id, ownerId } }, data: { version: { increment: 1 }, updatedById: authorIn(ownerId) } });
         return { result: { compatibility: relationView(updated), setVersion: updatedSet.version }, events: [
           { setId: set.id, entityKind: "COMPATIBILITY", entityId: id, eventType: row.status === updated.status ? "EDITED" : "STATUS_CHANGED", before: relationView(row), after: relationView(updated) },
           { setId: set.id, entityKind: "SET", entityId: set.id, eventType: "UPDATED", before: { id: set.id, version: set.version }, after: { id: set.id, version: updatedSet.version } },

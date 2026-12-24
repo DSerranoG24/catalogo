@@ -9,13 +9,14 @@ import { AuthenticatedRequest } from "../types/auth.types";
 import { updateCatalogSchema } from "../schemas/catalog.schema";
 import { logServerError } from "../utils/safe-log";
 import { getCatalogsService, updateCatalogService } from "../services/catalog.service";
+import { inBusiness } from "../config/business-context";
 
 export async function getCatalogsController(
   req: AuthenticatedRequest,
   res: Response
 ) {
   try {
-    const catalogs = await getCatalogsService(req.user!.id);
+    const catalogs = await inBusiness(req, business => getCatalogsService(business));
 
     return res.json({
       success: true,
@@ -41,11 +42,7 @@ return async function updateCatalogController(
   try {
     const data = updateCatalogSchema.parse(req.body);
 
-    const result = await update(
-      req.params.id as string,
-      req.user!.id,
-      data
-    );
+    const result = await inBusiness(req, business => update(req.params.id as string, business, data));
 
     if (result.count === 0) {
       return res.status(404).json({

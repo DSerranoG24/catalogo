@@ -15,6 +15,7 @@ import {
   createSupplierSchema, purchaseListSchema, PURCHASE_AMOUNT_MAX, registerPurchaseSchema, supplierListSchema, supplierStateSchema, updateSupplierSchema, voidPurchaseSchema,
 } from "../schemas/purchase.schema";
 import type { z } from "zod";
+import { authorIn } from "../config/business-context";
 
 /**
  * Compras F2c-2 (docs/purchases-contract.md): suppliers and purchases, paid in cash, on credit or part and part (F2c-4; what is owed and
@@ -208,7 +209,7 @@ export function makePurchaseRepository(database = prisma) {
           paidAmount: paid, paidMethod: paid > 0n ? payment.method! : null, paidMethodNote: paid > 0n ? payment.methodNote ?? null : null, creditAmount: credit,
           dueDate: payment.dueDate === undefined ? null : toDbDate(payment.dueDate),
           // Written under the lock of the account: the statement of the supplier follows this order.
-          operationId: input.operationId, actorUserId: ownerId, createdAt: new Date() } });
+          operationId: input.operationId, actorUserId: authorIn(ownerId), createdAt: new Date() } });
 
         // Contract 6.1: for a UNIT variant, the base of the average counts its phones still in the shop (reserved ones too), read before the new ones.
         const phoneIds = input.lines.filter(line => items.get(line.itemId)!.product.kind === "UNIT").map(line => line.itemId);
@@ -227,13 +228,13 @@ export function makePurchaseRepository(database = prisma) {
           let available = row.stock;
           const movement = (values: { quantity: number; unitId?: string; unitCost: bigint; costTotal: bigint; key: string }) => tx.inventoryMovement.create({ data: {
             itemId: item.id, key: values.key, type: "IN", quantity: values.quantity, previousStock: available, resultingStock: available + values.quantity, delta: values.quantity,
-            reason, actorUserId: ownerId, origin: "PURCHASE", bucket: "AVAILABLE", purchaseId: id, purchaseLineId: lineId, unitId: values.unitId ?? null, unitCost: values.unitCost, costTotal: values.costTotal } });
+            reason, actorUserId: authorIn(ownerId), origin: "PURCHASE", bucket: "AVAILABLE", purchaseId: id, purchaseLineId: lineId, unitId: values.unitId ?? null, unitCost: values.unitCost, costTotal: values.costTotal } });
           if (item.product.kind === "UNIT") {
             // Contract 6.3: each phone with its own cost, the rest on the last one; one entry of 1 per phone.
             const costs = unitCosts(landed, line.quantity);
             for (const [index, entry] of line.units!.entries()) {
               const unit = await insertUnit(tx, ownerId, item.id, { ...entry, condition: entry.condition ?? item.condition, purchaseCost: costs[index]!.toString() },
-                { action: "RECEIVED", reason, operationId: input.operationId, actorId: ownerId });
+                { action: "RECEIVED", reason, operationId: input.operationId, actorId: authorIn(ownerId) });
               await tx.purchaseLineUnit.create({ data: { unitId: unit.id, ownerId, lineId, itemId: item.id, position: index, landedUnitCost: costs[index]! } });
               await movement({ quantity: 1, unitId: unit.id, unitCost: costs[index]!, costTotal: costs[index]!, key: `${input.operationId}:${unit.id}` });
               available += 1;

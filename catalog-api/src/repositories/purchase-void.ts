@@ -6,6 +6,7 @@ import { lockUnits, moveUnit } from "./inventory-units";
 import { goneMessage, purchaseLabel, roundHalfUp, undoAverage, voidExits } from "../services/purchases";
 import { returnLabel } from "../services/supplier-returns";
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
+import { authorIn } from "../config/business-context";
 
 /**
  * Voiding a purchase (F2c-5, docs/purchases-contract.md, 6.5 and 19). Decision 1A: only while everything that entered is still in stock.
@@ -100,11 +101,11 @@ export async function voidPurchase(tx: Tx, ownerId: string, purchaseId: string, 
     const exit = async (values: { bucket: keyof typeof left; quantity: number; costTotal: bigint; unitId?: string }) => {
       const previous = left[values.bucket]; left[values.bucket] = previous - values.quantity;
       await tx.inventoryMovement.create({ data: { itemId: item.id, key: `${input.operationId}:${values.unitId ?? `${line.position}:${values.bucket}`}`, type: "OUT", quantity: values.quantity, previousStock: previous,
-        resultingStock: left[values.bucket], delta: -values.quantity, reason, actorUserId: ownerId, origin: "PURCHASE", bucket: values.bucket, purchaseId, purchaseLineId: line.id, unitId: values.unitId ?? null,
+        resultingStock: left[values.bucket], delta: -values.quantity, reason, actorUserId: authorIn(ownerId), origin: "PURCHASE", bucket: values.bucket, purchaseId, purchaseLineId: line.id, unitId: values.unitId ?? null,
         unitCost: roundHalfUp(values.costTotal, BigInt(values.quantity)), costTotal: values.costTotal } });
     };
     if (line.units.length) for (const row of line.units) {
-      await moveUnit(tx, ownerId, units.get(row.unitId)!, "WRITTEN_OFF", { action: "PURCHASE_VOIDED", reason, operationId: input.operationId, actorId: ownerId });
+      await moveUnit(tx, ownerId, units.get(row.unitId)!, "WRITTEN_OFF", { action: "PURCHASE_VOIDED", reason, operationId: input.operationId, actorId: authorIn(ownerId) });
       await exit({ bucket: "AVAILABLE", quantity: 1, costTotal: row.landedUnitCost, unitId: row.unitId });
     } else for (const part of voidExits(line.quantity, line.landedTotal, buckets)) await exit(part);
     await tx.inventoryItem.update({ where: { id: item.id }, data: { stock: left.AVAILABLE, damagedStock: left.DAMAGED, atSupplierStock: left.AT_SUPPLIER, stockVersion: { increment: 1 } } });

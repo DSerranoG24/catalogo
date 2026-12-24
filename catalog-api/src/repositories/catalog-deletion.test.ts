@@ -48,7 +48,7 @@ function store({ name = "1Hora", orders = 2, sales = 0 } = {}) {
     if (key === "$executeRaw") return async (sql: TemplateStringsArray) => { if (sql.join("").includes("account-money-v1")) locks.push("account"); else assert.match(sql.join(""), /READ ONLY/); return 0; };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
       const text = sql.join("?");
-      if (text.includes("FROM users")) { locks.push("users"); return [{ id: values[0] }]; }
+      if (text.includes("FROM businesses")) { locks.push("business"); return [{ id: values[0] }]; }
       if (text.includes("FROM orders")) { locks.push("orders"); assert.ok(text.includes(`c."userId"`)); return []; }
       if (text.includes("FROM catalogs")) { locks.push("catalogs"); return state.exists && values[0] === catalogId && values[1] === owner ? [{ id: catalogId, archivedAt: null }] : []; }
       throw new Error("Unexpected query");
@@ -64,7 +64,7 @@ test("deletes children before parents, after locking account, orders and catalog
   const f = store();
   const result = await deleteCatalogPermanently(owner, catalogId, { operationId, name: "1Hora" }, f.database);
   assert.deepEqual(result, { idempotent: false, deleted: { banners: 1, orders: 2, files: 2 } });
-  assert.deepEqual(f.locks, ["account", "users", "orders", "catalogs"]);
+  assert.deepEqual(f.locks, ["account", "business", "orders", "catalogs"]);
   assert.deepEqual(f.state.deleted, ["order_customer_operations", "order_items", "orders", "order_deletion_markers", "catalog_banners", "catalogs"]);
   // Logo and banner. Never a file outside the folder of the catalog, nor an external URL.
   assert.deepEqual(f.state.tasks.map(task => task.path).sort(), [logo, banner].sort());
@@ -118,7 +118,7 @@ test("HTTP: session, body and Spanish answers without internal details", async (
     remove: (ownerId, id, input) => { if (broken) throw new Error("private-database-details"); return deleteCatalogPermanently(ownerId, id, input, f.database); },
   });
   const app = express(); app.use(express.json());
-  app.use((req, _res, next) => { Object.assign(req, { user }); next(); });
+  app.use((req, _res, next) => { Object.assign(req, { user, business: user && { id: user.id } }); next(); });
   app.get("/:id/deletion-preview", controller.preview); app.post("/:id/delete-permanently", controller.remove);
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");

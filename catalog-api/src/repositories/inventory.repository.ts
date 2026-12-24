@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
 import { entryAverage, type EntryAverage } from "../services/purchases";
+import { authorIn } from "../config/business-context";
 
 // Kept here for its existing importers; the implementation lives with the account lock order.
 export { lockInventoryOwner };
@@ -47,7 +48,7 @@ async function averageEntry(tx: Prisma.TransactionClient, userId: string, item: 
 type BatchMovement = { id: string; rowId: string; operationId: string };
 function movementData(userId: string, itemId: string, previousStock: number, input: StockInput, batch?: BatchMovement) {
   const resultingStock = inventoryBalance(previousStock, input);
-  return { ...input, itemId, previousStock, resultingStock, delta: resultingStock - previousStock, actorUserId: userId,
+  return { ...input, itemId, previousStock, resultingStock, delta: resultingStock - previousStock, actorUserId: authorIn(userId),
     origin: batch ? "INVENTORY_BATCH" : "MANUAL", batchId: batch?.id ?? null, batchRowId: batch?.rowId ?? null, batchOperationId: batch?.operationId ?? null };
 }
 

@@ -18,6 +18,7 @@ import { createPrivatePhotoUrls, deleteProductImageFile, uploadInventoryImage } 
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { detectImageMimeType } from "../utils/image-validation";
 import { logServerError } from "../utils/safe-log";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /** Stable codes of Servicio técnico, each with its Spanish message. A more precise message of the rules (service-orders.ts) takes its place. */
 export const SERVICE_ORDER_ERRORS: Record<string, [number, string]> = {
@@ -154,10 +155,11 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
       if (req.params.photoId !== undefined && !z.uuid().safeParse(req.params.photoId).success) return send(res, "SERVICE_PHOTO_NOT_FOUND");
       if (req.params.entryId !== undefined && !z.uuid().safeParse(req.params.entryId).success) return send(res, "SERVICE_ADVANCE_NOT_FOUND");
       if (req.params.costId !== undefined && !z.uuid().safeParse(req.params.costId).success) return send(res, "SERVICE_PART_NOT_FOUND");
-      const result = await work(req.user.id, req, res);
+      const result = await inBusiness(req, business => work(business, req, res));
       // A file (the receipt) has its own answer.
       return res.headersSent ? undefined : res.json({ result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       // Only the names of the fields, never what was written in them.
       if (error instanceof z.ZodError) return query ? send(res, "INVALID_SERVICE_QUERY") : send(res, "INVALID_SERVICE_INPUT", { fields: [...new Set(error.issues.map(issue => issue.path.filter(key => typeof key === "string").join(".")).filter(Boolean))] });
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
@@ -256,7 +258,7 @@ export function makeServiceOrderRouter(service: ServiceOrderService = makeServic
     const discard = async () => { try { await files.remove(storagePath); } catch { /* the review of orphans finds it */ } };
     let saved: Awaited<ReturnType<ServiceOrderService["addPhoto"]>>;
     try { saved = await service.addPhoto(owner, id(req), { ...input, fileHash: createHash("sha256").update(file.buffer).digest("hex") }, storagePath); }
-    catch (error) { if (error instanceof ServiceOrderError || (error instanceof Error && error.message === "ACCOUNT_CLOSED")) await discard(); throw error; }
+    catch (error) { if (error instanceof ServiceOrderError || (error instanceof Error && ["ACCOUNT_CLOSED", "BUSINESS_UNAVAILABLE"].includes(error.message))) await discard(); throw error; }
     if (saved.idempotent) await discard();
     return answer(saved);
   }));

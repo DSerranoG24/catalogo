@@ -102,7 +102,7 @@ function fixture() {
     },
     async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
       const sql = strings.join("?");
-      if (/FROM users/.test(sql)) { assert.match(sql, /FOR SHARE/); return closed.has(values[0] as string) ? [] : [{ id: values[0] }]; }
+      if (/FROM businesses/.test(sql)) { assert.match(sql, /FOR SHARE/); return closed.has(values[0] as string) ? [] : [{ id: values[0] }]; }
       if (/FOR UPDATE/.test(sql)) { assert.equal(typeof values[1], "string", "row lock scoped by owner"); return []; }
       throw new Error(`Unexpected SQL: ${sql}`);
     },
@@ -301,7 +301,7 @@ test("HTTP: real authentication, 16 KiB limit, private no-store, 201 then replay
   const { generateToken } = await import("../utils/jwt.js");
   const f = fixture(); const cats = await seed(f);
   const user: User = { id: A, email: "fixture@example.invalid", passwordHash: null, googleId: null, emailVerifiedAt: null, sessionVersion: 0, closedAt: null, role: "USER", name: null, createdAt: NOW, updatedAt: NOW };
-  const app = express(); app.use("/api", makeExpenseRouter(makeExpenseController(f.service), makeAuthenticate(async id => id === A ? user : null)));
+  const app = express(); app.use("/api", makeExpenseRouter(makeExpenseController(f.service), makeAuthenticate(async id => id === A ? { ...user, businessOpen: true } : null)));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address !== "string");
   const token = generateToken({ userId: A, email: user.email });
   const call = (path: string, method = "GET", body?: unknown, auth = true) => fetch(`http://127.0.0.1:${address.port}/api${path}`, { method, headers: { "Content-Type": "application/json", ...(auth ? { Authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

@@ -11,7 +11,7 @@ import { IMPORT_ERRORS, makeInventoryImportRouter } from "./inventory-import.rou
 
 const importId = randomUUID(), planHash = "a".repeat(64);
 async function withServer(repository: Partial<Record<keyof InventoryImportRepository, (...args: never[]) => unknown>>, work: (call: (method: string, path: string, body?: unknown, user?: string) => Promise<{ status: number; type: string; body: string }>) => Promise<void>, limits?: { writes: number; files: number }) {
-  const app = express(), auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { const id = req.headers["x-test-user"]; if (id) req.user = { id: String(id) } as AuthenticatedRequest["user"]; next(); return undefined; };
+  const app = express(), auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { const id = req.headers["x-test-user"]; if (id) req.user = { id: String(id) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
   app.use("/inventory", makeInventoryImportRouter(repository as unknown as InventoryImportRepository, auth, limits));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   try {

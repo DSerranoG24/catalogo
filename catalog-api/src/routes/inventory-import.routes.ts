@@ -8,6 +8,7 @@ import { bogotaToday } from "../services/expense-dates";
 import { templateXlsx } from "../services/inventory-import-sheet";
 import { InventoryV2Error } from "../repositories/inventory-v2.repository";
 import { makeInventoryImportRepository, type InventoryImportRepository } from "../repositories/inventory-import.repository";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /** I-11 (docs/inventory-v2-contract.md, 9.19): «Importar / Exportar Excel». The codes are for the panel; a person reads only the message. */
 export const IMPORT_ERRORS: Record<string, [number, string]> = {
@@ -32,6 +33,7 @@ export function makeInventoryImportRouter(repository: InventoryImportRepository 
   const writes = limiter(limits.writes, "Demasiadas importaciones seguidas. Espera unos minutos y continúa: lo aplicado queda guardado."), files = limiter(limits.files, "Espera unos minutos antes de descargar otro archivo.");
   const failure = (error: unknown, res: Response) => {
     const answer = (code: string, details: Record<string, unknown> = {}) => { const [status, message] = IMPORT_ERRORS[code]!; return res.status(status).json({ error: code, message, ...details }); };
+    if (businessUnavailable(error, res)) return res;
     if (error instanceof z.ZodError) return answer("INVALID_IMPORT");
     if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
     if (error instanceof InventoryV2Error && IMPORT_ERRORS[error.code]) return answer(error.code, error.details);
@@ -40,11 +42,11 @@ export function makeInventoryImportRouter(repository: InventoryImportRepository 
   };
   const handle = (work: (userId: string, req: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store"); if (!req.user) return res.sendStatus(401);
-    try { return res.json({ result: await work(req.user.id, req) }); } catch (error) { return failure(error, res); }
+    try { return res.json({ result: await inBusiness(req, business => work(business, req)) }); } catch (error) { return failure(error, res); }
   };
   const download = (name: (req: AuthenticatedRequest) => string, work: (userId: string, req: AuthenticatedRequest) => Promise<Buffer>) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store"); if (!req.user) return res.sendStatus(401);
-    try { const bytes = await work(req.user.id, req); res.set({ "Content-Type": XLSX, "Content-Disposition": `attachment; filename="${name(req)}.xlsx"` }); return res.send(bytes); } catch (error) { return failure(error, res); }
+    try { const bytes = await inBusiness(req, business => work(business, req)); res.set({ "Content-Type": XLSX, "Content-Disposition": `attachment; filename="${name(req)}.xlsx"` }); return res.send(bytes); } catch (error) { return failure(error, res); }
   };
   const id = (req: AuthenticatedRequest) => z.uuid().parse(req.params.id), part = (req: AuthenticatedRequest) => z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).parse(req.params.part);
   const small = express.json({ limit: "8kb" }), large = express.json({ limit: IMPORT_BODY_LIMIT });

@@ -8,6 +8,7 @@ import { documentLabel, oldestDebt, payableMovements, payableStatus, payOrder, t
 import { payablesListSchema, supplierOpeningDebtSchema, supplierPaymentReversalSchema, supplierPaymentSchema, voidOpeningDebtSchema } from "../schemas/purchase.schema";
 import { returnLabel } from "../services/supplier-returns";
 import { fail, lockSupplier, purchaseTransactions, type Tx } from "./purchase-core";
+import { requireOpenBusiness } from "./account-lock";
 
 /**
  * «Lo que debo» (F2c-4, docs/purchases-contract.md, 4.6, 4.7, 4.10, 6.6 and 18), the mirror of Cartera. What is owed is never stored: it is
@@ -102,7 +103,7 @@ export function makePayablesRepository(database = prisma) {
   /** One snapshot for the totals and the rows, without locks, as Cartera reads. */
   const read = <T>(ownerId: string, work: (tx: Tx) => Promise<T>) => retry("payables.read", () => database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    if (!await tx.user.findFirst({ where: { id: ownerId, closedAt: null }, select: { id: true } })) throw new Error("ACCOUNT_CLOSED");
+    await requireOpenBusiness(tx, ownerId);
     return jsonSafe<T>(await work(tx));
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
 

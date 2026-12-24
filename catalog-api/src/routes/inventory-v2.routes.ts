@@ -16,6 +16,7 @@ import { InventoryV2Error, makeInventoryV2Repository, type InventoryV2Repository
 import { createThumbnailSignedUrls, deleteProductImageFile, newFileId, uploadInventoryImage } from "../services/storage.service";
 import { PHOTO_TOO_LARGE_MESSAGE, uploadPhoto, type PhotoRequest } from "../middlewares/upload.middleware";
 import { detectImageMimeType } from "../utils/image-validation";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /**
  * Stable error codes of Inventario v2 (docs/inventory-v2-contract.md, section 9.2), each with a Spanish message. The
@@ -145,9 +146,10 @@ export function makeInventoryV2Router(repository: InventoryV2Repository = makeIn
     const started = Date.now();
     try {
       for (const key of ["id", "imageId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
-      const result = await withImageUrls(await work(req.user.id, req), sign);
+      const result = await withImageUrls(await inBusiness(req, business => work(business, req)), sign);
       return res.json({ result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return query
         ? res.status(400).json({ error: "INVALID_INVENTORY_QUERY", message: "Revisa los filtros de la búsqueda." })
         : res.status(400).json({ error: "INVALID_INVENTORY_INPUT", message: INVENTORY_V2_ERRORS.INVALID_INVENTORY_INPUT[1] });

@@ -7,6 +7,7 @@ import { inventoryItemSchema, inventoryMovementSchema, inventoryPageSchema } fro
 import * as inventory from "../repositories/inventory.repository";
 import { withImageUrls } from "./inventory-v2.routes";
 import { createThumbnailSignedUrls } from "../services/storage.service";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 export function makeInventoryRouter(repository = inventory, authentication = authenticate, sign = createThumbnailSignedUrls) {
 const router = Router();
@@ -18,21 +19,21 @@ for (const operation of ["list", "create", "history", "move"] as const) {
     if (!req.user) return res.status(401).json({ success: false, message: "Sesión requerida" });
     res.setHeader("Cache-Control", "private, no-store");
     try {
-      const userId = req.user.id;
-      let result: unknown;
+      const result = await inBusiness(req, async userId => {
       if (operation === "list") {
         const { page, q } = inventoryPageSchema.parse(req.query);
         // I-2: each item may carry imageUrl (new, optional; null without a photo or if signing fails).
-        result = await withImageUrls(await repository.listInventory(userId, page, q), sign);
-      } else if (operation === "create") result = await repository.createInventory(userId, inventoryItemSchema.parse(req.body));
-      else {
-        const id = z.uuid().parse(req.params.id);
-        result = operation === "move"
-          ? await repository.moveInventory(userId, id, inventoryMovementSchema.parse(req.body))
-          : await repository.inventoryHistory(userId, id, inventoryPageSchema.parse(req.query).page);
+        return withImageUrls(await repository.listInventory(userId, page, q), sign);
       }
+      if (operation === "create") return repository.createInventory(userId, inventoryItemSchema.parse(req.body));
+        const id = z.uuid().parse(req.params.id);
+        return operation === "move"
+          ? repository.moveInventory(userId, id, inventoryMovementSchema.parse(req.body))
+          : repository.inventoryHistory(userId, id, inventoryPageSchema.parse(req.query).page);
+      });
       return res.json({ success: true, result });
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return res.status(400).json({ message: "Revisa los campos y las cantidades ingresadas." });
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ message: "Tu sesión ya no está disponible. Inicia sesión para continuar." });
       if (error instanceof Error && error.message === "NOT_FOUND") return res.status(404).json({ message: "Producto no encontrado." });

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import type { CreateCustomerInput, UpdateCustomerInput, CustomerListQuery } from "../schemas/customer.schema";
+import { lockInventoryOwner } from "./account-lock";
 
 export const CUSTOMER_PAGE_SIZE = 25;
 export function customerListWhere(ownerId: string, query: CustomerListQuery): Prisma.CustomerWhereInput {
@@ -14,11 +15,6 @@ export function customerListWhere(ownerId: string, query: CustomerListQuery): Pr
       ...(phone ? [{ phone: { contains: phone } }] : []),
     ] } : {}),
   };
-}
-
-async function lockOwner(tx: Prisma.TransactionClient, ownerId: string) {
-  const owners = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${ownerId} AND "closedAt" IS NULL FOR SHARE`;
-  if (!owners.length) throw new Error("ACCOUNT_CLOSED");
 }
 
 async function phoneMatch(tx: Prisma.TransactionClient, ownerId: string, phone: string, excludeId?: string) {
@@ -42,7 +38,7 @@ export function makeCustomerRepository(database = prisma) {
   return {
     async create(ownerId: string, input: CreateCustomerInput) {
       return database.$transaction(async tx => {
-        await lockOwner(tx, ownerId);
+        await lockInventoryOwner(tx, ownerId);
         const duplicatePhone = await phoneMatch(tx, ownerId, input.phone);
         const customer = await tx.customer.create({ data: {
           ownerId, fullName: input.fullName, phone: input.phone,
@@ -65,7 +61,7 @@ export function makeCustomerRepository(database = prisma) {
     },
     async update(ownerId: string, id: string, input: UpdateCustomerInput) {
       return database.$transaction(async tx => {
-        await lockOwner(tx, ownerId);
+        await lockInventoryOwner(tx, ownerId);
         const current = await tx.customer.findFirst({ where: { id, ownerId }, select: { id: true, anonymizedAt: true } });
         if (!current) throw new Error("CUSTOMER_NOT_FOUND");
         // S-3: an anonymized customer is never edited again (trigger customer_privacy_guard).
@@ -81,7 +77,7 @@ export function makeCustomerRepository(database = prisma) {
     },
     async setArchived(ownerId: string, id: string, archived: boolean) {
       return database.$transaction(async tx => {
-        await lockOwner(tx, ownerId);
+        await lockInventoryOwner(tx, ownerId);
         // Repeated archive/reactivate calls keep the original state timestamp. S-3: an anonymized customer stays archived.
         if ((await tx.customer.findFirst({ where: { id, ownerId }, select: { anonymizedAt: true } }))?.anonymizedAt) throw new Error("CUSTOMER_ANONYMIZED");
         await tx.customer.updateMany({

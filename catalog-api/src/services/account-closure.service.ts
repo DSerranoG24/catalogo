@@ -1,7 +1,7 @@
 import bcrypt from "bcrypt";
 import { OAuth2Client, type TokenPayload } from "google-auth-library";
 import { prisma } from "../config/prisma";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { accountClosureMoneyLock } from "../repositories/account-lock";
 import { closureFolders } from "./account-closure-worker";
 import { attachPayments, creditBalanceOf } from "./sale-payment";
@@ -83,14 +83,26 @@ export async function requestAccountClosure(userId: string, input: ClosureCreden
   return database.$transaction(async tx => {
     // Account money lock first (Agents.md): closure and every money/stock operation, order conversion included,
     // serialize here. Then order -> catalog -> user: do not invert quotation issuance's lock order.
-    await accountClosureMoneyLock(tx, userId);
+    // A-1b: its own business and the others it works in, always in the same order.
+    const businessesOf = async () => (await tx.businessMember.findMany({ where: { userId, status: "ACTIVE" }, select: { businessId: true, role: true } })).filter(row => row.businessId !== userId);
+    const locked = [userId, ...(await businessesOf()).map(row => row.businessId)].sort();
+    for (const id of locked) await accountClosureMoneyLock(tx, id);
     await tx.$queryRaw`SELECT o.id FROM orders o JOIN catalogs c ON c.id = o."catalogId" WHERE c."userId" = ${userId} ORDER BY o.id FOR UPDATE OF o`;
     await tx.$queryRaw`SELECT id FROM catalogs WHERE "userId" = ${userId} ORDER BY id FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    // Not FOR UPDATE: the foreign keys of whoever writes in those businesses only need their id.
+    await tx.$queryRaw`SELECT id FROM businesses WHERE id IN (${Prisma.join(locked)}) ORDER BY id FOR NO KEY UPDATE`;
     const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
     const existing = await tx.accountClosureJob.findUnique({ where: { userId } });
     if (existing) return { id: existing.id, phase: existing.phase };
     if (current.passwordHash !== user.passwordHash || current.googleId !== user.googleId || current.sessionVersion !== user.sessionVersion) throw new Error("REAUTH_REQUIRED");
+    const others = await businessesOf();
+    // It joined a business while this waited: closing again takes its lock too.
+    if (others.some(row => !locked.includes(row.businessId))) throw new Error("ACCOUNT_CLOSURE_RETRY");
+    // Closing the account cleans its own business: nobody else may be working in it.
+    if (await tx.businessMember.count({ where: { businessId: userId, status: "ACTIVE", userId: { not: userId } } })) throw new Error("BUSINESS_HAS_MEMBERS");
+    for (const { businessId } of others.filter(row => row.role === "OWNER"))
+      if (!await tx.businessMember.count({ where: { businessId, status: "ACTIVE", role: "OWNER", userId: { not: userId } } })) throw new Error("LAST_OWNER");
     const catalogs = await tx.catalog.findMany({ where: { userId }, select: { id: true } });
     for (const catalog of catalogs) await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${catalog.id} FOR UPDATE`;
     const unresolved = await tx.order.count({ where: unresolvedOrdersWhere(userId) });
@@ -100,6 +112,8 @@ export async function requestAccountClosure(userId: string, input: ClosureCreden
     if (preview.requiresConfirmation && input.confirmOpenBalances !== true) throw new ClosureConfirmationRequired(preview);
     await tx.catalog.updateMany({ where: { userId }, data: { active: false, archivedAt: new Date() } });
     await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 }, closedAt: new Date() } });
+    // It leaves the other businesses. What it did there keeps its author.
+    if (others.length) await tx.businessMember.updateMany({ where: { userId, status: "ACTIVE", businessId: { not: userId } }, data: { status: "INACTIVE", deactivatedAt: new Date(), version: { increment: 1 } } });
     await tx.accountActionToken.deleteMany({ where: { userId } });
     const ids = catalogs.map(catalog => catalog.id);
     const job = await tx.accountClosureJob.create({ data: { userId, catalogIds: ids, scanQueue: closureFolders({ userId, catalogIds: ids }), pendingPaths: [] } });

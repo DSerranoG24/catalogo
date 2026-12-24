@@ -44,7 +44,7 @@ test("the data of the business replace only what the query already selected", ()
 type Call = (method: string, path: string, body?: object) => Promise<{ status: number; cache: string | null; body: Record<string, unknown> }>;
 async function withApi(repository: Partial<Record<keyof BusinessProfileRepository, (...args: never[]) => unknown>>, run: (call: Call, files: string[]) => Promise<void>, signedIn = true) {
   const files: string[] = [];
-  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: "owner" } as AuthenticatedRequest["user"]; next(); return undefined; };
+  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { if (signedIn) req.user = { id: "owner" } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
   const deps = {
     sign: async (paths: string[]) => new Map(paths.map(path => [path, `https://example.invalid/${path}`])),
     upload: async (_bytes: Buffer, path: string, type: string) => { files.push(`+${path}|${type}`); }, remove: async (path: string) => { files.push(`-${path}`); },

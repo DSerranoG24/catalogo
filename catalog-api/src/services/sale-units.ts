@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, UnitOperationError, type LockedUnit, type NewUnit } from "../repositories/inventory-units";
 import { repeatedIdentifier } from "./inventory-units";
 import { unitLineCost } from "./supplier-returns";
+import { authorIn } from "../config/business-context";
 
 /**
  * Inventario v2, I-5a (docs/inventory-v2-contract.md 1.2 #2 and 5.1): the units of the UNIT lines of a sale. The unit is chosen on
@@ -54,9 +55,9 @@ export async function sellLineUnits(tx: Tx, userId: string, input: { saleId: str
   let stock = input.item.stock;
   for (const unit of [...input.units].sort((a, b) => a.id < b.id ? -1 : 1)) {
     await tx.inventoryMovement.create({ data: unitMovement(input.item.id, unit.id, `${input.operationId}:${unit.id}`, { type: "OUT", previousStock: stock, resultingStock: stock - 1,
-      reason: input.reason, actorUserId: userId, origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId, saleMovementRole: "SALE_CONFIRMATION" }) });
+      reason: input.reason, actorUserId: authorIn(userId), origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId, saleMovementRole: "SALE_CONFIRMATION" }) });
     stock -= 1;
-    await moveUnit(tx, userId, unit, input.deliver ? "SOLD" : "RESERVED", { action: input.deliver ? "SALE_SOLD" : "SALE_RESERVED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: userId });
+    await moveUnit(tx, userId, unit, input.deliver ? "SOLD" : "RESERVED", { action: input.deliver ? "SALE_SOLD" : "SALE_RESERVED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: authorIn(userId) });
     await tx.saleLineUnit.create({ data: { ownerId: userId, saleId: input.saleId, saleLineId: input.saleLineId, itemId: input.item.id, unitId: unit.id,
       imei1: unit.imei1, imei2: unit.imei2, serial: unit.serial, unitCost: unit.purchaseCost } });
   }
@@ -76,7 +77,7 @@ export async function deliverSaleUnits(tx: Tx, userId: string, saleId: string, o
   const units = await lockUnits(tx, userId, openUnitIds(lines));
   for (const unit of [...units.values()]) {
     if (unit.status !== "RESERVED") throw new UnitOperationError("UNIT_NOT_AVAILABLE", { unitIds: [unit.id] });
-    await moveUnit(tx, userId, unit, "SOLD", { action: "SALE_DELIVERED", reason: "Entrega de venta", operationId, saleId, actorId: userId });
+    await moveUnit(tx, userId, unit, "SOLD", { action: "SALE_DELIVERED", reason: "Entrega de venta", operationId, saleId, actorId: authorIn(userId) });
   }
 }
 
@@ -90,9 +91,9 @@ export async function cancelLineUnits(tx: Tx, userId: string, input: { saleId: s
     const unit = input.units.get(id);
     if (!unit || unit.status !== "RESERVED") throw new UnitOperationError("UNIT_NOT_AVAILABLE", { unitIds: [id] });
     await tx.inventoryMovement.create({ data: unitMovement(input.item.id, id, `${input.operationId}:${id}`, { type: "IN", previousStock: stock, resultingStock: stock + 1,
-      reason: input.reason, actorUserId: userId, origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId, saleMovementRole: "SALE_CANCELLATION" }) });
+      reason: input.reason, actorUserId: authorIn(userId), origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId, saleMovementRole: "SALE_CANCELLATION" }) });
     stock += 1;
-    await moveUnit(tx, userId, unit, "AVAILABLE", { action: "SALE_CANCELLED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: userId });
+    await moveUnit(tx, userId, unit, "AVAILABLE", { action: "SALE_CANCELLED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: authorIn(userId) });
     await tx.saleLineUnit.updateMany({ where: { saleLineId: input.saleLineId, unitId: id, releasedAt: null }, data: { releasedAt: new Date(), releaseKind: "CANCELLED" } });
   }
   await tx.inventoryItem.update({ where: { id: input.item.id }, data: { stock: { increment: input.unitIds.length }, stockVersion: { increment: 1 } } });
@@ -146,7 +147,7 @@ export async function returnLineUnits(tx: Tx, userId: string, input: { saleId: s
   for (const entry of input.returned) {
     if (!("newUnit" in entry)) continue;
     const unit = await insertUnit(tx, userId, input.item.id, { ...entry.newUnit, condition: entry.newUnit.condition ?? input.item.condition ?? "USED" },
-      { action: "RECEIVED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: userId });
+      { action: "RECEIVED", reason: input.reason, operationId: input.operationId, saleId: input.saleId, actorId: authorIn(userId) });
     await tx.saleLineUnit.create({ data: { ownerId: userId, saleId: input.saleId, saleLineId: input.saleLineId, itemId: input.item.id, unitId: unit.id, imei1: unit.imei1, imei2: unit.imei2, serial: unit.serial, unitCost: unit.purchaseCost } });
     input.units.set(unit.id, { ...unit, status: "SOLD", fresh: true } as LockedUnit);
     created.push({ unitId: unit.id, disposition: entry.disposition });
@@ -160,12 +161,12 @@ export async function returnLineUnits(tx: Tx, userId: string, input: { saleId: s
     const toDamaged = entry.disposition === "DAMAGED";
     const previous = toDamaged ? input.item.damagedStock : input.item.stock;
     await tx.inventoryMovement.create({ data: unitMovement(input.item.id, unit.id, `${input.operationId}:${unit.id}`, { type: "IN", bucket: toDamaged ? "DAMAGED" : "AVAILABLE",
-      previousStock: previous, resultingStock: previous + 1, reason: input.reason, actorUserId: userId, origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId,
+      previousStock: previous, resultingStock: previous + 1, reason: input.reason, actorUserId: authorIn(userId), origin: "SALE", saleId: input.saleId, saleLineId: input.saleLineId,
       saleMovementRole: toDamaged ? "SALE_RETURN_DAMAGED" : "SALE_RETURN_RESELLABLE" }) });
     if (toDamaged) { input.item.damagedStock += 1; damaged += 1; } else { input.item.stock += 1; resellable += 1; }
     // A unit registered in this return already is AVAILABLE: only a damaged one changes status.
     if (!fresh || toDamaged) await moveUnit(tx, userId, unit, toDamaged ? "DAMAGED" : "AVAILABLE", { action: toDamaged ? "SALE_RETURN_DAMAGED" : "SALE_RETURN_RESELLABLE", reason: input.reason,
-      operationId: input.operationId, saleId: input.saleId, actorId: userId });
+      operationId: input.operationId, saleId: input.saleId, actorId: authorIn(userId) });
     await tx.saleLineUnit.updateMany({ where: { saleLineId: input.saleLineId, unitId: unit.id, releasedAt: null },
       data: { releasedAt: new Date(), releaseKind: toDamaged ? "RETURNED_DAMAGED" : "RETURNED_RESELLABLE", returnId: input.returnId } });
   }

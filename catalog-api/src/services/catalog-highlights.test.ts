@@ -175,7 +175,7 @@ test("banner storage persists paths, compensates failed writes, and deletes repl
 
 test("banner HTTP upload enforces MIME/signature/dimensions and preserves metadata-only updates", async () => {
   const f = serviceFixture(); const app = express(); app.use(express.json());
-  app.use((req: AuthenticatedRequest, _res, next) => { req.user = { id: "owner", email: "test@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; next(); });
+  app.use((req: AuthenticatedRequest, _res, next) => { req.user = { id: "owner", email: "test@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; req.business = req.user && { id: req.user.id }; next(); });
   app.use("/catalogs/:id/banners", makeBannerRouter(f.service));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -194,7 +194,7 @@ test("banner HTTP upload enforces MIME/signature/dimensions and preserves metada
 test("HTTP rejects an archived banner POST and a fourth banner with actionable 409 messages", async () => {
   const f = serviceFixture();
   const app = express(); app.use(express.json());
-  app.use((req: AuthenticatedRequest, _res, next) => { req.user = { id: "owner", email: "test@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; next(); });
+  app.use((req: AuthenticatedRequest, _res, next) => { req.user = { id: "owner", email: "test@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; req.business = req.user && { id: req.user.id }; next(); });
   app.use("/catalogs/:id/banners", makeBannerRouter(f.service));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");

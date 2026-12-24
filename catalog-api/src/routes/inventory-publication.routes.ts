@@ -3,14 +3,16 @@ import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { makeInventoryPublicationService } from "../services/inventory-publication.service";
 import { uploadPhoto, validateImageContent, type PhotoRequest } from "../middlewares/upload.middleware";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /** The photos of the variants (Inventario). C-8 retired «Publicar en catálogo»: /publications answers 404. */
 export function makeInventoryPublicationRouter() {
   const router = Router(); const service = makeInventoryPublicationService();
   const wrap = (fn: (userId: string, request: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: any) => {
     if (!req.user) return res.sendStatus(401);
-    try { return res.json({ result: await fn(req.user.id, req) }); }
+    try { return res.json({ result: await inBusiness(req, business => fn(business, req)) }); }
     catch (error) {
+      if (businessUnavailable(error, res)) return res;
       // I-8a: a Spanish message with its code; never the raw code as the message.
       const code = error instanceof Error ? error.message : "UNKNOWN";
       const known: Record<string, [number, string]> = { NOT_FOUND: [404, "No encontramos esa variante o esa foto."], IMAGE_REQUIRED: [400, "Elige una foto."], VERSION_CONFLICT: [409, "Los datos cambiaron. Recarga antes de continuar."],

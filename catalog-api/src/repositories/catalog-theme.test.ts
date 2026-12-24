@@ -116,7 +116,7 @@ test("HTTP controller rejects forged presets and incompatible partial updates wi
   app.use(express.json());
   // Authentication is covered by the existing suite; this fixture supplies an owner.
   app.use((req: AuthenticatedRequest, _res, next) => {
-    req.user = { id: req.headers["x-test-other-owner"] ? "other-owner" : "owner", email: "owner@example.invalid", emailVerifiedAt: null, hasLocalPassword: false };
+    req.user = { id: req.headers["x-test-other-owner"] ? "other-owner" : "owner", email: "owner@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; req.business = req.user && { id: req.user.id };
     next();
   });
   app.put("/catalogs/:id", updateCatalogController);

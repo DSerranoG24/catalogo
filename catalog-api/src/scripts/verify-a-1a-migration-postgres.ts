@@ -12,7 +12,7 @@ import { seedPurchases } from "./purchase-fixture";
 /**
  * A-1a (docs/business-contract.md, 13; runbook docs/despliegue-a-1a.md): the five migrations of business and members over the data that the
  * published API leaves. The preflight before and after; the connection cut in the middle and the retry; no row of any table changes; the
- * same figures in every screen; the way back and again; with sales in progress; and the rules of the database.
+ * same figures in every screen; the way back and again; and the rules of the database.
  * Usage: '<postgresql://user@127.0.0.1:port/catalogo_test>' | node dist/scripts/verify-a-1a-migration-postgres.js. Never production.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows of the preflight and JSON answers, checked field by field.
@@ -37,6 +37,19 @@ async function main() {
       const text = await answer.text(); return { status: answer.status, text, body: (text.startsWith("{") ? JSON.parse(text) : null) as Any };
     };
     const ok = async (who: { token: string }, method: string, url: string, body?: object) => { const answer = await call(who, method, url, body); assert.ok(answer.status < 300, `${method} ${url} ${answer.status} ${answer.text.slice(0, 300)}`); return answer.body?.result ?? answer.body; };
+
+    const tables = (await db.$queryRaw<{ name: string }[]>`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> '_prisma_migrations' ORDER BY 1`).map(row => row.name);
+    /** Content and place of each row: a rewrite, even with the same values, changes ctid and xmin. */
+    const digest = async () => { const out: Record<string, string> = {}; for (const table of tables) out[table] = JSON.stringify((await db.$queryRawUnsafe(`SELECT count(*)::int AS n, md5(string_agg(to_jsonb(t)::text || ctid::text || xmin::text, ',' ORDER BY ctid)) AS hash FROM "${table}" t`) as Any[])[0]); return out; };
+    const rules = async () => Object.fromEntries((json<Any[]>(await db.$queryRaw`SELECT conrelid::regclass::text || '.' || conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = current_schema()::regnamespace AND contype <> 't'
+      UNION ALL SELECT tgrelid::regclass::text || '.' || tgname, pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = current_schema()::regnamespace AND NOT tgisinternal
+      UNION ALL SELECT 'función.' || proname || '(' || pg_get_function_identity_arguments(oid) || ')', md5(regexp_replace(prosrc, '\\s+', ' ', 'g')) FROM pg_proc WHERE pronamespace = current_schema()::regnamespace`)).map(row => [row.name, row.def]));
+    const text = (await readFile(path.resolve("../docs/sql/verify-a-1a-preflight.sql"), "utf8")).split(/\r?\n/).filter(line => !line.startsWith("--")).join("\n");
+    const preflight = async (migrated: boolean) => { const out: Any[] = []; for (const statement of text.split(";").map(part => part.trim()).filter(part => part.startsWith("SELECT"))) out.push(!migrated && statement.includes("negocios_mal") ? [] : json(await db.$queryRawUnsafe(statement))); return out; };
+    const log = async () => Object.fromEntries(json<Any[]>(await db.$queryRaw`SELECT migration_name AS name, CASE WHEN rolled_back_at IS NOT NULL THEN 'revertida' WHEN finished_at IS NULL THEN 'fallida' ELSE 'aplicada' END AS state FROM _prisma_migrations WHERE migration_name >= ${STEPS[0]!} ORDER BY started_at`).map(row => [row.name, row.state]));
+    // The rules as they were, read before anything of A-1a. The API needs the business since A-1b, so the data are written with the migrations on
+    // and then the way back leaves the database as the published API had it.
+    const rulesBefore = await rules(); assert.equal((await schema.release(STEPS)).status, 0);
 
     // Two open accounts with movement in every module, and one closed before.
     const s = await privacyServices(db);
@@ -66,25 +79,18 @@ async function main() {
     const SCREENS = ["/dashboard/summary?periodo=hoy", "/dashboard/summary?days=30", "/dashboard/summary?days=90", "/inventory/summary", "/inventory/products", "/inventory/items", "/receivables/summary", "/receivables", "/sales", "/customers",
       "/payables", "/purchases", "/suppliers", "/supplier-returns", "/service-orders/summary", "/service-orders", `/expenses/overview?month=${s.today.slice(0, 7)}`, `/expenses?from=${s.addDays(s.today, -30)}&to=${s.today}`];
     const screens = async () => { const out: Record<string, Any> = {}; for (const [name, who] of Object.entries({ A, B })) for (const url of SCREENS) { const answer = await call(who, "GET", url); out[`${name} ${url}`] = [answer.status, answer.text.replace(/"(generatedAt|asOf|now|updatedAt)":"[^"]+"/g, "")]; } return out; };
-    const tables = (await db.$queryRaw<{ name: string }[]>`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> '_prisma_migrations' ORDER BY 1`).map(row => row.name);
-    /** Content and place of each row: a rewrite, even with the same values, changes ctid and xmin. */
-    const digest = async () => { const out: Record<string, string> = {}; for (const table of tables) out[table] = JSON.stringify((await db.$queryRawUnsafe(`SELECT count(*)::int AS n, md5(string_agg(to_jsonb(t)::text || ctid::text || xmin::text, ',' ORDER BY ctid)) AS hash FROM "${table}" t`) as Any[])[0]); return out; };
-    const rules = async () => Object.fromEntries((json<Any[]>(await db.$queryRaw`SELECT conrelid::regclass::text || '.' || conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = current_schema()::regnamespace AND contype <> 't'
-      UNION ALL SELECT tgrelid::regclass::text || '.' || tgname, pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = current_schema()::regnamespace AND NOT tgisinternal
-      UNION ALL SELECT 'función.' || proname || '(' || pg_get_function_identity_arguments(oid) || ')', md5(regexp_replace(prosrc, '\\s+', ' ', 'g')) FROM pg_proc WHERE pronamespace = current_schema()::regnamespace`)).map(row => [row.name, row.def]));
-    const text = (await readFile(path.resolve("../docs/sql/verify-a-1a-preflight.sql"), "utf8")).split(/\r?\n/).filter(line => !line.startsWith("--")).join("\n");
-    const preflight = async (migrated: boolean) => { const out: Any[] = []; for (const statement of text.split(";").map(part => part.trim()).filter(part => part.startsWith("SELECT"))) out.push(!migrated && statement.includes("negocios_mal") ? [] : json(await db.$queryRawUnsafe(statement))); return out; };
-    const log = async () => Object.fromEntries(json<Any[]>(await db.$queryRaw`SELECT migration_name AS name, CASE WHEN rolled_back_at IS NOT NULL THEN 'revertida' WHEN finished_at IS NULL THEN 'fallida' ELSE 'aplicada' END AS state FROM _prisma_migrations WHERE migration_name >= ${STEPS[0]!} ORDER BY started_at`).map(row => [row.name, row.state]));
-
-    const [before, rowsBefore, rulesBefore, screensBefore] = [await preflight(false), await digest(), await rules(), await screens()];
+    const screensBefore = await screens();
+    const goBack = async () => { assert.equal(schema.runSql("../docs/sql/a-1a-vuelta.sql").status, 0, schema.output().text); assert.deepEqual([...new Set(Object.values(await log()))], ["revertida"]); };
+    await goBack(); assert.deepEqual(await rules(), rulesBefore);
+    const [before, rowsBefore] = [await preflight(false), await digest()];
     await check("Preflight before: nothing of A-1a, 42 keys of ownership and 23 of author towards people, and no author that is not the owner", async () => {
       assert.equal(before.length, 7); assert.deepEqual(before[0], []); assert.deepEqual(before[1], [{ propiedad: "42", autor: "23", sin_validar: "0" }]);
-      assert.ok(Object.values(before[2][0]).every(value => value === "0"), JSON.stringify(before[2])); assert.ok(!before[4].some((row: Any) => STEPS.includes(row.migracion)));
+      assert.ok(Object.values(before[2][0]).every(value => value === "0"), JSON.stringify(before[2])); assert.ok(!before[4].some((row: Any) => STEPS.includes(row.migracion) && !row.revertida));
       for (const [url, [status]] of Object.entries(screensBefore)) assert.equal(status, 200, url);
     });
 
     // Somebody reads "Sale" for a long time: step 3 cannot take its tables. There the connection is cut.
-    await check("The connection cut in the middle: steps 1 and 2 stay, step 3 leaves nothing, the API keeps working, and the retry finishes", async () => {
+    await check("The connection cut in the middle: steps 1 and 2 stay, step 3 leaves nothing, and the retry finishes", async () => {
       let free = () => {}; const busy = new Promise<void>(resolve => { free = resolve; });
       const reader = db.$transaction(async tx => { await tx.$executeRaw`LOCK TABLE "Sale" IN ACCESS SHARE MODE`; await busy; }, { timeout: 60000 });
       const deploy = schema.releaseMeanwhile(STEPS); let cut = 0;
@@ -95,12 +101,11 @@ async function main() {
         if (state!.ready) cut = Number((await db.$queryRaw<{ n: bigint }[]>`SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active' AND query LIKE '-- A-1a, paso 3 de 5%' AND query_start < now() - interval '1 second'`)[0]!.n);
       }
       assert.ok(cut >= 1, "the connection was cut"); assert.notEqual((await deploy).status, 0); free(); await reader;
-      assert.deepEqual(await log(), { [STEPS[0]!]: "aplicada", [STEPS[1]!]: "aplicada", [STEPS[2]!]: "fallida" });
+      assert.deepEqual(await log(), { [STEPS[0]!]: "aplicada", [STEPS[1]!]: "aplicada", [STEPS[2]!]: "fallida", [STEPS[3]!]: "revertida", [STEPS[4]!]: "revertida" });
       const half = await rules(); assert.ok(half["\"Sale\".\"Sale_userId_fkey\""]?.includes("REFERENCES users") ?? Object.entries(half).some(([name, def]) => name.includes("Sale_userId_fkey") && String(def).includes("users(")), "step 3 left nothing");
-      assert.deepEqual(await screens(), screensBefore, "the application works with the migration by halves");
       assert.notEqual(schema.deploy().status, 0); assert.equal(schema.output().code, "P3009", "Prisma refuses to go on until it is resolved");
       assert.equal(schema.rolledBack(STEPS[2]!).status, 0); const started = Date.now(); assert.equal(schema.deploy().status, 0); observations.retryMs = Date.now() - started;
-      const [failedOnce] = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM _prisma_migrations WHERE migration_name = ${STEPS[2]!}`; assert.equal(Number(failedOnce!.n), 2);
+      const [failedOnce] = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM _prisma_migrations WHERE migration_name = ${STEPS[2]!}`; assert.equal(Number(failedOnce!.n), 3, "the one of the data, the one cut and the retry");
     });
     await check("Preflight after: 15 objects, no key of ownership towards people, the same figures, one business and one owner per account", async () => {
       const after = await preflight(true); assert.equal(after[0].length, 15); assert.deepEqual(after[1], [{ propiedad: "0", autor: "1", sin_validar: "0" }]); assert.deepEqual([after[2], after[3]], [before[2], before[3]]);
@@ -109,22 +114,14 @@ async function main() {
     });
     await check(`Not one row of the ${tables.length} tables changed nor was rewritten, and the ${SCREENS.length} screens of the two accounts answer the same, byte by byte`, async () => { assert.deepEqual(await digest(), rowsBefore); assert.deepEqual(await screens(), screensBefore); });
 
+    const rulesAfter = await rules();
     await check("The way back: the rules of the database are the ones from before, with the same rows; and it applies again", async () => {
-      assert.equal(schema.runSql("../docs/sql/a-1a-vuelta.sql").status, 0, schema.output().text); assert.deepEqual(await rules(), rulesBefore); assert.deepEqual(await digest(), rowsBefore);
-      assert.deepEqual([...new Set(Object.values(await log()))], ["revertida"]);
+      await goBack(); assert.deepEqual(await rules(), rulesBefore); assert.deepEqual(await digest(), rowsBefore);
+      assert.equal(schema.deploy().status, 0); assert.deepEqual(await rules(), rulesAfter); assert.deepEqual(await digest(), rowsBefore);
+      assert.deepEqual([...new Set(Object.values(await log()))], ["aplicada"]); assert.deepEqual(await screens(), screensBefore);
     });
-    await check("With sales in progress: the five steps finish and nobody gets an error", async () => {
-      // Three tills that sell every ~0.4 s. With no pause at all (16 sales a second) there is no gap for the locks: the step gives up at ~20 s
-      // with A1_TABLAS_OCUPADAS, applies nothing and no sale fails (measured; runbook, "Tablas ocupadas").
-      let stop = false, sold = 0, slowest = 0; const errors: string[] = [];
-      const seller = async (who: typeof A) => { while (!stop) { const at = Date.now(); try { await who.sell(false); await ok(who, "GET", "/dashboard/summary?periodo=hoy"); sold += 1; } catch (error) { errors.push(String(error).slice(0, 300)); } slowest = Math.max(slowest, Date.now() - at); await new Promise(resolve => setTimeout(resolve, 300)); } };
-      await db.inventoryItem.updateMany({ where: { id: A.items[0]! }, data: { stock: 5000 } }); await db.inventoryItem.updateMany({ where: { id: B.items[0]! }, data: { stock: 5000 } });
-      const sellers = [seller(A), seller(B), seller(B)]; await new Promise(resolve => setTimeout(resolve, 500));
-      const started = Date.now(), { status } = await schema.releaseMeanwhile(STEPS); observations.withSalesMs = Date.now() - started; await new Promise(resolve => setTimeout(resolve, 500)); stop = true; await Promise.all(sellers);
-      observations.salesMeanwhile = sold; observations.slowestSaleMs = slowest;
-      const logs = await db.$queryRaw`SELECT migration_name, started_at, finished_at, left(logs, 400) AS logs FROM _prisma_migrations WHERE rolled_back_at IS NULL AND migration_name >= ${STEPS[0]!} ORDER BY started_at`;
-      assert.equal(status, 0, JSON.stringify({ observations, logs })); assert.deepEqual(errors, []); assert.ok(sold > 5, String(sold)); assert.deepEqual([...new Set(Object.values(await log()))], ["aplicada"]);
-    });
+    // «With sales in progress» and «the application with the migration by halves» were measured with the API published then, which did not need the
+    // business (contract, 14.6). Since A-1b no API of this repository works without A-1a, which is already applied in production.
 
     const refuses = (run: Promise<unknown>, code: RegExp) => assert.rejects(run, code);
     await check("A new account brings its business; closing the account closes it, and a closed business does not open again", async () => {

@@ -83,6 +83,7 @@ const testFiles = [
   "src/proxy-rate-limit.test.ts",
   "src/testing/local-database-guard.test.ts",
   "src/config/database-recovery.test.ts",
+  "src/config/business-context.test.ts",
 ];
 
 function isUserInfoSystemError(error) {

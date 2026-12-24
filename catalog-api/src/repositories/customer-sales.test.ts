@@ -162,7 +162,7 @@ test("HTTP: real authentication, ownership, safe errors, strict queries and priv
   const { makeCustomerRouter } = await import("../routes/customer.routes.js");
   const user: User = { id: owner, email: "fixture@example.invalid", passwordHash: null, googleId: null, emailVerifiedAt: null, sessionVersion: 0, closedAt: null, role: "USER", name: null, createdAt: new Date(0), updatedAt: new Date(0) };
   const f = fixture(); const app = express();
-  app.use("/api/customers", makeCustomerRouter(undefined, makeAuthenticate(async userId => userId === owner ? user : null), makeCustomerSalesController(f.service)));
+  app.use("/api/customers", makeCustomerRouter(undefined, makeAuthenticate(async userId => userId === owner ? { ...user, businessOpen: true } : null), makeCustomerSalesController(f.service)));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const token = generateToken({ userId: owner, email: user.email });

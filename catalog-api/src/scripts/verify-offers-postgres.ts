@@ -32,7 +32,7 @@ async function main() {
     const sales = makeSaleService(db, () => clock.day);
     const owner = (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name: "Dueña" } })).id;
     const other = (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name: "Otra" } })).id;
-    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; next(); return undefined; };
+    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
     const app = express();
     app.use("/inventory", makeInventoryV2Router(makeInventoryV2Repository(db), auth, async () => new Map()));
     app.use(makeSalesRouter(sales, auth));

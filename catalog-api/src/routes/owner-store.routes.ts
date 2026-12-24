@@ -12,6 +12,7 @@ import { storePage, storePaths, type SignedUrl } from "../services/public-store"
 import { createThumbnailSignedUrls } from "../services/storage.service";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { INVENTORY_V2_ERRORS, withImageUrls } from "./inventory-v2.routes";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /** The messages are for the owner: no code nor database error reaches the screen. */
 export const OWNER_STORE_ERRORS: Record<string, [number, string]> = {
@@ -53,8 +54,9 @@ export function makeOwnerStoreRouter(repository: OwnerStoreRepository = makeOwne
   const route = (work: (owner: string, req: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user) return res.sendStatus(401);
-    try { return res.json({ result: await work(req.user.id, req) }); }
+    try { return res.json({ result: await inBusiness(req, business => work(business, req)) }); }
     catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError) return send(res, "INVALID_STORE_INPUT");
       if (error instanceof Error && error.message === "ACCOUNT_CLOSED") return res.status(401).json({ error: "AUTH_REQUIRED", message: "Tu sesión ya no está disponible." });
       if (error instanceof InventoryV2Error && OWNER_STORE_ERRORS[error.code]) return send(res, error.code, error.details);

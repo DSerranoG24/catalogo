@@ -5,6 +5,7 @@ import type { AuthenticatedRequest } from "../types/auth.types";
 import { uploadPhoto, validateImageContent, validateBannerDimensions } from "../middlewares/upload.middleware";
 import { createBannerSchema, updateBannerSchema, bannerOrderSchema } from "../schemas/catalog-banner.schema";
 import type { BannerService } from "../services/catalog-banner.service";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 function multipartBody(body: unknown, multipart: boolean) {
   if (!multipart || typeof body !== "object" || body === null) return body;
@@ -24,7 +25,7 @@ export function makeBannerRouter(service: BannerService) {
   });
   const handle = (work: (req: AuthenticatedRequest, res: Response, userId: string, catalogId: string) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!req.user) return next(new Error("UNAUTHORIZED"));
-    try { await work(req, res, req.user.id, z.string().uuid().parse(req.params.id)); }
+    try { await inBusiness(req, business => work(req, res, business, z.string().uuid().parse(req.params.id))); }
     catch (error) { next(error); }
   };
   router.get("/", handle(async (_req, res, userId, catalogId) => res.json({ success: true, banners: await service.list(catalogId, userId) })));
@@ -44,6 +45,7 @@ export function makeBannerRouter(service: BannerService) {
     return res.json({ success: true });
   }));
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (businessUnavailable(error, res)) return;
     const code = error instanceof Error ? error.message : "";
     const messages: Record<string, string> = {
       CATALOG_NOT_FOUND: "Catálogo no encontrado.", BANNER_NOT_FOUND: "Banner no encontrado.",

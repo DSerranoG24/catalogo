@@ -86,7 +86,7 @@ function fixture() {
       moneyLocked = true; return 1;
     };
     if (key === "$queryRaw") return async (_sql: TemplateStringsArray, ...values: unknown[]) => {
-      if (_sql.join("").includes("FROM users")) { assert.ok(active); assert.deepEqual(values, ["owner"]); return closed ? [] : [{ id: "owner" }]; }
+      if (_sql.join("").includes("FROM businesses")) { assert.ok(active); assert.deepEqual(values, ["owner", "owner"]); return closed ? [] : [{ id: "owner" }]; }
       assert.ok(active); assert.deepEqual(values, [itemId, "owner"]); locked = true;
       return allowed ? [{ id: itemId }] : [];
     };
@@ -181,7 +181,7 @@ test("inventory HTTP routes require a session, validate bodies and scope writes"
   const app = express(); app.use(express.json());
   app.use("/protected", makeInventoryRouter(service));
   app.use("/inventory", makeInventoryRouter(service, async (req, _res, next) => {
-    req.user = { id: "owner", email: "fixture@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; next(); return undefined;
+    req.user = { id: "owner", email: "fixture@example.invalid", emailVerifiedAt: null, hasLocalPassword: false }; req.business = req.user && { id: req.user.id }; next(); return undefined;
   }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const address = server.address(); assert.ok(address && typeof address !== "string");

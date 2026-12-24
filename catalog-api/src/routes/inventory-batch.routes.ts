@@ -9,11 +9,13 @@ import { editInventoryItem, makeInventoryBatchService, setInventoryTerms } from 
 import { exportInventory, inventoryReportCsv } from "../services/inventory-export.service";
 import { pricedInventoryItemView, lockInventoryOwner } from "../repositories/inventory.repository";
 import { prisma } from "../config/prisma";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 const batch = makeInventoryBatchService();
 const pageSchema = z.object({ page: z.coerce.number().int().min(1).max(100000).default(1), filter: z.enum(["all", "NEW", "MODIFIED", "UNCHANGED", "ERROR", "EXCLUDED", "ADJUSTMENT"]).default("all") });
 const exportSchema = z.object({ format: z.enum(["csv", "xlsx"]), q: z.string().trim().max(160).default(""), limit: z.coerce.number().int().min(1).max(10000).default(10000), cursor: z.uuid().optional(), segment: z.enum(["true", "false"]).default("false"), template: z.enum(["true", "false"]).default("false") }).strict();
 function failure(error: unknown, res: Response) {
+  if (businessUnavailable(error, res)) return res;
   if (error instanceof z.ZodError) return res.status(400).json({ code: "INVALID_INPUT", message: "Revisa los campos, límites y formato de la solicitud." });
   const code = error instanceof Error ? error.message : "UNKNOWN";
   const known: Record<string, [number, string]> = {
@@ -38,7 +40,7 @@ export function makeInventoryBatchRouter() {
   type Work = (req: AuthenticatedRequest, userId: string) => Promise<unknown>;
   const handle = (work: Work) => async (req: AuthenticatedRequest, res: Response) => {
     res.setHeader("Cache-Control", "private, no-store"); if (!req.user) return res.status(401).json({ message: "Sesión requerida" });
-    try { return res.json({ success: true, result: await work(req, req.user.id) }); } catch (error) { return failure(error, res); }
+    try { return res.json({ success: true, result: await inBusiness(req, business => work(req, business)) }); } catch (error) { return failure(error, res); }
   };
   const id = (req: AuthenticatedRequest) => z.uuid().parse(req.params.id);
   const small = express.json({ limit: "32kb" }), large = express.json({ limit: "256kb" });
@@ -61,7 +63,7 @@ export function makeInventoryBatchRouter() {
     res.setHeader("Cache-Control", "private, no-store"); if (!req.user) return res.sendStatus(401);
     try {
       const options = exportSchema.parse(req.query);
-      const result = await exportInventory(req.user.id, options.q, options.limit, options.cursor, options.segment === "true", options.format, options.template === "true");
+      const result = await inBusiness(req, business => exportInventory(business, options.q, options.limit, options.cursor, options.segment === "true", options.format, options.template === "true"));
       res.setHeader("Content-Type", options.format === "csv" ? "text/csv; charset=utf-8" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       res.setHeader("Content-Disposition", `attachment; filename="inventario-${result.capturedAt.slice(0, 10)}.${options.format}"`);
       if (result.nextCursor) res.setHeader("X-Inventory-Next-Cursor", result.nextCursor);
@@ -71,7 +73,7 @@ export function makeInventoryBatchRouter() {
   router.get("/batches/:id/report", authenticate, async (req: AuthenticatedRequest, res) => {
     res.setHeader("Cache-Control", "private, no-store"); if (!req.user) return res.sendStatus(401);
     try {
-      const reports = await batch.report(req.user.id, id(req));
+      const reports = await inBusiness(req, business => batch.report(business, id(req)));
       res.setHeader("Content-Type", "text/csv; charset=utf-8"); res.setHeader("Content-Disposition", 'attachment; filename="informe-inventario.csv"'); return res.send(inventoryReportCsv(reports));
     } catch (error) { return failure(error, res); }
   });

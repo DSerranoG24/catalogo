@@ -1,12 +1,12 @@
 import { Router } from "express";
-import { authenticate } from "../middlewares/auth.middleware";
+import { authenticatePerson } from "../middlewares/auth.middleware";
 import { AuthenticatedRequest } from "../types/auth.types";
 
 const router = Router();
 
 router.get(
   "/",
-  authenticate,
+  authenticatePerson,
   (req: AuthenticatedRequest, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({

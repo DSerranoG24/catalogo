@@ -1,5 +1,5 @@
 import { Router, type RequestHandler, type Response } from "express";
-import { authenticate } from "../middlewares/auth.middleware";
+import { authenticatePerson } from "../middlewares/auth.middleware";
 import { requireAdmin } from "../middlewares/admin.middleware";
 import { readAdminMetrics } from "../repositories/admin-metrics.repository";
 import { deleteOrphansSchema } from "../schemas/catalog-deletion.schema";
@@ -11,7 +11,7 @@ const orphanAnswers: Record<string, [number, string]> = {
   STORAGE_TOO_LARGE: [503, "La revisión tardó demasiado o hay demasiados archivos. No se borró nada."],
 };
 
-export function makeAdminRouter(auth: RequestHandler = authenticate, authorize: RequestHandler = requireAdmin, metrics = readAdminMetrics, orphans: StorageOrphansService = makeStorageOrphansService()) {
+export function makeAdminRouter(auth: RequestHandler = authenticatePerson, authorize: RequestHandler = requireAdmin, metrics = readAdminMetrics, orphans: StorageOrphansService = makeStorageOrphansService()) {
   const router = Router();
   router.use((_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
   router.use(auth, authorize);

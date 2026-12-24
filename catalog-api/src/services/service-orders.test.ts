@@ -160,7 +160,7 @@ test("búsqueda: siempre de la cuenta; número, teléfono e IMEI; cada palabra d
 /** The routes with a service that answers what each case needs. */
 async function served(service: Partial<Record<keyof ServiceOrderService, unknown>>, run: (call: (method: string, path: string, body?: object | FormData) => Promise<{ status: number; text: string; body: Record<string, unknown>; cache: string | null }>) => Promise<void>, files: Partial<ServicePhotoFiles> = {}) {
   const app = express(); app.use(express.json());
-  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: "cuenta" } as AuthenticatedRequest["user"]; next(); return undefined; };
+  const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: "cuenta" } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
   app.use(makeServiceOrderRouter(service as unknown as ServiceOrderService, auth, { upload: async () => undefined, remove: async () => undefined, sign: async () => new Map(), ...files }));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   try {

@@ -1,12 +1,13 @@
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../config/prisma";
-import { lockAccountForMoney } from "../repositories/account-lock";
+import { lockAccountForMoney, requireOpenBusiness } from "../repositories/account-lock";
 import { presentCustomer } from "../repositories/customer.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
 import { SERVICE_ORDER_TEXTS } from "./privacy-cleanup";
 import { bogotaToday } from "./receivables";
 import { customerFigures } from "./receivables.service";
+import { authorIn } from "../config/business-context";
 
 type Tx = Prisma.TransactionClient;
 
@@ -71,7 +72,7 @@ export function makeCustomerPrivacyService(database = prisma) {
     async preview(ownerId: string, customerId: string) {
       return database.$transaction(async tx => {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        if (!await tx.user.findFirst({ where: { id: ownerId, closedAt: null }, select: { id: true } })) throw new CustomerPrivacyError("ACCOUNT_CLOSED", 401);
+        await requireOpenBusiness(tx, ownerId);
         const p = await preview(tx, ownerId, customerId);
         const anonymized = p.customer.anonymizedAt !== null;
         return { customerId, anonymizedAt: p.customer.anonymizedAt, ...money(p.balance), openOrders: p.openOrders, openSales: p.openSales, openServiceOrders: p.openServiceOrders,
@@ -156,7 +157,7 @@ export function makeCustomerPrivacyService(database = prisma) {
           AND "resourceId" IN (${Prisma.join(claims)})`;
         await tx.$executeRaw`SELECT set_config('app.privacy_scope', '', true)`;
 
-        await tx.customerPrivacyEvent.create({ data: { id: randomUUID(), ownerId, customerId, actorId: ownerId } });
+        await tx.customerPrivacyEvent.create({ data: { id: randomUUID(), ownerId, customerId, actorId: authorIn(ownerId) } });
         return { customer: presentCustomer(await tx.customer.findFirstOrThrow({ where: { id: customerId, ownerId } })), idempotent: false };
       }, { timeout: 30000 });
     },

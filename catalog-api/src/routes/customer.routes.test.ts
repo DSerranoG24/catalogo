@@ -53,7 +53,7 @@ function fixture() {
       try { return await fn(db); } catch (error) { rows = before; throw error; }
     };
     if (key === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
-      assert.match(sql.join("?"), /FROM users.*closedAt.*FOR SHARE/);
+      assert.match(sql.join("?"), /FROM businesses[\s\S]*closedAt[\s\S]*FOR SHARE/);
       return users.filter(owner => owner.id === values[0] && owner.closedAt === null).map(owner => ({ id: owner.id }));
     };
     if (key === "$executeRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
@@ -114,7 +114,7 @@ async function withApi(run: (context: {
   const { generateToken } = await import("../utils/jwt.js");
   const { makeCustomerRouter } = await import("./customer.routes.js");
   const store = fixture();
-  const authentication = makeAuthenticate(async id => store.users.find(owner => owner.id === id) ?? null);
+  const authentication = makeAuthenticate(async id => { const user = store.users.find(owner => owner.id === id); return user ? { ...user, businessOpen: true } : null; });
   const controller = makeCustomerController(makeCustomerService(makeCustomerRepository(store.db)));
   const app = express(); app.use(express.json()); app.use("/api/customers", makeCustomerRouter(controller, authentication));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");

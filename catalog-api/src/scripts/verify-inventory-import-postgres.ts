@@ -45,7 +45,7 @@ async function main() {
     const account = async (name: string) => (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name } })).id;
     const owner = await account("Dueña"), other = await account("Otra"), big = await account("Grande");
     const v2 = makeInventoryV2Repository(db), old = makeInventoryBatchService(db), keys = () => ({ operationId: randomUUID(), requestId: randomUUID() });
-    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; next(); return undefined; };
+    const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
     const app = express(); app.use("/inventory", makeInventoryImportRouter(makeInventoryImportRepository(db), auth, { writes: 1000, files: 1000 })); app.use("/real", api);
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); stop = async () => { server.closeAllConnections(); server.close(); };
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

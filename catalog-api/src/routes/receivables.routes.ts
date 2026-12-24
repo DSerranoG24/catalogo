@@ -7,6 +7,7 @@ import { applyCreditSchema, dueDateChangeSchema, openingDebtSchema, openingDebtV
   receivableSettingsSchema } from "../schemas/receivables.schema";
 import { makeReceivablesService } from "../services/receivables.service";
 import { PaymentError } from "../services/sale-payment";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 /**
  * Stable error codes of Cartera (docs/sales-payments-cartera-contract.md, sections 8 and 20) with a Spanish message
@@ -54,9 +55,10 @@ export function makeReceivablesRouter(service = makeReceivablesService(), authen
     if (!req.user) return res.sendStatus(401);
     try {
       for (const key of ["id", "receiptId", "debtId"]) if (req.params[key] !== undefined) z.uuid().parse(req.params[key]);
-      const result = await work(req.user.id, req);
+      const result = await inBusiness(req, business => work(business, req));
       return res.type("json").send(JSON.stringify({ result }, (_key, value: unknown) => typeof value === "bigint" ? value.toString() : value));
     } catch (error) {
+      if (businessUnavailable(error, res)) return res;
       if (error instanceof z.ZodError || (error instanceof Error && error.message === "INVALID_CURSOR")) return options.query
         ? res.status(400).json({ error: "INVALID_RECEIVABLES_QUERY", message: "Revisa los filtros de Cartera." })
         : res.status(400).json({ error: "INVALID_PAYMENT_INPUT", message: "Revisa los datos ingresados." });

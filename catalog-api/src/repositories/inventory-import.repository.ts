@@ -16,6 +16,7 @@ import { lockInventoryOwner } from "./account-lock";
 import { applyInventoryBatchMovements } from "./inventory.repository";
 import { InventoryV2Error, lockInventoryWrite } from "./inventory-v2.repository";
 import { addModelsToVariants, compatibleModelsFor, modelsInUse } from "./item-compatibilities.repository";
+import { authorIn } from "../config/business-context";
 
 /**
  * Inventario I-11 (docs/inventory-v2-contract.md, 9.19): an imported file is kept in the tables of the batches, in parts of up to 200 rows.
@@ -326,7 +327,7 @@ export function makeInventoryImportRepository(database = prisma) {
       const result = await addModelsToVariants(tx, userId, withModels.map(row => ({ itemId: row.write.itemId, models: row.models.map(model => model.input) })), code => code === "MODEL_LIMIT" || code === "MODEL_NOT_FOUND" || code === "DEVICE_RETIRED" || code === "COMPATIBILITY_OWN_MODEL" ? stale() : fail(code));
       compatibilities = result.added;
       await tx.compatibilityOperation.create({ data: { ownerId: userId, operationId, resourceKind: "INVENTORY_IMPORT", resourceId: batch.id, requestHash: batch.planHash!, responseSnapshot: { added: result.added, createdModels: result.createdModels.length, createdBrands: result.createdBrands.length } } });
-      for (let start = 0; start < result.events.length; start += 500) await tx.compatibilityEvent.createMany({ data: result.events.slice(start, start + 500).map(event => ({ ownerId: userId, operationId, setId: event.setId, actorId: userId, entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
+      for (let start = 0; start < result.events.length; start += 500) await tx.compatibilityEvent.createMany({ data: result.events.slice(start, start + 500).map(event => ({ ownerId: userId, operationId, setId: event.setId, actorId: authorIn(userId), entityKind: event.entityKind, entityId: event.entityId, eventType: event.eventType,
         before: event.before === undefined ? Prisma.DbNull : asJson(event.before), after: asJson(event.after) })) });
     }
     // S-2: ids, states and amounts only.

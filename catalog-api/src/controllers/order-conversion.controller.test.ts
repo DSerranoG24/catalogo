@@ -15,7 +15,7 @@ const saleId = "00000000-0000-4000-8000-000000000020";
 
 async function serve(convert: (userId: string, orderId: string) => Promise<never>) {
   const app = express(); app.use(express.json());
-  app.post("/orders/:orderId/convert-to-sale", (req, _res, next) => { (req as any).user = { id: req.header("x-user") ?? owner }; next(); },
+  app.post("/orders/:orderId/convert-to-sale", (req, _res, next) => { (req as any).user = { id: req.header("x-user") ?? owner }; (req as any).business = { id: (req as any).user.id }; next(); },
     createConvertOrderToSaleController({ convertOrderToSale: convert as never }) as never);
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/orders/${orderId}/convert-to-sale`;

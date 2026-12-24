@@ -117,7 +117,7 @@ test("T-4: when the database fails while checking the session, the answer is 503
   const { makeAuthenticate } = await import("../middlewares/auth.middleware.js");
   const { generateToken } = await import("../utils/jwt.js");
   let failure: Error | null = known("P1017");
-  const user = { id: "owner", email: "private@example.invalid", passwordHash: null, sessionVersion: 0, closedAt: null, emailVerifiedAt: null };
+  const user = { id: "owner", email: "private@example.invalid", passwordHash: null, sessionVersion: 0, closedAt: null, emailVerifiedAt: null, businessOpen: true };
   const lookup = (async () => { if (failure) throw failure; return user; }) as unknown as Parameters<typeof makeAuthenticate>[0];
   const app = express(); app.get("/private", makeAuthenticate(lookup), (_req, res) => { res.json({ ok: true }); });
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");

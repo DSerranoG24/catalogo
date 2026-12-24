@@ -5,6 +5,7 @@ import { bogotaToday } from "./receivables";
 import { orderCode, ServiceOrderError } from "./service-orders";
 import { dayText, inWarranty } from "./warranties";
 import { claimEvent, exchangeClaim, lockClaim, lockSale, rejectClaim, WarrantyError } from "./warranty.service";
+import { authorIn } from "../config/business-context";
 
 /**
  * Orders of warranty, F4-6 (docs/service-contract.md, D7 and 22.3). They charge nothing: what they use is a cost. One comes from
@@ -57,7 +58,7 @@ export async function claimToWorkshop(tx: Tx, order: ServiceOrder, claim: NonNul
   if (!claim.unitId) return;
   const unit = await lockUnit(tx, ownerId, claim.itemId, claim.unitId);
   if (unit.status !== "SOLD") throw new WarrantyError("CLAIM_UNIT_CHANGED");
-  await moveUnit(tx, ownerId, unit, "IN_SERVICE", { action: "SEND_TO_SERVICE", reason, operationId, saleId: claim.saleId, actorId: ownerId });
+  await moveUnit(tx, ownerId, unit, "IN_SERVICE", { action: "SEND_TO_SERVICE", reason, operationId, saleId: claim.saleId, actorId: authorIn(ownerId) });
 }
 
 /** The sale and the claim of an order, FOR UPDATE, before the order. Null in any other order. */
@@ -73,9 +74,9 @@ async function leaveWorkshop(tx: Tx, order: ServiceOrder, locked: NonNullable<Lo
   const { claim } = locked, { ownerId } = order, now = new Date();
   if (claim.unitId) {
     const unit = await lockUnit(tx, ownerId, claim.itemId, claim.unitId);
-    if (unit.status === "IN_SERVICE") await moveUnit(tx, ownerId, unit, "SOLD", { action: "RETURN_FROM_SERVICE", reason, operationId, saleId: claim.saleId, actorId: ownerId });
+    if (unit.status === "IN_SERVICE") await moveUnit(tx, ownerId, unit, "SOLD", { action: "RETURN_FROM_SERVICE", reason, operationId, saleId: claim.saleId, actorId: authorIn(ownerId) });
   }
-  const after = await tx.warrantyClaim.update({ where: { id: claim.id }, data: to === "CLOSED" ? { status: "CLOSED", resolutionReason: reason, resolvedById: ownerId, resolvedAt: now, closedAt: now } : { status: "OPEN" } });
+  const after = await tx.warrantyClaim.update({ where: { id: claim.id }, data: to === "CLOSED" ? { status: "CLOSED", resolutionReason: reason, resolvedById: authorIn(ownerId), resolvedAt: now, closedAt: now } : { status: "OPEN" } });
   await claimEvent(tx, ownerId, claim.id, after.version, to === "CLOSED" ? "CLOSED" : "RETURNED_FROM_SERVICE", "IN_SERVICE", to, reason, operationId);
   return after;
 }

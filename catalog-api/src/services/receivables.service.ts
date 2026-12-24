@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "../config/prisma";
 import { readRetryFor } from "../config/database-recovery";
-import { lockAccountForMoney } from "../repositories/account-lock";
+import { lockAccountForMoney, lockInventoryOwner, requireOpenBusiness } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { refText, type ReceiptRef } from "./receipt-ref";
 import type { applyCreditSchema, dueDateChangeSchema, openingDebtSchema, openingDebtVoidSchema, paymentTermsSchema, receiptSchema, receiptVoidSchema,
@@ -226,7 +226,7 @@ export function makeReceivablesService(database = prisma) {
   const read = <T>(ownerId: string, work: (tx: Tx) => Promise<T>) => retry("receivables.read", () => database.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     // A plain read (FOR SHARE is not allowed in a READ ONLY transaction): a closed account reads nothing.
-    if (!await tx.user.findFirst({ where: { id: ownerId, closedAt: null }, select: { id: true } })) fail("ACCOUNT_CLOSED");
+    await requireOpenBusiness(tx, ownerId);
     return work(tx);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
 
@@ -480,8 +480,7 @@ export function makeReceivablesService(database = prisma) {
     /** Change the business payment term. expectedVersion (0 = no row yet), when sent, must match. */
     updateSettings(ownerId: string, input: z.infer<typeof receivableSettingsSchema>) {
       return run(async tx => {
-        const owners = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${ownerId} AND "closedAt" IS NULL FOR SHARE`;
-        if (!owners.length) fail("ACCOUNT_CLOSED");
+        await lockInventoryOwner(tx, ownerId);
         const [row] = await tx.$queryRaw<{ version: number }[]>`SELECT version FROM receivable_settings WHERE "ownerId" = ${ownerId} FOR UPDATE`;
         if (input.expectedVersion !== undefined && input.expectedVersion !== (row?.version ?? 0)) fail("VERSION_CONFLICT");
         const saved = row

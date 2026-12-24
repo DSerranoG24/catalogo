@@ -2,19 +2,21 @@ import type { Response } from "express";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { anonymizeOrderSchema, deleteOrderSchema } from "../schemas/order-privacy.schema";
 import { anonymizeOrder, deletePendingOrder } from "../repositories/order-privacy.repository";
+import { inBusiness } from "../config/business-context";
 
 export async function orderPrivacyController(req: AuthenticatedRequest, res: Response) {
   if (!req.user || typeof req.params.orderId !== "string") return res.status(401).json({ success: false });
+  const orderId = req.params.orderId;
   try {
     if (req.method === "DELETE") {
       const input = deleteOrderSchema.safeParse(req.body);
       if (!input.success) return res.status(400).json({ success: false, message: "Escribe ELIMINAR y el nombre exacto del cliente." });
-      await deletePendingOrder(req.params.orderId, req.user.id, input.data.customerName);
+      await inBusiness(req, business => deletePendingOrder(orderId, business, input.data.customerName));
       return res.json({ success: true });
     }
     const input = anonymizeOrderSchema.safeParse(req.body);
     if (!input.success) return res.status(400).json({ success: false, message: "Revisa los textos y confirma la anonimización." });
-    const result = await anonymizeOrder(req.params.orderId, req.user.id, input.data);
+    const result = await inBusiness(req, business => anonymizeOrder(orderId, business, input.data));
     return res.json({ success: true, ...result });
   } catch (error) {
     const code = error instanceof Error ? error.message : "";

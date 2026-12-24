@@ -98,7 +98,7 @@ function strictDatabase(options: { prior?: object } = {}) {
     $executeRaw: async (...args: unknown[]) => { assert.match(sqlOf(args), /pg_advisory_xact_lock\(hashtext\('account-money-v1'\)/); events.push("money-lock"); return 1; },
     $queryRaw: async (...args: unknown[]) => {
       const sql = sqlOf(args);
-      if (/FROM users .*FOR SHARE/.test(sql)) { events.push("users"); return [{ id: "owner" }]; }
+      if (/FROM businesses [\s\S]*FOR SHARE/.test(sql)) { events.push("business"); return [{ id: "owner" }]; }
       if (/FROM customers WHERE id = .* FOR SHARE/.test(sql)) { events.push("customer"); return [{ id: id(9), archivedAt: null }]; }
       if (/WITH sales AS/.test(sql)) { assert.match(sql, /"paymentMode" = 'TRACKED' AND s\."status" = 'DELIVERED'/, "LEGACY sales never enter"); return documents; }
       if (/FROM "Sale" WHERE "userId" = .* FOR UPDATE/.test(sql)) { events.push("sales-for-update"); return []; }
@@ -130,7 +130,7 @@ test("receipt: account money lock -> receipt lookup -> customer -> sales -> open
   const input = { operationId: id(1), requestId: id(2), amount: "70000", method: "CASH" as const };
   const reply = await service.receipt("owner", id(9), input);
   assert.equal(reply.idempotent, false);
-  assert.deepEqual(events, ["money-lock", "users", "receipt-lookup", "customer", "sales-for-update", "debts-for-update", "customer-receipt",
+  assert.deepEqual(events, ["money-lock", "business", "receipt-lookup", "customer", "sales-for-update", "debts-for-update", "customer-receipt",
     `entry:RECEIPT_ALLOCATION:${id(21)}:50000`, `entry:RECEIPT_ALLOCATION:${id(20)}:20000`, `bump:${id(21)}`, `bump:${id(20)}`, "receipt-stored"]);
 });
 
@@ -138,7 +138,7 @@ test("receipt above the debt: RECEIPT_EXCEEDS_DEBT with the debt, before any row
   const { events, service } = strictDatabase();
   await assert.rejects(service.receipt("owner", id(9), { operationId: id(1), requestId: id(2), amount: "130001", method: "CASH" }),
     (error: unknown) => error instanceof PaymentError && error.message === "RECEIPT_EXCEEDS_DEBT" && error.details?.debt === "130000");
-  assert.deepEqual(events, ["money-lock", "users", "receipt-lookup", "customer"]);
+  assert.deepEqual(events, ["money-lock", "business", "receipt-lookup", "customer"]);
 });
 
 test("a repeated operationId replays its stored answer before reading the customer or the debt", async () => {
@@ -146,7 +146,7 @@ test("a repeated operationId replays its stored answer before reading the custom
   const prior = { kind: "CUSTOMER_RECEIPT", resourceId: id(9), requestHash: moneyCommandHash("CUSTOMER_RECEIPT", id(9), input), responseSnapshot: { receipt: { id: id(30) } } };
   const { events, service } = strictDatabase({ prior });
   const reply = await service.receipt("owner", id(9), { ...input, requestId: id(3) });
-  assert.deepEqual([reply.idempotent, events], [true, ["money-lock", "users", "receipt-lookup"]]);
+  assert.deepEqual([reply.idempotent, events], [true, ["money-lock", "business", "receipt-lookup"]]);
 });
 
 test("routes: stable codes with their figures, BigInt as strings, no-store, raw database errors never reach the client", async () => {
@@ -160,7 +160,7 @@ test("routes: stable codes with their figures, BigInt as strings, no-store, raw 
     // Any other method fails when called (T-1): reading it is not a call, the router reads it before validating.
     return async () => { throw new Error(`Unexpected service call ${name}`); };
   } });
-  const auth = (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: "owner" } as AuthenticatedRequest["user"]; next(); };
+  const auth = (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: "owner" } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); };
   const app = express(); app.use("/api", makeReceivablesRouter(service as never, auth as never));
   const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;

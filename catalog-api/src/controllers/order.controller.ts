@@ -10,6 +10,7 @@ import { makeSaleService, OrderAlreadyConvertedError, OrderPriceDifferenceError 
 import { UnitOperationError } from "../repositories/inventory-units";
 import { SALE_UNIT_ERRORS } from "../services/sale-units";
 import { PART_NOT_SELLABLE, VARIANT_ARCHIVED } from "../services/spare-parts";
+import { businessUnavailable, inBusiness } from "../config/business-context";
 
 type ConversionService = Pick<ReturnType<typeof makeSaleService>, "convertOrderToSale">;
 
@@ -23,8 +24,9 @@ export function createConvertOrderToSaleController(saleService: ConversionServic
   const parsed = convertOrderToSaleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, message: "Datos de conversión inválidos" });
   if (!req.user) return res.status(401).json({ success: false, message: "Sesión requerida" });
-  try { const result = await saleService.convertOrderToSale(req.user.id, req.params.orderId as string, parsed.data); const sale = JSON.parse(JSON.stringify(result.sale, (_key, value) => typeof value === "bigint" ? value.toString() : value)); return res.json({ success: true, sale, idempotent: result.idempotent }); }
+  try { const result = await inBusiness(req, business => saleService.convertOrderToSale(business, req.params.orderId as string, parsed.data)); const sale = JSON.parse(JSON.stringify(result.sale, (_key, value) => typeof value === "bigint" ? value.toString() : value)); return res.json({ success: true, sale, idempotent: result.idempotent }); }
   catch (error) {
+    if (businessUnavailable(error, res)) return res;
     // A requestId reused by another operation hits UNIQUE (userId, requestId): same answer as /sales.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("requestId")) return res.status(409).json({ success: false, error: "IDEMPOTENCY_CONFLICT", message: "IDEMPOTENCY_CONFLICT" });
     // F2a-4: optional saleId of the owner's existing sale; older panels read only error/message and ignore it.
@@ -56,10 +58,10 @@ export async function getCatalogOrdersController(req: AuthenticatedRequest, res:
   const cursor = z.string().uuid().optional().safeParse(req.query.cursor);
   if (!cursor.success) return res.status(400).json({ success: false, message: "Página de pedidos inválida." });
   try {
-    const orders = await getOrdersForCatalog(req.params.catalogId as string, req.user!.id, cursor.data);
+    const orders = await inBusiness(req, business => getOrdersForCatalog(req.params.catalogId as string, business, cursor.data));
     const safeOrders = JSON.parse(JSON.stringify(orders, (_key, value) => typeof value === "bigint" ? value.toString() : value));
     // C-7: who signs the receipt that the owner sends by WhatsApp.
-    const { name, country } = await datosDelNegocio(req.user!.id);
+    const { name, country } = await inBusiness(req, business => datosDelNegocio(business));
     return res.json({ success: true, orders: safeOrders, business: { name, country }, nextCursor: orders.length === 100 ? orders.at(-1)?.id : null });
   } catch {
     return res.status(500).json({ success: false, message: "No se pudieron obtener las órdenes" });
@@ -71,7 +73,7 @@ export async function updateOrderController(req: AuthenticatedRequest, res: Resp
   if (!parsed.success) return res.status(400).json({ success: false, message: "Estado de orden inválido" });
 
   try {
-    await updateOrderStatus(req.params.orderId as string, req.user!.id, parsed.data.status);
+    await inBusiness(req, business => updateOrderStatus(req.params.orderId as string, business, parsed.data.status));
     return res.json({ success: true, message: "Estado actualizado" });
   } catch (error) {
     if (error instanceof Error && error.message === "ORDER_NOT_FOUND") {
