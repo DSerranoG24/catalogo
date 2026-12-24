@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { use, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { reserveLines } from "@/lib/text-lines.mjs";
 import LegalLinks from "@/components/legal/LegalLinks";
 import type { PublicCatalog, PublicProduct } from "@/lib/api";
 import { publicCategoryHref } from "@/lib/public-category";
@@ -74,7 +75,16 @@ function Phones({ title, models, onSelect }: { title: string; models: PhoneModel
     </div></section>;
 }
 
-/** M-1 (docs/catalog-contract.md, 13): «Tecnológica», the store with the brand of its business. Order and sizes of docs/diseno/voltinix-tienda.html. */
+/** The room of the texts above the fold, from their first drawing. The sizes are the ones of the CSS module; a phone loses 84 px (86 with its border) in margins. */
+const fit = {
+  notice: (text: string) => reserveLines(text, { weight: 700, phone: { size: 13, margins: 32 }, computer: { size: 13, width: 1208 } }) as CSSProperties,
+  title: (text: string) => reserveLines(text, { weight: 900, phone: { size: 34, spacing: -1.6, margins: 84 }, computer: { size: 48, spacing: -1.6, width: 440 } }) as CSSProperties,
+  subtitle: (text: string) => reserveLines(text, { weight: 400, phone: { size: 14.5, margins: 84 }, computer: { size: 16.5, width: 420 } }) as CSSProperties,
+  repair: (text: string) => reserveLines(text, { weight: 700, phone: { size: 28, spacing: -0.8, margins: 86 }, computer: { size: 28, spacing: -0.8, width: 373 } }) as CSSProperties,
+  repairText: (text: string) => reserveLines(text, { weight: 400, phone: { size: 14.5, margins: 86 }, computer: { size: 14.5, width: 373 } }) as CSSProperties,
+};
+
+/** M-1 (docs/catalog-contract.md, 13): «Tecnología Pro», the store with the brand of its business. Order and sizes of docs/diseno/voltinix-tienda.html. */
 export default function TecnologicaTemplate({ catalog, design, products, totalProducts, searchQuery, sortOrder, onSearchChange, onSortChange, page, pageCount, onPageChange, quantities, categories, selectedCategory, onSelectCategory, onAdd, model, onSelectModel, onlyOffers, onSelectOffers, hasOffers, cartCount }: BrandStoreProps) {
   const preview = use(StorePreviewContext), search = useRef<HTMLInputElement>(null), { cover, benefits, phones, service } = design;
   const filtering = Boolean(selectedCategory || searchQuery.trim() || model || onlyOffers), byId = new Map(catalog.products.map(product => [product.id, product]));
@@ -127,7 +137,7 @@ export default function TecnologicaTemplate({ catalog, design, products, totalPr
 
   const networks = [["Instagram", catalog.instagramUrl], ["Facebook", catalog.facebookUrl], ["TikTok", catalog.tiktokUrl]].filter((row): row is [string, string] => Boolean(row[1]));
   return <div className={styles.root} style={shades(design.colors)} data-store-design="TECNOLOGICA" data-background={design.colors.background}>
-    {design.notice && <p className={styles.top} data-store-section="notice">{design.notice.text}</p>}
+    {design.notice && <p className={`${styles.top} ${styles.fit}`} style={fit.notice(design.notice.text)} data-store-section="notice">{design.notice.text}</p>}
     <header className={styles.header}>
       <div className={styles.sticky}><div className={`${styles.wrap} ${styles.bar}`}>
         <a href={`/c/${encodeURIComponent(catalog.publicId)}`} className={styles.logo} data-catalog-identity><Brand catalog={catalog} design={design} /></a>
@@ -149,12 +159,12 @@ export default function TecnologicaTemplate({ catalog, design, products, totalPr
         {(cover || service) && <div className={styles.hero} data-single={!(cover && service) || undefined}>
           {cover && <section className={`${styles.banner} ${styles.cover}`} aria-labelledby="portada-titulo" data-store-section="cover">
             {cover.imageUrl ? <><Image src={cover.imageUrl} alt="" fill unoptimized preload sizes="(max-width: 1000px) 100vw, 740px" className={styles.photo} /><div className={styles.shade} /></> : <><div className={styles.ring} aria-hidden="true" /><div className={styles.phone} aria-hidden="true" /></>}
-            <h1 id="portada-titulo">{cover.title}{cover.highlight && <> <span>{cover.highlight}</span></>}</h1>{cover.subtitle && <p>{cover.subtitle}</p>}
+            <h1 id="portada-titulo" className={styles.fit} style={fit.title([cover.title, cover.highlight].filter(Boolean).join(" "))}>{cover.title}{cover.highlight && <> <span>{cover.highlight}</span></>}</h1>{cover.subtitle && <p className={styles.fit} style={fit.subtitle(cover.subtitle)}>{cover.subtitle}</p>}
             {buttons.length > 0 && <div className={styles.buttons} style={cover.subtitle ? undefined : { marginTop: 26 }}>{buttons.map((button, index) => { const look = { className: styles.button, "data-outline": index > 0 || undefined, "data-cover-button": button.target };
               return button.target === "WHATSAPP" ? <a key={index} {...look} href={contact ?? undefined} target="_blank" rel="noopener noreferrer">{button.text}</a> : <button key={index} type="button" {...look} onClick={() => press(button)}><span>{button.text}{index === 0 && <span aria-hidden="true"> →</span>}</span></button>; })}</div>}
           </section>}
           {service && <section className={`${styles.banner} ${styles.repair}`} aria-label="Servicio técnico" data-store-section="repair"><span className={styles.badge}><span aria-hidden="true">🔧 </span>Servicio técnico</span>
-            <h2>{service.title}</h2>{service.text && <p>{service.text}</p>}<ol className={styles.steps}><li>1. Escríbenos</li><li>2. Cotizamos</li><li>3. Reparamos</li></ol>
+            <h2 className={styles.fit} style={fit.repair(service.title)}>{service.title}</h2>{service.text && <p className={styles.fit} style={fit.repairText(service.text)}>{service.text}</p>}<ol className={styles.steps}><li>1. Escríbenos</li><li>2. Cotizamos</li><li>3. Reparamos</li></ol>
             {quote() && <a href={quote()} target="_blank" rel="noopener noreferrer" data-quote-service className={styles.button}>Cotizar por WhatsApp</a>}</section>}
         </div>}
         {benefits && benefits.items.length > 0 && <ul className={styles.perks} style={{ "--count": benefits.items.length } as CSSProperties} data-store-section="benefits" aria-label="Por qué comprar aquí">{benefits.items.map((item, index) => <li key={index} className={styles.perk}><span aria-hidden="true">{benefitEmoji(item.icon)}</span><div><b>{item.title}</b>{item.text && <small>{item.text}</small>}</div></li>)}</ul>}

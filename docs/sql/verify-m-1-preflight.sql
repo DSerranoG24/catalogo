@@ -1,5 +1,5 @@
 -- SOLO LECTURA. Comprobación previa y posterior a la migración 20261225100000_store_brand (M-1: tienda con marca propia y plantilla
--- «Tecnológica»). Runbook: docs/despliegue-m-1.md.
+-- «Tecnología Pro»). Runbook: docs/despliegue-m-1.md.
 --
 -- Uso: pegar en el editor SQL de Supabase de la base que se va a migrar. No modifica nada: la transacción es READ ONLY y termina en
 -- ROLLBACK. El editor muestra solo el resultado de la última sentencia: ejecuta cada SELECT por separado (selecciona el bloque y pulsa

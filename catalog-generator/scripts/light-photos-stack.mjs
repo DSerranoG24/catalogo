@@ -15,7 +15,7 @@ import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 // P-1 (docs/product-photos.md): the real panel, API and PostgreSQL (local, disposable) with a simulated Storage that keeps the files in memory and
 // counts what it sends. Used by verify-light-photos-browser.mjs, which measures the bytes of photos per screen and rehearses the uploads.
 const root = realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-const require = createRequire(path.join(root, "package.json")), apiRoot = path.resolve(root, "../catalog-api"), requireApi = createRequire(path.join(apiRoot, "package.json"));
+const require = createRequire(path.join(root, "package.json")), apiRoot = path.resolve(process.env.PREVIOUS_API_ROOT ?? path.join(root, "../catalog-api")), requireApi = createRequire(path.join(apiRoot, "package.json"));
 const BUCKET = "product-images", uiPort = 4368, apiPort = 4369;
 export const base = `http://localhost:${uiPort}`;
 export const sharp = require("sharp");

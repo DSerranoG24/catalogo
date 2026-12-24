@@ -18,13 +18,13 @@ const hint = "text-sm font-normal text-[var(--vy-text-muted)]", problem = "text-
 type Problems = Record<string, string>;
 type Loaded = { saved: SavedBrand; categories: StoreCategory[]; data: DesignData };
 
-/** The editor of «Tecnológica» (M-1, docs/catalog-contract.md, 13.4). Nothing is public until «Guardar»; the preview shows each change while it is written. */
+/** The editor of «Tecnología Pro» (M-1, docs/catalog-contract.md, 13.4). Nothing is public until «Guardar»; the preview shows each change while it is written. */
 export default function BrandEditor({ store, hidden, onDesign, onSaved }: { store: OwnerStore; hidden: boolean; onDesign: (design: Design | null) => void; onSaved: () => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null), [failure, setFailure] = useState<ReturnType<typeof storeFailure> | null>(null), [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     Promise.all([apiRequest<unknown>("/store/brand"), apiRequest<unknown>("/store/categories"), apiRequest<{ result?: { designData?: unknown } }>("/store/preview")])
-      .then(([brand, categories, preview]) => { if (active) { setLoaded({ saved: parseBrand(brand), categories: parseStoreCategories(categories).categories.filter(row => !row.hidden), data: parseDesignData(preview.result?.designData) }); setFailure(null); } }, error => { if (active) setFailure(storeFailure(error)); });
+      .then(([brand, categories, preview]) => { if (active) { setLoaded({ saved: parseBrand(brand), categories: parseStoreCategories(categories).categories.filter(row => !row.hidden), data: parseDesignData(preview.result?.designData) }); setFailure(null); } }, error => { if (active) setFailure(error?.status === 404 && (!error.code || error.code === "ROUTE_NOT_FOUND") ? { title: "«Tu marca» se está publicando", detail: "Tu tienda sigue igual. Inténtalo de nuevo en unos minutos.", action: "reload" } : storeFailure(error)); });
     return () => { active = false; };
   }, [attempt]);
   if (failure) return <div hidden={hidden}><Notice title={failure.title} detail={failure.detail || "Comprueba tu conexión e inténtalo de nuevo."}>{failure.action === "login" ? <Link href="/login" className={secondary}>Iniciar sesión</Link> : <button type="button" onClick={() => { setFailure(null); setAttempt(value => value + 1); }} className={secondary}>Reintentar</button>}</Notice></div>;

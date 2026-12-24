@@ -46,14 +46,26 @@ await lightPhotosStack(async ({ db, owner, storage, evaluate, poll, wait, viewpo
   const store = await seedBrandStore({ db, owner, storage }), url = `/c/${store.catalog.publicId}`, open = (query = "") => go(url + query, "document.querySelector('[data-store-design=TECNOLOGICA]')"), links = selector => evaluate(`[...document.querySelectorAll(${js(selector)})].map(a=>decodeURIComponent(a.href))`);
   await viewport(width, height);
 
+  // The panel of M-1 with the API published before it, while Render and Vercel finish at different times: PREVIOUS_API_ROOT=<catalog-api of that commit, compiled>
+  // (`rehearse:previous-api` leaves one). Only this is checked then.
+  if (process.env.PREVIOUS_API_ROOT) {
+    await go(url, "document.querySelector('[data-product-card]')"); assert.equal(await has("[data-store-design]"), false, "the store is the one of before"); await fits("tienda");
+    await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[role=radiogroup]')"); const before = await db.catalog.findUniqueOrThrow({ where: { id: store.catalog.id } });
+    await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnología Pro')).click()"); await poll(async () => (await read("main")).includes("«Tu marca» se está publicando"), 30000, "notice of Tu marca");
+    assert.equal(await has("[data-brand-save]"), false, "nothing to save");
+    await evaluate("[...document.querySelectorAll('button')].find(e=>e.innerText==='Reintentar').scrollIntoView({block:'center'})"); await fits("aviso"); await picture("aviso-api-anterior");
+    assert.deepEqual(await db.catalog.findUniqueOrThrow({ where: { id: store.catalog.id } }), before, "nothing changed"); assert.deepEqual(errors, []);
+    ok("con la API anterior, la tienda sigue igual y «Tu marca» avisa sin guardar nada"); return;
+  }
+
   // The development server compiles a page the first time it is opened, and that reloads the others: each one is opened once before.
   for (const [address, ready] of [["/vista-previa", "[data-store-frame]"], [url, "[data-product-card]"], ["/dashboard/catalogo?seccion=diseno", "[role=radiogroup]"]]) await go(address, `document.querySelector(${js(ready)})`);
   await poll(() => evaluate("Boolean(document.querySelector('[data-store-preview] iframe')?.contentDocument.querySelector('[data-store-frame]'))||innerWidth<1280"), 60000, "warm");
 
-  // ---- Before: the store as it was. The editor turns it into «Tecnológica» only on saving. ----
+  // ---- Before: the store as it was. The editor turns it into «Tecnología Pro» only on saving. ----
   await go(url, "document.querySelector('[data-product-card]')"); assert.equal(await has("[data-store-design]"), false);
   await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[role=radiogroup]')"); assert.equal(await read("[data-tab=diseno]"), "Apariencia");
-  await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnológica')).click()"); await poll(() => has("[data-brand-editor]"), 30000, "editor"); assert.match(await read("[data-brand-status]"), /Guarda para usar esta plantilla/);
+  await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnología Pro')).click()"); await poll(() => has("[data-brand-editor]"), 30000, "editor"); assert.match(await read("[data-brand-status]"), /Guarda para usar esta plantilla/);
   /** The preview is another page of the panel: it is read inside its frame. On a phone it is in a panel of its own. */
   const frame = expression => evaluate(`(()=>{const d=document.querySelector('[data-store-preview] iframe')?.contentDocument;return d?(${expression}):null})()`), look = async work => { if (!phone) return work(); await press("[data-open-preview]"); await work(); await evaluate("document.querySelector('[role=dialog] [aria-label^=Cerrar]').click()"); await poll(async () => !await has("[data-store-preview]"), 30000, "closed"); };
   const previewHas = (text, message = text) => poll(() => frame(`d.querySelector('[data-store-design]')?.innerText.includes(${js(text)})`), 60000, `vista previa: ${message}`).catch(async error => { console.error((await frame('d.location.href+" "+d.body.innerText.slice(0,400)')) ?? 'sin marco', errors); await picture('fallo'); throw error; });
@@ -67,7 +79,7 @@ await lightPhotosStack(async ({ db, owner, storage, evaluate, poll, wait, viewpo
   ok("la vista previa cambia en vivo, en celular y en computador, y nada se publica antes de guardar");
 
   // ---- Colours, discard and save ----
-  await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[role=radiogroup]')"); await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnológica')).click()"); await poll(() => has("[data-brand-editor]"), 30000, "editor");
+  await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[role=radiogroup]')"); await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnología Pro')).click()"); await poll(() => has("[data-brand-editor]"), 30000, "editor");
   await type('[data-brand-field="colors.brand"]', "#0A0F1E"); await poll(async () => /muy oscuro/.test(await read("[data-brand-section=colors]")), 30000, "explained"); await picture("editor-color-rechazado");
   await press("[data-brand-save]"); await wait(300); assert.equal((await db.catalog.findUniqueOrThrow({ where: { id: store.catalog.id } })).designTemplate, null, "not saved"); await press("[data-use-suggestion=brand]"); await poll(async () => !/muy oscuro/.test(await read("[data-brand-section=colors]")), 30000, "accepted");
   await press("[data-brand-shortcut=night-mint]"); assert.equal(await evaluate("document.querySelector('[data-brand-field=\"colors.brand\"]').value"), "#5EEAD4"); await press("[data-brand-discard]"); await poll(async () => /Descartaste/.test(await read("[data-brand-status]")), 30000, "discarded"); assert.equal(await evaluate("document.querySelector('[data-brand-field=\"colors.brand\"]').value"), "#2F6BFF");
@@ -83,6 +95,8 @@ await lightPhotosStack(async ({ db, owner, storage, evaluate, poll, wait, viewpo
   const boxes = list => evaluate(`(()=>{const q=${js(list)};return q.map(s=>{const e=document.querySelector(s);if(!e)return null;const b=e.getBoundingClientRect(),c=getComputedStyle(e);return {x:Math.round(b.x),width:Math.round(b.width),height:Math.round(b.height),font:c.fontSize,weight:c.fontWeight,radius:c.borderRadius,color:c.color,background:c.backgroundColor}})})()`);
   const S = name => `[data-store-section=${name}]`, pairs = { aviso: [S("notice"), ".top"], logo: ["[data-catalog-logo]", ".logo svg"], buscador: ["header label", phone ? ".msearch" : ".search"], carrito: ["[data-catalog-cart-link]", ".cart"], categoria: ["[data-category] span", ".cat"], portada: [S("cover"), ".b1"], titulo: ["#portada-titulo", ".b1 h1"], boton: ["[data-cover-button]", ".btn"], servicio: [S("repair"), ".b2"], tituloServicio: [`${S("repair")} h2`, ".b2 h3"], beneficio: [`${S("benefits")} li`, ".perk"],
     seccion: ["#mas-vendido-titulo", ".sec h2"], tarjeta: ["[data-product-card]", ".card"], foto: ["[data-product-image]", ".img"], nombre: ["[data-product-card] h3", ".card .n"], precio: ["[data-product-price] b", ".pr b"], agregar: ["[data-product-card] a[title]", ".add"], bloque: [S("service"), ".svc"], tituloBloque: ["#servicio-titulo", ".svc h2"] };
+  // The room reserved before the letter arrives (lib/text-lines.mjs) is exactly the one that each text takes with it.
+  const rooms = await evaluate("[...document.querySelectorAll('[style*=\"--n0\"]')].map(e=>{const kept=e.offsetHeight;e.style.minHeight='0';const real=e.offsetHeight;e.style.minHeight='';return [e.innerText.slice(0,30),kept,real]})"); assert.equal(rooms.length, 5); for (const [text, kept, real] of rooms) assert.equal(kept, real, `room of «${text}»`);
   const mine = await boxes(Object.values(pairs).map(pair => pair[0])), html = await evaluate("document.documentElement.outerHTML"), storeShot = await picture("tienda", true);
   assert.ok(!SOLD.test(html.replace(/[0-9a-f-]{36}/g, "")), "no figure of the sales is in the page"); const order = await evaluate("[...document.querySelectorAll('[data-store-section]')].map(e=>e.dataset.storeSection)");
   assert.deepEqual(order, ["notice", "cover", "repair", "benefits", "phones", "bestSellers", "service", "products", "footer"]);
@@ -133,7 +147,7 @@ await lightPhotosStack(async ({ db, owner, storage, evaluate, poll, wait, viewpo
   row = await db.catalog.findUniqueOrThrow({ where: { id: store.catalog.id } }); await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[data-brand-editor]')"); assert.equal((await put({ expectedVersion: row.brandVersion, brand: { ...row.brand, footer: { enabled: false } } })).status, 200); await toggle("benefits"); await press("[data-brand-save]"); await poll(() => has("[data-brand-reload]"), 30000, "conflict"); assert.match(await read("[data-brand-editor]"), /cambió en otra parte/); await press("[data-brand-reload]"); await poll(async () => /Todo está guardado/.test(await read("[data-brand-status]")), 30000, "reloaded");
   assert.equal((await put({ expectedVersion: row.brandVersion + 1, brand: { ...row.brand, colors: { ...row.brand.colors, accent: "#0A0F1E" } } })).body.error, "BRAND_COLOR_CONTRAST");
   await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Ropa')).click()"); await evaluate("[...document.querySelectorAll('button[type=submit]')].find(e=>e.innerText.includes('Guardar cambios')).click()"); await poll(async () => /Cambios guardados/.test(await read("form[aria-label='Plantilla de la tienda']")), 30000, "fashion"); await go(url, "document.querySelector('[data-product-card]')"); assert.equal(await has("[data-store-design]"), false);
-  await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[role=radiogroup]')"); await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnológica')).click()"); await poll(() => has("[data-brand-editor]"), 30000, "kept"); assert.equal(await evaluate("document.querySelector('[data-brand-field=\"identity.name\"]').value"), "VOLTINIX", "the brand is still there");
+  await go("/dashboard/catalogo?seccion=diseno", "document.querySelector('[role=radiogroup]')"); await evaluate("[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes('Tecnología Pro')).click()"); await poll(() => has("[data-brand-editor]"), 30000, "kept"); assert.equal(await evaluate("document.querySelector('[data-brand-field=\"identity.name\"]').value"), "VOLTINIX", "the brand is still there");
   ok("dos pestañas no se pisan; el servidor rechaza el color; otra plantilla se puede elegir y la marca queda guardada");
   assert.deepEqual(errors, []);
 }).catch(error => { console.error(`${width} px`, error); console.log(passed.map(name => `PASS ${name}`).join("\n")); process.exit(1); });

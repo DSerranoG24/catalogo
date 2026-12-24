@@ -250,7 +250,7 @@ try {
       // From the preview: a template opens Diseño with it chosen.
       await tab("productos");
       if (phone) await press("[data-open-preview]");
-      await press("[data-store-preview] [data-template=TECH]"); await waitFor("[...document.querySelectorAll('[role=radiogroup][aria-label=\"Plantilla de la tienda\"] [role=radio]')].find(e=>e.innerText.includes('Tecnología'))?.getAttribute('aria-checked')==='true'", "Tecnología elegida en Diseño");
+      await press("[data-store-preview] [data-template=TECH]"); await waitFor("[...document.querySelectorAll('[role=radiogroup][aria-label=\"Plantilla de la tienda\"] [role=radio]')].find(e=>e.innerText.includes('Tecnología clásica'))?.getAttribute('aria-checked')==='true'", "Tecnología elegida en Diseño");
       await pressText("Guardar cambios"); await waitText("Cambios guardados."); assert.equal(store.template, "TECH");
       if (!phone) { await press("[data-device=computer]"); await waitFor("document.querySelector('[data-store-preview] iframe').style.width==='1280px'", "vista de computador"); await inPreview("Forro iPhone 13 Pro"); await shot(`${width}-vista-computador`); await press("[data-device=phone]"); }
       checks.push(`${width}: Diseño tries a template in the preview and saves it; the templates of the preview open it`);

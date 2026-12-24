@@ -48,6 +48,6 @@ export default function StorePreview({ store, design, revision, onTemplate, onAl
       <button type="button" data-all-templates onClick={onAll} className={`min-h-11 rounded-xl px-2 text-sm font-semibold text-[var(--vy-blue-600)] hover:bg-[#E8EFFE] ${focus}`}>Ver todas</button></div>
     <ul className="grid grid-cols-3 gap-2">{templates.map(template => <li key={template.id}><button type="button" data-template={template.id} aria-pressed={template.id === current} onClick={() => onTemplate(template.id)}
       className={`min-h-11 w-full space-y-2 rounded-2xl border p-2 text-center text-sm font-semibold ${template.id === current ? "border-2 border-[var(--vy-blue-600)] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] text-[var(--vy-text)] hover:border-[var(--vy-blue-600)]"} ${focus}`}>
-      <span aria-hidden="true" className="block h-9 rounded-lg" style={{ background: `linear-gradient(135deg, ${template.colors[0]} 40%, ${template.colors[1]})` }} /><span className="block truncate">{template.name}</span></button></li>)}</ul>
+      <span aria-hidden="true" className="block h-9 rounded-lg" style={{ background: `linear-gradient(135deg, ${template.colors[0]} 40%, ${template.colors[1]})` }} /><span className="block leading-tight">{template.name}</span></button></li>)}</ul>
   </div>;
 }

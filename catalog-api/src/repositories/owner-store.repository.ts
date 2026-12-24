@@ -162,7 +162,7 @@ export function makeOwnerStoreRepository(database = prisma, today: () => string 
         return store ? { active: hasOwnBrand(store), saved: store.brand !== null, version: store.brandVersion, brand: resolveBrand(store.brand) } : fail("STORE_NOT_FOUND");
       });
     },
-    /** Saves the brand and leaves the store with «Tecnológica». The receipt keeps only the version: the texts are of the business. */
+    /** Saves the brand and leaves the store with «Tecnología Pro». The receipt keeps only the version: the texts are of the business. */
     async setBrand(ownerId: string, input: z.infer<typeof saveBrandSchema>) {
       const { idempotent } = await write(ownerId, input.operationId, "STORE_BRAND", ownerId, { expectedVersion: input.expectedVersion, brand: input.brand }, "money", async tx => {
         const [store] = await tx.$queryRaw<{ id: string; brandVersion: number }[]>`SELECT id, "brandVersion" FROM catalogs WHERE "userId" = ${ownerId} FOR UPDATE`;

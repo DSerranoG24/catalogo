@@ -1,4 +1,4 @@
-/* M-1, «Tecnológica»: sizes, radii and order of docs/diseno/voltinix-tienda.html. The colours come from the brand (lib/store-brand.mjs, brandPalette). */
+/* M-1, «Tecnología Pro»: sizes, radii and order of docs/diseno/voltinix-tienda.html. The colours come from the brand (lib/store-brand.mjs, brandPalette). */
 .root { min-height: 100vh; background: var(--b-page); color: var(--b-text); }
 .root :where(h1, h2, h3, p, ul, ol, li) { margin: 0; padding: 0; }
 .root :where(ul, ol) { list-style: none; }
@@ -6,6 +6,15 @@
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .top { background: var(--b-accent); color: var(--b-on-accent); font-size: 13px; font-weight: 700; line-height: 1.2; text-align: center; padding: 8px 16px; overflow-wrap: anywhere; }
+
+/* The lines a text will take with the letter of the site (lib/text-lines.mjs): the room is there before the letter arrives. */
+.fit { box-sizing: content-box; }
+@media (max-width: 600px) { .fit { min-height: calc(var(--n0) * 1lh); } }
+@media (min-width: 360px) and (max-width: 600px) { .fit { min-height: calc(var(--n1) * 1lh); } }
+@media (min-width: 375px) and (max-width: 600px) { .fit { min-height: calc(var(--n2) * 1lh); } }
+@media (min-width: 390px) and (max-width: 600px) { .fit { min-height: calc(var(--n3) * 1lh); } }
+@media (min-width: 412px) and (max-width: 600px) { .fit { min-height: calc(var(--n4) * 1lh); } }
+@media (min-width: 1240px) { .fit { min-height: calc(var(--n5) * 1lh); } }
 
 .header { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--b-page) 94%, transparent); border-bottom: 1px solid var(--b-line); }
 .bar { display: flex; align-items: center; gap: 26px; height: 76px; }

@@ -315,11 +315,11 @@ Ninguna.
 
 Consulta del 2026-12-07: ningún pedido de los catálogos antiguos se convirtió en venta, así que el borrado no toca Ventas. Los clientes creados desde esos pedidos se conservan (son del dueño, no del catálogo).
 
-## 13. M-1: tienda con marca propia y plantilla «Tecnológica»
+## 13. M-1: tienda con marca propia y plantilla «Tecnología Pro»
 
 Implementada en la rama `m-1` (23/12/2026), con la migración aditiva `20261225100000_store_brand`. Referencia visual exacta: `docs/diseno/voltinix-tienda.html`. Paletas y plantillas en general: [paletas del catálogo](../catalog-generator/docs/catalog-themes.md).
 
-Cada negocio puede poner en su tienda su nombre, su logo, sus colores y sus textos, y encender o apagar cada sección. Solo la plantilla «Tecnológica» usa la marca; las demás no cambian. **No cambia ninguna regla de la tienda:** los productos, el precio vigente (4.3), las existencias informativas (4.5) y los pedidos (4.8) son los de siempre, y los servicios siguen sin venderse aquí.
+Cada negocio puede poner en su tienda su nombre, su logo, sus colores y sus textos, y encender o apagar cada sección. Solo la plantilla «Tecnología Pro» usa la marca; las demás no cambian. **No cambia ninguna regla de la tienda:** los productos, el precio vigente (4.3), las existencias informativas (4.5) y los pedidos (4.8) son los de siempre, y los servicios siguen sin venderse aquí.
 
 ### 13.1 Qué se guarda y dónde
 
@@ -331,7 +331,7 @@ En `catalogs`, la fila de la tienda:
 | `brand` (JSONB, hasta 16 KB) | Lo que el dueño escribe en Apariencia. Vacía hasta que guarda. |
 | `brandVersion` | Sube en cada guardado. Dos pestañas no se pisan: la segunda recibe `BRAND_VERSION_CONFLICT`. |
 
-Con «Tecnológica», `template` guarda la equivalente de TECH: una versión anterior del código muestra esa y la tienda sigue arriba. Elegir otra plantilla vacía `designTemplate` y **conserva la marca** para volver a ella.
+Con «Tecnología Pro», `template` guarda la equivalente de TECH: una versión anterior del código muestra esa y la tienda sigue arriba. Elegir otra plantilla vacía `designTemplate` y **conserva la marca** para volver a ella.
 
 | Sección de `brand` | Campos | Cuándo la muestra la tienda |
 |---|---|---|
@@ -351,7 +351,7 @@ Con «Tecnológica», `template` guarda la equivalente de TECH: una versión ant
 - «Tienda creada con Vitrinaya» y los enlaces legales salen siempre, aunque el pie esté apagado.
 - Antes de guardar por primera vez, el editor propone textos que valen para cualquier tienda. No promete domicilios ni garantías: eso lo escribe el dueño.
 
-**API** (sesión y dueño de la tienda): `GET /store/brand` y `PUT /store/brand` con `operationId`, `expectedVersion` y `brand`. Es idempotente. El recibo guarda solo la versión, nunca los textos. Una categoría o un banner de otra cuenta se rechaza (`BRAND_TARGET_INVALID`). La lectura pública añade `design` a la respuesta solo con «Tecnológica» y no incluye el texto de una sección que no se ve. El carrito y la ficha reciben solo los colores y el nombre.
+**API** (sesión y dueño de la tienda): `GET /store/brand` y `PUT /store/brand` con `operationId`, `expectedVersion` y `brand`. Es idempotente. El recibo guarda solo la versión, nunca los textos. Una categoría o un banner de otra cuenta se rechaza (`BRAND_TARGET_INVALID`). La lectura pública añade `design` a la respuesta solo con «Tecnología Pro» y no incluye el texto de una sección que no se ve. El carrito y la ficha reciben solo los colores y el nombre.
 
 **SEO y redes:** título «nombre | lema», descripción con el subtítulo de la portada, e imagen para compartir con el logo, el título, los colores y la foto de la portada.
 
@@ -376,7 +376,11 @@ El servidor decide (`services/brand-colors.ts`) y el editor aplica las mismas re
 
 ### 13.4 Editor
 
-Catálogo → **Apariencia** (antes «Diseño»). Al elegir «Tecnológica» aparece «Tu marca», un formulario por secciones. La vista previa, con marco de celular o de computador, cambia al escribir y muestra también lo que está apagado al encenderlo. **Nada se publica hasta «Guardar»**; «Descartar» vuelve a lo guardado.
+Catálogo → **Apariencia** (antes «Diseño»). Al elegir «Tecnología Pro» aparece «Tu marca», un formulario por secciones. La vista previa, con marco de celular o de computador, cambia al escribir y muestra también lo que está apagado al encenderlo. **Nada se publica hasta «Guardar»**; «Descartar» vuelve a lo guardado.
+
+Nombres visibles de las plantillas: `TECH` es «Tecnología clásica» y `TECNOLOGICA` es «Tecnología Pro». Los ID no cambian.
+
+**Espacio reservado:** la tienda aparta desde el principio el sitio de la portada, los banners, las fotos de las tarjetas y las líneas que ocuparán el aviso, la portada y el bloque de servicio técnico con la letra definitiva (`lib/text-lines.mjs`). Así nada se mueve mientras carga: el CLS debe quedar por debajo de 0,05.
 
 ### 13.5 Diferencias con la maqueta
 
@@ -393,8 +397,8 @@ Capturas de la maqueta (izquierda) junto a la tienda (derecha): [1440 px](diseno
 | Combinación | Qué pasa |
 |---|---|
 | Migración aplicada + API anterior | Igual que antes. |
-| API nueva + panel anterior | Las tiendas no cambian. Una con «Tecnológica» se ve con TECH. |
-| Panel nuevo + API anterior | Las tiendas no cambian. El editor de la marca avisa de que no pudo cargar y no guarda nada. |
+| API nueva + panel anterior | Las tiendas no cambian. Una con «Tecnología Pro» se ve con TECH. |
+| Panel nuevo + API anterior | Las tiendas no cambian. En lugar del editor sale el aviso «Tu marca» se está publicando, «Tu tienda sigue igual», y no se guarda nada (probado en navegador). |
 | API nueva sin la migración | **Falla la tienda.** Por eso la migración va antes del push. |
 
 Pruebas: `store-brand.test.ts`, `verify-store-brand-ui.mjs`, `test:store-brand-postgres`, `test:m-1-migration-postgres`, `test:store-brand-browser` y `measure:store-brand` ([pruebas](testing.md)). Despliegue: [runbook](despliegue-m-1.md).

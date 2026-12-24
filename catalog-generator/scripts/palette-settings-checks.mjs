@@ -68,7 +68,7 @@ export async function verifyPaletteSettings({ command, evaluate, poll, pause, cl
       assert.equal(radios.filter(node => node.properties.some(p => p.name === "checked" && p.value.value === "true")).length, 1);
       const unavailable = radios.filter(node => node.properties.some(p => p.name === "disabled" && p.value.value === true));
       assert.equal(unavailable.length, id === "TECH" ? 6 : 0);
-      for (const radio of unavailable) assert.ok(radio.description?.value.includes("Esta paleta todavía no está disponible para el diseño Tecnología"));
+      for (const radio of unavailable) assert.ok(radio.description?.value.includes("Esta paleta todavía no está disponible para el diseño Tecnología clásica"));
       const minimum = await review(`${id}/${width}`);
       await evaluate(`document.querySelector(${JSON.stringify(input(null))}).scrollIntoView({block:'center'});document.querySelector(${JSON.stringify(input(null))}).focus()`);
       assert.ok(await evaluate(`parseFloat(getComputedStyle(document.querySelector(${JSON.stringify(input(null))}).closest('label')).outlineWidth)>=2`));

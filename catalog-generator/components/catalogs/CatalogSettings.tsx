@@ -46,7 +46,7 @@ export default function CatalogSettings({ catalog, shown, chosen, onDesign, onUp
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const savedTemplate = initialTemplate(catalog.template), savedLayout = normalizeCatalogLayout(catalog.layoutPreset), savedTheme = catalog.themePreset ?? null;
-  // M-1: «Tecnológica» has its own editor, with its own «Guardar». Once opened it stays: what was written survives a look at another template.
+  // M-1: «Tecnología Pro» has its own editor, with its own «Guardar». Once opened it stays: what was written survives a look at another template.
   const branded = template === "TECNOLOGICA", [brandOpened, setBrandOpened] = useState(branded);
   if (branded && !brandOpened) setBrandOpened(true);
   useEffect(() => {

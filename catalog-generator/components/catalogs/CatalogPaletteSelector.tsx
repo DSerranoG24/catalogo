@@ -64,7 +64,7 @@ export default function CatalogPaletteSelector({ template, value, persistedValue
               <span className={styles.previewCards}>{[0, 1, 2].map(index => <span key={index} style={{ backgroundColor: theme ? "var(--catalog-surface)" : defaultColors[1] }}><span style={{ backgroundColor: theme ? "var(--catalog-soft)" : defaultColors[0] }} /><span style={{ backgroundColor: theme ? "var(--catalog-primary)" : defaultColors[2] }} /></span>)}</span>
             </span>
             <span className={styles.status}>{selected ? "Seleccionada" : available ? "Disponible" : "No disponible"}</span>
-            {!available && <span id={`${id}-reason`} className={styles.reason}>Esta paleta todavía no está disponible para el diseño Tecnología</span>}
+            {!available && <span id={`${id}-reason`} className={styles.reason}>Esta paleta todavía no está disponible para el diseño Tecnología clásica</span>}
           </label>;
         })}
       </div>

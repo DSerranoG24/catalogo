@@ -1,11 +1,17 @@
 // M-1 (docs/catalog-contract.md, 13): the colours, the sections and the texts of the store with its own brand. The colours answer the same as the server:
 // both read docs/store-brand-color-cases.json. Run by `npm test`.
 import assert from "node:assert/strict";
+import { linesOf, reserveLines } from "../lib/text-lines.mjs";
 import { readFileSync } from "node:fs";
 import { PAGE, brandPalette, buttonOf, colorProblems, contrast, coverButtons, findModels, hexColor, nameParts, normalizeDesign, serviceMessage } from "../lib/store-brand.mjs";
 import { BRAND_SHORTCUTS, brandProblems, exampleTexts, parseBrand, parseDesignData, previewDesign } from "../lib/store-brand-editor.mjs";
 import { parseOwnerStore, storeFailure } from "../lib/owner-store-ui.mjs";
 
+// The lines reserved for a text before its letter arrives.
+const letter = { weight: 900, size: 34, spacing: -1.6 }, lines = (text, width) => linesOf(text, { ...letter, width });
+assert.deepEqual([lines("Corto", 291), lines("Protege tu celular con estilo.", 291), lines("Todo para tu celular en un solo lugar.", 291), lines("", 291)], [1, 2, 3, 1]);
+assert.equal(lines("á", 291), lines("a", 291)); assert.ok(lines("Superextraordinariamentelargo", 200) > 1, "a word that does not fit is cut"); assert.ok(lines("Todo para tu celular en un solo lugar.", 236) >= 3, "narrower, never fewer");
+assert.deepEqual(Object.keys(reserveLines("Hola", { weight: 700, phone: { size: 13, margins: 32 }, computer: { size: 13, width: 1208 } })), ["--n0", "--n1", "--n2", "--n3", "--n4", "--n5"]);
 const cases = JSON.parse(readFileSync(new URL("../../docs/store-brand-color-cases.json", import.meta.url), "utf8"));
 assert.ok(cases.length >= 30);
 for (const row of cases) {

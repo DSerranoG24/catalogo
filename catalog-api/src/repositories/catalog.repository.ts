@@ -72,7 +72,7 @@ export async function updateCatalog(
         data.template ?? current.template,
         data.themePreset === undefined ? current.themePreset : data.themePreset
       );
-      // M-1: choosing any other template leaves «Tecnológica». Its brand stays saved, to come back to it.
+      // M-1: choosing any other template leaves «Tecnología Pro». Its brand stays saved, to come back to it.
       const patch = { ...data, ...(data.template === undefined ? {} : { designTemplate: null }) };
       if (touchesBusiness) {
         const business = await datosDelNegocio(userId, tx);

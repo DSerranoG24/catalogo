@@ -465,10 +465,10 @@ nuevas. Orden coordinado: migración → API → frontend, con verificación de 
 guardado y catálogo público. Rollback de aplicación: conservar la columna
 nullable y sus elecciones; no hace falta eliminarla.
 
-## M-1: «Tecnológica» y los colores propios
+## M-1: «Tecnología Pro» y los colores propios
 
 Desde M-1 (rama `m-1`, 23/12/2026) hay una quinta plantilla, `TECNOLOGICA`, distinta de TECH. No usa `themePreset`: sus colores los elige el dueño.
-Contrato completo: [catálogo, 13](../../docs/catalog-contract.md#13-m-1-tienda-con-marca-propia-y-plantilla-tecnológica).
+Contrato completo: [catálogo, 13](../../docs/catalog-contract.md#13-m-1-tienda-con-marca-propia-y-plantilla-tecnología-pro).
 
 - **Datos.** La API pública responde `template: "GRID"` y además `design`. `lib/public-store.ts` lo convierte en `template: "TECNOLOGICA"`; con un `design`
   que no entiende, la tienda se ve con la plantilla de respaldo.

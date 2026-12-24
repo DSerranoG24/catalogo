@@ -503,7 +503,7 @@ const paths = {
   },
   "/api/store/brand": {
     get: operation("Leer la marca propia de la tienda (M-1). No escribe", { security: secured, description: "{result: {active, saved, version, brand}}; sin guardar, brand trae los valores de fábrica.", responses: { "200": response, "404": { description: "STORE_NOT_FOUND" } } }),
-    put: operation("Guardar la marca y usar la plantilla «Tecnológica». Idempotente por operationId", { security: secured, requestBody: jsonBody("StoreBrand"),
+    put: operation("Guardar la marca y usar la plantilla «Tecnología Pro». Idempotente por operationId", { security: secured, requestBody: jsonBody("StoreBrand"),
       responses: { "200": response, "400": { description: "INVALID_BRAND, con fields; BRAND_COLOR_CONTRAST, con fields y suggestions: el color más cercano que sirve" }, "404": { description: "STORE_NOT_FOUND" }, "409": { description: "BRAND_VERSION_CONFLICT o IDEMPOTENCY_CONFLICT" } } }),
   },
   "/api/store/preview": {

@@ -2122,7 +2122,7 @@
         "description": "{result: {active, saved, version, brand}}; sin guardar, brand trae los valores de fábrica."
       },
       "put": {
-        "summary": "Guardar la marca y usar la plantilla «Tecnológica». Idempotente por operationId",
+        "summary": "Guardar la marca y usar la plantilla «Tecnología Pro». Idempotente por operationId",
         "responses": {
           "200": {
             "description": "Respuesta de la API"
