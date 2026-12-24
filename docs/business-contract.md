@@ -1,6 +1,6 @@
 # Contrato de Negocio, miembros, roles y módulos (Bloque A) — v1
 
-Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). **A-1b** está hecha en la rama `a-1b`, sin publicar. A-1c, A-2 y A-3 siguen pendientes.
+Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). **A-1b** está en `main` (24/12/2026, sin migración). **A-1c** está hecha en la rama `a-1c`, con su migración **sin aplicar** y sin publicar ([runbook](despliegue-a-1c.md)). A-2 y A-3 siguen pendientes.
 Depende del [diagnóstico A-0](s-a-diagnostico.md), de los contratos de [ventas](sales-contract.md), [pagos y Cartera](sales-payments-cartera-contract.md), [inventario](inventory-v2-contract.md), [catálogo](catalog-contract.md), [Servicio técnico](service-contract.md), [Compras](purchases-contract.md) y [Gastos](expenses-contract.md), y de la privacidad ([S-1 a S-3](s-1-diagnostico.md)).
 
 ## 1. Propósito
@@ -247,7 +247,7 @@ Con un solo negocio no aparece ningún selector. Con varios, el nombre del negoc
 - La API fija el autor al empezar cada transacción (`SET LOCAL app.actor_id`) y las columnas nuevas lo toman por defecto. No depende de acordarse en cada escritura. Lo que hoy se escribe fuera de una transacción se envuelve en una.
 - `business_activity` cubre lo que no deja otro rastro: pedidos, Mi negocio, tienda, miembros, permisos, módulos, exportaciones y **ver la contraseña de un equipo**.
 - Lo que hace el sistema (generar los gastos fijos al abrir la pantalla) queda sin autor y con su origen.
-- La pantalla dice «Vendió Ana» en ventas, órdenes, compras y gastos, y tiene una lista «Actividad» para quien tenga el permiso. Las filas anteriores a A-1 muestran al dueño, sin adornos.
+- **Pendiente, no lo hizo A-1c** ([15.2](#152-a-1c-cómo-quedó)): la pantalla dirá «Vendió Ana» en ventas, órdenes, compras y gastos, y tendrá una lista «Actividad» para quien tenga el permiso. Las filas sin autor mostrarán al dueño, sin adornos.
 - En los recibos solo entra el id. Repetir una operación no cambia su autor original.
 
 ## 9. Privacidad
@@ -334,7 +334,7 @@ Con un solo negocio no aparece ningún selector. Con varios, el nombre del negoc
 
 Los pasos 2a, 2b y 2c van separados para que cada uno bloquee menos tablas.
 
-**A-1a añadió al borrador** la protección del último dueño, la de no borrar ni reabrir un negocio y la de no borrar ni mover a un miembro. **A los borradores de los pasos 4 y 5 les falta** la inmutabilidad de `business_activity`, y el correo de las invitaciones y el nombre para mostrar en las funciones de privacidad.
+**A-1a añadió al borrador** la protección del último dueño, la de no borrar ni reabrir un negocio y la de no borrar ni mover a un miembro. **A-1c añadió** la inmutabilidad de `business_activity`. **Al borrador del paso 5 le falta** el correo de las invitaciones y el nombre para mostrar en las funciones de privacidad.
 
 ### 13.3 Orden con el código
 
@@ -468,8 +468,8 @@ Cada fase se publica sola y funciona con la otra mitad anterior.
 | Fase | Contenido | Migración |
 |---|---|---|
 | **A-1a** (hecha en `a-1`, 24/12/2026) | Pasos 1, 2a, 2b, 2c y 3, con runbook, consulta previa, SQL de vuelta y prueba de migración. Modelos de Prisma. Cierre de cuenta y copia de seguridad. Suite de aislamiento entre dos cuentas en las 285 rutas | Sí (5) |
-| **A-1b** (hecha en `a-1b`, 24/12/2026) | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 96 escrituras de autor usan a la persona. Suite nueva con un miembro de dos negocios, otro desactivado y una persona ajena ([15.1](#151-a-1b-cómo-quedó)) | No |
-| A-1c | Paso 4: autor en las 22 tablas y actividad. El panel dice quién lo hizo | Sí (1) |
+| **A-1b** (en `main`, 24/12/2026) | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 96 escrituras de autor usan a la persona. Suite nueva con un miembro de dos negocios, otro desactivado y una persona ajena ([15.1](#151-a-1b-cómo-quedó)) | No |
+| **A-1c** (hecha en `a-1c`, 24/12/2026, sin aplicar) | Paso 4: autor en las 22 tablas y actividad, sin cambios visibles ([15.2](#152-a-1c-cómo-quedó)) | Sí (1) |
 
 **Lo que recibió A-1b de A-1a** (hecho). La base ya aceptaba que el autor sea cualquier miembro del negocio de la fila, y rechazaba a los demás. La API todavía no: tomaba como negocio el id del usuario de la sesión y como autor al mismo usuario. A-1b tenía que:
 
@@ -488,7 +488,17 @@ Cada fase se publica sola y funciona con la otra mitad anterior.
 - **Necesita las migraciones de A-1a**, ya aplicadas en producción.
 - **Queda para A-2:** enviar la cabecera desde el panel, roles y permisos, `/me` con los negocios y el límite de peticiones por persona. Las métricas de `/admin` siguen contando usuarios, no negocios.
 
-**Lo que recibe A-1c.** El paso 4 en borrador, probado. Antes de aplicarlo hay que añadirle la inmutabilidad de `business_activity`.
+#### 15.2 A-1c: cómo quedó
+
+- **Autor.** El bloqueo del negocio, que ya tomaba toda escritura de las 22 tablas, anota en la misma consulta quién actúa (`app.actor_id`, solo para esa transacción). La base lo pone en `actorId` con la función `app_actor_id()`. No hay ninguna consulta más ni hay que acordarse en cada escritura.
+- **Vacío** significa anterior a A-1c, escrito por la API anterior o hecho por el sistema. Los pagos programados que se generan al abrir la pantalla quedan sin autor a propósito; su origen es la plantilla y la fecha.
+- **Actividad.** `business_activity` guarda lo que no dejaba otro rastro: cambiar el estado de un pedido, anonimizarlo o eliminarlo; editar el catálogo y sus portadas; crear, editar, archivar y reactivar clientes; las rutas antiguas de Inventario; aplicar o cancelar un lote; exportar; y cambiar los ajustes de Cartera. Ver la contraseña de un equipo, Mi negocio y la tienda ya dejaban su rastro, ahora con autor.
+- **Inmutable.** No se edita, ni se borra, ni se vacía la tabla. Solo la limpieza de privacidad de un negocio cerrado la borra. Guarda ids y nombres fijos, y la base rechaza cualquier texto.
+- **Nada visible.** Ninguna respuesta cambia: la API nunca lee `actorId` si no se pide. **«Vendió Ana» y la lista «Actividad» quedan para una fase posterior**, porque el encargo de A-1c fue una app idéntica y hoy todos los negocios tienen una sola persona. Encajan en A-2d, junto a «Personas».
+- **Prueba con dos personas.** Un miembro que no es el dueño hace una jornada completa por la API y escribe las **47 columnas de autor**, también las 9 que A-1b no ensayó. Todas quedan a su nombre.
+- **Ensayos y medidas:** [runbook](despliegue-a-1c.md#ensayos-locales).
+
+**Lo que recibe A-2.** El paso 5 en [borrador](sql/a-1-borrador.sql), probado.
 
 ### A-2: roles, permisos y personas
 

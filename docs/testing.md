@@ -90,7 +90,18 @@ El CLS bajó de 0,081 a 0,029. El salto ocurría al llegar la letra del sitio (3
 
 Cambios en las que ya había: `platform-metrics` y `order-idempotency` crean o borran cuentas contando con su negocio; `s-3-migration` comprueba que cerrar la cuenta cierra el negocio; `backup` y `respaldo.test.mjs` comparan negocios y miembros; `customer.routes.test.ts` espera que el dueño de un cliente sea un negocio. `rehearse:previous-api` extrae también `scripts/respaldo` y admite `REHEARSE_PARALLEL=5`. `migrate-photos` y `backup` necesitan además que la carpeta del ensayo tenga `catalog-generator/node_modules` y sea un repositorio de Git.
 
-**Desde A-1b (24/12/2026, rama `a-1b`, sin migración):** la API distingue la persona del negocio ([contrato, 15.1](business-contract.md#151-a-1b-cómo-quedó)). Nuevas:
+**Desde A-1c (24/12/2026, rama `a-1c`, migración `20261227100000_business_author`, sin aplicar en producción ni publicar):** 22 tablas más guardan quién hizo cada cosa ([contrato, 15.2](business-contract.md#152-a-1c-cómo-quedó), [runbook](despliegue-a-1c.md)).
+
+- Nueva: `test:a-1c-migration-postgres` (9 comprobaciones): la [consulta previa](sql/verify-a-1c-preflight.sql) antes y después, conexión cortada y reintento, ninguna fila reescrita, 18 pantallas iguales, [vuelta atrás](sql/a-1c-vuelta.sql) y otra vez, ventas en curso, autor por transacción, y actividad inmutable.
+- `test:business-members-postgres` suma una jornada completa de un miembro (`src/scripts/business-member-workday.ts`). Exige que escriba las 47 columnas de autor y que cada ruta que escribe deje rastro de quién fue. **Una columna de autor nueva que la jornada no escriba hace fallar la suite**, y también una ruta que escriba sin rastro y no esté en `WITHOUT_TRACE`.
+- `s-3-migration` comprueba que cerrar la cuenta borra su actividad. `a-1a-migration` vuelve atrás A-1c antes que A-1a. `c-2` y `c-7b` comparan sin `actorId`. `platform-metrics` borra también la actividad de sus cuentas.
+- `business-context.test.ts` (unitaria) fija las 22 tablas y que solo el bloqueo del negocio anota quién actúa. Si una prueba simula la transacción, necesita `businessActivity.createMany`.
+
+Resultado: PostgreSQL 73 de 73 (`inventory-import` a solas, como siempre; `platform-metrics` y `a-1a-migration` tras adaptarlas a la tabla y las columnas nuevas); las 16 de navegador con la API real (`store-brand` al repetirla a solas); 566 unitarias de la API y su `build` (no tiene scripts `lint` ni `typecheck`; `build` es `tsc`); y `lint` (0 errores, 4 advertencias de siempre), `test` y `build` del panel. Las de navegador con API simulada no se repitieron: el panel no cambia.
+
+Para T-3: `test:store-brand-browser` falló una vez con tres pilas a la vez: lee los productos de una categoría antes de que la tienda responda al filtro. Pasó al repetirla.
+
+**Desde A-1b (24/12/2026, rama `a-1b`, sin migración, publicada el 24/12/2026):** la API distingue la persona del negocio ([contrato, 15.1](business-contract.md#151-a-1b-cómo-quedó)). Nuevas:
 
 - `test:business-members-postgres` (8 comprobaciones, unos 45 s): una persona en dos negocios, otra desactivada y otra ajena, en **todas** las rutas de un negocio; autor de cada fila escrita, desactivación con peticiones en espera, cierre de cuenta y negocio cerrado. Comparte la siembra con `test:business-isolation-postgres` (`src/scripts/business-isolation-fixture.ts`).
 - `src/config/business-context.test.ts` (unitaria): además de la sesión, lee el código y falla si una ruta usa `req.user.id` como negocio o si un cambio se firma con el id del negocio.
