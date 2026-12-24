@@ -78,6 +78,8 @@
     "test:f2c-7-migration-postgres": "node dist/scripts/verify-f2c-7-migration-postgres.js",
     "test:f2c-5b-migration-postgres": "node dist/scripts/verify-f2c-5b-migration-postgres.js",
     "test:entry-cost-postgres": "node dist/scripts/verify-entry-cost-postgres.js",
+    "test:business-isolation-postgres": "node dist/scripts/verify-business-isolation-postgres.js",
+    "test:a-1a-migration-postgres": "node dist/scripts/verify-a-1a-migration-postgres.js",
     "test:backup-postgres": "node dist/scripts/verify-backup-postgres.js",
     "test:connection-recovery-postgres": "node dist/scripts/verify-connection-recovery-postgres.js",
     "rehearse:previous-api": "node scripts/rehearse-previous-api.mjs",

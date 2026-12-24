@@ -58,28 +58,38 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  memberships BusinessMember[]
+  inventoryActions InventoryMovement[] @relation("InventoryActor")
+  accountActionTokens AccountActionToken[]
+  closureJob AccountClosureJob?
+
+  @@index([createdAt])
+
+  @@map("users")
+}
+
+/// A-1 (docs/business-contract.md). The data belong to a business. The business of each account has the SAME id as the account, so the
+/// ownerId/userId columns of the data hold the id of the business. The database creates it with the user (trigger user_own_business),
+/// closes it with them (user_closes_business) and never reopens nor deletes it (business_guard).
+model Business {
+  id        String    @id
+  /// Null: the own business of somebody who came by an invitation and never opened theirs (A-2).
+  openedAt  DateTime?
+  closedAt  DateTime?
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @default(now()) @updatedAt
+
+  members BusinessMember[]
   catalogs Catalog[]
   customers Customer[]
   orderCustomerOperations OrderCustomerOperation[]
   inventoryItems InventoryItem[]
   inventoryBatches InventoryBatch[]
   inventoryWorkbook InventoryWorkbook?
-  inventoryActions InventoryMovement[] @relation("InventoryActor")
-  accountActionTokens AccountActionToken[]
-  closureJob AccountClosureJob?
   sales Sale[]
   saleOperations SaleOperation[]
   saleReturns SaleReturn[]
-  deviceBrand_createdById DeviceBrand[] @relation("DeviceBrand_createdById")
-  deviceBrand_updatedById DeviceBrand[] @relation("DeviceBrand_updatedById")
-  deviceModel_createdById DeviceModel[] @relation("DeviceModel_createdById")
-  deviceModel_updatedById DeviceModel[] @relation("DeviceModel_updatedById")
-  compatibilitySet_createdById CompatibilitySet[] @relation("CompatibilitySet_createdById")
-  compatibilitySet_updatedById CompatibilitySet[] @relation("CompatibilitySet_updatedById")
-  itemCompatibility_createdById ItemCompatibility[] @relation("ItemCompatibility_createdById")
-  itemCompatibility_updatedById ItemCompatibility[] @relation("ItemCompatibility_updatedById")
-  itemCompatibility_verifiedById ItemCompatibility[] @relation("ItemCompatibility_verifiedById")
-  compatibilityEvent_actorId CompatibilityEvent[] @relation("CompatibilityEvent_actorId")
   deviceBrands DeviceBrand[]
   deviceModels DeviceModel[]
   compatibilitySets CompatibilitySet[]
@@ -105,30 +115,74 @@ model User {
   inventoryProductImages InventoryProductImage[]
   inventoryCategories InventoryCategory[]
   inventoryUnits InventoryUnit[]
-  inventoryUnitActions InventoryUnitEvent[]
   warrantyClaims WarrantyClaim[] @relation("WarrantyClaimOwner")
-  warrantyClaimsOpened WarrantyClaim[] @relation("WarrantyClaimOpenedBy")
-  warrantyClaimsResolved WarrantyClaim[] @relation("WarrantyClaimResolvedBy")
-  warrantyClaimActions WarrantyClaimEvent[]
   customerPrivacyEvents CustomerPrivacyEvent[] @relation("CustomerPrivacyEventOwner")
-  customerPrivacyActions CustomerPrivacyEvent[] @relation("CustomerPrivacyEventActor")
   serviceSettings ServiceSettings?
   serviceOrders ServiceOrder[] @relation("ServiceOrderOwner")
-  serviceOrdersCreated ServiceOrder[] @relation("ServiceOrderCreatedBy")
-  serviceOrderActions ServiceOrderEvent[]
-  serviceOrderNotes ServiceOrderNote[]
-  serviceOrderPhotos ServiceOrderPhoto[]
-  serviceOrderCosts ServiceOrderCost[]
   suppliers Supplier[]
   purchases Purchase[] @relation("PurchaseOwner")
-  purchasesRegistered Purchase[] @relation("PurchaseActor")
   purchaseOperations PurchaseOperation[]
   supplierReturns SupplierReturn[] @relation("SupplierReturnOwner")
+
+  @@map("businesses")
+}
+
+/// A person in a business. Never deleted (business_member_guard): the authors of the history point here with (ownerId, author). An open
+/// business always has an active owner (business_keeps_owner, checked at commit).
+model BusinessMember {
+  id            String               @id @default(dbgenerated("(gen_random_uuid())::text"))
+  businessId    String
+  userId        String
+  role          BusinessRole
+  status        BusinessMemberStatus @default(ACTIVE)
+  version       Int                  @default(1)
+  deactivatedAt DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @default(now()) @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deviceBrand_createdById DeviceBrand[] @relation("DeviceBrand_createdById")
+  deviceBrand_updatedById DeviceBrand[] @relation("DeviceBrand_updatedById")
+  deviceModel_createdById DeviceModel[] @relation("DeviceModel_createdById")
+  deviceModel_updatedById DeviceModel[] @relation("DeviceModel_updatedById")
+  compatibilitySet_createdById CompatibilitySet[] @relation("CompatibilitySet_createdById")
+  compatibilitySet_updatedById CompatibilitySet[] @relation("CompatibilitySet_updatedById")
+  itemCompatibility_createdById ItemCompatibility[] @relation("ItemCompatibility_createdById")
+  itemCompatibility_updatedById ItemCompatibility[] @relation("ItemCompatibility_updatedById")
+  itemCompatibility_verifiedById ItemCompatibility[] @relation("ItemCompatibility_verifiedById")
+  compatibilityEvent_actorId CompatibilityEvent[] @relation("CompatibilityEvent_actorId")
+  inventoryUnitActions InventoryUnitEvent[] @relation("InventoryUnitEventActor")
+  warrantyClaimsOpened WarrantyClaim[] @relation("WarrantyClaimOpenedBy")
+  warrantyClaimsResolved WarrantyClaim[] @relation("WarrantyClaimResolvedBy")
+  warrantyClaimActions WarrantyClaimEvent[] @relation("WarrantyClaimEventActor")
+  customerPrivacyActions CustomerPrivacyEvent[] @relation("CustomerPrivacyEventActor")
+  serviceOrdersCreated ServiceOrder[] @relation("ServiceOrderCreatedBy")
+  serviceOrderActions ServiceOrderEvent[] @relation("ServiceOrderEventActor")
+  serviceOrderNotes ServiceOrderNote[] @relation("ServiceOrderNoteActor")
+  serviceOrderPhotos ServiceOrderPhoto[] @relation("ServiceOrderPhotoActor")
+  serviceOrderCosts ServiceOrderCost[] @relation("ServiceOrderCostActor")
+  purchasesRegistered Purchase[] @relation("PurchaseActor")
   supplierReturnsRegistered SupplierReturn[] @relation("SupplierReturnActor")
+  itemsArchived InventoryItem[] @relation("InventoryItemArchivedBy")
 
-  @@index([createdAt])
+  @@unique([businessId, userId])
+  @@index([userId, status])
+  @@map("business_members")
+}
 
-  @@map("users")
+enum BusinessRole {
+  OWNER
+  ADMIN
+  SELLER
+  TECHNICIAN
+  STOCK
+  ACCOUNTANT
+}
+
+enum BusinessMemberStatus {
+  ACTIVE
+  INACTIVE
 }
 
 model Customer {
@@ -148,7 +202,7 @@ model Customer {
   creditLimit BigInt?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sales Sale[]
   orders Order[]
   orderOperations OrderCustomerOperation[]
@@ -171,8 +225,8 @@ model CustomerPrivacyEvent {
   customerId String @unique
   actorId String
   createdAt DateTime @default(now())
-  owner User @relation("CustomerPrivacyEventOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  actor User @relation("CustomerPrivacyEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+  owner Business @relation("CustomerPrivacyEventOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor BusinessMember @relation("CustomerPrivacyEventActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "customer_privacy_events_actorId_fkey")
   customer Customer @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([ownerId, createdAt])
@@ -184,7 +238,7 @@ model InventoryWorkbook {
   snapshot String @db.Text
   version Int @default(1)
   updatedAt DateTime @updatedAt
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   saves InventoryWorkbookSave[]
   @@map("inventory_workbooks")
 }
@@ -236,7 +290,8 @@ model InventoryItem {
   /// neither). It stays in the history but is not sold, moved, shown in the store nor found by a search; «Reactivar» clears both.
   archivedAt DateTime?
   archivedById String?
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  archivedBy BusinessMember? @relation("InventoryItemArchivedBy", fields: [userId, archivedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "inventory_items_archivedById_fkey")
+  user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   product InventoryProduct @relation(fields: [productId, userId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   movements InventoryMovement[]
   commercialTerms ItemCommercialTerms?
@@ -307,7 +362,7 @@ model InventoryProduct {
   version        Int                    @default(1)
   createdAt      DateTime               @default(now())
   updatedAt      DateTime               @updatedAt
-  owner          User                   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner          Business                   @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   category       InventoryCategory?     @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   primaryImage   InventoryItemImage?    @relation(fields: [primaryImageId], references: [id], onDelete: SetNull)
   images         InventoryProductImage[]
@@ -331,7 +386,7 @@ model InventoryCategory {
   version   Int                @default(1)
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
-  owner     User               @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner     Business               @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   products  InventoryProduct[]
   storeSettings StoreCategorySettings[]
 
@@ -375,7 +430,7 @@ model BusinessProfile {
   version         Int      @default(1)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner           Business     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("business_profiles")
 }
@@ -390,7 +445,7 @@ model StoreOperation {
   requestHash String   @db.VarChar(64)
   result      Json
   createdAt   DateTime @default(now())
-  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner       Business     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([ownerId, operationId])
   @@map("store_operations")
@@ -424,7 +479,7 @@ model InventoryProductImage {
   isPrimary   Boolean          @default(false)
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
-  owner       User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner       Business             @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   product     InventoryProduct @relation(fields: [productId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([productId, storagePath])
@@ -558,7 +613,7 @@ model InventoryUnit {
   updatedAt DateTime @updatedAt
   /// F2c-5b: when it left its IMEI and serial free for a new unit. Only a unit whose purchase was voided; set by inventory_unit_guard.
   identityReleasedAt DateTime?
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   item InventoryItem @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   events InventoryUnitEvent[]
   movements InventoryMovement[]
@@ -598,7 +653,7 @@ model InventoryUnitEvent {
   createdAt DateTime @default(now())
   unit InventoryUnit @relation(fields: [unitId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   sale Sale? @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
-  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  actor BusinessMember @relation("InventoryUnitEventActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "inventory_unit_events_actorId_fkey")
 
   @@unique([unitId, unitVersion])
   @@index([saleId])
@@ -670,7 +725,7 @@ model Sale {
   paymentTermDays Int?
   /// Bogotá date: delivery date + paymentTermDays, set on delivery. NULL for LEGACY.
   paymentDueDate DateTime? @db.Date
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sourceOrder Order? @relation("OrderToSale", fields: [sourceOrderId], references: [id], onDelete: Restrict)
   lines SaleLine[]
   operations SaleOperation[]
@@ -749,7 +804,7 @@ model SaleOperation {
   createdAt DateTime @default(now())
   completedAt DateTime?
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   @@unique([userId, requestId])
   @@index([saleId, createdAt])
 }
@@ -762,7 +817,7 @@ model SaleReturn {
   reason String
   createdAt DateTime @default(now())
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   lines SaleReturnLine[]
   units SaleLineUnit[]
   @@index([userId, saleId])
@@ -824,7 +879,7 @@ model InventoryBatch {
   receipt Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   rows InventoryBatchRow[]
   chunks InventoryBatchChunkReceipt[]
 
@@ -917,7 +972,7 @@ model Catalog {
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       Business       @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orders     Order[]
     banners    CatalogBanner[]
   deletionMarkers OrderDeletionMarker[]
@@ -995,7 +1050,7 @@ model OrderCustomerOperation {
   associatedSaleId String?
   requestHash String
   createdAt DateTime @default(now())
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   customer Customer @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict)
 
@@ -1087,15 +1142,15 @@ model DeviceBrand {
   updatedAt DateTime @updatedAt
   createdById String
   updatedById String
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   names DeviceBrandName[]
   models DeviceModel[]
   serviceOrders ServiceOrder[]
   @@unique([id, ownerId])
   @@index([ownerId, id])
   @@map("device_brands")
-  createdBy User @relation("DeviceBrand_createdById", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy User @relation("DeviceBrand_updatedById", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdBy BusinessMember @relation("DeviceBrand_createdById", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "device_brands_createdById_fkey")
+  updatedBy BusinessMember @relation("DeviceBrand_updatedById", fields: [ownerId, updatedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "device_brands_updatedById_fkey")
 }
 model DeviceBrandName {
   id String @id @default(uuid())
@@ -1125,7 +1180,7 @@ model DeviceModel {
   updatedAt DateTime @updatedAt
   createdById String
   updatedById String
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   brand DeviceBrand @relation(fields: [brandId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   names DeviceModelName[]
   compatibilities ItemCompatibility[]
@@ -1135,8 +1190,8 @@ model DeviceModel {
   @@unique([ownerId, brandId, manufacturerCodeKey])
   @@index([ownerId, brandId, id])
   @@map("device_models")
-  createdBy User @relation("DeviceModel_createdById", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy User @relation("DeviceModel_updatedById", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdBy BusinessMember @relation("DeviceModel_createdById", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "device_models_createdById_fkey")
+  updatedBy BusinessMember @relation("DeviceModel_updatedById", fields: [ownerId, updatedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "device_models_updatedById_fkey")
 }
 model DeviceModelName {
   id String @id @default(uuid())
@@ -1166,7 +1221,7 @@ model CompatibilitySet {
   updatedAt DateTime @updatedAt
   createdById String
   updatedById String
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   item InventoryItem @relation(fields: [inventoryItemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   compatibilities ItemCompatibility[]
   events CompatibilityEvent[]
@@ -1174,8 +1229,8 @@ model CompatibilitySet {
   @@unique([inventoryItemId, ownerId])
   @@index([ownerId, inventoryItemId])
   @@map("compatibility_sets")
-  createdBy User @relation("CompatibilitySet_createdById", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy User @relation("CompatibilitySet_updatedById", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdBy BusinessMember @relation("CompatibilitySet_createdById", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "compatibility_sets_createdById_fkey")
+  updatedBy BusinessMember @relation("CompatibilitySet_updatedById", fields: [ownerId, updatedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "compatibility_sets_updatedById_fkey")
 }
 model ItemCompatibility {
   id String @id @default(uuid())
@@ -1194,7 +1249,7 @@ model ItemCompatibility {
   updatedAt DateTime @updatedAt
   createdById String
   updatedById String
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   set CompatibilitySet @relation(fields: [setId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   model DeviceModel @relation(fields: [modelId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   @@unique([id, ownerId])
@@ -1202,9 +1257,9 @@ model ItemCompatibility {
   @@index([ownerId, modelId, status, setId])
   @@index([ownerId, setId, status, id])
   @@map("item_compatibilities")
-  createdBy User @relation("ItemCompatibility_createdById", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy User @relation("ItemCompatibility_updatedById", fields: [updatedById], references: [id], onDelete: Restrict)
-  verifiedBy User? @relation("ItemCompatibility_verifiedById", fields: [verifiedById], references: [id], onDelete: Restrict)
+  createdBy BusinessMember @relation("ItemCompatibility_createdById", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "item_compatibilities_createdById_fkey")
+  updatedBy BusinessMember @relation("ItemCompatibility_updatedById", fields: [ownerId, updatedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "item_compatibilities_updatedById_fkey")
+  verifiedBy BusinessMember? @relation("ItemCompatibility_verifiedById", fields: [ownerId, verifiedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "item_compatibilities_verifiedById_fkey")
 }
 model CompatibilityOperation {
   ownerId String
@@ -1214,7 +1269,7 @@ model CompatibilityOperation {
   requestHash String @db.VarChar(64)
   responseSnapshot Json
   createdAt DateTime @default(now())
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   events CompatibilityEvent[]
   @@id([ownerId, operationId])
   @@map("compatibility_operations")
@@ -1231,14 +1286,14 @@ model CompatibilityEvent {
   before Json?
   after Json
   occurredAt DateTime @default(now())
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   operation CompatibilityOperation @relation(fields: [ownerId, operationId], references: [ownerId, operationId], onDelete: Restrict, onUpdate: Restrict)
   set CompatibilitySet? @relation(fields: [setId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   @@unique([ownerId, operationId, entityKind, entityId])
   @@index([ownerId, entityKind, entityId, occurredAt, id])
   @@index([ownerId, setId, occurredAt, id])
   @@map("compatibility_events")
-  actor User @relation("CompatibilityEvent_actorId", fields: [actorId], references: [id], onDelete: Restrict)
+  actor BusinessMember @relation("CompatibilityEvent_actorId", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "compatibility_events_actorId_fkey")
 }
 
 // ---- Gastos (docs/expenses-contract.md v1.2) ----
@@ -1288,7 +1343,7 @@ model ExpenseCategory {
   version       Int                        @default(1)
   createdAt     DateTime                   @default(now())
   updatedAt     DateTime                   @updatedAt
-  owner         User                       @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner         Business                       @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   expenses      Expense[]
   scheduledPayments ScheduledExpensePayment[]
   templates     RecurringExpenseTemplate[]
@@ -1320,7 +1375,7 @@ model RecurringExpenseTemplate {
   createdAt         DateTime               @default(now())
   updatedAt         DateTime               @updatedAt
   endedAt           DateTime?
-  owner             User                   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner             Business                   @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   category          ExpenseCategory        @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   expenses          Expense[]
   scheduledPayments ScheduledExpensePayment[]
@@ -1358,7 +1413,7 @@ model Expense {
   voidReason           String?                   @db.VarChar(300)
   version              Int                       @default(1)
   updatedAt            DateTime                  @updatedAt
-  owner                User                      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner                Business                      @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   category             ExpenseCategory           @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   template             RecurringExpenseTemplate? @relation(fields: [templateId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   replaces             Expense?                  @relation("ExpenseReplacement", fields: [replacesExpenseId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
@@ -1388,7 +1443,7 @@ model ExpenseOperation {
   requestHash      String         @db.VarChar(64)
   responseSnapshot Json
   createdAt        DateTime       @default(now())
-  owner            User           @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner            Business           @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   events           ExpenseEvent[]
 
   @@id([ownerId, operationId])
@@ -1406,7 +1461,7 @@ model ExpenseEvent {
   before      Json?
   after       Json
   occurredAt  DateTime          @default(now())
-  owner       User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner       Business              @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   operation   ExpenseOperation? @relation(fields: [ownerId, operationId], references: [ownerId, operationId], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([ownerId, entityKind, entityId, occurredAt, id])
@@ -1445,7 +1500,7 @@ model ScheduledExpensePayment {
   version             Int                       @default(1)
   createdAt           DateTime                  @default(now())
   updatedAt           DateTime                  @updatedAt
-  owner               User                      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner               Business                      @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   template            RecurringExpenseTemplate? @relation(fields: [templateId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   category            ExpenseCategory           @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   paidExpense         Expense?                  @relation("ScheduledPaymentPaidExpense", fields: [paidExpenseId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
@@ -1515,7 +1570,7 @@ model SalePaymentEntry {
   /// Ordinal of the entry inside its operation and sale: a repeated operation cannot write it twice.
   position        Int
   createdAt       DateTime             @default(now())
-  owner           User                 @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner           Business                 @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sale            Sale?                @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   openingDebt     CustomerOpeningDebt? @relation(fields: [openingDebtId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   receipt         CustomerReceipt?     @relation(fields: [receiptId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
@@ -1557,7 +1612,7 @@ model CustomerCreditEntry {
   operationId     String
   position        Int
   createdAt       DateTime                @default(now())
-  owner           User                    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner           Business                    @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   customer        Customer                @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   sale            Sale?                   @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   openingDebt     CustomerOpeningDebt?    @relation(fields: [openingDebtId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
@@ -1586,7 +1641,7 @@ model SaleMoneyOperation {
   requestHash      String   @db.VarChar(64)
   responseSnapshot Json
   createdAt        DateTime @default(now())
-  owner            User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner            Business     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([ownerId, operationId])
   @@unique([ownerId, requestId])
@@ -1600,7 +1655,7 @@ model ReceivableSettings {
   version         Int      @default(1)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner           Business     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("receivable_settings")
 }
@@ -1629,7 +1684,7 @@ model CustomerOpeningDebt {
   operationId    String
   createdAt      DateTime                  @default(now())
   updatedAt      DateTime                  @updatedAt
-  owner          User                      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner          Business                      @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   customer       Customer                  @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   entries        SalePaymentEntry[]
   creditEntries  CustomerCreditEntry[]
@@ -1661,7 +1716,7 @@ model CustomerReceipt {
   targetOpeningDebtId String?
   operationId         String
   createdAt           DateTime             @default(now())
-  owner               User                 @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner               Business                 @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   customer            Customer             @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   targetSale          Sale?                @relation(fields: [targetSaleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   targetOpeningDebt   CustomerOpeningDebt? @relation(fields: [targetOpeningDebtId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
@@ -1684,7 +1739,7 @@ model ReceivableDueDateChange {
   reason          String               @db.VarChar(300)
   operationId     String
   createdAt       DateTime             @default(now())
-  owner           User                 @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner           Business                 @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sale            Sale?                @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   openingDebt     CustomerOpeningDebt? @relation(fields: [openingDebtId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
 
@@ -1760,15 +1815,15 @@ model WarrantyClaim {
   closedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  owner User @relation("WarrantyClaimOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation("WarrantyClaimOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sale Sale @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   saleLine SaleLine @relation("WarrantyClaimLine", fields: [saleLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   lineOfItem SaleLine @relation("WarrantyClaimLineItem", fields: [saleId, itemId], references: [saleId, inventoryItemId], onDelete: Restrict, onUpdate: Restrict)
   unit InventoryUnit? @relation("WarrantyClaimUnit", fields: [unitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
   replacementUnit InventoryUnit? @relation("WarrantyClaimReplacement", fields: [replacementUnitId, itemId], references: [id, itemId], onDelete: Restrict, onUpdate: Restrict)
   warranty SaleLineWarranty? @relation("WarrantyClaimWarranty", fields: [warrantyId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
-  openedBy User @relation("WarrantyClaimOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
-  resolvedBy User? @relation("WarrantyClaimResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict)
+  openedBy BusinessMember @relation("WarrantyClaimOpenedBy", fields: [ownerId, openedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "warranty_claims_openedById_fkey")
+  resolvedBy BusinessMember? @relation("WarrantyClaimResolvedBy", fields: [ownerId, resolvedById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "warranty_claims_resolvedById_fkey")
   events WarrantyClaimEvent[]
   movements InventoryMovement[]
   warrantiesCreated SaleLineWarranty[] @relation("WarrantyCreatedByClaim")
@@ -1794,7 +1849,7 @@ model WarrantyClaimEvent {
   actorId String
   createdAt DateTime @default(now())
   claim WarrantyClaim @relation(fields: [claimId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
-  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  actor BusinessMember @relation("WarrantyClaimEventActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "warranty_claim_events_actorId_fkey")
 
   @@unique([claimId, claimVersion])
   @@map("warranty_claim_events")
@@ -1861,7 +1916,7 @@ model ServiceSettings {
   version Int @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("service_settings")
 }
@@ -1951,8 +2006,8 @@ model ServiceOrder {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner User @relation("ServiceOrderOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  createdBy User @relation("ServiceOrderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  owner Business @relation("ServiceOrderOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy BusinessMember @relation("ServiceOrderCreatedBy", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "service_orders_createdById_fkey")
   customer Customer? @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   deviceBrand DeviceBrand? @relation(fields: [deviceBrandId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   deviceModel DeviceModel? @relation(fields: [deviceModelId, ownerId, deviceBrandId], references: [id, ownerId, brandId], onDelete: Restrict, onUpdate: Restrict)
@@ -2002,7 +2057,7 @@ model ServiceOrderEvent {
   actorId String
   createdAt DateTime @default(now())
   order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
-  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  actor BusinessMember @relation("ServiceOrderEventActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "service_order_events_actorId_fkey")
 
   @@unique([orderId, statusVersion])
   @@unique([orderId, orderVersion])
@@ -2020,7 +2075,7 @@ model ServiceOrderNote {
   authorId String
   createdAt DateTime @default(now())
   order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
-  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  author BusinessMember @relation("ServiceOrderNoteActor", fields: [ownerId, authorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "service_order_notes_authorId_fkey")
 
   @@index([orderId, createdAt])
   @@map("service_order_notes")
@@ -2036,7 +2091,7 @@ model ServiceOrderPhoto {
   createdById String
   createdAt DateTime @default(now())
   order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy BusinessMember @relation("ServiceOrderPhotoActor", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "service_order_photos_createdById_fkey")
 
   @@unique([orderId, position])
   @@index([ownerId])
@@ -2076,7 +2131,7 @@ model ServiceOrderCost {
   updatedAt DateTime @updatedAt
   order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   item InventoryItem? @relation(fields: [itemId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy BusinessMember @relation("ServiceOrderCostActor", fields: [ownerId, createdById], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "service_order_costs_createdById_fkey")
   movements InventoryMovement[]
   saleLine SaleLine?
 
@@ -2111,7 +2166,7 @@ model Supplier {
   version Int @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   items SupplierItem[]
   purchases Purchase[]
   openingDebts SupplierOpeningDebt[]
@@ -2171,8 +2226,8 @@ model Purchase {
   version Int @default(1)
   actorUserId String
   createdAt DateTime @default(now())
-  owner User @relation("PurchaseOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  actor User @relation("PurchaseActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  owner Business @relation("PurchaseOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor BusinessMember @relation("PurchaseActor", fields: [ownerId, actorUserId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "purchases_actorUserId_fkey")
   supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   lines PurchaseLine[]
   movements InventoryMovement[]
@@ -2345,7 +2400,7 @@ model PurchaseOperation {
   requestHash String @db.VarChar(64)
   responseSnapshot Json
   createdAt DateTime @default(now())
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([ownerId, operationId])
   @@unique([ownerId, requestId])
@@ -2398,8 +2453,8 @@ model SupplierReturn {
   version Int @default(1)
   actorUserId String
   createdAt DateTime @default(now())
-  owner User @relation("SupplierReturnOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  actor User @relation("SupplierReturnActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  owner Business @relation("SupplierReturnOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor BusinessMember @relation("SupplierReturnActor", fields: [ownerId, actorUserId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "supplier_returns_actorUserId_fkey")
   supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   purchase Purchase? @relation(fields: [purchaseId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
   lines SupplierReturnLine[]

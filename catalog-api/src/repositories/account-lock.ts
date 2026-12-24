@@ -10,6 +10,7 @@ import type { Prisma } from "@prisma/client";
  *   4. rows FOR UPDATE, by kind and then by id: order -> customer -> sale -> warranty claim (I-6) -> service order (F4-1) -> supplier -> purchase -> supplier opening debt (F2c-1) -> expense rows -> batch -> inventory items -> units (I-5a)
  *
  * Account closure takes step 1 and then its own orders -> catalogs -> users FOR UPDATE (accountClosureMoneyLock).
+ * Since A-1a that update of users closes the business too (trigger user_closes_business): always users, then businesses.
  * The users row cannot come first for closure: guard_closed_catalog_write takes users FOR SHARE after the order or
  * catalog row in quotations, order status, anonymization, public orders and catalog edits. The advisory lock is the
  * common point before any row, so closure and order conversion (which locks users before the order) serialize there.

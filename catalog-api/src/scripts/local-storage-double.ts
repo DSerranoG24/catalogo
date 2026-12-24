@@ -45,6 +45,7 @@ export async function storageDouble() {
         const files = (json().prefixes as string[]).filter(file => objects.delete(file));
         return reply(200, files.map(name => ({ name })));
       }
+      if (req.method === "POST" && path.startsWith(`/storage/v1/object/${bucket}/`)) { const file = path.slice(`/storage/v1/object/${bucket}/`.length); objects.add(file); return reply(200, { Id: randomUUID(), Key: `${bucket}/${file}` }); }
       return reply(404, { message: "UNEXPECTED_STORAGE_CALL" });
     }, control.delayMs));
   });

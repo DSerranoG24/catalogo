@@ -266,6 +266,10 @@ async function main() {
 
     await check(`Closure: the worker finished A (closed now) and P (closed before S-3, through the reconciliation) in ${ticks} ticks`, async () => {
       assert.ok(ticks < 200);
+      // A-1a: the closed account closed its business, at the same instant; nobody else's.
+      const businesses = await db.business.findMany({ select: { id: true, closedAt: true } }), accounts = await db.user.findMany({ select: { id: true, closedAt: true } });
+      for (const user of accounts) assert.equal(businesses.find(business => business.id === user.id)?.closedAt?.getTime(), user.closedAt?.getTime());
+      assert.ok([A.owner, P.owner].every(id => businesses.some(business => business.id === id && business.closedAt)) && businesses.some(business => !business.closedAt));
       const jobs = await db.accountClosureJob.findMany({ where: { userId: { in: [A.owner, P.owner] } } });
       assert.deepEqual(jobs.map(j => j.phase), ["COMPLETE", "COMPLETE"]);
     });

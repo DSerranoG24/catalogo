@@ -16,7 +16,8 @@ import { devToolsPort, refuseDownloads } from "./browser-port.mjs";
 // counts what it sends. Used by verify-light-photos-browser.mjs, which measures the bytes of photos per screen and rehearses the uploads.
 const root = realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
 const require = createRequire(path.join(root, "package.json")), apiRoot = path.resolve(process.env.PREVIOUS_API_ROOT ?? path.join(root, "../catalog-api")), requireApi = createRequire(path.join(apiRoot, "package.json"));
-const BUCKET = "product-images", uiPort = 4368, apiPort = 4369;
+// STACK_PORT (4368 by default) lets several suites run at once: each one takes that port and the next.
+const BUCKET = "product-images", uiPort = Number(process.env.STACK_PORT) || 4368, apiPort = uiPort + 1;
 export const base = `http://localhost:${uiPort}`;
 export const sharp = require("sharp");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));

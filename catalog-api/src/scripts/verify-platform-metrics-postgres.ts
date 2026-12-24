@@ -188,9 +188,18 @@ async function main() {
   passed(stage);
 
   async function clearFixtures() {
-    await db.order.deleteMany({ where: { catalog: { user: { email: { startsWith: prefix } } } } });
-    await db.catalog.deleteMany({ where: { user: { email: { startsWith: prefix } } } });
-    await db.user.deleteMany({ where: { email: { startsWith: prefix } } });
+    // A-1: an account has a business, and a business and its members are never deleted. The schema belongs to this run.
+    // Its rules are off only here, to empty it.
+    await db.$transaction(async tx => {
+      const owners = { startsWith: prefix }, ids = (await tx.user.findMany({ where: { email: owners }, select: { id: true } })).map(user => user.id);
+      for (const [table, guard] of [["business_members", "business_member_guard"], ["businesses", "business_guard"]]) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${guard}`);
+      await tx.order.deleteMany({ where: { catalog: { userId: { in: ids } } } });
+      await tx.catalog.deleteMany({ where: { userId: { in: ids } } });
+      await tx.businessMember.deleteMany({ where: { userId: { in: ids } } });
+      await tx.business.deleteMany({ where: { id: { in: ids } } });
+      await tx.user.deleteMany({ where: { email: owners } });
+      for (const [table, guard] of [["business_members", "business_member_guard"], ["businesses", "business_guard"]]) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${guard}`);
+    });
   }
   await clearFixtures();
   stage = "ZERO_DENOMINATORS_AND_30_DAYS";

@@ -142,15 +142,16 @@ export const serverMajor = async (bin, conn) => asMajor(await query(bin, conn, "
 
 // ---------- Huella ----------
 /**
- * Una cifra de las tablas de Compras (F2c-1): null si la base todavía no tiene la migración (la copia diaria corre también antes de
+ * Una cifra de una tabla que llegó después de B-1 (Compras, F2c-1; negocios, A-1a): null si la base todavía no tiene la migración (la copia diaria corre también antes de
  * aplicarla). La consulta va como texto y solo se ejecuta si la tabla existe; si no, nunca se analiza.
  */
-const ifPurchases = (sql, table = "purchases") => `(SELECT (xpath('/row/n/text()', query_to_xml('${sql.replace(/'/g, "''")}', false, true, '')))[1]::text WHERE to_regclass('public.${table}') IS NOT NULL)`;
+const ifTable = (sql, table = "purchases") => `(SELECT (xpath('/row/n/text()', query_to_xml('${sql.replace(/'/g, "''")}', false, true, '')))[1]::text WHERE to_regclass('public.${table}') IS NOT NULL)`;
 /**
  * Lo que identifica el contenido, sin datos personales: las cifras del negocio, la última migración y las filas de cada tabla. Los números
  * viajan como texto: un total puede pasar de 2^53. Total vendido: ventas entregadas, también las que se devolvieron después. Desde F2c-1:
  * compras, total comprado (las registradas, con flete) y deuda con proveedores (lo fiado de las compras registradas más las deudas iniciales
  * activas, menos los abonos netos). Desde F2c-7: lo devuelto a proveedores (devoluciones vigentes) y el saldo a favor con ellos.
+ * Desde A-1a: los negocios y sus miembros.
  */
 export const FINGERPRINT_SQL = `SELECT json_build_object(
   'ventas', (SELECT count(*)::text FROM public."Sale"),
@@ -159,19 +160,21 @@ export const FINGERPRINT_SQL = `SELECT json_build_object(
   'stockTotal', (SELECT coalesce(sum(stock), 0)::text FROM public.inventory_items),
   'clientes', (SELECT count(*)::text FROM public.customers),
   'ordenesServicio', (SELECT count(*)::text FROM public.service_orders),
-  'compras', ${ifPurchases("SELECT count(*) AS n FROM public.purchases")},
-  'totalComprado', ${ifPurchases("SELECT coalesce(sum(total), 0) AS n FROM public.purchases WHERE status = 'REGISTERED'")},
-  'deudaProveedores', ${ifPurchases(`SELECT (SELECT coalesce(sum("creditAmount"), 0) FROM public.purchases WHERE status = 'REGISTERED')
+  'compras', ${ifTable("SELECT count(*) AS n FROM public.purchases")},
+  'totalComprado', ${ifTable("SELECT coalesce(sum(total), 0) AS n FROM public.purchases WHERE status = 'REGISTERED'")},
+  'deudaProveedores', ${ifTable(`SELECT (SELECT coalesce(sum("creditAmount"), 0) FROM public.purchases WHERE status = 'REGISTERED')
     + (SELECT coalesce(sum(amount), 0) FROM public.supplier_opening_debts WHERE status = 'ACTIVE') - (SELECT coalesce(sum(amount), 0) FROM public.supplier_payment_allocations) AS n`)},
-  'devueltoProveedores', ${ifPurchases("SELECT coalesce(sum(amount), 0) AS n FROM public.supplier_returns WHERE status = 'REGISTERED'", "supplier_returns")},
-  'saldoAFavorProveedores', ${ifPurchases("SELECT coalesce(sum(amount), 0) AS n FROM public.supplier_credit_entries", "supplier_returns")},
+  'devueltoProveedores', ${ifTable("SELECT coalesce(sum(amount), 0) AS n FROM public.supplier_returns WHERE status = 'REGISTERED'", "supplier_returns")},
+  'saldoAFavorProveedores', ${ifTable("SELECT coalesce(sum(amount), 0) AS n FROM public.supplier_credit_entries", "supplier_returns")},
+  'negocios', ${ifTable("SELECT count(*) AS n FROM public.businesses", "businesses")},
+  'miembros', ${ifTable("SELECT count(*) AS n FROM public.business_members", "business_members")},
   'ultimaMigracion', (SELECT max(migration_name COLLATE "C") FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL),
   'filas', (SELECT json_object_agg(c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text)
     FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')))::text`.replace(/\s+/g, " ");
 const LABELS = { ventas: "Número de ventas", totalVendido: "Total vendido", variantes: "Variantes", stockTotal: "Stock total", clientes: "Clientes", ordenesServicio: "Órdenes de servicio",
-  compras: "Compras", totalComprado: "Total comprado", deudaProveedores: "Deuda con proveedores", devueltoProveedores: "Devuelto a proveedores", saldoAFavorProveedores: "Saldo a favor con proveedores", ultimaMigracion: "Última migración" };
+  compras: "Compras", totalComprado: "Total comprado", deudaProveedores: "Deuda con proveedores", devueltoProveedores: "Devuelto a proveedores", saldoAFavorProveedores: "Saldo a favor con proveedores", negocios: "Negocios", miembros: "Miembros de negocios", ultimaMigracion: "Última migración" };
 /** Cifras que llegaron después de B-1: una huella guardada antes de que existieran no las tiene, y entonces no se comparan (contrato de Compras, 9.6). */
-const LATER = new Set(["compras", "totalComprado", "deudaProveedores", "devueltoProveedores", "saldoAFavorProveedores"]);
+const LATER = new Set(["compras", "totalComprado", "deudaProveedores", "devueltoProveedores", "saldoAFavorProveedores", "negocios", "miembros"]);
 /** Diferencias entre la huella de producción y la de la base restaurada; vacío si coinciden. */
 export function compareFingerprints(expected, found) {
   const differences = Object.entries(LABELS).filter(([key]) => !(LATER.has(key) && expected && !(key in expected)))

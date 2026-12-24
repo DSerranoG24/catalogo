@@ -114,8 +114,8 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
   const detail = (ownerId: string, id: string) => database.$transaction(tx => read(tx, ownerId, id), { isolationLevel: "RepeatableRead", timeout: 15000 });
   async function read(tx: Tx, ownerId: string, id: string) {
     const order = await tx.serviceOrder.findFirst({ where: { id, ownerId }, include: {
-      events: { orderBy: [{ createdAt: "asc" }, { orderVersion: "asc" }, { id: "asc" }], include: { actor: { select: { name: true } } } },
-      notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { name: true } } } },
+      events: { orderBy: [{ createdAt: "asc" }, { orderVersion: "asc" }, { id: "asc" }], include: { actor: { select: { user: { select: { name: true } } } } } },
+      notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { user: { select: { name: true } } } } } },
       photos: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
       costs: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { item: { select: { name: true, sku: true } } } },
       ...warrantyInclude, stockItem: { select: { id: true, name: true, productId: true } }, followUps: { where: { type: "WARRANTY" }, orderBy: { number: "desc" }, select: { id: true, number: true, status: true } },
@@ -144,8 +144,8 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       receipt: { businessName: order.sellerNameSnapshot, businessAddress: order.sellerAddressSnapshot, terms: order.termsSnapshot },
       createdAt: iso(order.createdAt), readyAt: iso(order.readyAt), deliveredAt: iso(order.deliveredAt), abandonedAt: iso(order.abandonedAt), cancelledAt: iso(order.cancelledAt),
       history: order.events.map(row => ({ id: row.id, action: row.action, fromStatus: row.fromStatus, toStatus: row.toStatus, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice),
-        reason: row.reason, changes: intakeChangesView(row.changes), actorId: row.actorId, actorName: row.actor.name, createdAt: iso(row.createdAt) })),
-      notes: linkNotes(order.notes).map(row => ({ id: row.id, visibility: row.visibility, body: row.body, annulsId: row.annulsId, annulledById: row.annulledById, authorId: row.authorId, authorName: row.author.name, createdAt: iso(row.createdAt) })),
+        reason: row.reason, changes: intakeChangesView(row.changes), actorId: row.actorId, actorName: row.actor.user.name, createdAt: iso(row.createdAt) })),
+      notes: linkNotes(order.notes).map(row => ({ id: row.id, visibility: row.visibility, body: row.body, annulsId: row.annulsId, annulledById: row.annulledById, authorId: row.authorId, authorName: row.author.user.name, createdAt: iso(row.createdAt) })),
       // `storagePath` stays in the API: the route changes it for two URLs of ten minutes.
       photos: order.photos.map(row => ({ id: row.id, storagePath: row.storagePath, createdAt: iso(row.createdAt) })),
     };

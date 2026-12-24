@@ -6,13 +6,15 @@
 // suites `test:*-postgres` contra el clúster local: cada suite crea su esquema con todas las migraciones, la nueva incluida.
 // Después de generar el cliente, el archivo schema.prisma del commit se sustituye por el de esta rama: solo lo usan las
 // comprobaciones de deriva de las suites (`migrate diff`), que así comparan con la base que ya lleva las migraciones nuevas. El
-// cliente con el que corre el código sigue siendo el del commit. También se extrae `docs/`, de donde las suites leen sus consultas.
+// cliente con el que corre el código sigue siendo el del commit. También se extraen `docs/`, de donde las suites leen sus consultas,
+// y `scripts/respaldo/` si el commit lo tiene: varias suites comparan la huella de la copia.
 //
 // Uso (desde catalog-api, con la URL de la base local de pruebas por la entrada estándar, como las suites):
 //   echo "postgresql://inventory_test@127.0.0.1:55439/catalogo_test" | ALLOW_LOCAL_DB_TESTS=1 node scripts/rehearse-previous-api.mjs 5feee74 [carpeta]
+// REHEARSE_PARALLEL=5 ejecuta cinco suites a la vez (cada una crea su propio esquema); sin ella, de una en una.
 // No lee .env ni toca el cliente de Prisma de esta carpeta. Imprime una línea por suite y un resumen JSON. Para borrar la carpeta del
 // ensayo, quita antes los enlaces de su node_modules (`rmdir` de cada uno en Windows): un borrado recursivo no debe seguirlos.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,7 +36,8 @@ if (existsSync(api) || existsSync(path.join(root, "docs"))) { console.error("La 
 mkdirSync(root, { recursive: true });
 
 // 1. The code of the commit.
-const archive = run("git", ["-C", repo, "archive", "--format=tar", sha, "catalog-api", "docs"], { encoding: "buffer" });
+const has = folder => run("git", ["-C", repo, "cat-file", "-e", `${sha}:${folder}`]).status === 0;
+const archive = run("git", ["-C", repo, "archive", "--format=tar", sha, "catalog-api", "docs", ...["scripts/respaldo"].filter(has)], { encoding: "buffer" });
 if (archive.status !== 0) { console.error("git archive falló"); process.exit(1); }
 writeFileSync(path.join(root, "api.tar"), archive.stdout);
 if (run("tar", ["-xf", "api.tar"], { cwd: root }).status !== 0) { console.error("tar falló"); process.exit(1); }
@@ -66,15 +69,21 @@ const tsc = run(process.execPath, [path.join(target, "typescript", "bin", "tsc")
 if (tsc.status !== 0) { console.error("La compilación del commit falló"); process.exit(1); }
 const suites = Object.keys(JSON.parse(readFileSync(path.join(api, "package.json"), "utf8")).scripts).filter(name => /^test:.*-postgres$/.test(name));
 const results = [];
-for (const suite of suites) {
-  const started = Date.now();
-  const result = process.platform === "win32"
-    ? run("cmd.exe", ["/d", "/s", "/c", `npm.cmd run -s ${suite}`], { cwd: api, input: url, env: { ...process.env, ALLOW_LOCAL_DB_TESTS: "1" } })
-    : run("npm", ["run", "-s", suite], { cwd: api, input: url, env: { ...process.env, ALLOW_LOCAL_DB_TESTS: "1" } });
-  const ok = result.status === 0;
-  const stage = ok ? "" : (`${result.stdout}`.match(/"stage":\s*"([A-Z0-9_]+)"/)?.[1] ?? `${result.stdout}`.match(/^FAIL [^\n]{0,120}/m)?.[0] ?? "");
-  results.push({ suite, ok, seconds: Math.round((Date.now() - started) / 1000), ...(stage ? { stage } : {}) });
-  console.log(`${ok ? "PASS" : "FAIL"} ${suite}${stage ? ` (${stage})` : ""}`);
-}
+const runSuite = suite => new Promise(resolve => {
+  const [cmd, args] = process.platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", `npm.cmd run -s ${suite}`]] : ["npm", ["run", "-s", suite]];
+  const child = spawn(cmd, args, { cwd: api, env: { ...process.env, ALLOW_LOCAL_DB_TESTS: "1" }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+  let stdout = ""; child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+  child.on("error", () => resolve({ status: 1, stdout })); child.on("close", status => resolve({ status, stdout }));
+  child.stdin.on("error", () => {}); child.stdin.end(url);
+});
+const pending = [...suites], parallel = Math.min(8, Math.max(1, Number(process.env.REHEARSE_PARALLEL) || 1));
+await Promise.all(Array.from({ length: parallel }, async () => {
+  for (let suite; (suite = pending.shift());) {
+    const started = Date.now(), result = await runSuite(suite), ok = result.status === 0;
+    const stage = ok ? "" : (result.stdout.match(/"stage":\s*"([A-Z0-9_]+)"/)?.[1] ?? result.stdout.match(/^FAIL [^\n]{0,120}/m)?.[0] ?? "");
+    results.push({ suite, ok, seconds: Math.round((Date.now() - started) / 1000), ...(stage ? { stage } : {}) });
+    console.log(`${ok ? "PASS" : "FAIL"} ${suite}${stage ? ` (${stage})` : ""}`);
+  }
+}));
 console.log(JSON.stringify({ commit: sha, addedMigrations: added, folder: api, passed: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok) }, null, 2));
 if (results.some(r => !r.ok)) process.exitCode = 1;

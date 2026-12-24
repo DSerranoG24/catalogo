@@ -1,7 +1,7 @@
 import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -67,7 +67,15 @@ export async function createMigratedSchema(prefix: string, options: { holdBack?:
     for (const name of names) await cp(path.join("prisma/migrations", name), path.join(folder!, "migrations", name), { recursive: true });
     return deploy();
   }
+  /** A-1a: the same deploy without stopping this process, to sell or to cut the connection while it runs. */
+  async function releaseMeanwhile(names = options.holdBack ?? []) {
+    for (const name of names) await cp(path.join("prisma/migrations", name), path.join(folder!, "migrations", name), { recursive: true });
+    const child = spawn(process.execPath, [createRequire(__filename).resolve("prisma/build/index.js"), "migrate", "deploy", "--schema", path.join(folder!, "schema.prisma")], { cwd: folder, env: process.env, stdio: "ignore", windowsHide: true, timeout: 300000 });
+    return new Promise<{ status: number | null }>((resolve, reject) => { child.on("error", reject); child.on("exit", status => resolve({ status })); });
+  }
+  /** Runs a file of SQL (several statements, with its own transactions) as the runbook does by hand. */
+  const runSql = (file: string) => prismaCli(["db", "execute", "--file", path.resolve(file)]);
   /** After a failed migration: `prisma migrate resolve --rolled-back`, as the runbook says. */
   const rolledBack = (name: string) => prismaCli(["migrate", "resolve", "--rolled-back", name]);
-  return { db, close, release, deploy, rolledBack, output: () => ({ code: lastCode, text: lastOutput }) };
+  return { db, close, release, releaseMeanwhile, runSql, deploy, rolledBack, output: () => ({ code: lastCode, text: lastOutput }) };
 }

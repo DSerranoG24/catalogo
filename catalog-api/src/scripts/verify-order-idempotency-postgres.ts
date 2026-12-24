@@ -18,11 +18,11 @@ async function verify() {
   let server: Server | undefined;
 
   try {
-    const catalogs = await Promise.all(["uno", "dos"].map((suffix) =>
+    const catalogs = await Promise.all(["uno", "dos"].map(async (suffix) =>
       prisma.catalog.create({
         data: {
           // One store per owner since C-2.
-          user: { create: { email: `${randomUUID()}@catalogo-test.invalid` } },
+          userId: (await prisma.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid` }, select: { id: true } })).id,
           name: `Idempotencia ${suffix}`,
           slug: `idempotencia-${suffix}-${randomUUID()}`,
         },

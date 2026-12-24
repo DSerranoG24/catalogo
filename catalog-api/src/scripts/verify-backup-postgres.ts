@@ -80,6 +80,8 @@ async function main() {
     assert.ok(real!.sales > 0n && real!.orders > 0n && real!.stock > 0n, "the double has something to compare");
     // F2c-1: the fixture's purchases (privacy-fixture.ts → purchase-fixture.ts): one registered of 47.000 and one voided; 32.000 owed, less the 9.400 of the return on credit (F2c-7).
     assert.deepEqual([record.huella.compras, record.huella.totalComprado, record.huella.deudaProveedores, record.huella.devueltoProveedores, record.huella.saldoAFavorProveedores].map(String), ["2", "47000", "22600", "9400", "0"]);
+    // A-1a: every account of the double has its own business, with its owner as the only member.
+    const people = String(await db.user.count()); assert.deepEqual([record.huella.negocios, record.huella.miembros].map(String), [people, people]);
     assert.equal(record.huella.ultimaMigracion, fs.readdirSync("prisma/migrations").filter(entry => /^\d/.test(entry)).sort().at(-1));
     assert.ok(!Object.keys(record.huella.filas).some(table => table.startsWith("auth"))); observations.tables = Object.keys(record.huella.filas).length; observations.bytes = record.bytes;
     const written = first + fs.readFileSync(path.join(copies, "registro.txt"), "utf8") + fs.readFileSync(note(name), "utf8");

@@ -245,7 +245,7 @@ test("physical deletion is unavailable for active and archived customers", async
   }
   assert.equal(store.deletionCalls, 0); assert.equal(store.rows.length, 1);
   const schema = readFileSync("prisma/schema.prisma", "utf8");
-  assert.match(schema, /model Customer\s*\{[^}]*owner User @relation\(fields: \[ownerId\], references: \[id\], onDelete: Restrict\)/s);
+  assert.match(schema, /model Customer\s*\{[^}]*owner Business @relation\(fields: \[ownerId\], references: \[id\], onDelete: Restrict[,)]/s);
 }));
 
 test("list is bounded and invalid/repeated query parameters fail validation", async () => withApi(async ({ request, store }) => {
