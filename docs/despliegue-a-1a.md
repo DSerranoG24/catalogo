@@ -4,7 +4,7 @@ A-1a hace que los datos pertenezcan a un **negocio** y no a una persona. Nadie n
 
 | Rama | Migraciones | Estado |
 | --- | --- | --- |
-| `a-1`, sobre `main` (`05fd3f5`) y con los commits de `a-0` | Cinco, de `20261226100000_businesses` a `20261226140000_business_actor_member` | **Sin aplicar y sin publicar** |
+| En `main` por avance rápido de `a-1` (incluye `a-0`), autorizado por el dueño el 24/12/2026 | Cinco, de `20261226100000_businesses` a `20261226140000_business_actor_member` | **Aplicadas en producción por el dueño** (24/12/2026) y publicadas |
 
 ## Runbook
 

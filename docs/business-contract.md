@@ -1,6 +1,6 @@
 # Contrato de Negocio, miembros, roles y módulos (Bloque A) — v1
 
-Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está hecha en la rama `a-1`, sin publicar y con la migración sin aplicar ([runbook](despliegue-a-1a.md)). A-1b, A-1c, A-2 y A-3 siguen pendientes.
+Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). A-1b, A-1c, A-2 y A-3 siguen pendientes.
 Depende del [diagnóstico A-0](s-a-diagnostico.md), de los contratos de [ventas](sales-contract.md), [pagos y Cartera](sales-payments-cartera-contract.md), [inventario](inventory-v2-contract.md), [catálogo](catalog-contract.md), [Servicio técnico](service-contract.md), [Compras](purchases-contract.md) y [Gastos](expenses-contract.md), y de la privacidad ([S-1 a S-3](s-1-diagnostico.md)).
 
 ## 1. Propósito
@@ -311,7 +311,7 @@ Con un solo negocio no aparece ningún selector. Con varios, el nombre del negoc
 
 ## 13. Plan de migración
 
-**Los pasos 1 a 3 son A-1a:** cinco migraciones reales en la rama `a-1`, **sin aplicar en producción** ([runbook](despliegue-a-1a.md), [vuelta atrás](sql/a-1a-vuelta.sql)). Los pasos 4 y 5 siguen siendo borradores que no se aplican: [`sql/a-1-borrador.sql`](sql/a-1-borrador.sql) y [`sql/a-1-borrador-vuelta.sql`](sql/a-1-borrador-vuelta.sql).
+**Los pasos 1 a 3 son A-1a:** cinco migraciones **aplicadas en producción** por el dueño el 24/12/2026 ([runbook](despliegue-a-1a.md), [vuelta atrás](sql/a-1a-vuelta.sql)). Los pasos 4 y 5 siguen siendo borradores que no se aplican: [`sql/a-1-borrador.sql`](sql/a-1-borrador.sql) y [`sql/a-1-borrador-vuelta.sql`](sql/a-1-borrador-vuelta.sql).
 
 ### 13.1 Reglas de cada paso
 

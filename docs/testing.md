@@ -83,7 +83,7 @@ Rendimiento (`measure:store-brand`, mediana de 3 cargas sin nada en caché, 34 p
 
 El CLS bajó de 0,081 a 0,029. El salto ocurría al llegar la letra del sitio (344 KB, común a todas las plantillas), que partía los textos en otro número de líneas; ahora la tienda reserva esas líneas ([contrato, 13.4](catalog-contract.md#134-editor)). Recorriendo toda la página también da 0,029, y con foto de portada, aviso y textos largos, 0,005. `measure:store-brand` falla si pasa de 0,05. En producción se suma el tiempo de respuesta de Render y de las fotos reales.
 
-**Desde A-1a (24/12/2026, rama `a-1`, cinco migraciones de `20261226100000_businesses` a `20261226140000_business_actor_member`, sin aplicar en producción ni publicar):** los datos son de un negocio ([contrato, 13 a 15](business-contract.md#13-plan-de-migración), [runbook](despliegue-a-1a.md)). Nuevas:
+**Desde A-1a (24/12/2026, rama `a-1`, cinco migraciones de `20261226100000_businesses` a `20261226140000_business_actor_member`, aplicadas en producción por el dueño, publicada el 24/12/2026):** los datos son de un negocio ([contrato, 13 a 15](business-contract.md#13-plan-de-migración), [runbook](despliegue-a-1a.md)). Nuevas:
 
 - `test:a-1a-migration-postgres` (10 comprobaciones, unos 30 s): la [consulta previa](sql/verify-a-1a-preflight.sql) antes y después, conexión cortada a mitad y reintento, ninguna fila reescrita, 18 pantallas iguales, [vuelta atrás](sql/a-1a-vuelta.sql) y otra vez, ventas en curso y reglas de negocio y miembros.
 - `test:business-isolation-postgres` (6 comprobaciones): dos cuentas en **todas** las rutas de la API. Los casos están en `src/scripts/business-isolation-cases.ts`: **una ruta nueva sin su caso hace fallar la suite**.
