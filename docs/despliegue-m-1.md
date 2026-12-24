@@ -4,7 +4,7 @@ M-1 permite que cada tienda tenga su propia marca y añade la plantilla «Tecnol
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `m-1` | `20261225100000_store_brand` | **Aplicada en producción por el dueño** (23/12/2026) |
+| En `main` por avance rápido de `m-1`, autorizado por el dueño el 23/12/2026 | `20261225100000_store_brand` | **Aplicada en producción por el dueño** (23/12/2026) y publicada |
 
 ## Runbook
 
