@@ -7,6 +7,7 @@ import { lockAccountForMoney } from "../repositories/account-lock";
 import { notAnImport } from "../repositories/inventory-import.repository";
 import { batchApplySchema, batchChunkSchema, batchCreateSchema, inventoryEditSchema, inventoryPlanSchema, inventoryTermsSchema, inventoryValuesSchema } from "../schemas/inventory-batch.schema";
 import { buildInventoryPlan, canonical, inventoryHash, inventoryJson } from "./inventory-batch-plan";
+import { recordActivity } from "../repositories/business-activity";
 
 type Tx = Prisma.TransactionClient;
 const batchReceipt = z.object({ batchId: z.uuid(), operationId: z.uuid(), revision: z.number().int(), previewRevision: z.number().int(), planHash: z.string(), appliedAt: z.string(), rows: z.array(z.object({ rowId: z.uuid(), itemId: z.uuid(), action: z.string(), movementId: z.string().nullable(), delta: z.number().int(), stock: z.number().int() })) });
@@ -111,6 +112,7 @@ export function makeInventoryBatchService(database = prisma) {
         const movementsByItem = new Map(movements.map(movement => [movement.itemId, movement.id]));
         const results = valid.map(({ row, next }) => ({ rowId: row.rowId, itemId: row.itemId, action: row.action, delta: row.delta, movementId: movementsByItem.get(row.itemId) ?? null, stock: next.stock }));
         const receipt = { batchId: id, operationId: input.operationId, revision: batch.revision, previewRevision: batch.previewRevision, planHash: input.planHash, appliedAt: new Date().toISOString(), rows: results };
+        await recordActivity(tx, userId, "INVENTORY_BATCH_APPLIED", "INVENTORY_BATCH", id);
         return summary(await tx.inventoryBatch.update({ where: { id }, data: { status: "APPLIED", receipt: inventoryJson(receipt) } }));
       }, { timeout: 15000, maxWait: 2000 });
     } catch (error) {
@@ -119,7 +121,7 @@ export function makeInventoryBatchService(database = prisma) {
     }
   }
   async function cancel(userId: string, id: string) {
-    return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const batch = await batchLock(tx, userId, id); if (batch.status === "APPLIED") throw new Error("BATCH_TERMINAL"); return summary(await tx.inventoryBatch.update({ where: { id }, data: { status: "CANCELLED" } })); });
+    return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); const batch = await batchLock(tx, userId, id); if (batch.status === "APPLIED") throw new Error("BATCH_TERMINAL"); if (batch.status !== "CANCELLED") await recordActivity(tx, userId, "INVENTORY_BATCH_CANCELLED", "INVENTORY_BATCH", id); return summary(await tx.inventoryBatch.update({ where: { id }, data: { status: "CANCELLED" } })); });
   }
   async function get(userId: string, id: string) { return database.$transaction(async tx => { await lockInventoryOwner(tx, userId); return summary(await owned(tx, userId, id)); }); }
   async function rows(userId: string, id: string, page: number, filter: string) {
@@ -158,6 +160,7 @@ export async function editInventoryItem(userId: string, id: string, input: z.inf
     await tx.$queryRaw`SELECT id FROM inventory_items WHERE id=${id} AND "userId"=${userId} FOR UPDATE`;
     const item = await tx.inventoryItem.findFirst({ where: { id, userId } }); if (!item) throw new Error("NOT_FOUND");
     if (item.dataVersion !== input.expectedVersion) throw new Error("VERSION_CONFLICT");
+    await recordActivity(tx, userId, "VARIANT_UPDATED", "VARIANT", id);
     return pricedInventoryItemView(await tx.inventoryItem.update({ where: { id }, data: { name: input.name, sku: input.sku, minimumStock: input.minimumStock }, include: { commercialTerms: true } }));
   });
 }
@@ -168,6 +171,7 @@ export async function setInventoryTerms(userId: string, id: string, input: z.inf
     const item = await tx.inventoryItem.findFirst({ where: { id, userId }, include: { commercialTerms: true } }); if (!item) throw new Error("NOT_FOUND");
     if ((item.commercialTerms?.version ?? null) !== input.expectedVersion || input.unitSalePrice === undefined || input.referenceUnitCost === undefined) throw new Error("VERSION_CONFLICT");
     await tx.itemCommercialTerms.upsert({ where: { itemId: id }, create: { itemId: id, userId, unitSalePrice: BigInt(input.unitSalePrice), referenceUnitCost: input.referenceUnitCost === null ? null : BigInt(input.referenceUnitCost) }, update: { unitSalePrice: BigInt(input.unitSalePrice), referenceUnitCost: input.referenceUnitCost === null ? null : BigInt(input.referenceUnitCost) } });
+    await recordActivity(tx, userId, "VARIANT_PRICE_UPDATED", "VARIANT", id);
     return pricedInventoryItemView(await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { commercialTerms: true } }));
   });
 }

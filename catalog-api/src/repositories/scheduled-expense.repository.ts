@@ -54,8 +54,9 @@ async function generate(tx: Tx, ownerId: string, template: RecurringExpenseTempl
   let created = 0;
   if (plan.dates.length) {
     const category = await tx.expenseCategory.findFirst({ where: { id: template.categoryId, ownerId }, select: { name: true } });
+    // A-1c: the system generates them (its origin is templateId and occurrenceDate), not whoever opened the screen.
     const result = await tx.scheduledExpensePayment.createMany({ skipDuplicates: true, data: plan.dates.map(date => ({
-      ownerId, templateId: template.id, occurrenceDate: toDbDate(date), dueDate: toDbDate(date), plannedAmount: template.estimatedAmount, description: template.description,
+      actorId: null, ownerId, templateId: template.id, occurrenceDate: toDbDate(date), dueDate: toDbDate(date), plannedAmount: template.estimatedAmount, description: template.description,
       categoryId: template.categoryId, categoryNameSnapshot: category?.name ?? null, paymentMethod: template.paymentMethod, paymentMethodNote: template.paymentMethodNote, supplierName: template.supplierName,
     })) });
     created = result.count;

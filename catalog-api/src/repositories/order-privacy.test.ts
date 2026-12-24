@@ -28,6 +28,7 @@ function fixture(status: OrderStatus = "COMPLETED") {
   };
   const locks: string[] = [];
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const original = structuredClone(state);
       try { return await fn(database); } catch (error) { state = original; throw error; }

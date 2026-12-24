@@ -13,6 +13,7 @@ test("theme writes preserve omission, clear with null, and always scope updates 
   const calls: unknown[] = [];
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "businessProfile") return { findUnique: async () => null };
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(database);
     if (key === "$queryRaw") return async (sql: TemplateStringsArray) => {
       assert.match(sql.join(""), /"userId" = .*FOR UPDATE/s);
@@ -41,6 +42,7 @@ function themeDatabase(template = "FASHION", themePreset: string | null = null) 
   let writes = 0;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "businessProfile") return { findUnique: async () => null };
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const run = queue.then(() => work(database));
       queue = run.then(() => undefined, () => undefined);
@@ -157,6 +159,7 @@ test("layout updates preserve omission, clear with null and keep owner filtering
   const row: { layoutPreset: string | null; name: string } = { layoutPreset: null, name: "Local" };
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "businessProfile") return { findUnique: async () => null };
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(database);
     if (key === "$queryRaw") return async () => [{ template: "FASHION", themePreset: null, active: false }];
     if (key === "catalog") return { findFirst: async () => row, updateMany: async (args: { where: { id: string; userId: string }; data: { layoutPreset?: string | null; name?: string } }) => {

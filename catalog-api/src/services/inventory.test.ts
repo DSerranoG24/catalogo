@@ -41,6 +41,7 @@ test("F2c-2b: only an entry takes a cost, and a price only goes with it", () => 
 test("inventory creation replays by owned ID and rejects duplicate SKU only inside its owner", async () => {
   const rows: { id: string; userId: string; name: string; sku: string; minimumStock: number }[] = [];
   const db = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(db);
     if (key === "$queryRaw") return async (_sql: TemplateStringsArray, ...values: unknown[]) => [{ id: values[0] }];
     if (key === "$executeRaw") return async () => 1;
@@ -76,6 +77,7 @@ function fixture() {
   let movements: { id: string; itemId: string; key: string; type: string; quantity: number; reason: string; previousStock: number; resultingStock: number }[] = [];
   let allowed = true, failWrite = false, locked = false, active = false, closed = false, moneyLocked = false;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const before = { stock, movements: structuredClone(movements) }; active = true; locked = false; moneyLocked = false;
       try { return await work(database); } catch (error) { stock = before.stock; movements = before.movements; throw error; } finally { active = false; }

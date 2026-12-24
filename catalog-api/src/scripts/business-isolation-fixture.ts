@@ -5,6 +5,7 @@ import type { Server } from "node:http";
 import { createRequire } from "node:module";
 import { Prisma } from "@prisma/client";
 import { createMigratedSchema } from "./local-migrated-schema";
+import { r2Double } from "./local-r2-double";
 import { storageDouble } from "./local-storage-double";
 import { json, markedValues, op, privacyServices, seedPrivacyAccount } from "./privacy-fixture";
 
@@ -38,12 +39,14 @@ async function routesOf() {
 }
 
 export async function isolationFixture(schema: string) {
-  const storage = await storageDouble();
-  const { db, close } = await createMigratedSchema(schema).catch(error => { storage.server.close(); throw error; });
+  const storage = await storageDouble(), r2 = await r2Double();
+  const { db, close } = await createMigratedSchema(schema).catch(error => { storage.server.close(); r2.close(); throw error; });
+  // The private photos of Servicio técnico only live in R2.
+  Object.assign(process.env, r2.env);
   process.env.SUPABASE_URL = storage.url; process.env.SUPABASE_SECRET_KEY ||= "integration-test-key"; process.env.JWT_SECRET = "test-only-integration-secret-with-32-bytes-minimum";
   process.env.SERVICE_SECRET_KEYS = `k1:${Buffer.alloc(32, 7).toString("base64")}`;
   let api: Server | undefined, disconnect = async () => {};
-  const end = async () => { api?.closeAllConnections(); api?.close(); storage.server.close(); await disconnect(); await close(); };
+  const end = async () => { api?.closeAllConnections(); api?.close(); storage.server.close(); r2.close(); await disconnect(); await close(); };
   try {
   const { app, routes } = await routesOf();
   const { prisma } = await import("../config/prisma.js"); disconnect = () => prisma.$disconnect();
@@ -127,6 +130,6 @@ export async function isolationFixture(schema: string) {
   /** What deletes or hides comes last, so the rest still finds it. */
   const controlOrder = () => { const last = (route: string) => Number(/^DELETE|delete|archive|remove|anonymize|discard|cancel|convert/.test(route)); return [...withId].sort((x, y) => last(x) - last(y)).filter(route => CASES[route]!.control !== false); };
   const refused = (answer: { status: number }) => [400, 401, 403, 404].includes(answer.status) || answer.status >= 500;
-  return { db, services, generateToken, call, business, ask, withIds, input, routes, mine, withId, reads, rowsOf, idsOf, touching, secretsOf, guard, controlOrder, refused, requests: () => calls, end, CASES, OWN_ONLY, READS, REFERENCES };
+  return { db, services, png, generateToken, call, business, ask, withIds, input, routes, mine, withId, reads, rowsOf, idsOf, touching, secretsOf, guard, controlOrder, refused, requests: () => calls, end, CASES, OWN_ONLY, READS, REFERENCES };
   } catch (error) { await end(); throw error; }
 }

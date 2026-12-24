@@ -3,6 +3,7 @@ import { BUSINESS_FIELDS, datosDelNegocio } from "./business-profile.repository"
 import { quotationCatalogFieldsSchema } from "../schemas/catalog.schema";
 import { assertCatalogThemeCompatibility } from "../schemas/catalog-theme";
 import { assertStoreUpdate } from "../services/owner-store";
+import { recordActivity } from "./business-activity";
 
 export async function findCatalogsByUser(userId: string) {
   return prisma.catalog.findMany({
@@ -83,18 +84,21 @@ export async function updateCatalog(
         }
         if (data.active !== undefined || data.whatsappPhone !== undefined) assertStoreUpdate({ active: current.active, name: business.name, whatsappPhone: business.whatsappPhone }, patch);
       }
-      return tx.catalog.updateMany({
+      const updated = await tx.catalog.updateMany({
         where: { id, userId },
         data: { ...patch, ...quotationCatalogFieldsSchema.parse(patch) },
       });
+      await recordActivity(tx, userId, "STORE_UPDATED", "STORE", id);
+      return updated;
     });
   }
-  return database.catalog.updateMany({
-    where: {
-      id,
-      userId,
-    },
-    data: { ...data, ...quotationCatalogFieldsSchema.parse(data) },
+  return database.$transaction(async tx => {
+    const updated = await tx.catalog.updateMany({
+      where: { id, userId },
+      data: { ...data, ...quotationCatalogFieldsSchema.parse(data) },
+    });
+    if (updated.count) await recordActivity(tx, userId, "STORE_UPDATED", "STORE", id);
+    return updated;
   });
 }
 

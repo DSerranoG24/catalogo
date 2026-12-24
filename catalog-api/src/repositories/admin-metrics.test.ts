@@ -44,6 +44,7 @@ test("metrics rejects accidental personal fields, unsafe numeric counts and dupl
 test("metrics repository uses one snapshot, database clock, bounded statements, parameterized dates and aggregate-only SQL", async () => {
   let reads = 0;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: { isolationLevel: string; timeout: number; maxWait: number }) => {
       assert.deepEqual(options, { isolationLevel: "RepeatableRead", maxWait: 1000, timeout: 4000 }); return work(database);
     };
@@ -69,6 +70,7 @@ function transitionFixture() {
   const row: { status: OrderStatus; firstConfirmedAt: Date | null } = { status: "PENDING", firstConfirmedAt: null };
   const confirmedAt = new Date("2026-10-25T12:00:00Z"); let failStamp = false;
   const database = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => { const before = { ...row }; try { return await work(database); } catch (error) { Object.assign(row, before); throw error; } };
     if (key === "$queryRaw") return async () => [{ confirmedAt }];
     if (key === "order") return { updateMany: async (args: Prisma.OrderUpdateManyArgs) => {

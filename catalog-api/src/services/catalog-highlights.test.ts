@@ -23,6 +23,7 @@ function fixture(count = 0) {
   let queue = Promise.resolve(), locked = false;
   const database = new Proxy(prisma, { get(_target, key) {
     if (key === "businessProfile") return { findUnique: async () => null };
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const run = queue.then(async () => { locked = false; return work(database); });
       queue = run.then(() => undefined, () => undefined); return run;

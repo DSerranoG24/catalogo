@@ -1,17 +1,22 @@
 import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { isolationFixture } from "./business-isolation-fixture";
+import { UUID, isolationFixture } from "./business-isolation-fixture";
+import { workday } from "./business-member-workday";
 import { requestAccountClosure } from "../services/account-closure.service";
 
 /**
  * A-1b (docs/business-contract.md, 5.2, 7, 8, 9 and 10): the API tells the person from the business, in EVERY endpoint of the real application.
  * Two businesses full of data and four people: M works in both, D was deactivated in A, X is in neither, and each one has its own business.
- *   - M sees and changes in each business only what is of that business, chosen by X-Business-Id, and every row it writes carries its name;
+ *   - M sees and changes in each business only what is of that business, chosen by X-Business-Id, and every row it writes carries its name, in every column that says who (A-1c), and every write leaves a trace;
  *   - D and X get a 403 everywhere, never a 401, and their own business goes on;
  *   - who is deactivated while its request waits for the lock is refused, and closing an account leaves the other businesses in order.
  * Usage: '<postgresql://user@127.0.0.1:port/catalogo_test>' | node dist/scripts/verify-business-members-postgres.js. Never production.
  */
+/** Writes that change nothing that has an author: they only calculate, repeat what already is so, or are of the system. */
+const WITHOUT_TRACE = ["POST /customers/:id/reactivate", "POST /expenses/scheduled/sync", "POST /inventory/batches/:id/preview", "POST /inventory/compatibilities/own-model-check",
+  "POST /inventory/imports/:id/discard", "POST /inventory/imports/:id/review", "POST /orders/:orderId/customer-preview", "POST /supplier-returns/preview"];
+
 async function main() {
   const f = await isolationFixture("business_members"), { db, call, ask, withIds, input, mine, withId, reads, rowsOf, idsOf, touching, READS, REFERENCES, CASES } = f;
   let failed = 0;
@@ -67,17 +72,33 @@ async function main() {
       const columns = await db.$queryRaw<{ table: string; column: string }[]>`SELECT c.conrelid::regclass::text AS "table", a.attname AS "column" FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[2]
         WHERE c.contype = 'f' AND c.confrelid = 'business_members'::regclass AND c.connamespace = current_schema()::regnamespace`;
       const authors = [...columns.map(row => ({ table: row.table.replaceAll('"', "").split(".").pop()!, column: row.column })), { table: "inventory_movements", column: "actorUserId" }];
-      assert.ok(authors.length > 20, String(authors.length));
-      const before = new Map((await rowsOf()).filter(row => row.id).map(row => [`${row.table} ${row.id}`, JSON.parse(row.text)]));
-      for (const { route, url, body } of REFERENCES) { const answer = await call(inA, route, withIds(url ?? route.split(" ")[1]!, A.ids), body(input(A.ids, A.ids))); if (answer.status === 401 || answer.status === 403 || answer.status >= 500) wrong.push(`${route} ${answer.status} ${answer.text.slice(0, 160)}`); }
-      for (const route of f.controlOrder()) { const answer = await ask(inA, route, A.ids, A.ids); if (f.refused(answer)) wrong.push(`${route} ${answer.status} ${answer.text.slice(0, 160)}`); }
+      assert.equal(authors.length, 23 + 1 + 22 + 1, "the authors of before, the movements, the ones of A-1c and the activity");
+      const place = (row: { table: string; text: string; id?: string }) => { const value = JSON.parse(row.text); return `${row.table} ${row.id ?? value.operationId}`; };
+      const before = new Map((await rowsOf()).map(row => [place(row), JSON.parse(row.text)]));
+      // What M has signed, before and after each write: a write that changes nothing of it left no trace of who did it.
+      const trace = `SELECT md5(string_agg(h, ',' ORDER BY h)) AS h FROM (${authors.map(({ table, column }) => `SELECT md5('${table}.${column}' || t::text) AS h FROM "${table}" t WHERE "${column}" = $1`).join(" UNION ALL ")}) x`;
+      const signature = async () => (await db.$queryRawUnsafe<{ h: string }[]>(trace, M.id))[0]!.h, untraced = new Set<string>(), traced = new Set<string>();
+      const watched = async (route: string, send: () => ReturnType<typeof call>) => {
+        const was = await signature(), answer = await send(), name = route.replace(UUID, ":id");
+        if (answer.status < 300 && (!route.startsWith("GET ") || route.includes("export"))) (await signature() === was ? untraced : traced).add(name);
+        // Who did it is not in the answers yet (contract, 15): only where it already was, the history of an order and of the compatibilities.
+        if (/"actorId"/.test(answer.text) && !/\/service-orders|compatibility-events/.test(name)) wrong.push(`${name} answers actorId`);
+        return answer;
+      };
+      await workday(f, inA, A.ids, (who, route, url, body) => watched(route, () => call(who, route, url, body)));
+      for (const { route, url, body } of REFERENCES) { const answer = await watched(route, () => call(inA, route, withIds(url ?? route.split(" ")[1]!, A.ids), body(input(A.ids, A.ids)))); if (answer.status === 401 || answer.status === 403 || answer.status >= 500) wrong.push(`${route} ${answer.status} ${answer.text.slice(0, 160)}`); }
+      for (const route of f.controlOrder()) { const answer = await watched(route, () => ask(inA, route, A.ids, A.ids)); if (f.refused(answer)) wrong.push(`${route} ${answer.status} ${answer.text.slice(0, 160)}`); }
       const signed = new Map<string, number>();
       for (const row of await rowsOf()) for (const { column } of authors.filter(author => author.table === row.table)) {
-        const now = JSON.parse(row.text), was = before.get(`${row.table} ${row.id}`);
+        const now = JSON.parse(row.text), was = before.get(place(row));
+        // Empty only in what the system generates: the payments of a fixed expense.
+        if (column === "actorId" && now.actorId === null && !was && !(row.table === "scheduled_expense_payments" && now.occurrenceDate)) wrong.push(`${row.table}.${column} without an author`);
         if (now[column] == null || (was && was[column] === now[column] && (column !== "updatedById" || was.version === now.version))) continue;
         if (now[column] === M.id) signed.set(`${row.table}.${column}`, (signed.get(`${row.table}.${column}`) ?? 0) + 1); else wrong.push(`${row.table}.${column} signed by ${now[column] === A.owner ? "the owner" : now[column]}`);
       }
       observations.signed = Object.fromEntries([...signed].sort()); observations.authorColumnsNotWritten = authors.map(author => `${author.table}.${author.column}`).filter(name => !signed.has(name));
+      observations.writesTraced = traced.size; observations.withoutTrace = [...untraced].filter(name => !traced.has(name)).sort();
+      assert.deepEqual(observations.authorColumnsNotWritten, []); assert.deepEqual((observations.withoutTrace as string[]).filter(name => !WITHOUT_TRACE.includes(name)), []);
       return wrong;
     }));
 

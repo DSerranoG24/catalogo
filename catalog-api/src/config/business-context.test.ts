@@ -65,3 +65,12 @@ test("A-1b: in the code, the business only comes from inBusiness and a change is
   }
   assert.deepEqual(wrong, []);
 });
+
+test("A-1c: no read brings who wrote a row in the 22 tables where the database puts it, and only the lock of the business says who acts", async () => {
+  const { AUTHOR_OMITTED } = await import("./prisma.js");
+  assert.deepEqual(Object.keys(AUTHOR_OMITTED).sort(), ["compatibilityOperation", "customerCreditEntry", "customerOpeningDebt", "customerReceipt", "expense", "expenseEvent", "expenseOperation", "inventoryBatch", "orderCustomerOperation",
+    "purchaseOperation", "receivableDueDateChange", "recurringExpenseTemplate", "sale", "saleMoneyOperation", "saleOperation", "salePaymentEntry", "saleReturn", "scheduledExpensePayment", "storeOperation", "supplierCreditEntry", "supplierOpeningDebt", "supplierPayment"]);
+  const root = path.resolve(__dirname, ".."), sets = readdirSync(root, { recursive: true }).map(name => String(name).replaceAll("\\", "/"))
+    .filter(name => name.endsWith(".ts") && !/\.test\.ts$|^scripts\//.test(name) && /set_config\('app\.actor_id'/.test(readFileSync(path.join(root, name), "utf8")));
+  assert.deepEqual(sets, ["repositories/account-lock.ts"]);
+});

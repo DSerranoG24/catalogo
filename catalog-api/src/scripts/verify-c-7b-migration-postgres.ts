@@ -106,7 +106,7 @@ async function main() {
 
   /** The other receipts and the events, as text: they must not change. */
   const others = async () => JSON.stringify(json([
-    await db.$queryRawUnsafe(`SELECT * FROM compatibility_operations WHERE "resourceKind" <> ALL($1::text[]) ORDER BY "operationId"`, STORE_KINDS),
+    await db.$queryRawUnsafe(`SELECT to_jsonb(t) - 'actorId' AS row FROM compatibility_operations t WHERE "resourceKind" <> ALL($1::text[]) ORDER BY "operationId"`, STORE_KINDS),
     await db.$queryRawUnsafe(`SELECT * FROM compatibility_events ORDER BY id`),
   ]));
   const before = await others();

@@ -221,13 +221,16 @@ async function main() {
       (SELECT COUNT(*) FROM inventory_batch_chunk_receipts r JOIN inventory_batches b ON b.id = r."batchId" WHERE b."userId" = ${owner}) AS batch_chunks,
       (SELECT COUNT(*) FROM inventory_workbook_saves WHERE "userId" = ${owner}) AS workbook_saves,
       (SELECT COUNT(*) FROM inventory_workbooks WHERE "userId" = ${owner}) AS workbooks,
-      (SELECT COUNT(*) FROM purchase_operations WHERE "ownerId" = ${owner}) AS purchase_operations`)[0]);
+      (SELECT COUNT(*) FROM purchase_operations WHERE "ownerId" = ${owner}) AS purchase_operations,
+      (SELECT COUNT(*) FROM business_activity WHERE "businessId" = ${owner}) AS activity`)[0]);
     const zero = { sale_operations: "0", money: "0", expense_operations: "0", expense_events: "0", compatibility_operations: "0", compatibility_events: "0",
-      order_customer: "0", store: "0", batch_chunks: "0", workbook_saves: "0", workbooks: "0", purchase_operations: "0" };
+      order_customer: "0", store: "0", batch_chunks: "0", workbook_saves: "0", workbooks: "0", purchase_operations: "0", activity: "0" };
     const figuresBefore = await figures();
     const preflightFiguresBefore = (await preflight())[4];
     const totalsBefore = { A: await totals(A.owner), P: await totals(P.owner), C: await totals(C.owner) };
     const cValuesBefore = await findValues(db, values("C"));
+    // Who did what in the business (A-1c): the seed writes through the services, so A already has some; one more for each makes it certain.
+    for (const { owner } of [A, P, C]) await db.businessActivity.create({ data: { businessId: owner, actorId: owner, action: "CUSTOMER_UPDATED", entityKind: "CUSTOMER", entityId: randomUUID(), operationId: randomUUID() } });
     const receiptsBeforeA = await receipts(A.owner);
 
     await check("Closure, before: the accounts really carry receipts and personal data everywhere (the search has teeth)", async () => {

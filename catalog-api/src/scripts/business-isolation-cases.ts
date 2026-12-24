@@ -196,7 +196,7 @@ export const CASES: Record<string, Case> = {
   "PUT /service-orders/:id/unlock": { url: "/service-orders/{openOrder}/unlock", body: o({ ...v, unlock: { kind: "PIN", value: "1234" } }) },
   "POST /service-orders/:id/unlock/delete": { url: "/service-orders/{openOrder}/unlock/delete", body: o(v) },
   "POST /service-orders/:id/unlock/view": { url: "/service-orders/{openOrder}/unlock/view", body: () => ({}) },
-  "POST /service-orders/:id/photos": { url: "/service-orders/{openOrder}/photos", photo: "keys", control: false /* private photos go to R2, which this suite does not simulate */ },
+  "POST /service-orders/:id/photos": { url: "/service-orders/{openOrder}/photos", photo: "keys" },
   "POST /service-orders/:id/photos/:photoId/delete": { url: "/service-orders/{photoOrder}/photos/{servicePhoto}/delete", body: k() },
 };
 

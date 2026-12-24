@@ -48,6 +48,7 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
   remove("expense_events", "id", `"ownerId" = $1`),
   remove("expense_operations", `"ownerId", "operationId"`, `"ownerId" = $1 AND NOT EXISTS (SELECT 1 FROM expense_events e WHERE e."ownerId" = expense_operations."ownerId" AND e."operationId" = expense_operations."operationId")`),
   remove("sale_money_operations", `"ownerId", "operationId"`, `"ownerId" = $1`),
+  remove("business_activity", "id", `"businessId" = $1`),
   remove("purchase_operations", `"ownerId", "operationId"`, `"ownerId" = $1`),
   remove("SaleOperation", "id", `"userId" = $1`),
   remove("order_customer_operations", `"ownerId", "operationId"`, `"ownerId" = $1`),

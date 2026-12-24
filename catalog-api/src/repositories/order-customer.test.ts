@@ -94,7 +94,7 @@ function fixture() {
         if (failLedger) throw new Error("TEST_LEDGER_FAILURE");
         const data = args.data; assert.ok(data.ownerId && data.orderId && data.customerId);
         assert.ok(!operations.some(op => op.ownerId === data.ownerId && op.operationId === data.operationId));
-        const op: OrderCustomerOperation = { ownerId: data.ownerId, operationId: data.operationId, orderId: data.orderId, customerId: data.customerId, associatedSaleId: data.associatedSaleId ?? null, requestHash: data.requestHash, createdAt: new Date() };
+        const op: OrderCustomerOperation = { ownerId: data.ownerId, operationId: data.operationId, orderId: data.orderId, customerId: data.customerId, associatedSaleId: data.associatedSaleId ?? null, requestHash: data.requestHash, createdAt: new Date(), actorId: null };
         operations.push(op); writes++; return structuredClone(op);
       },
     };

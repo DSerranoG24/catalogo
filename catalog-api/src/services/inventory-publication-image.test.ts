@@ -6,6 +6,7 @@ function fakeDatabase(options: { failCreate?: boolean; missingItem?: boolean; ph
   const calls: string[] = [];
   const tx = {
     $queryRaw: async () => [{ id: "owner" }],
+    businessActivity: { createMany: async () => ({ count: 1 }) },
     inventoryItem: { findFirst: async () => options.missingItem ? null : ({ id: "item" }) },
     inventoryItemImage: {
       updateMany: async () => ({ count: 0 }),
@@ -49,7 +50,7 @@ for (const [name, row, shared, storageFails, expected] of [
   ["never touches a file outside the owner's folder", "other/inventory/item/a.png", 0, false, ["delete"]],
 ] as const) test(`deleting an inventory image ${name}`, async () => {
   const events: string[] = [];
-  const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryItemImage: {
+  const tx = { $queryRaw: async () => [{ id: "owner" }], businessActivity: { createMany: async () => ({ count: 1 }) }, inventoryItemImage: {
     findFirst: async () => ({ id: "image", inventoryItemId: "item" }), count: async () => shared,
     delete: async () => { events.push("delete"); return { id: "image", storagePath: row }; } },
     // I-8a: a general photo with the same file counts too (tested with a variant photo here: shared already counts both).
@@ -71,7 +72,7 @@ test("inventory image upload compensates Storage when Prisma fails", async () =>
 
 test("I-8a: deleting a variant photo keeps its file when the general gallery uses it", async () => {
   const events: string[] = [];
-  const tx = { $queryRaw: async () => [{ id: "owner" }], inventoryItemImage: {
+  const tx = { $queryRaw: async () => [{ id: "owner" }], businessActivity: { createMany: async () => ({ count: 1 }) }, inventoryItemImage: {
     findFirst: async () => ({ id: "image", inventoryItemId: "item" }), count: async () => 0,
     delete: async () => { events.push("delete"); return { id: "image", storagePath: "owner/inventory/item/a.png" }; } },
     inventoryProductImage: { count: async () => 1 } };

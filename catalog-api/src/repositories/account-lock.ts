@@ -25,9 +25,12 @@ export async function lockAccountForMoney(tx: Prisma.TransactionClient, ownerId:
 /**
  * Step 2 alone: the open business and the active membership of the person of the session, FOR SHARE. Closure and a deactivation update those rows; a stale
  * request waits for them and is refused. Both rows are locked, so that a request that waited sees the membership as it was left.
+ *
+ * A-1c: here the transaction also says who acts (app.actor_id, only until it ends), and every row it writes in the tables with "actorId" takes it
+ * by default (docs/business-contract.md, 8). Every write of those tables passes by here first: none has to remember the author.
  */
 export async function lockInventoryOwner(tx: Prisma.TransactionClient, userId: string) {
-  const open = await tx.$queryRaw<{ id: string }[]>`SELECT b.id FROM businesses b JOIN business_members m ON m."businessId" = b.id AND m."userId" = ${authorIn(userId)} AND m.status = 'ACTIVE'
+  const open = await tx.$queryRaw<{ id: string }[]>`SELECT b.id, set_config('app.actor_id', m."userId", true) FROM businesses b JOIN business_members m ON m."businessId" = b.id AND m."userId" = ${authorIn(userId)} AND m.status = 'ACTIVE'
     WHERE b.id = ${userId} AND b."closedAt" IS NULL FOR SHARE OF b, m`;
   if (!open.length) throw closedBusinessError(userId);
 }

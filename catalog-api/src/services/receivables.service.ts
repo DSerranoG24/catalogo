@@ -5,6 +5,7 @@ import { readRetryFor } from "../config/database-recovery";
 import { lockAccountForMoney, lockInventoryOwner, requireOpenBusiness } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { refText, type ReceiptRef } from "./receipt-ref";
+import { recordActivity } from "../repositories/business-activity";
 import type { applyCreditSchema, dueDateChangeSchema, openingDebtSchema, openingDebtVoidSchema, paymentTermsSchema, receiptSchema, receiptVoidSchema,
   receivablesListSchema, receivableSettingsSchema } from "../schemas/receivables.schema";
 import { attachPayments, customerCredit, customerCreditAvailable, customerCreditBalance, ledgerWriter, netPaid, PaymentError, reversedIds, reverseEntry, settleSale, withMoneyReceipt, plainMoneyReceipt, type MoneyReceiptCodec,
@@ -486,6 +487,7 @@ export function makeReceivablesService(database = prisma) {
         const saved = row
           ? await tx.receivableSettings.update({ where: { ownerId }, data: { defaultTermDays: input.defaultTermDays, version: { increment: 1 } } })
           : await tx.receivableSettings.create({ data: { ownerId, defaultTermDays: input.defaultTermDays } });
+        await recordActivity(tx, ownerId, "RECEIVABLE_SETTINGS_UPDATED", "RECEIVABLE_SETTINGS");
         return { defaultTermDays: saved.defaultTermDays, version: saved.version, updatedAt: saved.updatedAt };
       });
     },

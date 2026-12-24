@@ -4,6 +4,7 @@ import { bannerFieldsSchema, createBannerSchema, type BannerInput } from "../sch
 import type { Prisma } from "@prisma/client";
 import { storeFilterWhere } from "../services/store-eligibility";
 import { NOT_A_PART } from "../services/spare-parts";
+import { recordActivity } from "./business-activity";
 
 /** C-6: the target is a reference or a category of the owner's inventory. A hidden one can be chosen: the store leaves the banner out until it is shown. */
 async function validateTarget(tx: Prisma.TransactionClient, userId: string, data: BannerInput) {
@@ -46,6 +47,7 @@ export async function saveBanner(catalogId: string, userId: string, id: string |
     const banner = current
       ? await tx.catalogBanner.update({ where: { id: current.id }, data: write })
       : await tx.catalogBanner.create({ data: { ...write, catalogId } });
+    await recordActivity(tx, userId, current ? "BANNER_UPDATED" : "BANNER_CREATED", "BANNER", banner.id);
     return { banner, previousPath: current?.imagePath ?? null };
   });
 }
@@ -56,6 +58,7 @@ export async function removeBanner(catalogId: string, userId: string, id: string
     const banner = await tx.catalogBanner.findFirst({ where: { id, catalogId, catalog: { userId } } });
     if (!banner) throw new Error("BANNER_NOT_FOUND");
     await tx.catalogBanner.delete({ where: { id: banner.id } });
+    await recordActivity(tx, userId, "BANNER_DELETED", "BANNER", banner.id);
     return banner.imagePath;
   });
 }
@@ -66,6 +69,7 @@ export async function reorderBanners(catalogId: string, userId: string, ids: str
     const banners = await tx.catalogBanner.findMany({ where: { catalogId }, select: { id: true } });
     if (new Set(ids).size !== ids.length || banners.length !== ids.length || banners.some(banner => !ids.includes(banner.id))) throw new Error("BANNER_ORDER_INVALID");
     for (const [position, id] of ids.entries()) await tx.catalogBanner.update({ where: { id }, data: { position } });
+    await recordActivity(tx, userId, "BANNERS_REORDERED", "STORE", catalogId);
     return { count: ids.length };
   });
 }

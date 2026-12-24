@@ -5,6 +5,7 @@ import { deletedOrderKeyHash } from "./order-privacy.repository";
 import { bogotaToday } from "../services/expense-dates";
 import { storeUpdated, variantOrder } from "../services/public-store";
 import { readVariantCart } from "./public-store.repository";
+import { recordActivity } from "./business-activity";
 
 type CatalogLine = { productId: string; quantity: number };
 type VariantLine = { inventoryItemId: string; quantity: number; unitPrice: string };
@@ -146,6 +147,7 @@ export async function changeOrderStatus(
       if (!clock) throw new Error("ORDER_CONFIRMATION_CLOCK_UNAVAILABLE");
       await tx.order.updateMany({ where: { id, catalog: { userId }, firstConfirmedAt: null }, data: { firstConfirmedAt: clock.confirmedAt } });
     }
+    if (result.count === 1) await recordActivity(tx, userId, `ORDER_${status}`, "ORDER", id);
     return result;
   });
 }

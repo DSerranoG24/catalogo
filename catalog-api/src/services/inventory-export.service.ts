@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma";
 import { NOT_A_PART } from "./spare-parts";
 import { inventoryItemView, lockInventoryOwner } from "../repositories/inventory.repository";
+import { recordActivity } from "../repositories/business-activity";
 
 export const INVENTORY_HEADERS = ["Formato", "ID", "SKU", "Nombre", "PrecioVentaCOP", "CostoRefCOP", "AccionCosto", "ExistenciaMinima", "ExistenciaActual", "ExistenciaObjetivo", "MotivoAjuste", "VersionProducto", "VersionExistencia", "VersionFicha"];
 const textColumns = new Set([1, 2, 3, 10]);
@@ -47,6 +48,7 @@ export async function exportInventory(userId: string, q: string, limit: number, 
     const term = q.replace(/[\\%_]/g, "\\$&");
     const items = template ? [] : await tx.inventoryItem.findMany({ where: { userId, archivedAt: null, product: { is: NOT_A_PART }, OR: [{ name: { contains: term, mode: "insensitive" } }, { sku: { contains: term, mode: "insensitive" } }] }, include: { commercialTerms: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     if (items.length > limit && !segment) throw new Error("EXPORT_LIMIT");
+    if (!template) await recordActivity(tx, userId, "INVENTORY_EXPORTED", "INVENTORY");
     return { items: items.slice(0, limit).map(inventoryItemView), nextCursor: items.length > limit ? items[limit - 1]?.id : undefined, capturedAt: new Date().toISOString() };
   }, { isolationLevel: "RepeatableRead", timeout: 15000 });
   const rows = capture.items.map(item => ["INV1", item.id, item.sku, item.name, item.commercialTerms?.unitSalePrice ?? "", item.commercialTerms?.referenceUnitCost ?? "", "", String(item.minimumStock), String(item.stock), "", "", String(item.dataVersion), String(item.stockVersion), item.commercialTerms ? String(item.commercialTerms.version) : ""]);

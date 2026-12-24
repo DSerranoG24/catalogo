@@ -11,6 +11,7 @@ import { lockAccountForMoney, lockInventoryOwner } from "./account-lock";
 import { keepDraftsOnCostChange, lockDraftSales } from "../services/draft-cost";
 import { entryAverage, type EntryAverage } from "../services/purchases";
 import { authorIn } from "../config/business-context";
+import { recordActivity } from "./business-activity";
 
 // Kept here for its existing importers; the implementation lives with the account lock order.
 export { lockInventoryOwner };
@@ -132,7 +133,9 @@ export async function createInventory(userId: string, input: z.infer<typeof inve
         if (!sameInventoryItem(existing, input)) throw new Error("KEY_CONFLICT");
         return existing;
       }
-      return tx.inventoryItem.create({ data: { ...input, userId } });
+      const created = await tx.inventoryItem.create({ data: { ...input, userId } });
+      await recordActivity(tx, userId, "VARIANT_CREATED", "VARIANT", created.id);
+      return created;
     });
   } catch (error) {
     // A concurrent identical insert may win after the initial read. Recover only an owned match.

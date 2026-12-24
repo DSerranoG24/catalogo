@@ -48,6 +48,7 @@ function fixture() {
     return true;
   }
   const db = new Proxy(prisma, { get(_target, key) {
+    if (key === "businessActivity") return { createMany: async () => ({ count: 1 }) };
     if (key === "$transaction") return async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       const before = structuredClone(rows);
       try { return await fn(db); } catch (error) { rows = before; throw error; }

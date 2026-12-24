@@ -80,6 +80,7 @@
     "test:entry-cost-postgres": "node dist/scripts/verify-entry-cost-postgres.js",
     "test:business-isolation-postgres": "node dist/scripts/verify-business-isolation-postgres.js",
     "test:business-members-postgres": "node dist/scripts/verify-business-members-postgres.js",
+    "test:a-1c-migration-postgres": "node dist/scripts/verify-a-1c-migration-postgres.js",
     "test:a-1a-migration-postgres": "node dist/scripts/verify-a-1a-migration-postgres.js",
     "test:backup-postgres": "node dist/scripts/verify-backup-postgres.js",
     "test:connection-recovery-postgres": "node dist/scripts/verify-connection-recovery-postgres.js",

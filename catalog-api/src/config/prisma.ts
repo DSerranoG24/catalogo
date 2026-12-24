@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { makeRenewableClient } from "./database-recovery";
 
 /**
@@ -7,7 +7,14 @@ import { makeRenewableClient } from "./database-recovery";
  */
 export const TRANSACTION_DEFAULTS = { maxWait: 5000, timeout: 10000 } as const;
 
-const create = () => makeRenewableClient(() => new PrismaClient({ transactionOptions: TRANSACTION_DEFAULTS }));
+/**
+ * A-1c: los modelos cuyo `actorId` lo pone la base (quién escribió la fila). Ninguna lectura lo trae sin pedirlo: varias respuestas y recibos
+ * llevan la fila entera, y el autor no debe salir en ellos. Quien lo necesite lo pide con `select` u `omit: { actorId: false }`.
+ */
+export const AUTHOR_OMITTED = Object.fromEntries(Prisma.dmmf.datamodel.models.filter(model => model.fields.some(field => field.name === "actorId" && !field.isRequired))
+  .map(model => [model.name[0]!.toLowerCase() + model.name.slice(1), { actorId: true }]));
+
+const create = () => makeRenewableClient(() => new PrismaClient({ transactionOptions: TRANSACTION_DEFAULTS, omit: AUTHOR_OMITTED }) as PrismaClient);
 
 const globalForPrisma = globalThis as unknown as {
   database: ReturnType<typeof create> | undefined;

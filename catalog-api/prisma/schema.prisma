@@ -123,6 +123,7 @@ model Business {
   purchases Purchase[] @relation("PurchaseOwner")
   purchaseOperations PurchaseOperation[]
   supplierReturns SupplierReturn[] @relation("SupplierReturnOwner")
+  activity BusinessActivity[]
 
   @@map("businesses")
 }
@@ -165,10 +166,53 @@ model BusinessMember {
   purchasesRegistered Purchase[] @relation("PurchaseActor")
   supplierReturnsRegistered SupplierReturn[] @relation("SupplierReturnActor")
   itemsArchived InventoryItem[] @relation("InventoryItemArchivedBy")
+  storeOperationActor StoreOperation[] @relation("StoreOperationActor")
+  saleActor Sale[] @relation("SaleActor")
+  saleOperationActor SaleOperation[] @relation("SaleOperationActor")
+  saleReturnActor SaleReturn[] @relation("SaleReturnActor")
+  inventoryBatchActor InventoryBatch[] @relation("InventoryBatchActor")
+  orderCustomerOperationActor OrderCustomerOperation[] @relation("OrderCustomerOperationActor")
+  compatibilityOperationActor CompatibilityOperation[] @relation("CompatibilityOperationActor")
+  recurringExpenseTemplateActor RecurringExpenseTemplate[] @relation("RecurringExpenseTemplateActor")
+  expenseActor Expense[] @relation("ExpenseActor")
+  expenseOperationActor ExpenseOperation[] @relation("ExpenseOperationActor")
+  expenseEventActor ExpenseEvent[] @relation("ExpenseEventActor")
+  scheduledExpensePaymentActor ScheduledExpensePayment[] @relation("ScheduledExpensePaymentActor")
+  salePaymentEntryActor SalePaymentEntry[] @relation("SalePaymentEntryActor")
+  customerCreditEntryActor CustomerCreditEntry[] @relation("CustomerCreditEntryActor")
+  saleMoneyOperationActor SaleMoneyOperation[] @relation("SaleMoneyOperationActor")
+  customerOpeningDebtActor CustomerOpeningDebt[] @relation("CustomerOpeningDebtActor")
+  customerReceiptActor CustomerReceipt[] @relation("CustomerReceiptActor")
+  receivableDueDateChangeActor ReceivableDueDateChange[] @relation("ReceivableDueDateChangeActor")
+  supplierOpeningDebtActor SupplierOpeningDebt[] @relation("SupplierOpeningDebtActor")
+  supplierPaymentActor SupplierPayment[] @relation("SupplierPaymentActor")
+  purchaseOperationActor PurchaseOperation[] @relation("PurchaseOperationActor")
+  supplierCreditEntryActor SupplierCreditEntry[] @relation("SupplierCreditEntryActor")
+  activity BusinessActivity[] @relation("BusinessActivityActor")
 
   @@unique([businessId, userId])
   @@index([userId, status])
   @@map("business_members")
+}
+
+/// A-1c (contract, 3.6 and 8): what leaves no other trace. Only ids and fixed names of actions, never a name, an amount nor a text (CHECK
+/// business_activity_valid). Immutable; only the clean-up of a closed business deletes it (trigger business_activity_guard).
+model BusinessActivity {
+  id          String   @id @default(dbgenerated("(gen_random_uuid())::text"))
+  businessId  String
+  actorId     String
+  action      String   @db.VarChar(60)
+  entityKind  String   @db.VarChar(40)
+  entityId    String?  @db.VarChar(64)
+  operationId String?  @db.VarChar(64)
+  occurredAt  DateTime @default(now())
+
+  business Business       @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor    BusinessMember @relation("BusinessActivityActor", fields: [businessId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "business_activity_actorId_fkey")
+
+  @@index([businessId, occurredAt(sort: Desc), id])
+  @@index([businessId, actorId, occurredAt(sort: Desc)])
+  @@map("business_activity")
 }
 
 enum BusinessRole {
@@ -446,6 +490,10 @@ model StoreOperation {
   result      Json
   createdAt   DateTime @default(now())
   owner       Business     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("StoreOperationActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "store_operations_actorId_fkey")
+
 
   @@id([ownerId, operationId])
   @@map("store_operations")
@@ -739,6 +787,9 @@ model Sale {
   lineUnits SaleLineUnit[]
   warranties SaleLineWarranty[]
   warrantyClaims WarrantyClaim[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SaleActor", fields: [userId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "Sale_actorId_fkey")
   @@unique([id, userId])
   @@index([userId, createdAt, id])
   @@index([userId, status, createdAt])
@@ -805,6 +856,9 @@ model SaleOperation {
   completedAt DateTime?
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
   user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SaleOperationActor", fields: [userId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "SaleOperation_actorId_fkey")
   @@unique([userId, requestId])
   @@index([saleId, createdAt])
 }
@@ -820,6 +874,9 @@ model SaleReturn {
   user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   lines SaleReturnLine[]
   units SaleLineUnit[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SaleReturnActor", fields: [userId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "SaleReturn_actorId_fkey")
   @@index([userId, saleId])
 }
 
@@ -882,6 +939,10 @@ model InventoryBatch {
   user Business @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   rows InventoryBatchRow[]
   chunks InventoryBatchChunkReceipt[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("InventoryBatchActor", fields: [userId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "inventory_batches_actorId_fkey")
+
 
   @@index([userId, createdAt, id])
   @@map("inventory_batches")
@@ -1053,6 +1114,10 @@ model OrderCustomerOperation {
   owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   customer Customer @relation(fields: [customerId, ownerId], references: [id, ownerId], onDelete: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("OrderCustomerOperationActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "order_customer_operations_actorId_fkey")
+
 
   @@id([ownerId, operationId])
   @@index([orderId])
@@ -1271,6 +1336,9 @@ model CompatibilityOperation {
   createdAt DateTime @default(now())
   owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   events CompatibilityEvent[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("CompatibilityOperationActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "compatibility_operations_actorId_fkey")
   @@id([ownerId, operationId])
   @@map("compatibility_operations")
 }
@@ -1379,6 +1447,10 @@ model RecurringExpenseTemplate {
   category          ExpenseCategory        @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   expenses          Expense[]
   scheduledPayments ScheduledExpensePayment[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("RecurringExpenseTemplateActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "recurring_expense_templates_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@index([ownerId, status])
@@ -1422,6 +1494,10 @@ model Expense {
   scheduledPaymentId   String?
   scheduledPayment     ScheduledExpensePayment?  @relation("ExpenseScheduledPayment", fields: [scheduledPaymentId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   paidScheduledPayments ScheduledExpensePayment[] @relation("ScheduledPaymentPaidExpense")
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("ExpenseActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "expenses_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([templateId, occurrenceDate])
@@ -1445,6 +1521,10 @@ model ExpenseOperation {
   createdAt        DateTime       @default(now())
   owner            Business           @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   events           ExpenseEvent[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("ExpenseOperationActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "expense_operations_actorId_fkey")
+
 
   @@id([ownerId, operationId])
   @@unique([ownerId, requestId])
@@ -1463,6 +1543,10 @@ model ExpenseEvent {
   occurredAt  DateTime          @default(now())
   owner       Business              @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   operation   ExpenseOperation? @relation(fields: [ownerId, operationId], references: [ownerId, operationId], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("ExpenseEventActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "expense_events_actorId_fkey")
+
 
   @@index([ownerId, entityKind, entityId, occurredAt, id])
   @@map("expense_events")
@@ -1505,6 +1589,10 @@ model ScheduledExpensePayment {
   category            ExpenseCategory           @relation(fields: [categoryId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   paidExpense         Expense?                  @relation("ScheduledPaymentPaidExpense", fields: [paidExpenseId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   expenses            Expense[]                 @relation("ExpenseScheduledPayment")
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("ScheduledExpensePaymentActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "scheduled_expense_payments_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@index([ownerId, status, dueDate])
@@ -1579,6 +1667,10 @@ model SalePaymentEntry {
   reversedBy      SalePaymentEntry[]   @relation("SalePaymentReversal")
   reversesOnDebt  SalePaymentEntry?    @relation("OpeningDebtPaymentReversal", fields: [reversesEntryId, openingDebtId], references: [id, openingDebtId], onDelete: Restrict, onUpdate: Restrict)
   reversedOnDebt  SalePaymentEntry[]   @relation("OpeningDebtPaymentReversal")
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SalePaymentEntryActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "sale_payment_entries_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([id, saleId])
@@ -1620,6 +1712,10 @@ model CustomerCreditEntry {
   reverses        CustomerCreditEntry?    @relation("CustomerCreditReversal", fields: [reversesEntryId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
   reversedBy      CustomerCreditEntry[]   @relation("CustomerCreditReversal")
   saleEntries     SalePaymentEntry[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("CustomerCreditEntryActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "customer_credit_entries_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([id, customerId])
@@ -1642,6 +1738,10 @@ model SaleMoneyOperation {
   responseSnapshot Json
   createdAt        DateTime @default(now())
   owner            Business     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SaleMoneyOperationActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "sale_money_operations_actorId_fkey")
+
 
   @@id([ownerId, operationId])
   @@unique([ownerId, requestId])
@@ -1690,6 +1790,10 @@ model CustomerOpeningDebt {
   creditEntries  CustomerCreditEntry[]
   receipts       CustomerReceipt[]
   dueDateChanges ReceivableDueDateChange[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("CustomerOpeningDebtActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "customer_opening_debts_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([id, customerId])
@@ -1721,6 +1825,10 @@ model CustomerReceipt {
   targetSale          Sale?                @relation(fields: [targetSaleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   targetOpeningDebt   CustomerOpeningDebt? @relation(fields: [targetOpeningDebtId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
   allocations         SalePaymentEntry[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("CustomerReceiptActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "customer_receipts_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([ownerId, operationId])
@@ -1742,6 +1850,10 @@ model ReceivableDueDateChange {
   owner           Business                 @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sale            Sale?                @relation(fields: [saleId, ownerId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   openingDebt     CustomerOpeningDebt? @relation(fields: [openingDebtId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("ReceivableDueDateChangeActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "receivable_due_date_changes_actorId_fkey")
+
 
   @@unique([ownerId, operationId])
   @@index([ownerId, saleId, createdAt])
@@ -2321,6 +2433,10 @@ model SupplierOpeningDebt {
   supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   targetedBy SupplierPayment[]
   allocations SupplierPaymentAllocation[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SupplierOpeningDebtActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "supplier_opening_debts_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([id, ownerId, supplierId])
@@ -2360,6 +2476,10 @@ model SupplierPayment {
   reverses SupplierPayment? @relation("SupplierPaymentReversal", fields: [reversesPaymentId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
   reversedBy SupplierPayment[] @relation("SupplierPaymentReversal")
   allocations SupplierPaymentAllocation[]
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SupplierPaymentActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "supplier_payments_actorId_fkey")
+
 
   @@unique([id, ownerId])
   @@unique([id, ownerId, supplierId])
@@ -2401,6 +2521,10 @@ model PurchaseOperation {
   responseSnapshot Json
   createdAt DateTime @default(now())
   owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("PurchaseOperationActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "purchase_operations_actorId_fkey")
+
 
   @@id([ownerId, operationId])
   @@unique([ownerId, requestId])
@@ -2537,6 +2661,10 @@ model SupplierCreditEntry {
   supplier Supplier @relation(fields: [supplierId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
   supplierReturn SupplierReturn? @relation(fields: [returnId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
   payment SupplierPayment? @relation(fields: [paymentId, ownerId, supplierId], references: [id, ownerId, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  /// A-1c: who wrote it, from the transaction (app.actor_id). Null: before A-1c, or the system. Omitted from every read (config/prisma.ts).
+  actorId String? @default(dbgenerated("app_actor_id()"))
+  actor BusinessMember? @relation("SupplierCreditEntryActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "supplier_credit_entries_actorId_fkey")
+
 
   @@unique([returnId, kind])
   @@index([ownerId, supplierId, createdAt])

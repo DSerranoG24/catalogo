@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import type { CreateCustomerInput, UpdateCustomerInput, CustomerListQuery } from "../schemas/customer.schema";
 import { lockInventoryOwner } from "./account-lock";
+import { recordActivity } from "./business-activity";
 
 export const CUSTOMER_PAGE_SIZE = 25;
 export function customerListWhere(ownerId: string, query: CustomerListQuery): Prisma.CustomerWhereInput {
@@ -44,6 +45,7 @@ export function makeCustomerRepository(database = prisma) {
           ownerId, fullName: input.fullName, phone: input.phone,
           email: input.email, address: input.address, notes: input.notes,
         } });
+        await recordActivity(tx, ownerId, "CUSTOMER_CREATED", "CUSTOMER", customer.id);
         return { customer: presentCustomer(customer), duplicatePhone };
       });
     },
@@ -71,6 +73,7 @@ export function makeCustomerRepository(database = prisma) {
           fullName: input.fullName, phone: input.phone, email: input.email, address: input.address, notes: input.notes, creditLimit: input.creditLimit,
         } });
         if (!updated.count) throw new Error("CUSTOMER_NOT_FOUND");
+        await recordActivity(tx, ownerId, "CUSTOMER_UPDATED", "CUSTOMER", id);
         const customer = await tx.customer.findFirstOrThrow({ where: { id, ownerId } });
         return { customer: presentCustomer(customer), duplicatePhone };
       });
@@ -80,12 +83,13 @@ export function makeCustomerRepository(database = prisma) {
         await lockInventoryOwner(tx, ownerId);
         // Repeated archive/reactivate calls keep the original state timestamp. S-3: an anonymized customer stays archived.
         if ((await tx.customer.findFirst({ where: { id, ownerId }, select: { anonymizedAt: true } }))?.anonymizedAt) throw new Error("CUSTOMER_ANONYMIZED");
-        await tx.customer.updateMany({
+        const changed = await tx.customer.updateMany({
           where: { id, ownerId, archivedAt: archived ? null : { not: null } },
           data: { archivedAt: archived ? new Date() : null },
         });
         const customer = await tx.customer.findFirst({ where: { id, ownerId } });
         if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
+        if (changed.count) await recordActivity(tx, ownerId, archived ? "CUSTOMER_ARCHIVED" : "CUSTOMER_REACTIVATED", "CUSTOMER", id);
         return presentCustomer(customer);
       });
     },

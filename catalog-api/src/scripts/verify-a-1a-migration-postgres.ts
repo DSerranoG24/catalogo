@@ -39,17 +39,17 @@ async function main() {
     const ok = async (who: { token: string }, method: string, url: string, body?: object) => { const answer = await call(who, method, url, body); assert.ok(answer.status < 300, `${method} ${url} ${answer.status} ${answer.text.slice(0, 300)}`); return answer.body?.result ?? answer.body; };
 
     const tables = (await db.$queryRaw<{ name: string }[]>`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> '_prisma_migrations' ORDER BY 1`).map(row => row.name);
-    /** Content and place of each row: a rewrite, even with the same values, changes ctid and xmin. */
-    const digest = async () => { const out: Record<string, string> = {}; for (const table of tables) out[table] = JSON.stringify((await db.$queryRawUnsafe(`SELECT count(*)::int AS n, md5(string_agg(to_jsonb(t)::text || ctid::text || xmin::text, ',' ORDER BY ctid)) AS hash FROM "${table}" t`) as Any[])[0]); return out; };
+    /** Content and place of each row: a rewrite, even with the same values, changes ctid and xmin. An empty column that A-1c adds is not a change. */
+    const digest = async () => { const out: Record<string, string> = {}; for (const table of tables) out[table] = JSON.stringify((await db.$queryRawUnsafe(`SELECT count(*)::int AS n, md5(string_agg(jsonb_strip_nulls(to_jsonb(t))::text || ctid::text || xmin::text, ',' ORDER BY ctid)) AS hash FROM "${table}" t`) as Any[])[0]); return out; };
     const rules = async () => Object.fromEntries((json<Any[]>(await db.$queryRaw`SELECT conrelid::regclass::text || '.' || conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = current_schema()::regnamespace AND contype <> 't'
       UNION ALL SELECT tgrelid::regclass::text || '.' || tgname, pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = current_schema()::regnamespace AND NOT tgisinternal
       UNION ALL SELECT 'función.' || proname || '(' || pg_get_function_identity_arguments(oid) || ')', md5(regexp_replace(prosrc, '\\s+', ' ', 'g')) FROM pg_proc WHERE pronamespace = current_schema()::regnamespace`)).map(row => [row.name, row.def]));
     const text = (await readFile(path.resolve("../docs/sql/verify-a-1a-preflight.sql"), "utf8")).split(/\r?\n/).filter(line => !line.startsWith("--")).join("\n");
     const preflight = async (migrated: boolean) => { const out: Any[] = []; for (const statement of text.split(";").map(part => part.trim()).filter(part => part.startsWith("SELECT"))) out.push(!migrated && statement.includes("negocios_mal") ? [] : json(await db.$queryRawUnsafe(statement))); return out; };
-    const log = async () => Object.fromEntries(json<Any[]>(await db.$queryRaw`SELECT migration_name AS name, CASE WHEN rolled_back_at IS NOT NULL THEN 'revertida' WHEN finished_at IS NULL THEN 'fallida' ELSE 'aplicada' END AS state FROM _prisma_migrations WHERE migration_name >= ${STEPS[0]!} ORDER BY started_at`).map(row => [row.name, row.state]));
+    const log = async () => Object.fromEntries(json<Any[]>(await db.$queryRaw`SELECT migration_name AS name, CASE WHEN rolled_back_at IS NOT NULL THEN 'revertida' WHEN finished_at IS NULL THEN 'fallida' ELSE 'aplicada' END AS state FROM _prisma_migrations WHERE migration_name >= ${STEPS[0]!} ORDER BY started_at`).filter(row => STEPS.includes(row.name)).map(row => [row.name, row.state]));
     // The rules as they were, read before anything of A-1a. The API needs the business since A-1b, so the data are written with the migrations on
     // and then the way back leaves the database as the published API had it.
-    const rulesBefore = await rules(); assert.equal((await schema.release(STEPS)).status, 0);
+    const rulesBefore = await rules(); assert.equal((await schema.release([...STEPS, ...later])).status, 0);
 
     // Two open accounts with movement in every module, and one closed before.
     const s = await privacyServices(db);
@@ -80,7 +80,10 @@ async function main() {
       "/payables", "/purchases", "/suppliers", "/supplier-returns", "/service-orders/summary", "/service-orders", `/expenses/overview?month=${s.today.slice(0, 7)}`, `/expenses?from=${s.addDays(s.today, -30)}&to=${s.today}`];
     const screens = async () => { const out: Record<string, Any> = {}; for (const [name, who] of Object.entries({ A, B })) for (const url of SCREENS) { const answer = await call(who, "GET", url); out[`${name} ${url}`] = [answer.status, answer.text.replace(/"(generatedAt|asOf|now|updatedAt)":"[^"]+"/g, "")]; } return out; };
     const screensBefore = await screens();
-    const goBack = async () => { assert.equal(schema.runSql("../docs/sql/a-1a-vuelta.sql").status, 0, schema.output().text); assert.deepEqual([...new Set(Object.values(await log()))], ["revertida"]); };
+    const goBack = async () => {
+      // The later migrations build on A-1a: they go back first, as in production.
+      if ((await db.$queryRaw<{ on: boolean }[]>`SELECT to_regclass('business_activity') IS NOT NULL AS "on"`)[0]!.on) assert.equal(schema.runSql("../docs/sql/a-1c-vuelta.sql").status, 0, schema.output().text);
+      assert.equal(schema.runSql("../docs/sql/a-1a-vuelta.sql").status, 0, schema.output().text); assert.deepEqual([...new Set(Object.values(await log()))], ["revertida"]); };
     await goBack(); assert.deepEqual(await rules(), rulesBefore);
     const [before, rowsBefore] = [await preflight(false), await digest()];
     await check("Preflight before: nothing of A-1a, 42 keys of ownership and 23 of author towards people, and no author that is not the owner", async () => {

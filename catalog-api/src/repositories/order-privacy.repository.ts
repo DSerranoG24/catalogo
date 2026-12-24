@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "../config/prisma";
 import type { AnonymizeOrderInput } from "../schemas/order-privacy.schema";
 import { quotationSellerSchema } from "../services/quotation-data";
+import { recordActivity } from "./business-activity";
 
 export const deletedOrderKeyHash = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
 
@@ -33,6 +34,7 @@ export async function anonymizeOrder(id: string, userId: string, input: Anonymiz
     if (input.redactProductNames) await tx.orderItem.updateMany({ where: { orderId: id }, data: { productName: "Producto (datos personales retirados)" } });
     // Remove new identity links as well as free text; retries are denied for anonymized orders.
     await tx.orderCustomerOperation.deleteMany({ where: { orderId: id, ownerId: userId } });
+    await recordActivity(tx, userId, "ORDER_ANONYMIZED", "ORDER", id);
     return tx.order.update({
       where: { id },
       data: { customerId: null, customerName: "Cliente anonimizado", customerPhone: "", customerEmail: null,
@@ -56,5 +58,6 @@ export async function deletePendingOrder(id: string, userId: string, customerNam
       create: { catalogId: order.catalogId, keyHash: deletedOrderKeyHash(order.idempotencyKey) }, update: {},
     });
     await tx.order.delete({ where: { id } });
+    await recordActivity(tx, userId, "ORDER_DELETED", "ORDER", id);
   });
 }

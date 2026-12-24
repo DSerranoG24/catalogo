@@ -17,6 +17,7 @@ import { applyInventoryBatchMovements } from "./inventory.repository";
 import { InventoryV2Error, lockInventoryWrite } from "./inventory-v2.repository";
 import { addModelsToVariants, compatibleModelsFor, modelsInUse } from "./item-compatibilities.repository";
 import { authorIn } from "../config/business-context";
+import { recordActivity } from "./business-activity";
 
 /**
  * Inventario I-11 (docs/inventory-v2-contract.md, 9.19): an imported file is kept in the tables of the batches, in parts of up to 200 rows.
@@ -216,6 +217,7 @@ export function makeInventoryImportRepository(database = prisma) {
         const bytes = exportXlsx(chosen.map(product => ({ ...product, items: (product.items as unknown as (typeof products)[number]["variants"]).map(item => ({ id: item.id, productId: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, attributes: attributesOf(item), condition: item.condition,
           warrantyDays: item.warrantyDays, minimumStock: item.minimumStock, stock: item.stock, dataVersion: item.dataVersion, price: item.commercialTerms?.unitSalePrice.toString() ?? null, cost: item.commercialTerms?.referenceUnitCost?.toString() ?? null, termsVersion: null, offerPrice: null,
           models: labels(item.id).map(label => ({ label })) })) })));
+        await recordActivity(tx, userId, "INVENTORY_EXPORTED", "INVENTORY");
         return { bytes, files: files.length };
       }, { isolationLevel: "RepeatableRead", timeout: 30000 });
     },
