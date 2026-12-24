@@ -60,20 +60,22 @@ Los datos son de un **negocio** (`businesses`), no de una persona. Contrato: [bu
 - El autor de un cambio lleva una FK **compuesta** (negocio, persona) a `business_members ("businessId", "userId")`. Sale de la sesión, nunca del cuerpo de la petición.
 - Un miembro **nunca se borra ni se mueve**: se desactiva. Un negocio no se borra ni se reabre, y abierto siempre tiene un dueño activo. Lo hace cumplir la base (`BUSINESS_MEMBER_IMMUTABLE`, `BUSINESS_IMMUTABLE`, `LAST_OWNER`).
 - Solo apuntan a `users` las cosas de la propia persona: `account_action_tokens`, `account_closure_jobs`, `business_members` y el autor de `inventory_movements`, que valida el trigger `inventory_movement_audit`.
-- Todo endpoint privado nuevo entra en `src/scripts/business-isolation-cases.ts`. `test:business-isolation-postgres` falla si una ruta no está declarada.
-- Hasta A-1b la API trata a la persona y a su negocio como el mismo id. No supongas esa igualdad en código nuevo.
+- Todo endpoint privado nuevo entra en `src/scripts/business-isolation-cases.ts`. `test:business-isolation-postgres` falla si una ruta no está declarada, y `test:business-members-postgres` la recorre con un miembro de dos negocios.
+- **La persona y el negocio son dos ids (desde A-1b).** Una ruta privada obtiene el negocio solo con `inBusiness(req, businessId => …)` (`catalog-api/src/config/business-context.ts`), nunca con `req.user.id` ni `req.business`. Quien firma un cambio es siempre `authorIn(businessId)`. Una prueba unitaria lee el código y falla si no se cumple.
+- El negocio llega en `X-Business-Id` y sin cabecera es el propio. Un problema del negocio responde 403 `BUSINESS_UNAVAILABLE`, **nunca 401**: el panel cerraría la sesión. Las rutas de la propia persona (`/me`, `/auth`, `/admin`) usan `authenticatePerson`.
+- Todo cambio de un miembro toma primero `accountClosureMoneyLock` de ese negocio.
 
 ## Orden de bloqueo (dinero y existencias)
 
 Toda operación nueva o modificada que mueva dinero o existencias (ventas, pagos, abonos, saldos a favor, gastos, movimientos y lotes de inventario, conversión de pedidos) sigue este orden dentro de **una sola transacción**:
 
-1. `lockAccountForMoney(tx, ownerId)` (`catalog-api/src/repositories/account-lock.ts`), siempre lo primero. Toma `pg_advisory_xact_lock(hashtext('account-money-v1'), hashtext(ownerId))` y después `users` `FOR SHARE` de una cuenta abierta.
+1. `lockAccountForMoney(tx, ownerId)` (`catalog-api/src/repositories/account-lock.ts`), siempre lo primero. Toma `pg_advisory_xact_lock(hashtext('account-money-v1'), hashtext(ownerId))` y después, `FOR SHARE`, el negocio abierto (`businesses`) y la membresía activa de quien actúa (`business_members`, desde A-1b).
 2. Otros bloqueos de asesoría por cuenta, si hacen falta (`inventory-identity-v1`…).
 3. Recibo de idempotencia.
 4. Filas `FOR UPDATE`, por tipo y después por `id`: pedido → cliente → venta o deuda inicial → reclamo de garantía (`warranty_claims`, desde I-6) → orden de servicio (`service_orders`, desde F4-1) → proveedor (`suppliers`, desde F2c-1) → compra (`purchases`) → deuda inicial con un proveedor (`supplier_opening_debts`) → devolución al proveedor (`supplier_returns`, desde F2c-7) → filas de gastos → lote → artículos de inventario → unidades con IMEI (`inventory_units`, desde I-5a).
 
 Reglas:
-- El cierre de cuenta toma `accountClosureMoneyLock` y después pedidos → catálogos → `users` `FOR UPDATE` → `businesses` (desde A-1a, el trigger `user_closes_business` cierra el negocio). **Siempre `users` antes que `businesses`:** `guard_closed_catalog_write` los toma en ese orden. No muevas `users` al principio del cierre: el trigger `guard_closed_catalog_write` toma `users` después del pedido o del catálogo.
+- El cierre de cuenta toma `accountClosureMoneyLock` de cada negocio de la persona, por id, y después pedidos → catálogos → `users` `FOR UPDATE` → `businesses` (desde A-1a, el trigger `user_closes_business` cierra el negocio). **Siempre `users` antes que `businesses`:** `guard_closed_catalog_write` los toma en ese orden. No muevas `users` al principio del cierre: el trigger `guard_closed_catalog_write` toma `users` después del pedido o del catálogo.
 - No crees bloqueos de asesoría nuevos para dinero o existencias (como el antiguo `expenses-v1`): usa el de la cuenta.
 - No bloquees un pedido, un catálogo ni otra fila antes del paso 1 en una operación de dinero o existencias.
 - Las lecturas no toman este bloqueo.

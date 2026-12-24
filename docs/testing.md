@@ -85,10 +85,19 @@ El CLS bajó de 0,081 a 0,029. El salto ocurría al llegar la letra del sitio (3
 
 **Desde A-1a (24/12/2026, rama `a-1`, cinco migraciones de `20261226100000_businesses` a `20261226140000_business_actor_member`, aplicadas en producción por el dueño, publicada el 24/12/2026):** los datos son de un negocio ([contrato, 13 a 15](business-contract.md#13-plan-de-migración), [runbook](despliegue-a-1a.md)). Nuevas:
 
-- `test:a-1a-migration-postgres` (10 comprobaciones, unos 30 s): la [consulta previa](sql/verify-a-1a-preflight.sql) antes y después, conexión cortada a mitad y reintento, ninguna fila reescrita, 18 pantallas iguales, [vuelta atrás](sql/a-1a-vuelta.sql) y otra vez, ventas en curso y reglas de negocio y miembros.
+- `test:a-1a-migration-postgres` (10 comprobaciones; 9 desde A-1b, unos 30 s): la [consulta previa](sql/verify-a-1a-preflight.sql) antes y después, conexión cortada a mitad y reintento, ninguna fila reescrita, 18 pantallas iguales, [vuelta atrás](sql/a-1a-vuelta.sql) y otra vez, ventas en curso y reglas de negocio y miembros.
 - `test:business-isolation-postgres` (6 comprobaciones): dos cuentas en **todas** las rutas de la API. Los casos están en `src/scripts/business-isolation-cases.ts`: **una ruta nueva sin su caso hace fallar la suite**.
 
 Cambios en las que ya había: `platform-metrics` y `order-idempotency` crean o borran cuentas contando con su negocio; `s-3-migration` comprueba que cerrar la cuenta cierra el negocio; `backup` y `respaldo.test.mjs` comparan negocios y miembros; `customer.routes.test.ts` espera que el dueño de un cliente sea un negocio. `rehearse:previous-api` extrae también `scripts/respaldo` y admite `REHEARSE_PARALLEL=5`. `migrate-photos` y `backup` necesitan además que la carpeta del ensayo tenga `catalog-generator/node_modules` y sea un repositorio de Git.
+
+**Desde A-1b (24/12/2026, rama `a-1b`, sin migración):** la API distingue la persona del negocio ([contrato, 15.1](business-contract.md#151-a-1b-cómo-quedó)). Nuevas:
+
+- `test:business-members-postgres` (8 comprobaciones, unos 45 s): una persona en dos negocios, otra desactivada y otra ajena, en **todas** las rutas de un negocio; autor de cada fila escrita, desactivación con peticiones en espera, cierre de cuenta y negocio cerrado. Comparte la siembra con `test:business-isolation-postgres` (`src/scripts/business-isolation-fixture.ts`).
+- `src/config/business-context.test.ts` (unitaria): además de la sesión, lee el código y falla si una ruta usa `req.user.id` como negocio o si un cambio se firma con el id del negocio.
+
+Cambios en las que ya había: la API de hoy no funciona sin las migraciones de A-1a. Por eso `a-1a-migration` siembra con ellas puestas y vuelve atrás antes de ensayarlas; las ventas en curso durante la migración se midieron con la API de entonces ([contrato, 14.6](business-contract.md#146-a-1a-con-las-migraciones-reales-24122026)) y ya no se repiten. `f2c-7-migration` aplica las migraciones siguientes antes de usar la API. La importación de Excel de 200 filas con 30 modelos tarda 15,4 s (15,3 s con la API anterior, el mismo día).
+
+En una prueba con sesión simulada hay que poner `req.user` **y** `req.business`; con `makeAuthenticate`, la búsqueda simulada devuelve también `businessOpen`.
 
 Resultado: PostgreSQL 71 de 71 (`inventory-import` a solas, como siempre; `price-cut` al repetirla: su consulta previa vio una transacción larga de otra suite de la misma tanda); las 16 de navegador con la API real; 561 unitarias de la API y su `build` (no tiene scripts `lint` ni `typecheck`; `build` es `tsc`); y `lint` (0 errores, 4 advertencias de siempre), `test` y `build` del panel. Las de navegador con API simulada no se repitieron: el panel no cambia. Las de navegador que usan la pila real admiten `STACK_PORT` para correr varias a la vez; con el mismo puerto chocan.
 

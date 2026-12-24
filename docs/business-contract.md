@@ -1,6 +1,6 @@
 # Contrato de Negocio, miembros, roles y módulos (Bloque A) — v1
 
-Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). A-1b, A-1c, A-2 y A-3 siguen pendientes.
+Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). **A-1b** está hecha en la rama `a-1b`, sin publicar. A-1c, A-2 y A-3 siguen pendientes.
 Depende del [diagnóstico A-0](s-a-diagnostico.md), de los contratos de [ventas](sales-contract.md), [pagos y Cartera](sales-payments-cartera-contract.md), [inventario](inventory-v2-contract.md), [catálogo](catalog-contract.md), [Servicio técnico](service-contract.md), [Compras](purchases-contract.md) y [Gastos](expenses-contract.md), y de la privacidad ([S-1 a S-3](s-1-diagnostico.md)).
 
 ## 1. Propósito
@@ -468,14 +468,25 @@ Cada fase se publica sola y funciona con la otra mitad anterior.
 | Fase | Contenido | Migración |
 |---|---|---|
 | **A-1a** (hecha en `a-1`, 24/12/2026) | Pasos 1, 2a, 2b, 2c y 3, con runbook, consulta previa, SQL de vuelta y prueba de migración. Modelos de Prisma. Cierre de cuenta y copia de seguridad. Suite de aislamiento entre dos cuentas en las 285 rutas | Sí (5) |
-| A-1b | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 95 escrituras de autor usan a la persona. La suite de aislamiento suma un miembro con dos negocios y otro desactivado | No |
+| **A-1b** (hecha en `a-1b`, 24/12/2026) | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 96 escrituras de autor usan a la persona. Suite nueva con un miembro de dos negocios, otro desactivado y una persona ajena ([15.1](#151-a-1b-cómo-quedó)) | No |
 | A-1c | Paso 4: autor en las 22 tablas y actividad. El panel dice quién lo hizo | Sí (1) |
 
-**Lo que recibe A-1b de A-1a.** La base ya acepta que el autor sea cualquier miembro del negocio de la fila, y rechaza a los demás. La API todavía no: toma como negocio el id del usuario de la sesión y como autor al mismo usuario. A-1b tiene que:
+**Lo que recibió A-1b de A-1a** (hecho). La base ya aceptaba que el autor sea cualquier miembro del negocio de la fila, y rechazaba a los demás. La API todavía no: tomaba como negocio el id del usuario de la sesión y como autor al mismo usuario. A-1b tenía que:
 
 1. Resolver en `auth.middleware.ts` la persona y su negocio activo, y pasar los dos por separado a los servicios.
 2. Cambiar `lockAccountForMoney` para que tome `businesses FOR SHARE` con la misma clave, y el cierre para que siga el orden de la [sección 10](#10-bloqueos-idempotencia-y-concurrencia).
 3. Medir de nuevo la importación de Excel grande ([14.6](#146-a-1a-con-las-migraciones-reales-24122026)).
+
+#### 15.1 A-1b: cómo quedó
+
+- **Sesión.** Una sola consulta, como antes, lee a la persona y si puede trabajar en el negocio pedido. El negocio llega en `X-Business-Id`; sin cabecera es el propio. El panel todavía no la envía (eso es A-2), así que hoy todos siguen en el suyo.
+- **Respuestas.** Sin membresía, desactivado, negocio cerrado o cabecera inválida: 403 `BUSINESS_UNAVAILABLE`. Nunca 401. `/me`, `/auth` y `/admin` son de la persona e ignoran la cabecera.
+- **Autor.** `inBusiness` entrega el negocio y anota quién actúa; `authorIn` da la persona al escribir. Firmar en un negocio distinto al de la petición es un error, y además lo rechaza la base.
+- **Bloqueos.** Misma clave. El segundo paso toma, `FOR SHARE`, el negocio abierto y la membresía activa. A quien desactivan mientras su petición espera, se le rechaza.
+- **Cierre de cuenta.** Toma el bloqueo de todos los negocios de la persona, por id, y la desactiva en los demás. Responde 409 si en su propio negocio trabaja alguien más (`BUSINESS_HAS_MEMBERS`) o si es la última dueña de otro (`LAST_OWNER`). **Es más estricto que la [sección 9](#9-privacidad):** pide resolverlo también cuando el negocio propio tiene otro dueño, o cuando está sola en un negocio adicional. Hoy nadie puede llegar a esos casos; A-2c decide cómo se separa cerrar el negocio de cerrar la cuenta.
+- **Medidas.** 162 respuestas de Inicio, Inventario, Cartera, Compras y Servicio técnico, de dos cuentas: idénticas byte a byte a las de la API publicada. Importar 200 filas con 30 modelos: 15,4 s, frente a 15,3 s.
+- **Necesita las migraciones de A-1a**, ya aplicadas en producción.
+- **Queda para A-2:** enviar la cabecera desde el panel, roles y permisos, `/me` con los negocios y el límite de peticiones por persona. Las métricas de `/admin` siguen contando usuarios, no negocios.
 
 **Lo que recibe A-1c.** El paso 4 en borrador, probado. Antes de aplicarlo hay que añadirle la inmutabilidad de `business_activity`.
 
