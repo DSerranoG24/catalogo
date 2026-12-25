@@ -91,6 +91,7 @@ Get-Content C:\Respaldos\vitrinaya\registro.txt -Encoding utf8 -Tail 5
 
 - Los días van sin tilde: `Miercoles`, `Sabado`.
 - La tarea corre con tu usuario y la sesión iniciada. Si el PC estaba apagado, corre cuando lo enciendas e inicies sesión.
+- Si se corta la conexión, reintenta sola: hasta 3 intentos, con esperas de 30 segundos y 2 minutos, y borra antes la copia incompleta. El registro dice en qué intento salió. Otros errores (contraseña, disco, versión) no se reintentan: esperar no los arregla.
 - Si falla, aparece una ventana de aviso.
 - Los scripts se copian a `%LOCALAPPDATA%\vitrinaya\respaldo`, para no depender de la rama del repositorio. Si cambian, repite este paso.
 - Para quitar las tareas, sin borrar las copias: `powershell -ExecutionPolicy Bypass -File scripts\respaldo\programar.ps1 -Quitar`.
@@ -175,7 +176,7 @@ Esperado: `Database schema is up to date!`. Si dice que hay migraciones pendient
 | --- | --- |
 | `SIN_CONTRASENA` | Falta la línea en `pgpass.conf`, o el servidor, el puerto o el usuario no son iguales a los de `configurar` |
 | `CONTRASENA_RECHAZADA` | La contraseña cambió o está mal escrita. Revisa las `\` delante de `:` y `\` |
-| `SIN_CONEXION` | Sin internet, Supabase caído o el proyecto pausado. Si es `verificar`, enciende tu PostgreSQL local. Con la conexión directa, prueba el Session pooler |
+| `SIN_CONEXION` | Falló también en los reintentos. Sin internet, Supabase caído o el proyecto pausado. Si es `verificar`, enciende tu PostgreSQL local. Con la conexión directa, prueba el Session pooler |
 | `SIN_PG_DUMP`, `VERSION_PG_DUMP`, `VERSION_LOCAL` | Instala una versión más nueva de PostgreSQL (paso 1) |
 | `PUERTO_6543` | Usa el puerto 5432 |
 | `SIN_ESPACIO` | Libera espacio o cambia de carpeta con `configurar` |

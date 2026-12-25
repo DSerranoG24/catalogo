@@ -164,7 +164,7 @@ Sin `costos.ver`, la respuesta **no lleva el campo** (no va en cero ni en nulo, 
 
 **Ningún problema del negocio responde 401:** el proxy borra la cookie ante cualquier 401 y la persona perdería también sus otros negocios.
 
-La matriz completa, con los 285 endpoints, está en el [Anexo A](#anexo-a-matriz-rol--endpoint). De los 263 endpoints de un negocio, el rol abre: administrador 263, vendedor 96, técnico 75, inventario 124 y contador 85, sin ajustes.
+La matriz completa, con los 264 endpoints, está en el [Anexo A](#anexo-a-matriz-rol--endpoint). De los 242 endpoints de un negocio, el rol abre: administrador 242, vendedor 91, técnico 70, inventario 101 y contador 79, sin ajustes.
 
 ## 6. Módulos
 
@@ -343,7 +343,7 @@ Los pasos 2a, 2b y 2c van separados para que cada uno bloquee menos tablas.
 | 1 (A-1a) | Pasos 1, 2a, 2b, 2c y 3, el mismo día y con la API publicada. Después, la API de `a-1`, que solo lee el nombre del autor por la tabla nueva | Publicar la API anterior. La base puede quedarse; si hace falta, SQL de vuelta, del 3 al 1 |
 | 2 (A-1b) | API que lee el negocio y escribe el autor. Cada quien sigue solo | Publicar la API anterior |
 | 3 (A-1c) | Paso 4 y después la API que lo usa | Publicar la API anterior; las columnas pueden quedarse |
-| 4 | API con permisos en los 285 endpoints. Todos son dueños: nadie nota nada | Igual |
+| 4 | API con permisos en todos los endpoints (264 desde T-3). Todos son dueños: nadie nota nada | Igual |
 | 5 | Paso 5 y después la API y las pantallas, con el **interruptor de miembros apagado** | Igual |
 | 6 | Encender el interruptor para el negocio del dueño, y luego para todos | Apagarlo |
 
@@ -522,7 +522,7 @@ La más grande y delicada es A-2b, porque toca 45 archivos. Si crece, se parte p
 ## 16. Criterios de salida
 
 - Una cuenta de hoy no nota ningún cambio, ni en datos ni en pantallas, y su huella es la misma.
-- Los 285 endpoints, y los nuevos, tienen permiso, y una prueba lo exige.
+- Todos los endpoints (264 desde T-3), y los nuevos, tienen permiso, y una prueba lo exige.
 - Ningún dato de un negocio llega a otro, ni por la API ni por la base.
 - Ningún costo llega a quien no puede verlo, en ninguna respuesta ni archivo.
 - Toda escritura nueva dice qué persona la hizo.
@@ -551,7 +551,7 @@ Dadas el 24/12/2026. Las tres están aplicadas en las secciones 2.1, 5, 6 y el A
 
 ## Anexo A. Matriz rol × endpoint
 
-285 endpoints, leídos de la API de `main` el 23/12/2026. Todas las rutas van bajo `/api`, salvo `/`.
+264 endpoints, leídos de la API de la rama `t-3` el 24/12/2026. Eran 285 el 23/12/2026: F4-8 añadió 2 y T-3 retiró 23 (`/inventory/batches*`, `/inventory/export` y la API antigua de compatibilidades). Todas las rutas van bajo `/api`, salvo `/`.
 D dueño, A administrador, V vendedor, T técnico, I inventario, C contador. ✓ sí, – no, · no depende del rol. La nota indica un permiso adicional según el contenido.
 Son los valores por defecto: los seis sensibles se ajustan, y el cambio arrastra a sus endpoints.
 
@@ -674,14 +674,10 @@ Son los valores por defecto: los seis sensibles se ajustan, y el cambio arrastra
 | POST `/sales/:id/due-date` | `fiado.administrar` | — | ✓ | ✓ | – | – | – | – |  |
 | PATCH `/sales/:id/payment-terms` | `fiado.administrar` | — | ✓ | ✓ | – | – | – | – |  |
 
-### Inventario (86)
+### Inventario (72)
 
 | Endpoint | Permiso | Módulo | D | A | V | T | I | C | Nota |
 |---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|---|
-| GET `/inventory/items/:id/compatibilities` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| POST `/inventory/items/:id/compatibilities` | `inventario.editar` | Tecnología | ✓ | ✓ | – | – | ✓ | – |  |
-| PATCH `/inventory/items/:id/compatibilities/:compatibilityId` | `inventario.editar` | Tecnología | ✓ | ✓ | – | – | ✓ | – |  |
-| GET `/inventory/items/:id/compatibility-events` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | GET `/inventory/variants/:id/suppliers` | `compras.ver` | Compras | ✓ | ✓ | – | – | ✓ | ✓ |  |
 | GET `/inventory/imports` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 | GET `/inventory/imports/template` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
@@ -743,19 +739,9 @@ Son los valores por defecto: los seis sensibles se ajustan, y el cambio arrastra
 | GET `/inventory/variants/:id/images/:imageId/impact` | `inventario.ver` | Inventario | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | POST `/inventory/variants/:id/images/:imageId/delete` | `inventario.editar` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 | POST `/inventory/variants/:id/images/:imageId/promote` | `inventario.editar` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| GET `/inventory/batches` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| POST `/inventory/batches` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| PATCH `/inventory/batches/:id/rows` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| GET `/inventory/batches/:id` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| GET `/inventory/batches/:id/rows` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| POST `/inventory/batches/:id/preview` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| POST `/inventory/batches/:id/apply` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
-| POST `/inventory/batches/:id/cancel` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 | PATCH `/inventory/items/:id` | `inventario.editar` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 | PUT `/inventory/items/:id/commercial-terms` | `inventario.editar` | Inventario | ✓ | ✓ | – | – | ✓ | – | Con costo, `costos.ver` |
 | GET `/inventory/items/:id/commercial-terms` | `inventario.ver` | Inventario | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Pide también `costos.ver` |
-| GET `/inventory/export` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – | El archivo lleva costos: pide también `costos.ver` |
-| GET `/inventory/batches/:id/report` | `inventario.excel` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 | GET `/inventory/items/:id/images` | `inventario.ver` | Inventario | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | POST `/inventory/items/:id/images` | `inventario.editar` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 | PATCH `/inventory/images/:id/primary` | `inventario.editar` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
@@ -765,22 +751,13 @@ Son los valores por defecto: los seis sensibles se ajustan, y el cambio arrastra
 | GET `/inventory/items/:id/movements` | `inventario.ver` | Inventario | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | POST `/inventory/items/:id/movements` | `inventario.ajustar` | Inventario | ✓ | ✓ | – | – | ✓ | – |  |
 
-### Marcas y modelos (10)
+### Marcas y modelos (1)
 
 | Endpoint | Permiso | Módulo | D | A | V | T | I | C | Nota |
 |---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|---|
-| GET `/device-brands` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| POST `/device-brands` | `inventario.editar` | Tecnología | ✓ | ✓ | – | – | ✓ | – |  |
-| GET `/device-brands/:id` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| GET `/device-brands/:id/names` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| POST `/device-brands/:id/names` | `inventario.editar` | Tecnología | ✓ | ✓ | – | – | ✓ | – |  |
-| GET `/device-models` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| POST `/device-models` | `inventario.editar` | Tecnología | ✓ | ✓ | – | – | ✓ | – |  |
 | GET `/device-models/:id` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| GET `/device-models/:id/names` | `inventario.ver` | Tecnología | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| POST `/device-models/:id/names` | `inventario.editar` | Tecnología | ✓ | ✓ | – | – | ✓ | – |  |
 
-### Servicio técnico (42)
+### Servicio técnico (44)
 
 | Endpoint | Permiso | Módulo | D | A | V | T | I | C | Nota |
 |---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|---|
@@ -792,6 +769,8 @@ Son los valores por defecto: los seis sensibles se ajustan, y el cambio arrastra
 | GET `/service-orders/:id` | `servicio.ver` | Servicio | ✓ | ✓ | ✓ | ✓ | – | ✓ |  |
 | GET `/service-orders/:id/receipt` | `servicio.ver` | Servicio | ✓ | ✓ | ✓ | ✓ | – | ✓ |  |
 | GET `/service-orders/:id/delivery-receipt` | `servicio.ver` | Servicio | ✓ | ✓ | ✓ | ✓ | – | ✓ |  |
+| GET `/service-orders/:id/report` | `servicio.ver` | Servicio | ✓ | ✓ | ✓ | ✓ | – | ✓ | Desde F4-8 |
+| POST `/service-orders/:id/estimate` | `servicio.recibir` | Servicio | ✓ | ✓ | ✓ | ✓ | – | – | Desde F4-8. No cobra nada |
 | POST `/service-orders/:id/diagnose` | `servicio.reparar` | Servicio | ✓ | ✓ | – | ✓ | – | – |  |
 | POST `/service-orders/:id/start` | `servicio.reparar` | Servicio | ✓ | ✓ | – | ✓ | – | – |  |
 | POST `/service-orders/:id/not-repairable` | `servicio.reparar` | Servicio | ✓ | ✓ | – | ✓ | – | – |  |

@@ -4,7 +4,7 @@ F4-8 cambia los comprobantes separados de Servicio técnico por **un solo inform
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f4-8`, desde `main` en `2f12d47` | Una: `20261228100000_service_estimates` | **Sin aplicar y sin publicar** |
+| `f4-8`, desde `main` en `2f12d47` | Una: `20261228100000_service_estimates` | **Aplicada por el dueño y publicada** en `main` (`8fb232c`) el 24/12/2026 |
 
 ## Runbook
 

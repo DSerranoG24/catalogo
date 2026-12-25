@@ -145,7 +145,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | F4-6 | Colega, garantía, recordatorios, abandono, «Pasar a inventario» y productos del inventario en la orden (decisión del dueño, 17/12/2026) | Sí |
 | F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender. **Hecha** ([23](#23-f4-7-servicio-rápido-en-vender-y-cierre-de-f4)) | No |
 | ~~F4-8~~ | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3). **Absorbida:** cada fase metió sus tablas en la privacidad, como exige `Agents.md` ([diagnóstico F4-0](f4-diagnostico.md)) | — |
-| F4-8 | Un solo informe en PDF por orden y valor estimado al recibir. Hecha en la rama `f4-8`, sin aplicar ni publicar ([24](#24-f4-8-un-solo-informe-por-orden-y-valor-estimado)) | Sí |
+| F4-8 | Un solo informe en PDF por orden y valor estimado al recibir. Publicada en `main` (`8fb232c`, 24/12/2026), con su migración aplicada ([24](#24-f4-8-un-solo-informe-por-orden-y-valor-estimado)) | Sí |
 
 ## 14. Criterios de salida
 
@@ -669,7 +669,7 @@ Publicada en `main` (`9b2b064`, 17/12/2026), **sin migración**. Aplica D12 (sec
 
 ## 24. F4-8: un solo informe por orden y valor estimado
 
-Hecha en la rama `f4-8` (24/12/2026), con la migración aditiva `20261228100000_service_estimates` **sin aplicar** y el código **sin publicar** ([runbook](despliegue-f4-8.md)). No es la «F4-8» tachada de la [sección 13](#13-fases) (privacidad): aquella se absorbió y el número quedó libre.
+Publicada en `main` (`8fb232c`, 24/12/2026), con la migración aditiva `20261228100000_service_estimates` **aplicada en producción** por el dueño ([runbook](despliegue-f4-8.md)). No es la «F4-8» tachada de la [sección 13](#13-fases) (privacidad): aquella se absorbió y el número quedó libre.
 
 ### 24.1 El informe
 

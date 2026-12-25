@@ -1,5 +1,7 @@
 # Compatibilidades de Inventario ampliado — diseño para aprobación
 
+> **API retirada en T-3 (24/12/2026).** Lo reemplaza [«También sirve para»](inventory-v2-contract.md#915-i-10-implementada-compatibilidades-simples-también-sirve-para). Las tablas siguen en uso; de las rutas solo queda `GET /device-models/:id`. Lo que sigue es historial.
+
 Fecha: 24 de noviembre de 2026. **Estado: propuesta, no implementada.**
 La estabilización anterior queda cerrada según la validación desplegada comunicada
 por el propietario. Esta propuesta no modifica código, Prisma, OpenAPI, datos,
