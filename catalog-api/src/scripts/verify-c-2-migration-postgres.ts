@@ -87,13 +87,16 @@ async function main() {
   const maxOrder = await oldOrder(storeA, MAX_INT); await oldOrder(storeA, 0); await oldOrder(storeB, 45_000);
   passed("Sample data: 5,001 references (one archived), 5,000 priced variants, a sale with a cut and 3 orders, one at the limit of INTEGER");
 
-  /** Every row of the tables the migration touches, as text, without the new columns. */
-  const added: Record<string, string[]> = { inventory_products: ["storeHidden", "featuredAt", "internalUse"], item_commercial_terms: ["offerPrice", "offerStartsOn", "offerEndsOn"], '"SaleLine"': ["offerApplied", "serviceOrderId", "serviceCostId"],
-    '"Sale"': ["actorId"], inventory_items: ["archivedAt", "archivedById"], catalogs: ["designTemplate", "brand", "brandVersion"], orders: [], order_items: ["inventoryItemId", "productRefId", "variantLabel", "offerApplied", "productId"] }; // productId: dropped by C-8b; the brand of catalogs: added by M-1; actorId: added by A-1c; internalUse: added by F4-1; serviceOrderId: added by F4-5; serviceCostId: added by F4-6; archivedAt/archivedById: added by I-12; all applied after it
+  /**
+   * Every row of the tables the migration touches, as text, only with the columns that they had before it: C-2 and the later migrations add
+   * more. order_items.productId is left out: C-8b removed it.
+   */
+  const old = new Map<string, string[]>();
   const snapshot = async () => {
     const out: Record<string, string> = {};
-    for (const [table, columns] of Object.entries(added)) {
-      const [row] = await db.$queryRawUnsafe<{ n: bigint; hash: string }[]>(`SELECT count(*) AS n, md5(string_agg(r, '' ORDER BY r)) AS hash FROM (SELECT (to_jsonb(t) - '{${columns.join(",")}}'::text[])::text AS r FROM ${table} t) x`);
+    for (const table of ["inventory_products", "item_commercial_terms", "SaleLine", "Sale", "inventory_items", "catalogs", "orders", "order_items"]) {
+      if (!old.has(table)) old.set(table, (await db.$queryRaw<{ name: string }[]>`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table}`).map(column => column.name).filter(name => name !== "productId" || table !== "order_items"));
+      const [row] = await db.$queryRawUnsafe<{ n: bigint; hash: string }[]>(`SELECT count(*) AS n, md5(string_agg(r, '' ORDER BY r)) AS hash FROM (SELECT (SELECT jsonb_object_agg(key, value) FROM jsonb_each(to_jsonb(t)) WHERE key = ANY($1::text[]))::text AS r FROM "${table}" t) x`, old.get(table));
       out[table] = `${row!.n}:${row!.hash}`;
     }
     return out;

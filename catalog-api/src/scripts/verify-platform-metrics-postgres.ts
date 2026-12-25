@@ -187,21 +187,13 @@ async function main() {
   assert.equal(Number(audit[0]?.n), 1); assert.equal(audit[0]?.exact, true);
   passed(stage);
 
-  async function clearFixtures() {
-    // A-1: an account has a business, and a business and its members are never deleted. The schema belongs to this run.
-    // Its rules are off only here, to empty it.
-    await db.$transaction(async tx => {
-      const owners = { startsWith: prefix }, ids = (await tx.user.findMany({ where: { email: owners }, select: { id: true } })).map(user => user.id);
-      for (const [table, guard] of [["business_members", "business_member_guard"], ["businesses", "business_guard"], ["business_activity", "business_activity_guard"]]) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${guard}`);
-      await tx.order.deleteMany({ where: { catalog: { userId: { in: ids } } } });
-      await tx.catalog.deleteMany({ where: { userId: { in: ids } } });
-      await tx.businessActivity.deleteMany({ where: { businessId: { in: ids } } });
-      await tx.businessMember.deleteMany({ where: { userId: { in: ids } } });
-      await tx.business.deleteMany({ where: { id: { in: ids } } });
-      await tx.user.deleteMany({ where: { email: owners } });
-      for (const [table, guard] of [["business_members", "business_member_guard"], ["businesses", "business_guard"], ["business_activity", "business_activity_guard"]]) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${guard}`);
-    });
-  }
+  /** An account leaves rows that nobody can delete (its business, its members, who did what). The schema belongs to this run: it is emptied whole, with its rules off only meanwhile. */
+  const clearFixtures = () => db.$transaction(async tx => {
+    const tables = (await tx.$queryRaw<{ name: string }[]>`SELECT quote_ident(tablename) AS name FROM pg_tables WHERE schemaname = ${schema} AND tablename <> '_prisma_migrations'`).map(row => `"${schema}".${row.name}`);
+    for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+    await tx.$executeRawUnsafe(`TRUNCATE ${tables.join(", ")}`);
+    for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+  }, { timeout: 30000 });
   await clearFixtures();
   stage = "ZERO_DENOMINATORS_AND_30_DAYS";
   const empty = await readAdminMetrics(db);

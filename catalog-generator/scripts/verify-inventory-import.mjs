@@ -87,6 +87,14 @@ try {
   const { backendBodyLimit } = require("../lib/backend-proxy-limits.ts"), json = "application/json", large = 4 * 1024 * 1024, id = "11111111-1111-4111-8111-111111111111";
   assert.equal(backendBodyLimit("POST", ["inventory", "imports", "preview"], json), large);
   for (const [method, parts, type] of [["PUT", ["inventory", "imports", "preview"], json], ["POST", ["inventory", "imports"], json], ["POST", ["inventory", "imports", id, "review"], json], ["POST", ["inventory", "imports", "preview"], "text/plain"], ["PUT", ["inventory", "workbook"], json], ["PATCH", ["inventory", "batches", id, "rows"], json], ["POST", ["products", "catalog", id, "import", "preview"], json]]) assert.equal(backendBodyLimit(method, parts, type), 64 * 1024, parts.join("/"));
+  // T-3: the same limit as the API in the writes that need it, only by POST and with JSON; the rest keeps 64 KB.
+  const apiRoutes = name => fs.readFileSync(new URL(`../../catalog-api/src/routes/${name}.routes.ts`, import.meta.url), "utf8"), purchases = apiRoutes("purchase"), inventory = apiRoutes("inventory-v2");
+  assert.match(purchases, /const body = express\.json\(\{ limit: "256kb" \}\)/); assert.match(inventory, /const quickBody = express\.json\(\{ limit: "1536kb" \}\)/); assert.match(inventory, /products\/:id\/convert", authentication, express\.json\(\{ limit: "256kb" \}\)/);
+  for (const [parts, limit] of [[["purchases"], 256], [["purchases", id, "void"], 256], [["supplier-returns"], 256], [["supplier-returns", "preview"], 256], [["inventory", "products", id, "convert"], 256], [["inventory", "products", "quick"], 1536], [["inventory", "products", id, "variants", "bulk"], 1536]]) {
+    assert.equal(backendBodyLimit("POST", parts, "application/json; charset=utf-8"), limit * 1024, parts.join("/"));
+    for (const [method, type] of [["PUT", json], ["PATCH", json], ["POST", "text/plain"], ["POST", null]]) assert.equal(backendBodyLimit(method, parts, type), 64 * 1024, `${method} ${parts.join("/")}`);
+  }
+  for (const parts of [["purchases", id], ["purchases", id, "x", "void"], ["supplier-returns", id, "reverse"], ["suppliers"], ["sales"], ["inventory", "products"], ["inventory", "products", id, "variants"]]) assert.equal(backendBodyLimit("POST", parts, json), 64 * 1024, parts.join("/"));
   assert.equal(backendBodyLimit("POST", ["inventory", "products", id, "images"], "multipart/form-data; boundary=x"), 5 * 1024 * 1024 + 64 * 1024);
   process.env.CATALOG_API_URL = "http://127.0.0.1:1/api";
   const { NextRequest } = require("next/server"), route = require("../app/api/backend/[...path]/route.ts"), originalFetch = globalThis.fetch; let calls = 0;
@@ -100,6 +108,7 @@ try {
     for (const origin of [null, "http://other.invalid"]) { const result = await request({ origin }); assert.equal(result.response.status, 403); assert.equal(result.reads, 0); } assert.equal(calls, 0);
     const declared = await request({ contentLength: large + 1 }); assert.equal(declared.response.status, 413); assert.equal(declared.reads, 0); assert.equal((await request({ size: large + 1 })).response.status, 413); assert.equal((await request({ pathParts: ["inventory"] })).response.status, 413);
     assert.equal((await request()).response.status, 200); assert.equal(calls, 1);
+    assert.equal((await request({ size: 200_000, pathParts: ["purchases"] })).response.status, 200); assert.equal((await request({ size: 256 * 1024 + 1, pathParts: ["purchases"] })).response.status, 413); assert.equal(calls, 2);
   } finally { globalThis.fetch = originalFetch; }
   pass("the larger body only for the preview of an import; the real proxy checks the Origin and both limits");
 } finally { if (previous) Module._extensions[".ts"] = previous; else delete Module._extensions[".ts"]; }

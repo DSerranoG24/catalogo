@@ -73,7 +73,7 @@ export async function lightPhotosStack(run, { r2 = false, apiEnv = {}, productio
     while (Date.now() < until) { try { failure = undefined; if (await work()) return; } catch (error) { failure = error; } await wait(75); }
     throw failure ?? new Error(`TIMEOUT ${label}`);
   }
-  const command = (method, params = {}) => { const id = ++serial; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP_TIMEOUT_${method}`)); }, 30000); pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } }); socket.send(JSON.stringify({ id, method, params })); }); };
+  const command = (method, params = {}) => { const id = ++serial; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP_TIMEOUT_${method}`)); }, 60000); pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } }); socket.send(JSON.stringify({ id, method, params })); }); };
   const evaluate = async expression => { const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description?.split("\n")[0] ?? "EVALUATION_FAILED"); return result.result.value; };
   try {
     let raw = ""; for await (const chunk of process.stdin) { raw += String(chunk); assert.ok(raw.length < 8192); }

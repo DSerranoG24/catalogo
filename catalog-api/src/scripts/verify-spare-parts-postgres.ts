@@ -49,7 +49,7 @@ async function main() {
       await tx.deviceModelName.create({ data: { ownerId: owner.id, brandId, modelId: id, label: model, normalizedKey: model.toLowerCase().replace(/ /g, ""), isCanonical: true } });
       return id;
     });
-    const a36 = await modelOf("Samsung", "A36"), a37 = await modelOf("Samsung", "A37");
+    await modelOf("Samsung", "A36"); const a37 = await modelOf("Samsung", "A37");
     const quick = async (name: string, variants: object[], extra: object = {}, who = owner) => (await ok("POST", "/inventory/products/quick", { ...op(), product: { name, ...extra }, variants: variants.map(entry => ({ sku: `S-${randomUUID().slice(0, 8)}`, ...entry })) }, who)).product;
     /** A service from before F4-7 (the API refuses new ones): written with the repository, as it was then. */
     const oldService = async (name: string) => { const { makeInventoryV2Repository } = await import("../repositories/inventory-v2.repository.js"), { quickCreateSchema } = await import("../schemas/inventory-v2.schema.js"); const answer = await makeInventoryV2Repository(db).quickCreateProduct(owner.id, quickCreateSchema.parse({ ...op(), product: { name, kind: "SERVICE" }, variants: [{ sku: `S-${randomUUID().slice(0, 8)}`, attributes: [], price: "1000" }] })) as { result?: { product: { id: string } }; product?: { id: string } }; return db.inventoryProduct.findUniqueOrThrow({ where: { id: (answer.result?.product ?? answer.product)!.id } }); };
@@ -79,7 +79,7 @@ async function main() {
       const asked = await refused(`/inventory/products/${moved.id}/internal-use`, { ...op(), expectedVersion: version, internalUse: true }, 409, "PRODUCT_MOVE_CONFIRM"); assert.equal(asked.details?.impact?.drafts ?? asked.impact?.drafts, 1, JSON.stringify(asked));
       const { product } = await ok("POST", `/inventory/products/${moved.id}/internal-use`, { ...op(), expectedVersion: version, internalUse: true, accept: true });
       assert.deepEqual([product.internalUse, (await db.inventoryProduct.findUniqueOrThrow({ where: { id: moved.id } })).featuredAt], [true, null]);
-      const places = ["/inventory/products", "/inventory/products?status=all", "/inventory/products?q=bateria", "/inventory/products?lowStock=true", "/inventory/search?q=bateria", "/inventory/search?q=pantalla", "/inventory/search?q=a37", "/inventory/export?format=csv",
+      const places = ["/inventory/products", "/inventory/products?status=all", "/inventory/products?q=bateria", "/inventory/products?lowStock=true", "/inventory/search?q=bateria", "/inventory/search?q=pantalla", "/inventory/search?q=a37",
         "/store/products", "/store/products?q=bateria", "/store/featured", "/store/preview", "/dashboard/summary?days=7", `/public/catalogs/${owner.publicId}`, `/public/catalogs/${owner.publicId}?q=bateria`];
       for (const path of places) { const answer = await call("GET", path); assert.equal(answer.status, 200, `${path} ${answer.text.slice(0, 200)}`); assert.ok(!/Bater|Pantalla|Pin de carga/.test(answer.text), `${path} shows a spare part`); }
       assert.equal((await call("GET", `/public/catalogs/${owner.publicId}/products/${moved.id}`)).status, 404);

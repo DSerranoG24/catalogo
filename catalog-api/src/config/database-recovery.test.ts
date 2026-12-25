@@ -124,7 +124,7 @@ test("T-4: when the database fails while checking the session, the answer is 503
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const url = `http://127.0.0.1:${address.port}/private`, headers = { authorization: `Bearer ${generateToken({ userId: user.id, email: user.email })}` };
   try {
-    let response = await fetch(url, { headers });
+    const response = await fetch(url, { headers });
     assert.equal(response.status, 503);
     const body = await response.json() as { error: string; message: string };
     assert.equal(body.error, "DATABASE_UNAVAILABLE");

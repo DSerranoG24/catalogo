@@ -437,9 +437,10 @@ try {
     assert.deepEqual(mutations.map(m => m.path).sort(), ["/api/expense-categories/seed", "/api/expenses/scheduled/sync"], "opening the page only seeds categories and syncs");
     const seedBody = mutations.find(m => m.path === "/api/expense-categories/seed").body;
     assert.ok(uuid.test(seedBody.operationId) && uuid.test(seedBody.requestId));
+    // T-3: the list of expenses does not wait: the sync only creates scheduled payments, never an expense, so both go at the same time and either can arrive first.
     const firstRead = path => log.findIndex(entry => entry === `GET ${path}`);
-    assert.ok(log.indexOf("POST /api/expenses/scheduled/sync") >= 0 && ["/api/expenses/overview", "/api/expenses", "/api/expenses/scheduled"].every(p => firstRead(p) > log.indexOf("POST /api/expenses/scheduled/sync")),
-      `sync before every read: ${JSON.stringify(log.slice(0, 8))}`);
+    assert.ok(log.indexOf("POST /api/expenses/scheduled/sync") >= 0 && ["/api/expenses/overview", "/api/expenses/scheduled"].every(p => firstRead(p) > log.indexOf("POST /api/expenses/scheduled/sync")),
+      `sync before the figures and the scheduled payments: ${JSON.stringify(log.slice(0, 8))}`);
     assert.equal(categories.length, 11);
     await openRegister();
     assert.ok((await options("#new-expense-category")).includes("Nómina y honorarios"));
@@ -472,7 +473,7 @@ try {
     await evaluate(`document.querySelector('#old-green-control').remove()`);
     await noOldGreen("the register dialog");
     await shot("gastos-registrar-1440");
-    checks.push("Gastos page: menu entry current, header (icon, title, subtitle, month, Programar pago, Registrar gasto), seed and sync as the only writes with sync before every read, 11 categories, notices in the register form, cards Fijos pagados / Variables / Próximos pagos and the «Gastos fijos» card; no Con soporte/Exportar (F1c)");
+    checks.push("Gastos page: menu entry current, header (icon, title, subtitle, month, Programar pago, Registrar gasto), seed and sync as the only writes with sync before the figures and the scheduled payments, 11 categories, notices in the register form, cards Fijos pagados / Variables / Próximos pagos and the «Gastos fijos» card; no Con soporte/Exportar (F1c)");
 
     // Client validation blocks the request.
     await fill("#new-expense-amount", "1,5"); await click("Guardar gasto"); await waitText("Escribe un monto entre");

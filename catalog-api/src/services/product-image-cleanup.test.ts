@@ -8,7 +8,6 @@ const catalogId = "11111111-1111-4111-8111-111111111111";
 const folderId = "22222222-2222-4222-8222-222222222222";
 const fileId = "33333333-3333-4333-8333-333333333333";
 const path = `${catalogId}/banners/${fileId}.jpeg`;
-const date = new Date("2026-10-28T12:00:00Z");
 function fixture() {
   let tasks: { id: string; path: string; bucket: string; catalogId: string; attempts: number; nextAttemptAt: Date }[] = [];
   const used: Record<string, string> = {}, columns: Record<string, string> = { inventoryItemImage: "storagePath", inventoryProductImage: "storagePath", serviceOrderPhoto: "storagePath", catalogBanner: "imagePath", catalog: "logoUrl", businessProfile: "logoUrl" };

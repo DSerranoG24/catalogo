@@ -96,7 +96,7 @@ SELECT migration_name AS migracion, finished_at IS NOT NULL AS aplicada, rolled_
 -- SELECT count(*) AS en_cuentas_cerradas FROM store_operations s JOIN users u ON u.id = s."ownerId" WHERE u."closedAt" IS NOT NULL;
 
 -- 7. Transacciones abiertas con más de un minuto (idealmente 0 filas).
-SELECT pid, state, now() - xact_start AS duracion, left(query, 60) AS consulta
+SELECT pid, state, (now() - xact_start)::text AS duracion, left(query, 60) AS consulta
   FROM pg_stat_activity
  WHERE xact_start IS NOT NULL AND now() - xact_start > interval '1 minute' AND pid <> pg_backend_pid()
  ORDER BY duracion DESC;

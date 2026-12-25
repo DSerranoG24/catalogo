@@ -101,7 +101,7 @@ SELECT (SELECT count(*) FROM inventory_items) AS articulos, (SELECT count(*) FRO
        (SELECT count(*) FROM "Sale") AS ventas, (SELECT count(*) FROM "Sale" WHERE status = 'DELIVERED') AS entregadas;
 
 -- 7. Transacciones abiertas con más de un minuto (idealmente 0 filas).
-SELECT pid, state, now() - xact_start AS duracion, left(query, 60) AS consulta
+SELECT pid, state, (now() - xact_start)::text AS duracion, left(query, 60) AS consulta
   FROM pg_stat_activity
  WHERE xact_start IS NOT NULL AND now() - xact_start > interval '1 minute' AND pid <> pg_backend_pid()
  ORDER BY duracion DESC;

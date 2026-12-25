@@ -55,12 +55,13 @@ test("P-2: a public file has a stable URL for a year; a private one is only open
     const open = await fetch(store.publicUrl(photo)!);
     assert.deepEqual([open.status, open.headers.get("cache-control"), Buffer.from(await open.arrayBuffer())], [200, "public, max-age=31536000, immutable", jpeg]);
     assert.equal((await fetch(`${r2.publicUrl}/${customer}`)).status, 404, "the private one is not in the public address");
-    const url = (await store.signedUrl(customer, 1))!, signed = await fetch(url);
+    // T-3: a signature with time to spare to open the file, and a short one of its own to see it expire (1 s was not enough on a slow computer).
+    const url = (await store.signedUrl(customer, 60))!, short = (await store.signedUrl(customer, 1))!, signed = await fetch(url);
     assert.deepEqual([signed.status, signed.headers.get("cache-control")], [200, "private, no-store"]);
     assert.equal((await fetch(url.split("?")[0]!)).status, 403, "without the signature");
     assert.equal((await fetch(url.replace(customer, photo))).status, 403, "for another file");
     assert.equal((await fetch(url, { method: "DELETE" })).status, 403, "only to read");
-    await new Promise(resolve => setTimeout(resolve, 2_100)); assert.equal((await fetch(url)).status, 403, "expired");
+    await new Promise(resolve => setTimeout(resolve, 2_100)); assert.equal((await fetch(short)).status, 403, "expired"); assert.equal((await fetch(url)).status, 200, "the other is still valid");
     assert.ok(!url.includes(r2.env.R2_SECRET_ACCESS_KEY));
   } finally { r2.close(); }
 });

@@ -62,7 +62,7 @@ SELECT migration_name AS migracion, finished_at IS NOT NULL AS aplicada, rolled_
  ORDER BY started_at;
 
 -- 6. Transacciones abiertas hace más de un minuto (bloquearían la migración).
-SELECT pid, state, now() - xact_start AS abierta_hace, left(query, 60) AS consulta
+SELECT pid, state, (now() - xact_start)::text AS abierta_hace, left(query, 60) AS consulta
   FROM pg_stat_activity
  WHERE xact_start < now() - INTERVAL '1 minute' AND pid <> pg_backend_pid();
 

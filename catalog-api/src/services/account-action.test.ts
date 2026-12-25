@@ -4,7 +4,7 @@ import test from "node:test";
 import express from "express";
 import type { User } from "@prisma/client";
 import { makeAccountActionService } from "./account-action.service";
-import { actionTtl, actionTokenValid, canIssueAction, createActionToken, hashActionToken, type AccountActionStore, type ActionRecord } from "./account-action";
+import { actionTtl, actionTokenValid, canIssueAction, createActionToken, type AccountActionStore, type ActionRecord } from "./account-action";
 import { accountActionUrl, accountMailer, type AccountMail, type ActionDispatcher } from "./account-mail.service";
 import { invalidAction, makeAccountActionRouter, recoveryAccepted } from "../routes/account-action.routes";
 import type { AuthenticatedRequest } from "../types/auth.types";

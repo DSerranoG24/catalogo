@@ -316,7 +316,7 @@ async function main() {
   const convert = (orderId: string, mode: "DRAFT" | "CONFIRMED" | "DELIVERED", k = keys()) => service.convertOrderToSale(owner.id, orderId, { ...k, mode, acceptPriceDifference: false }) as unknown as Promise<Converted>;
 
   stage = "FLOW_ORDER_CONVERSION_CONFIRMED_THEN_DELIVERED";
-  const c = await item(6, "FLOW-C"); const product = await productFor(c);
+  const c = await item(6, "FLOW-C"); const product = productFor(c);
   const o1 = await order(product.id, 2), o2 = await order(product.id, 1), o3 = await order(product.id, 1);
   const k1 = keys();
   const v1 = await convert(o1.id, "CONFIRMED", k1);
@@ -340,12 +340,12 @@ async function main() {
   pass(stage);
 
   stage = "CONCURRENT_CONVERSIONS";
-  const lastConv = await item(1, "LAST-CONV"), lastProduct = await productFor(lastConv);
+  const lastConv = await item(1, "LAST-CONV"), lastProduct = productFor(lastConv);
   const [lo1, lo2] = [await order(lastProduct.id, 1), await order(lastProduct.id, 1)];
   const lastRace = await Promise.allSettled([convert(lo1.id, "CONFIRMED"), convert(lo2.id, "CONFIRMED")]);
   assert.deepEqual(lastRace.map(outcome).sort(), ["OK", "STOCK_INSUFFICIENT"], `outcomes: ${lastRace.map(outcome).join(",")}`);
   assert.equal(await stockOf(lastConv.id), 0); assert.equal(await database.inventoryMovement.count({ where: { itemId: lastConv.id } }), 1);
-  const manyConv = await item(10, "MANY-CONV"), manyProduct = await productFor(manyConv);
+  const manyConv = await item(10, "MANY-CONV"), manyProduct = productFor(manyConv);
   const orders = await Promise.all(Array.from({ length: 6 }, () => order(manyProduct.id, 1)));
   await Promise.all(orders.map(o => convert(o.id, "CONFIRMED")));
   const convChain = await database.inventoryMovement.findMany({ where: { itemId: manyConv.id }, orderBy: { resultingStock: "desc" } });

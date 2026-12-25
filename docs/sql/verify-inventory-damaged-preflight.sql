@@ -86,7 +86,7 @@ HAVING i.stock <> coalesce(sum(m.delta) FILTER (WHERE m."itemId" IS NOT NULL), 0
 SELECT (SELECT count(*) FROM inventory_items) AS articulos, (SELECT count(*) FROM inventory_movements) AS movimientos;
 
 -- 7. Transacciones abiertas con más de un minuto (idealmente 0 filas).
-SELECT pid, state, now() - xact_start AS duracion, left(query, 60) AS consulta
+SELECT pid, state, (now() - xact_start)::text AS duracion, left(query, 60) AS consulta
   FROM pg_stat_activity
  WHERE xact_start IS NOT NULL AND now() - xact_start > interval '1 minute' AND pid <> pg_backend_pid()
  ORDER BY duracion DESC;

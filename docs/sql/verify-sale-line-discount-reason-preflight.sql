@@ -51,7 +51,7 @@ SELECT count(*) FILTER (WHERE "unitDiscount" > 0) AS lineas_con_descuento,
 SELECT (SELECT count(*) FROM "Sale") AS ventas, (SELECT count(*) FROM "SaleLine") AS lineas_de_venta;
 
 -- 6. Transacciones abiertas con más de un minuto (idealmente 0 filas).
-SELECT pid, state, now() - xact_start AS duracion, left(query, 60) AS consulta
+SELECT pid, state, (now() - xact_start)::text AS duracion, left(query, 60) AS consulta
   FROM pg_stat_activity
  WHERE xact_start IS NOT NULL AND now() - xact_start > interval '1 minute' AND pid <> pg_backend_pid()
  ORDER BY duracion DESC;

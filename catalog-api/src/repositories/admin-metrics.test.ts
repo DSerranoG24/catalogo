@@ -55,7 +55,7 @@ test("metrics repository uses one snapshot, database clock, bounded statements, 
       assert.ok("sql" in query); assert.ok(query.values.every(value => value instanceof Date && value.getTime() === asOf.getTime()));
       assert.doesNotMatch(query.sql, /customer|passwordHash|googleId|quotationSellerSnapshot|\bnotes\b|\bphone\b|\baddress\b/);
       assert.match(query.sql, /c.active AND c\."archivedAt" IS NULL/);
-      assert.doesNotMatch(query.sql, /products/, "C-8: the old catalog does not count"); assert.match(query.sql, /FROM inventory_products p/); assert.match(query.sql, /firstConfirmedAt/); assert.match(query.sql, /date_trunc\('week'/);
+      assert.doesNotMatch(query.sql, /\bproducts\b/, "C-8: the old catalog does not count"); assert.match(query.sql, /FROM inventory_products p/); assert.match(query.sql, /firstConfirmedAt/); assert.match(query.sql, /date_trunc\('week'/);
       return [{ data: counts() }];
     };
     throw new Error("Unexpected database operation");

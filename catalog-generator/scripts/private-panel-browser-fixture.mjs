@@ -19,10 +19,11 @@ export async function privatePanelFixture(handler, run, { browser = "edge", sand
   // While a page loads, document.body is null or the context is gone and evaluate throws: that is "not yet", not a failure.
   async function poll(work) {
     let failure;
-    for (let i = 0; i < 250 * Math.max(1, throttle); i++) { try { failure = undefined; if (await work()) return; } catch (error) { failure = error; } await pause(60); }
+    // T-3: by the clock, with room for a busy computer (it was 250 tries of 60 ms).
+    for (const until = Date.now() + 45000 * Math.max(1, throttle); Date.now() < until;) { try { failure = undefined; if (await work()) return; } catch (error) { failure = error; } await pause(60); }
     throw failure ?? Error('FIXTURE_TIMEOUT');
   }
-  function command(method, params = {}) { const id = ++sequence; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(Error('CDP_TIMEOUT:' + method)); }, 15000); pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject }); socket.send(JSON.stringify({ id, method, params })); }); }
+  function command(method, params = {}) { const id = ++sequence; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(Error('CDP_TIMEOUT:' + method)); }, 60000); pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject }); socket.send(JSON.stringify({ id, method, params })); }); }
   async function evaluate(expression) { const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description?.split('\n')[0] ?? 'BROWSER_EVALUATION_FAILED'); return result.result.value; }
   async function click(text) { assert.ok(await evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)});if(!b||b.disabled)return false;b.click();return true})()`), 'BUTTON_NOT_AVAILABLE:' + text); }
   async function fill(selector, text) { await poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)); await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();e.select()})()`); await command('Input.insertText', { text }); }

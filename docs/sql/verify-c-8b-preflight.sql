@@ -60,7 +60,7 @@ SELECT (SELECT count(*) FROM catalogs)::int AS catalogos, (SELECT count(*) FROM 
        (SELECT count(*) FROM "Sale")::int AS ventas, (SELECT count(*) FROM inventory_items)::int AS variantes;
 
 -- 7. Transacciones abiertas con más de un minuto.
-SELECT pid, state, now() - xact_start AS duracion FROM pg_stat_activity
+SELECT pid, state, (now() - xact_start)::text AS duracion FROM pg_stat_activity
  WHERE xact_start < now() - interval '1 minute' AND pid <> pg_backend_pid();
 
 ROLLBACK;

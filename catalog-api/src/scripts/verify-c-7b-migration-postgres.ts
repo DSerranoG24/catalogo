@@ -104,10 +104,12 @@ async function main() {
   await db.$executeRaw`INSERT INTO compatibility_events (id, "ownerId", "operationId", "entityKind", "entityId", "actorId", "eventType", after) VALUES (${randomUUID()}, ${a}, ${inventory}, 'PRODUCT', 'p-1', ${a}, 'CREATED', '{}'::jsonb)`;
   passed("Sample data: 9 store receipts of C-1b, C-6 and C-7 (3 with name and WhatsApp, one of a closed account), 2 of Inventario and Garantías and an event");
 
-  /** The other receipts and the events, as text: they must not change. */
+  /** The other receipts and the events, as text and only with the columns of before: they must not change. */
+  const columns = async (table: string) => (await db.$queryRaw<{ name: string }[]>`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table}`).map(column => column.name);
+  const [ofReceipts, ofEvents] = [await columns("compatibility_operations"), await columns("compatibility_events")];
   const others = async () => JSON.stringify(json([
-    await db.$queryRawUnsafe(`SELECT to_jsonb(t) - 'actorId' AS row FROM compatibility_operations t WHERE "resourceKind" <> ALL($1::text[]) ORDER BY "operationId"`, STORE_KINDS),
-    await db.$queryRawUnsafe(`SELECT * FROM compatibility_events ORDER BY id`),
+    await db.$queryRawUnsafe(`SELECT (SELECT jsonb_object_agg(key, value) FROM jsonb_each(to_jsonb(t)) WHERE key = ANY($2::text[])) AS row FROM compatibility_operations t WHERE "resourceKind" <> ALL($1::text[]) ORDER BY "operationId"`, STORE_KINDS, ofReceipts),
+    await db.$queryRawUnsafe(`SELECT (SELECT jsonb_object_agg(key, value) FROM jsonb_each(to_jsonb(t)) WHERE key = ANY($1::text[])) AS row FROM compatibility_events t ORDER BY id`, ofEvents),
   ]));
   const before = await others();
   const trigger = async () => (await db.$queryRaw<{ enabled: string }[]>`SELECT tgenabled::text AS enabled FROM pg_trigger WHERE tgname = 'compatibility_receipt_immutable' AND tgrelid = 'compatibility_operations'::regclass`)[0]?.enabled;
