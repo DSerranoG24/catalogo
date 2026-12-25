@@ -4,7 +4,7 @@ A-1c guarda **quién hizo cada cosa** en las 22 tablas que no lo guardaban, y la
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `a-1c`, desde `main` en `5674471` | Una: `20261227100000_business_author` | **Sin aplicar y sin publicar** |
+| `a-1c`, desde `main` en `5674471` | Una: `20261227100000_business_author` | **Aplicada en producción** por el dueño y publicada en `main` (`2f12d47`) el 24/12/2026 |
 
 ## Runbook
 

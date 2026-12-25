@@ -92,6 +92,8 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 
 ## 8. Comprobantes
 
+**Desde F4-8 los dos son un solo documento, el informe de la orden ([24](#24-f4-8-un-solo-informe-por-orden-y-valor-estimado)).** Lo que sigue es la decisión original.
+
 - **Recibido:** número, fecha, cliente, equipo, accesorios, estado físico, falla, diagnóstico estimado si lo hay, condiciones (incluido el abandono) y enlace o PDF para WhatsApp. Nunca incluye la contraseña.
 - **Entrega:** trabajo realizado, notas para el cliente, total, pagos, saldo y garantía.
 - Los dos se pueden reenviar. Usan los datos de Mi negocio y guardan una copia de los datos del vendedor, como las cotizaciones.
@@ -143,6 +145,7 @@ QUICK: RECEIVED → READY → DELIVERED (o directo a DELIVERED si se hace al mom
 | F4-6 | Colega, garantía, recordatorios, abandono, «Pasar a inventario» y productos del inventario en la orden (decisión del dueño, 17/12/2026) | Sí |
 | F4-7 | Retiro del tipo «Servicio» del inventario y «Servicio rápido» en Vender. **Hecha** ([23](#23-f4-7-servicio-rápido-en-vender-y-cierre-de-f4)) | No |
 | ~~F4-8~~ | Privacidad: integración con el cierre de cuenta y «Anonimizar cliente» (S-3). **Absorbida:** cada fase metió sus tablas en la privacidad, como exige `Agents.md` ([diagnóstico F4-0](f4-diagnostico.md)) | — |
+| F4-8 | Un solo informe en PDF por orden y valor estimado al recibir. Hecha en la rama `f4-8`, sin aplicar ni publicar ([24](#24-f4-8-un-solo-informe-por-orden-y-valor-estimado)) | Sí |
 
 ## 14. Criterios de salida
 
@@ -337,6 +340,8 @@ Sin migración. El menú tiene un grupo **Taller** con **Servicio técnico** y *
 
 ### 20.2 Comprobante de recibido
 
+**Reemplazado en F4-8 por el informe ([24.3](#243-qué-reemplaza)).**
+
 `GET /api/service-orders/:id/receipt` devuelve un PDF A4 de una página, privado y sin guardarse en el servidor (`private, no-store`).
 
 - Trae los datos de la tienda, el cliente, el equipo con su IMEI, la revisión, los accesorios, la falla, el diagnóstico estimado, las condiciones copiadas al recibir y dos firmas.
@@ -419,6 +424,8 @@ Un repuesto devuelto al stock no resta.
 Se hacen desde el Historial, con la venta completa. El dinero sigue las reglas de Ventas: queda como saldo a favor o se devuelve. Los repuestos no vuelven al stock y su costo se queda. La orden no se abre otra vez: guarda el evento `SALE_RETURNED`.
 
 ### 21.6 Garantía y comprobante de entrega
+
+**El comprobante de entrega se reemplazó en F4-8 por el informe ([24.3](#243-qué-reemplaza)).** La garantía sigue igual.
 
 - Los días de garantía y lo que cubre se escriben al entregar, solo si se reparó. La fecha de fin la calcula el servidor. Los reclamos llegan en F4-6.
 - `GET /api/service-orders/:id/delivery-receipt` devuelve un PDF con el trabajo, las notas para el cliente, el total, los pagos, el saldo y la garantía. **Nunca** trae la contraseña, los costos, los repuestos ni las notas internas. No tiene enlace público.
@@ -659,3 +666,74 @@ Publicada en `main` (`9b2b064`, 17/12/2026), **sin migración**. Aplica D12 (sec
 - Con un celular con IMEI, el servicio se cobra aparte.
 - El servicio rápido de Vender no pide días de garantía. Si hacen falta, se usa el servicio rápido de Servicio técnico.
 - Un servicio de precio $ 0 no se cobra desde Vender.
+
+## 24. F4-8: un solo informe por orden y valor estimado
+
+Hecha en la rama `f4-8` (24/12/2026), con la migración aditiva `20261228100000_service_estimates` **sin aplicar** y el código **sin publicar** ([runbook](despliegue-f4-8.md)). No es la «F4-8» tachada de la [sección 13](#13-fases) (privacidad): aquella se absorbió y el número quedó libre.
+
+### 24.1 El informe
+
+`GET /api/service-orders/:id/report` devuelve **«Orden de servicio OS-000N»**, un PDF A4 de una o dos páginas. Se genera cada vez que se pide, en cualquier estado, con lo que hay en ese momento.
+
+| Sección | Qué trae |
+|---|---|
+| 1. Recepción | Fecha y hora; cliente y teléfono; equipo, color, IMEI y serial; falla; estado físico y accesorios; valor estimado con «Valor estimado: puede cambiar tras la revisión»; anticipos; condiciones del negocio y el plazo de abandono |
+| 2. Trabajo realizado | Diagnóstico y trabajo; notas para el cliente; productos cobrados aparte, con su precio; repuestos y productos incluidos en el valor; valor final; garantía |
+| 3. Entrega | Fecha y hora, quién recoge, pagos y saldo |
+| Firmas | Del cliente y del negocio, al dejar y al recoger |
+
+- **Lo que aún no pasó** sale con su título y «Pendiente».
+- **Nunca trae** la contraseña o el patrón, las notas internas, los costos, la ganancia, el colega ni el motivo de un cambio del estimado. La consulta del informe ni siquiera los lee.
+- **Los repuestos no tienen precio propio.** Por la D3 el cliente ve un solo precio: salen por su nombre como «incluidos en el valor». Con precio propio salen los productos marcados «Cobrar».
+- **Valor final** es lo que paga el cliente: el servicio más los productos cobrados. Desde que el equipo está listo hasta que se entrega es el valor por cobrar.
+- Si se corrigió la recepción, dice «Datos corregidos el dd/mm», como antes. El estado físico nombra lo que no se probó («Sin probar: táctil, cámaras»).
+- **Servicio rápido:** también tiene informe, sin las partes de la recepción que no existen.
+
+### 24.2 Quién puede verlo
+
+El informe lleva el nombre y el teléfono del cliente y el IMEI. Por eso **solo se genera desde el panel, con la sesión del negocio**: no se guarda en el servidor (`private, no-store`) y **no tiene enlace público**. La regla de que un recibo público no lleva datos personales sigue igual, porque este no es público. Si algún día se comparte por enlace, tendrá que ser otra versión, sin esos datos.
+
+**Enviar por WhatsApp.** Un enlace `wa.me` lleva texto, no archivos. Hay dos caminos:
+
+- **«Compartir»** entrega el PDF al menú del teléfono y ahí se elige WhatsApp. Sale en los navegadores que saben compartir archivos.
+- **«Enviar por WhatsApp»** abre el chat del cliente con el mensaje escrito. El PDF se descarga y se adjunta en el chat; la pantalla lo explica.
+
+### 24.3 Qué reemplaza
+
+| Antes | Ahora |
+|---|---|
+| Comprobante de recibido (F4-4, [20.2](#202-comprobante-de-recibido)) | El informe. `GET …/receipt` se conserva y devuelve el mismo documento, para un panel abierto desde antes |
+| Comprobante de entrega (F4-5, [21.6](#216-garantía-y-comprobante-de-entrega)) | El informe. Igual con `GET …/delivery-receipt` |
+| Comprobante del anticipo | **Sigue, como mensaje de WhatsApp:** nunca fue un PDF. Confirma un pago en el momento. El anticipo también sale en el informe |
+
+Dejan de existir `SERVICE_RECEIPT_UNAVAILABLE` y `SERVICE_DELIVERY_RECEIPT_UNAVAILABLE`: el informe existe siempre.
+
+### 24.4 Valor estimado
+
+- **Dónde:** opcional al recibir una reparación, y después con «Agregar valor estimado» o «Cambiar estimado» hasta antes de entregar. Es un monto con una nota opcional que el cliente lee. Un servicio rápido no lo lleva.
+- **Cambiarlo exige un motivo** de al menos 3 letras. El motivo queda en el historial con quién y cuándo; el cliente no lo ve. El primer valor no lo pide.
+- **No es el diagnóstico ni el presupuesto, y no cobra nada:** no crea deuda ni venta y no cambia lo que paga el cliente.
+- Se ve en la lista, en el detalle, en el informe y en los mensajes de recibido y de avance.
+- **Al entregar,** si el valor final es **mayor** que el último estimado, el panel pide marcar «El cliente aprobó el nuevo valor» y ofrece un mensaje ya escrito para preguntárselo. Sin esa marca la API responde 409 `SERVICE_ESTIMATE_APPROVAL` y no cobra nada. La aprobación queda en el historial. Si es igual o menor, o no hay estimado, no pide nada.
+- Esto vale **aunque el cliente ya haya aprobado un presupuesto formal** por ese valor: el encargo compara el valor final con el último estimado. Actualizar el estimado antes evita la pregunta.
+- **Quién recoge** se escribe al entregar. Viene con el nombre del cliente y es opcional.
+
+### 24.5 Datos y API
+
+- **`service_order_estimates`:** una fila por valor, con monto, nota, motivo, autor y fecha. Es inmutable: el valor vigente es la última fila. `FINAL_APPROVED` guarda la aprobación al entregar.
+- **`service_orders."pickupName"`:** quién recogió. Vacío en lo entregado antes.
+- `POST /api/service-orders/:id/estimate` con `operationId`, `expectedVersion`, `amount`, `note` y `reason`; idempotente. Al recibir, `estimate: { amount, note }`. Al entregar, `pickupName` y `confirmFinalValue`.
+- Rechazos: `SERVICE_ESTIMATE_TYPE`, `SERVICE_ESTIMATE_UNCHANGED`, `SERVICE_ESTIMATE_REASON` y `SERVICE_ESTIMATE_APPROVAL`.
+- **Privacidad:** la nota, el motivo y quién recogió se borran con «Anonimizar cliente» y al cerrar la cuenta. El monto se conserva. Los recibos de idempotencia solo guardan ids.
+
+### 24.6 Versiones mezcladas durante el despliegue
+
+- **API nueva con panel anterior:** todo sigue igual y sus dos botones descargan el informe nuevo. Ese panel no conoce el estimado. Solo si una orden **ya tiene** estimado (puesto con el panel nuevo) y se entrega por más, recibe el rechazo con su explicación: se recarga la página.
+- **Panel nuevo con API anterior:** no muestra ni envía el estimado ni quién recoge, porque la API lo anuncia en `GET /service-orders/settings` (`estimates: true`). El informe dice «Esto se está publicando».
+
+### 24.7 Límites
+
+- Sin firma digital: las firmas son líneas para firmar en papel.
+- El informe no es una factura electrónica.
+- Un estimado no se borra: se cambia, con su motivo.
+- La lista muestra el estimado; no se filtra por él.

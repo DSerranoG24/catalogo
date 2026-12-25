@@ -90,7 +90,7 @@ El CLS bajó de 0,081 a 0,029. El salto ocurría al llegar la letra del sitio (3
 
 Cambios en las que ya había: `platform-metrics` y `order-idempotency` crean o borran cuentas contando con su negocio; `s-3-migration` comprueba que cerrar la cuenta cierra el negocio; `backup` y `respaldo.test.mjs` comparan negocios y miembros; `customer.routes.test.ts` espera que el dueño de un cliente sea un negocio. `rehearse:previous-api` extrae también `scripts/respaldo` y admite `REHEARSE_PARALLEL=5`. `migrate-photos` y `backup` necesitan además que la carpeta del ensayo tenga `catalog-generator/node_modules` y sea un repositorio de Git.
 
-**Desde A-1c (24/12/2026, rama `a-1c`, migración `20261227100000_business_author`, sin aplicar en producción ni publicar):** 22 tablas más guardan quién hizo cada cosa ([contrato, 15.2](business-contract.md#152-a-1c-cómo-quedó), [runbook](despliegue-a-1c.md)).
+**Desde A-1c (24/12/2026, rama `a-1c`, migración `20261227100000_business_author` aplicada en producción por el dueño, publicada el 24/12/2026):** 22 tablas más guardan quién hizo cada cosa ([contrato, 15.2](business-contract.md#152-a-1c-cómo-quedó), [runbook](despliegue-a-1c.md)).
 
 - Nueva: `test:a-1c-migration-postgres` (9 comprobaciones): la [consulta previa](sql/verify-a-1c-preflight.sql) antes y después, conexión cortada y reintento, ninguna fila reescrita, 18 pantallas iguales, [vuelta atrás](sql/a-1c-vuelta.sql) y otra vez, ventas en curso, autor por transacción, y actividad inmutable.
 - `test:business-members-postgres` suma una jornada completa de un miembro (`src/scripts/business-member-workday.ts`). Exige que escriba las 47 columnas de autor y que cada ruta que escribe deje rastro de quién fue. **Una columna de autor nueva que la jornada no escriba hace fallar la suite**, y también una ruta que escriba sin rastro y no esté en `WITHOUT_TRACE`.
@@ -100,6 +100,18 @@ Cambios en las que ya había: `platform-metrics` y `order-idempotency` crean o b
 Resultado: PostgreSQL 73 de 73 (`inventory-import` a solas, como siempre; `platform-metrics` y `a-1a-migration` tras adaptarlas a la tabla y las columnas nuevas); las 16 de navegador con la API real (`store-brand` al repetirla a solas); 566 unitarias de la API y su `build` (no tiene scripts `lint` ni `typecheck`; `build` es `tsc`); y `lint` (0 errores, 4 advertencias de siempre), `test` y `build` del panel. Las de navegador con API simulada no se repitieron: el panel no cambia.
 
 Para T-3: `test:store-brand-browser` falló una vez con tres pilas a la vez: lee los productos de una categoría antes de que la tienda responda al filtro. Pasó al repetirla.
+
+**Desde F4-8 (24/12/2026, rama `f4-8`, migración `20261228100000_service_estimates`, sin aplicar en producción ni publicar):** un solo informe por orden y valor estimado ([contrato, 24](service-contract.md#24-f4-8-un-solo-informe-por-orden-y-valor-estimado), [runbook](despliegue-f4-8.md)). Nuevas:
+
+- `src/services/service-receipt-pdf.test.ts` (reescrita, 10 unitarias): el informe solo con la recepción, con el trabajo y completo; sin estimado y con el estimado cambiado; sin costos, colega, contraseña ni motivo.
+- `test:service-estimates-postgres` (7 comprobaciones por HTTP) y `test:f4-8-migration-postgres` (8: la [consulta previa](sql/verify-f4-8-preflight.sql) antes y después, corte y reintento, ninguna fila reescrita, [vuelta atrás](sql/f4-8-vuelta.sql) y otra vez, y las reglas de la base).
+- `test:service-report-browser` (pila real, 5 comprobaciones a 1440 y 375 px): recibir con estimado, cambiarlo, el informe en cada etapa, entregar por más y por menos, y la API anterior. `SERVICE_SHOTS=<carpeta fuera del repositorio>` guarda las capturas, los tres PDF y los mensajes. No deja archivos en Descargas.
+
+Cambios en las que ya había: `service-orders`, `service-charges`, `service-extras`, `service-browser` y `service-extras-browser` leen el informe en lugar de los comprobantes; `s-3-migration` y `f4-1-migration` conocen la tabla y la columna nuevas; `business-members` exige 48 columnas de autor; `a-1a-migration` vuelve atrás F4-8 antes que lo demás; y `verify-downloads.mjs`, que el enlace de descarga está en `ReceiptSheet.tsx`.
+
+`openapi.json` se edita a mano: `contracts:generate` borra decenas de rutas que el generador no conoce. Aquí solo se fusionaron las de Servicio técnico.
+
+Resultado: todas las suites de `f4-8`: PostgreSQL 75 de 75 (`expenses`, `services`, `c-2-migration`, `c-7b-migration` y `simple-compatibilities` fallaron con seis a la vez y pasaron al repetirlas con menos carga; `f4-1-migration`, tras adaptarla; `inventory-import`, aparte, como siempre); navegador 41 de 41 a la primera (17 con la API real y 24 con API simulada o compilada), sin archivos nuevos en Descargas; 570 unitarias de la API y su `build` (no tiene scripts `lint` ni `typecheck`; `build` es `tsc`); y `lint` (0 errores, 4 advertencias de siempre), `test` y `build` del panel.
 
 **Desde A-1b (24/12/2026, rama `a-1b`, sin migración, publicada el 24/12/2026):** la API distingue la persona del negocio ([contrato, 15.1](business-contract.md#151-a-1b-cómo-quedó)). Nuevas:
 

@@ -1,6 +1,6 @@
 # Contrato de Negocio, miembros, roles y módulos (Bloque A) — v1
 
-Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). **A-1b** está en `main` (24/12/2026, sin migración). **A-1c** está hecha en la rama `a-1c`, con su migración **sin aplicar** y sin publicar ([runbook](despliegue-a-1c.md)). A-2 y A-3 siguen pendientes.
+Estado: **aprobado por el dueño** (24/12/2026), con sus tres respuestas en la [sección 18](#18-respuestas-del-dueño). **A-1a** está en `main`, con sus cinco migraciones aplicadas en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1a.md)). **A-1b** está en `main` (24/12/2026, sin migración). **A-1c** está en `main`, con su migración aplicada en producción por el dueño (24/12/2026) ([runbook](despliegue-a-1c.md)). A-2 y A-3 siguen pendientes.
 Depende del [diagnóstico A-0](s-a-diagnostico.md), de los contratos de [ventas](sales-contract.md), [pagos y Cartera](sales-payments-cartera-contract.md), [inventario](inventory-v2-contract.md), [catálogo](catalog-contract.md), [Servicio técnico](service-contract.md), [Compras](purchases-contract.md) y [Gastos](expenses-contract.md), y de la privacidad ([S-1 a S-3](s-1-diagnostico.md)).
 
 ## 1. Propósito
@@ -469,7 +469,7 @@ Cada fase se publica sola y funciona con la otra mitad anterior.
 |---|---|---|
 | **A-1a** (hecha en `a-1`, 24/12/2026) | Pasos 1, 2a, 2b, 2c y 3, con runbook, consulta previa, SQL de vuelta y prueba de migración. Modelos de Prisma. Cierre de cuenta y copia de seguridad. Suite de aislamiento entre dos cuentas en las 285 rutas | Sí (5) |
 | **A-1b** (en `main`, 24/12/2026) | La API resuelve negocio y persona en cada petición. Bloqueos y cierre miran el negocio. Las 96 escrituras de autor usan a la persona. Suite nueva con un miembro de dos negocios, otro desactivado y una persona ajena ([15.1](#151-a-1b-cómo-quedó)) | No |
-| **A-1c** (hecha en `a-1c`, 24/12/2026, sin aplicar) | Paso 4: autor en las 22 tablas y actividad, sin cambios visibles ([15.2](#152-a-1c-cómo-quedó)) | Sí (1) |
+| **A-1c** (en `main`, 24/12/2026, migración aplicada) | Paso 4: autor en las 22 tablas y actividad, sin cambios visibles ([15.2](#152-a-1c-cómo-quedó)) | Sí (1) |
 
 **Lo que recibió A-1b de A-1a** (hecho). La base ya aceptaba que el autor sea cualquier miembro del negocio de la fila, y rechazaba a los demás. La API todavía no: tomaba como negocio el id del usuario de la sesión y como autor al mismo usuario. A-1b tenía que:
 
