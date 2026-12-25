@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma";
 import { lockAccountForMoney } from "../repositories/account-lock";
 import { datosDelNegocio } from "../repositories/business-profile.repository";
 import { enqueueStoredFiles } from "../repositories/product-image-cleanup.repository";
-import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type quickSaleSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type abandonSchema, type addProductSchema, type colleagueCostSchema, type passToStockSchema, type reminderSchema, type returnColleagueSchema, type sendColleagueSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
+import { SERVICE_PAGE_SIZE, type advanceServiceOrderSchema, type approveServiceOrderSchema, type deliverServiceOrderSchema, type estimateServiceOrderSchema, type quickSaleSchema, type deviceServiceOrderSchema, type voidAdvanceSchema, type cancelServiceOrderSchema, type abandonSchema, type addProductSchema, type colleagueCostSchema, type passToStockSchema, type reminderSchema, type returnColleagueSchema, type sendColleagueSchema, type CreateServiceOrder, type deleteUnlockSchema, type rejectServiceOrderSchema, type returnPartSchema, type usePartSchema, type intakeServiceOrderSchema, type priceServiceOrderSchema, type quoteServiceOrderSchema, type serviceNoteSchema,
   type ServiceOrderListQuery, type serviceSettingsSchema, type stepServiceOrderSchema, type unlockServiceOrderSchema } from "../schemas/service-order.schema";
 import { imeiCheckDigitValid } from "./inventory-units";
 import { canonicalRequest } from "./inventory-v2";
@@ -13,15 +13,16 @@ import { isReceiptRef, jsonSafe, receiptRef, refText } from "./receipt-ref";
 import { lockInventoryWrite, writeDictionaryEvents } from "../repositories/inventory-v2.repository";
 import { findOrCreateModel, type EventDraft } from "../repositories/item-compatibilities.repository";
 import { bogotaToday } from "./receivables";
-import { annullingNoteId, assertOpen, assertTransition, customerPays, intakeChangesView, isFinal, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, productsPay, ServiceOrderError, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
+import { annullingNoteId, assertOpen, assertTransition, customerPays, estimateView, intakeChangesView, isFinal, isToAbandon, linkNotes, nextStatuses, OPEN_STATUSES, orderCode, outcomeFrom, planDeviceChange, planIntakeChange, planPriceChange, productsPay, ServiceOrderError, servicePays, serviceTotal, STATUS_GROUPS, WORKSHOP_STATUSES } from "./service-orders";
 import { backFromColleague, correctColleagueCost, sendToColleague } from "./service-order-colleague";
 import { REMINDER_DAYS, toAbandonSql, toRemindSql, waitingView } from "./service-order-pending";
 import { addProduct, productOptions } from "./service-order-products";
 import { passToStock, stockOptions } from "./service-order-stock";
 import { type ClaimDecision, claimToWorkshop, endClaim, lockOrderClaim, warrantyInclude, warrantySource } from "./service-order-warranty";
 import { costsView, partOptions, returnPart, settleParts, touch, usePart, type PartDecision } from "./service-order-parts";
-import { chargeOrder, moneyView, monthProfit, recordAdvance, voidAdvance } from "./service-order-charge";
-import type { ServiceDeliveryReceipt, ServiceReceipt } from "./service-receipt-pdf";
+import { chargeOrder, methodLabel, moneyView, monthProfit, recordAdvance, voidAdvance } from "./service-order-charge";
+import { approveFinalValue, writeEstimate } from "./service-order-estimates";
+import type { ServiceReport } from "./service-receipt-pdf";
 import { serviceSecret, type makeServiceSecret } from "./service-secret";
 import { authorIn } from "../config/business-context";
 
@@ -118,17 +119,21 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
       events: { orderBy: [{ createdAt: "asc" }, { orderVersion: "asc" }, { id: "asc" }], include: { actor: { select: { user: { select: { name: true } } } } } },
       notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { author: { select: { user: { select: { name: true } } } } } },
       photos: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+      estimates: { orderBy: { position: "asc" }, include: { actor: { select: { user: { select: { name: true } } } } } },
       costs: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { item: { select: { name: true, sku: true } } } },
       ...warrantyInclude, stockItem: { select: { id: true, name: true, productId: true } }, followUps: { where: { type: "WARRANTY" }, orderBy: { number: "desc" }, select: { id: true, number: true, status: true } },
     } });
     if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
-    const reminderDays = (await settingsRow(tx, ownerId))?.reminderDays ?? SETTINGS_DEFAULTS.reminderDays, claim = order.warrantyClaim;
+    const reminderDays = (await settingsRow(tx, ownerId))?.reminderDays ?? SETTINGS_DEFAULTS.reminderDays, claim = order.warrantyClaim, pays = customerPays(order, productsPay(order.costs)), estimate = estimateView(order.estimates, order, pays);
     return {
       id: order.id, number: order.number, code: orderCode(order.number), type: order.type, status: order.status, version: order.version, nextStatuses: nextStatuses(order.type, order.status, isToAbandon(order)),
       customer: order.customerId ? { id: order.customerId, name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
       device: { brandId: order.deviceBrandId, brand: order.deviceBrandLabel, modelId: order.deviceModelId, model: order.deviceModelLabel, color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
       reportedFault: order.reportedFault, intakeNotes: order.intakeNotes, accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: order.intakeChecklist, workDescription: order.workDescription,
-      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(customerPays(order, productsPay(order.costs))), outcome: order.outcome,
+      diagnosticPrice: amount(order.diagnosticPrice), repairPrice: amount(order.repairPrice), total: amount(order.total), customerPays: amount(pays), outcome: order.outcome,
+      // F4-8: the estimate in force, and every one with who wrote it and why. It is never part of what the customer pays.
+      estimate: estimate && { ...estimate, amount: estimate.amount.toString(), previous: amount(estimate.previous) }, pickupName: order.pickupName,
+      estimates: order.estimates.map(row => ({ id: row.id, kind: row.kind, amount: row.amount.toString(), note: row.note, reason: row.reason, actorName: row.actor.user.name, createdAt: iso(row.createdAt) })),
       // F4-3: the costs are only for the owner: nothing of this is for the customer's receipt.
       ...costsView(order, order.costs),
       // F4-5: the advances, what was charged (null without a charge) and the credit of the customer that is not reserved.
@@ -213,6 +218,7 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
     if (unlock) await event(tx, ownerId, id, input.operationId, { action: "UNLOCK_SAVED" });
     if (source?.claim) await claimToWorkshop(tx, order, source.claim, input.operationId);
     if (input.type === "REPAIR" && input.advance) await recordAdvance(tx, order, input.operationId, input.advance);
+    if (input.type === "REPAIR" && input.estimate) await writeEstimate(tx, order, input.operationId, input.estimate);
     if (repeated) warnings.push({ code: "CUSTOMER_PHONE_MATCH", message: "Ya existe otro cliente con este teléfono. Revisa la coincidencia; la orden se creó." });
     if (input.type !== "WARRANTY") warnings.push(...imeiWarning(input.device?.imei, "la orden se creó"));
     return order;
@@ -221,46 +227,40 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
 
   const settingsRow = (reader: Pick<Tx, "serviceSettings">, ownerId: string) => reader.serviceSettings.findUnique({ where: { ownerId }, select: { printedTerms: true, reminderDays: true, abandonDays: true, allowCredit: true, version: true } });
   /** `unlockAvailable` false: SERVICE_SECRET_KEYS is missing or wrong in the server, and the panel disables the field. */
-  const getSettings = async (ownerId: string) => ({ ...(await settingsRow(database, ownerId) ?? SETTINGS_DEFAULTS), unlockAvailable: secret.available() });
+  /** `estimates` (F4-8) tells the panel that this API takes the estimated value: the API of before refuses a body with it. */
+  const getSettings = async (ownerId: string) => ({ ...(await settingsRow(database, ownerId) ?? SETTINGS_DEFAULTS), unlockAvailable: secret.available(), estimates: true });
 
   return {
     detail,
-    /** F4-4: the data of «Comprobante de recibido», one by one: the password, the notes and the costs are not even read. `logo`: the current one, as in the quotations. */
-    async receiptData(ownerId: string, id: string): Promise<{ receipt: ServiceReceipt; logo: string | null }> {
-      const order = await database.serviceOrder.findFirst({ where: { id, ownerId }, select: { type: true, number: true, createdAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true, termsSnapshot: true, abandonDays: true,
-        customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true, diagnosticPrice: true, ...warrantyInclude,
-        events: { where: { action: { in: ["INTAKE_EDITED", "DEVICE_CORRECTED"] } }, orderBy: { createdAt: "desc" }, select: { createdAt: true, changes: true } } } });
-      if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
-      if (order.type === "QUICK") fail("SERVICE_RECEIPT_UNAVAILABLE");
-      // The internal notes are not printed, so a correction of only them leaves the receipt as it was.
-      const corrected = order.events.find(row => Object.keys((row.changes ?? {}) as object).some(field => field !== "intakeNotes"));
-      return { logo: (await datosDelNegocio(ownerId, database)).logoUrl, receipt: {
-        number: order.number, receivedAt: order.createdAt, correctedAt: corrected?.createdAt ?? null, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
-        terms: order.termsSnapshot, abandonDays: order.abandonDays, customer: { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot },
-        warrantyOf: warrantyOf(order), device: { name: deviceName(order), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial },
-        accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: (order.intakeChecklist ?? {}) as Record<string, string>, reportedFault: order.reportedFault, diagnosticPrice: order.diagnosticPrice } };
-    },
-    /** F4-5: «Comprobante de entrega», one by one too: the payments and the balance as they are now. The internal notes are not even read. */
-    async deliveryData(ownerId: string, id: string): Promise<{ receipt: ServiceDeliveryReceipt; logo: string | null }> {
+    /** F4-8: the data of «Orden de servicio», one by one and as they are now: the password, the internal notes, the costs and the colleague are not even read. `logo`: the current one, as in the quotations. */
+    async reportData(ownerId: string, id: string): Promise<{ report: ServiceReport; logo: string | null }> {
       return database.$transaction(async tx => {
-        const order = await tx.serviceOrder.findFirst({ where: { id, ownerId }, select: { id: true, ownerId: true, customerId: true, number: true, type: true, status: true, outcome: true, total: true, createdAt: true, deliveredAt: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true,
-          customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, reportedFault: true, workDescription: true, warrantyDays: true, warrantyNote: true, warrantyEndsOn: true, ...warrantyInclude,
-          costs: { where: { kind: "PRODUCT", restockedAt: null }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { billing: true, quantity: true, unitPrice: true, unitDiscount: true, restockedAt: true, item: { select: { name: true } } } },
+        const order = await tx.serviceOrder.findFirst({ where: { id, ownerId }, select: { id: true, ownerId: true, customerId: true, type: true, status: true, outcome: true, number: true, createdAt: true, deliveredAt: true, pickupName: true, sellerNameSnapshot: true, sellerPhoneSnapshot: true, sellerAddressSnapshot: true, sellerNitSnapshot: true,
+          termsSnapshot: true, abandonDays: true, customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true, deviceImei: true, deviceSerial: true, accessories: true, accessoriesNote: true, intakeChecklist: true, reportedFault: true,
+          workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, warrantyDays: true, warrantyNote: true, warrantyEndsOn: true, ...warrantyInclude,
+          events: { where: { action: { in: ["INTAKE_EDITED", "DEVICE_CORRECTED"] } }, orderBy: { createdAt: "desc" }, select: { createdAt: true, changes: true } },
+          estimates: { orderBy: { position: "asc" }, select: { kind: true, amount: true, note: true } },
+          costs: { where: { kind: { in: ["PART", "PRODUCT"] }, restockedAt: null }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { billing: true, quantity: true, unitPrice: true, unitDiscount: true, restockedAt: true, item: { select: { name: true } } } },
           notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, visibility: true } } } });
         if (!order) return fail("SERVICE_ORDER_NOT_FOUND");
-        if (order.status !== "DELIVERED") fail("SERVICE_DELIVERY_RECEIPT_UNAVAILABLE");
+        // The internal notes are not printed, so a correction of only them leaves the document as it was.
+        const corrected = order.events.find(row => Object.keys((row.changes ?? {}) as object).some(field => field !== "intakeNotes"));
         const shown = linkNotes(order.notes).filter(note => note.visibility === "CUSTOMER" && !note.annulledById).map(note => note.id);
         const notes = await tx.serviceOrderNote.findMany({ where: { id: { in: shown }, ownerId, visibility: "CUSTOMER" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { body: true } });
-        const { charge } = await moneyView(tx, order);
-        return { logo: (await datosDelNegocio(ownerId, tx)).logoUrl, receipt: {
-          number: order.number, receivedAt: order.createdAt, deliveredAt: order.deliveredAt!, seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot },
-          customer: order.customerId ? { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null,
-          warrantyOf: warrantyOf(order), device: deviceName(order) ? { name: deviceName(order), color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial } : null,
-          reportedFault: order.reportedFault, workDescription: order.workDescription, repaired: order.outcome === "REPAIRED", notes: notes.map(note => note.body), service: order.total ?? 0n, total: (order.total ?? 0n) + productsPay(order.costs),
-          included: order.costs.filter(row => row.billing === "INCLUDED").map(row => ({ name: row.item!.name, quantity: row.quantity! })),
+        const { charge, advances } = await moneyView(tx, order), products = productsPay(order.costs), estimate = estimateView(order.estimates, order, null), name = deviceName(order);
+        return { logo: (await datosDelNegocio(ownerId, tx)).logoUrl, report: {
+          number: order.number, type: order.type, status: order.status, outcome: order.outcome, printedAt: new Date(), receivedAt: order.createdAt, correctedAt: corrected?.createdAt ?? null,
+          seller: { name: order.sellerNameSnapshot, phone: order.sellerPhoneSnapshot, address: order.sellerAddressSnapshot, nit: order.sellerNitSnapshot }, terms: order.termsSnapshot, abandonDays: order.abandonDays,
+          customer: order.customerId ? { name: order.customerNameSnapshot, phone: order.customerPhoneSnapshot } : null, warrantyOf: warrantyOf(order), device: name || order.type !== "QUICK" ? { name, color: order.deviceColor, imei: order.deviceImei, serial: order.deviceSerial } : null,
+          accessories: order.accessories, accessoriesNote: order.accessoriesNote, checklist: (order.intakeChecklist ?? {}) as Record<string, string>, reportedFault: order.reportedFault, diagnosticPrice: order.diagnosticPrice,
+          estimate: estimate && { amount: estimate.amount, note: estimate.note, previous: estimate.previous }, workDescription: order.workDescription, notes: notes.map(note => note.body),
+          advances: advances.entries.filter(entry => !entry.voided).map(entry => ({ label: methodLabel(entry.method, entry.methodNote), amount: BigInt(entry.amount), at: new Date(entry.createdAt) })),
+          included: order.costs.filter(row => row.billing !== "CHARGED").map(row => ({ name: row.item!.name, quantity: row.quantity! })),
           products: order.costs.filter(row => row.billing === "CHARGED").map(row => ({ name: row.item!.name, quantity: row.quantity!, total: productsPay([row]) })),
-          payments: charge?.payments.map(row => ({ label: row.label, amount: BigInt(row.amount), at: new Date(row.createdAt) })) ?? [], balance: BigInt(charge?.balance ?? 0), dueDate: charge?.dueDate ?? null, returned: charge?.status === "RETURNED",
-          warranty: order.warrantyEndsOn ? { days: order.warrantyDays, endsOn: order.warrantyEndsOn.toISOString().slice(0, 10), note: order.warrantyNote } : null } };
+          service: servicePays(order), total: customerPays(order, products),
+          delivery: order.status !== "DELIVERED" ? null : { at: order.deliveredAt!, pickupName: order.pickupName, finalApproved: order.estimates.some(row => row.kind === "FINAL_APPROVED"),
+            payments: charge?.payments.map(row => ({ label: row.label, amount: BigInt(row.amount), at: new Date(row.createdAt) })) ?? [], balance: BigInt(charge?.balance ?? 0), dueDate: charge?.dueDate ?? null, returned: charge?.status === "RETURNED",
+            warranty: order.warrantyEndsOn ? { days: order.warrantyDays, endsOn: order.warrantyEndsOn.toISOString().slice(0, 10), note: order.warrantyNote } : null } } };
       }, { isolationLevel: "RepeatableRead", timeout: 15000 });
     },
     async list(ownerId: string, query: ServiceOrderListQuery) {
@@ -272,14 +272,14 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         where: { ...serviceOrderWhere(ownerId, query), ...(late ? { id: { in: late } } : {}) }, orderBy: { number: "desc" }, skip: (query.page - 1) * SERVICE_PAGE_SIZE, take: SERVICE_PAGE_SIZE + 1,
         // Named one by one: the password is not even read for a list.
         select: { id: true, number: true, type: true, status: true, version: true, customerId: true, customerNameSnapshot: true, customerPhoneSnapshot: true, deviceBrandLabel: true, deviceModelLabel: true, deviceColor: true,
-          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true, abandonDays: true, lastReminderAt: true, ...warrantyInclude,
+          reportedFault: true, workDescription: true, diagnosticPrice: true, repairPrice: true, total: true, createdAt: true, readyAt: true, abandonDays: true, lastReminderAt: true, ...warrantyInclude, estimates: { where: { kind: "ESTIMATE" }, orderBy: { position: "desc" }, take: 1, select: { amount: true } },
           costs: { where: { OR: [{ billing: "CHARGED", restockedAt: null }, { kind: "COLLEAGUE", returnedAt: null }] }, select: { billing: true, quantity: true, unitPrice: true, unitDiscount: true, restockedAt: true, colleagueName: true } } },
       });
       return {
         orders: rows.slice(0, SERVICE_PAGE_SIZE).map(row => ({ id: row.id, number: row.number, code: orderCode(row.number), type: row.type, status: row.status, version: row.version,
           customer: row.customerId ? { id: row.customerId, name: row.customerNameSnapshot, phone: row.customerPhoneSnapshot } : null, device: { brand: row.deviceBrandLabel, model: row.deviceModelLabel, color: row.deviceColor },
           // F4-6: the product of a claim, who has the device and how long it has been waiting.
-          product: row.warrantyClaim?.saleLine.itemName ?? null, colleague: row.status === "AT_COLLEAGUE" ? row.costs.find(cost => cost.colleagueName)?.colleagueName ?? null : null, waiting: waitingView(row, reminderDays),
+          estimate: amount(row.estimates[0]?.amount ?? null), product: row.warrantyClaim?.saleLine.itemName ?? null, colleague: row.status === "AT_COLLEAGUE" ? row.costs.find(cost => cost.colleagueName)?.colleagueName ?? null : null, waiting: waitingView(row, reminderDays),
           reportedFault: row.reportedFault, workDescription: row.workDescription, diagnosticPrice: amount(row.diagnosticPrice), repairPrice: amount(row.repairPrice), total: amount(row.total), customerPays: amount(customerPays(row, productsPay(row.costs))), createdAt: iso(row.createdAt), readyAt: iso(row.readyAt), toAbandon: isToAbandon(row) })),
         page: query.page, pageSize: SERVICE_PAGE_SIZE, hasMore: rows.length > SERVICE_PAGE_SIZE,
       };
@@ -330,6 +330,15 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         return receipt(after);
       });
       return { order: await detail(ownerId, id), idempotent };
+    },
+
+    /** F4-8: the estimated value, the first one or a change with its reason. The price, the diagnosis and the quote stay as they are. */
+    async setEstimate(ownerId: string, id: string, input: z.infer<typeof estimateServiceOrderSchema>) {
+      const { ref, idempotent } = await write(ownerId, "SERVICE_ORDER_ESTIMATE", id, input, async tx => {
+        const row = await writeEstimate(tx, await lockOrder(tx, ownerId, id, input.expectedVersion), input.operationId, input);
+        return { ...receipt(await touch(tx, id)), estimateId: row.id };
+      });
+      return { order: await detail(ownerId, id), estimateId: refText(ref, "estimateId"), idempotent };
     },
 
     /** F4-2b: corrects the reception while the order is open. The event keeps each value before and after, and the receipt none. */
@@ -586,7 +595,9 @@ export function makeServiceOrderService(database = prisma, secret: ReturnType<ty
         assertTransition(order, "DELIVERED");
         if (input.claim && !claim) fail("SERVICE_CLAIM_NONE");
         if (input.warrantyDays && (order.outcome ?? outcomeFrom(order.status)) !== "REPAIRED") fail("SERVICE_WARRANTY_NOT_REPAIRED");
-        const after = await move(tx, order, "DELIVERED", input.operationId, { ...(input.warrantyDays === undefined ? {} : { warrantyDays: input.warrantyDays }), ...(input.warrantyNote === undefined ? {} : { warrantyNote: input.warrantyDays ? input.warrantyNote : null }) });
+        const after = await move(tx, order, "DELIVERED", input.operationId, { ...(input.warrantyDays === undefined ? {} : { warrantyDays: input.warrantyDays }), ...(input.warrantyNote === undefined ? {} : { warrantyNote: input.warrantyDays ? input.warrantyNote : null }), pickupName: input.pickupName ?? null });
+        // F4-8: before the money, so that nothing is charged above the estimate without the yes of the customer.
+        await approveFinalValue(tx, after, after.total! + productsPay(await tx.serviceOrderCost.findMany({ where: { orderId: id, ownerId } })), input.operationId, input.confirmFinalValue === true);
         const saleId = await chargeOrder(tx, after, input);
         // F4-6: the claim of a product sold never stays in the workshop without an open order.
         await endClaim(tx, after, claim, input.operationId, input.claim as ClaimDecision | undefined);

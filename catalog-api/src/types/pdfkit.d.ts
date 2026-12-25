@@ -17,6 +17,8 @@ declare module "pdfkit" {
     strokeColor(color: string): this;
     lineWidth(width: number): this;
     stroke(): this;
+    rect(x: number, y: number, width: number, height: number): this;
+    fill(color: string): this;
     addPage(): this;
     bufferedPageRange(): { start: number; count: number };
     switchToPage(page: number): this;

@@ -93,6 +93,7 @@ export async function moveClaim(tx: Tx, ownerId: string, claimId: string, toStat
  * F4-5, through the service: a rejected repair with an advance, another one voided, the model corrected and a part installed, charged with the
  *   diagnosis; and a quick service whose sale is returned.
  * F4-6, through the service: a repair that a colleague did, with a note, and a product charged with a cut and its reason.
+ * F4-8, in that same one: an estimated value with its note, changed with its reason, and who took the device, with a final value above it.
  */
 export async function seedServiceOrders(db: PrismaClient, owner: string, customer: string, item: string, device: { brand: string; model: string }, claimId: string, marked: Marked) {
   const w = serviceWriter(db, owner);
@@ -150,12 +151,13 @@ export async function seedServiceOrders(db: PrismaClient, owner: string, custome
   const { saleId } = await service.deliver(owner, fast.order.id, { ...op(), expectedVersion: fast.order.version, payments: [{ method: "CASH", amount: "8000" }] });
   const sale = await db.sale.findUniqueOrThrow({ where: { id: saleId! }, include: { lines: true } });
   await makeSaleService(db).returnSale(owner, sale.id, { ...op(), expectedVersion: sale.version, reason: marked.ownerText, lines: [{ saleLineId: sale.lines[0]!.id, receivedQuantity: 1, resellableQuantity: 0, damagedQuantity: 1 }], refundNow: { method: "CASH" } } as never);
-  const helped = (await service.create(owner, { ...op(), type: "REPAIR", customerId: customer, device: { modelId: device.model }, reportedFault: marked.fault, accessories: [], checklist: {} })).order; version = helped.version;
+  const helped = (await service.create(owner, { ...op(), type: "REPAIR", customerId: customer, device: { modelId: device.model }, reportedFault: marked.fault, accessories: [], checklist: {}, estimate: { amount: 20000n, note: marked.fault } })).order; version = helped.version;
+  await then(service.setEstimate(owner, helped.id, { ...op(), expectedVersion: version, amount: 25000n, note: marked.fault, reason: marked.reason }));
   await then(service.diagnose(owner, helped.id, { ...op(), expectedVersion: version })); await then(service.quote(owner, helped.id, { ...op(), expectedVersion: version, repairPrice: 30000n }));
   await then(service.approve(owner, helped.id, { ...op(), expectedVersion: version, method: "CALL" })); await then(service.start(owner, helped.id, { ...op(), expectedVersion: version }));
   await then(service.sendColleague(owner, helped.id, { ...op(), expectedVersion: version, name: marked.colleague, note: marked.fault }));
   await then(service.returnColleague(owner, helped.id, { ...op(), expectedVersion: version, result: "READY", amount: 10000n }));
   await then(service.addProduct(owner, helped.id, { ...op(), expectedVersion: version, itemId: item, quantity: 1, billing: "CHARGED", finalUnitPrice: 20000n, discountReason: marked.discount }));
-  await service.deliver(owner, helped.id, { ...op(), expectedVersion: version, payments: [{ method: "CASH", amount: "50000" }] });
+  await service.deliver(owner, helped.id, { ...op(), expectedVersion: version, payments: [{ method: "CASH", amount: "50000" }], pickupName: marked.name, confirmFinalValue: true });
   return { repair, followUp, quick, claimOrder, charged, returned: fast.order.id, helped: helped.id };
 }

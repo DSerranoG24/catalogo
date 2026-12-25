@@ -5727,7 +5727,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "{result:{printedTerms,reminderDays,abandonDays,version,unlockAvailable}}. Sin guardar nunca: 15 y 90 días, versión 1. unlockAvailable dice si el servidor puede cifrar contraseñas."
+        "description": "{result:{printedTerms,reminderDays,abandonDays,version,unlockAvailable,estimates}}. Sin guardar nunca: 15 y 90 días, versión 1. unlockAvailable dice si el servidor puede cifrar contraseñas."
       },
       "put": {
         "summary": "Guardar los ajustes del taller",
@@ -6385,7 +6385,7 @@
             "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
           },
           "409": {
-            "description": "SERVICE_VERSION_CONFLICT, SERVICE_TRANSITION_INVALID, SALE_BALANCE_DUE, PAYMENT_EXCEEDS_BALANCE, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED (confirmCreditLimit), CUSTOMER_REQUIRED_FOR_CREDIT, SERVICE_CREDIT_DISABLED, SERVICE_NOTHING_TO_CHARGE o SERVICE_WARRANTY_NOT_REPAIRED"
+            "description": "SERVICE_VERSION_CONFLICT, SERVICE_TRANSITION_INVALID, SALE_BALANCE_DUE, PAYMENT_EXCEEDS_BALANCE, CREDIT_INSUFFICIENT, CREDIT_AMOUNT_MISMATCH, CREDIT_LIMIT_EXCEEDED (confirmCreditLimit), CUSTOMER_REQUIRED_FOR_CREDIT, SERVICE_CREDIT_DISABLED, SERVICE_NOTHING_TO_CHARGE, SERVICE_WARRANTY_NOT_REPAIRED o SERVICE_ESTIMATE_APPROVAL"
           },
           "503": {
             "description": "SERVICE_SECRET_UNAVAILABLE"
@@ -6411,15 +6411,15 @@
             }
           }
         },
-        "description": "READY -> DELIVERED, y RECEIVED -> DELIVERED en un servicio rápido. El total lo calcula el servidor; con total mayor que 0 nace una venta entregada con una línea sin artículo y, desde F4-6, una por cada producto por cobrar. claim (F4-6) dice qué pasa con el reclamo de un producto que no se pudo reparar: EXCHANGE, REJECT o LATER; sin él, 409 SERVICE_CLAIM_DECISION. Primero se aplican los anticipos de la orden, después los pagos y customerCreditAmount. creditAmount, el saldo exacto que queda fiado, exige cliente y allowCredit en los ajustes. Con total 0 no hay venta ni pagos. Borra la contraseña. {result:{order,saleId,idempotent}}."
+        "description": "READY -> DELIVERED, y RECEIVED -> DELIVERED en un servicio rápido. El total lo calcula el servidor; con total mayor que 0 nace una venta entregada con una línea sin artículo y, desde F4-6, una por cada producto por cobrar. claim (F4-6) dice qué pasa con el reclamo de un producto que no se pudo reparar: EXCHANGE, REJECT o LATER; sin él, 409 SERVICE_CLAIM_DECISION. Primero se aplican los anticipos de la orden, después los pagos y customerCreditAmount. creditAmount, el saldo exacto que queda fiado, exige cliente y allowCredit en los ajustes. Con total 0 no hay venta ni pagos. Borra la contraseña. F4-8: pickupName es quién recoge; si el total es mayor que el último valor estimado, 409 SERVICE_ESTIMATE_APPROVAL con {estimate,total} hasta que llegue confirmFinalValue. {result:{order,saleId,idempotent}}."
       }
     },
-    "/api/service-orders/{id}/delivery-receipt": {
+    "/api/service-orders/{id}/report": {
       "get": {
-        "summary": "Descargar el comprobante de entrega (PDF)",
+        "summary": "Descargar el informe de la orden (PDF, F4-8)",
         "responses": {
           "200": {
-            "description": "PDF",
+            "description": "El PDF, como adjunto orden-OS-0001.pdf",
             "content": {
               "application/pdf": {
                 "schema": {
@@ -6429,11 +6429,11 @@
               }
             }
           },
+          "401": {
+            "description": "Sesión requerida"
+          },
           "404": {
             "description": "SERVICE_ORDER_NOT_FOUND"
-          },
-          "409": {
-            "description": "SERVICE_DELIVERY_RECEIPT_UNAVAILABLE: la orden no está entregada"
           },
           "503": {
             "description": "SERVICE_RECEIPT_BUSY"
@@ -6449,7 +6449,91 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "Trabajo realizado, notas para el cliente, total, pagos, saldo y garantía. Sin contraseña, costos ni notas internas, y sin enlace público."
+        "description": "«Orden de servicio OS-0001», el único documento de la orden: recepción, trabajo realizado y entrega, con lo que haya al pedirlo; lo que no ha ocurrido dice «Pendiente». Solo con sesión: no hay enlace público. Usa la copia de los datos del negocio y de las condiciones que guardó la orden, y el logo actual. Nunca incluye la contraseña, las notas internas, los costos, el colega ni el motivo de un cambio."
+      }
+    },
+    "/api/service-orders/{id}/estimate": {
+      "post": {
+        "summary": "Registrar o cambiar el valor estimado (F4-8)",
+        "responses": {
+          "200": {
+            "description": "{result:{order,idempotent}}; order es la orden completa"
+          },
+          "400": {
+            "description": "INVALID_SERVICE_INPUT, con fields"
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND, CUSTOMER_NOT_FOUND, MODEL_NOT_FOUND, SERVICE_NOTE_NOT_FOUND o SERVICE_PHOTO_NOT_FOUND"
+          },
+          "409": {
+            "description": "SERVICE_VERSION_CONFLICT (con version y status), SERVICE_TRANSITION_INVALID, SERVICE_ORDER_FINAL, SERVICE_PRICE_*, SERVICE_PHOTO_LIMIT, SERVICE_NOTE_ANNULLED, CUSTOMER_ARCHIVED, CUSTOMER_ANONYMIZED, DEVICE_RETIRED o IDEMPOTENCY_CONFLICT"
+          },
+          "503": {
+            "description": "SERVICE_SECRET_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateServiceOrder"
+              }
+            }
+          }
+        },
+        "description": "Solo una reparación abierta. amount mayor que 0 y note opcional, que sale en el informe. Cambiarlo exige reason. Cada valor queda en estimates con su autor y no se edita. No cambia el estado, el presupuesto ni lo que se cobra. {result:{order,estimateId,idempotent}}. 400 SERVICE_ESTIMATE_REASON; 409 SERVICE_ESTIMATE_TYPE, SERVICE_ESTIMATE_UNCHANGED y SERVICE_ORDER_FINAL."
+      }
+    },
+    "/api/service-orders/{id}/delivery-receipt": {
+      "get": {
+        "summary": "El mismo informe, para el panel anterior a F4-8",
+        "responses": {
+          "200": {
+            "description": "El PDF, como adjunto orden-OS-0001.pdf",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión requerida"
+          },
+          "404": {
+            "description": "SERVICE_ORDER_NOT_FOUND"
+          },
+          "503": {
+            "description": "SERVICE_RECEIPT_BUSY"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "description": "Igual que /report. Se retira cuando ya no quede ningún panel anterior."
       }
     },
     "/api/service-orders/{id}/device": {
@@ -6601,10 +6685,10 @@
     },
     "/api/service-orders/{id}/receipt": {
       "get": {
-        "summary": "Descargar el comprobante de recibido (PDF)",
+        "summary": "El mismo informe, para el panel anterior a F4-8",
         "responses": {
           "200": {
-            "description": "El PDF, como adjunto recibido-OS-0001.pdf",
+            "description": "El PDF, como adjunto orden-OS-0001.pdf",
             "content": {
               "application/pdf": {
                 "schema": {
@@ -6620,9 +6704,6 @@
           "404": {
             "description": "SERVICE_ORDER_NOT_FOUND"
           },
-          "409": {
-            "description": "SERVICE_RECEIPT_UNAVAILABLE (servicio rápido)"
-          },
           "503": {
             "description": "SERVICE_RECEIPT_BUSY"
           }
@@ -6637,7 +6718,7 @@
             "$ref": "#/components/parameters/id"
           }
         ],
-        "description": "F4-4. Solo con la sesión del dueño: no hay enlace público. Usa la copia de los datos del negocio y de las condiciones que guardó la orden, y el logo actual de Mi negocio. Nunca incluye la contraseña, las notas internas ni los costos."
+        "description": "Igual que /report. Se retira cuando ya no quede ningún panel anterior."
       }
     },
     "/api/service-orders/{id}/notes": {
@@ -13384,6 +13465,22 @@
               }
             ]
           },
+          "pickupName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmFinalValue": {
+            "type": "boolean"
+          },
           "claim": {
             "oneOf": [
               {
@@ -13456,6 +13553,62 @@
         "required": [
           "operationId",
           "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "EstimateServiceOrder": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,13}$"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "amount"
         ],
         "additionalProperties": false
       },

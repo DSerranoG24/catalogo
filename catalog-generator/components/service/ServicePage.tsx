@@ -12,12 +12,12 @@ import { parseReceivableSettings } from "@/lib/fiado-ui.mjs";
 import { formatPesos } from "@/lib/pos-ui.mjs";
 import { parseBusiness } from "@/lib/business-profile-ui.mjs";
 import { isSaleId } from "@/lib/sale-detail-ui.mjs";
-import { filterOf, maskPhone, orderDate, orderName, parseOrders, parseSettings, parseSummary, rowTotal, serviceFailure, shortName, shownFilters, statusView, type MonthProfit, type ServiceRow, type ServiceSummary, type Signer } from "@/lib/service-ui.mjs";
+import { filterOf, maskPhone, orderDate, orderName, parseOrders, parseSettings, parseSummary, rowEstimate, rowTotal, serviceFailure, shortName, shownFilters, statusView, type MonthProfit, type ServiceRow, type ServiceSummary, type Signer } from "@/lib/service-ui.mjs";
 import { RemindersCard } from "./Extras";
 import { StatusPill } from "./fields";
 import type { ChargeSetup } from "./Money";
 import OrderPanel from "./OrderPanel";
-import ReceiptSheet from "./ReceiptSheet";
+import ReportSheet from "./ReceiptSheet";
 import { QuickSheet, ReceiveSheet, type Received } from "./ReceiveSheet";
 
 const CARDS = {
@@ -49,7 +49,7 @@ function Row({ order, active, onOpen }: { order: ServiceRow; active: boolean; on
     <span className="order-3 min-w-0 @xl:order-none"><strong className="block truncate">{name || "Sin equipo"}</strong><span className="block truncate text-[0.8rem] text-[var(--vy-text-muted)]">{order.customer ? [shortName(order.customer.name), order.customer.phone && maskPhone(order.customer.phone)].filter(Boolean).join(" · ") : "Mostrador"}</span></span>
     <span className="order-5 col-span-2 line-clamp-2 min-w-0 break-words text-sm @xl:order-none @xl:col-span-1">{fault}</span>
     <span className="order-2 justify-self-end @xl:order-none @xl:justify-self-start"><StatusPill small tone={status.tone}>{status.label}</StatusPill>{order.colleagueName && <span data-row-colleague className="mt-0.5 block max-w-36 truncate text-right text-xs text-[var(--vy-text-muted)] @xl:text-left">{order.colleagueName}</span>}</span>
-    <strong data-row-total className="order-4 justify-self-end whitespace-nowrap text-right @xl:order-none">{rowTotal(order)}</strong></button></li>;
+    <strong data-row-total className="order-4 justify-self-end whitespace-nowrap text-right @xl:order-none">{rowTotal(order)}{rowEstimate(order) && <span data-row-estimate className="block text-xs font-medium text-[var(--vy-text-muted)]">{rowEstimate(order)}</span>}</strong></button></li>;
 }
 
 /** Servicio técnico (F4-4, docs/service-contract.md, 20; design docs/diseno/servicio.png). The link keeps the filter and the open order, never what was searched: it can be a phone. */
@@ -57,13 +57,13 @@ export default function ServicePage() {
   const params = useSearchParams(), router = useRouter(), pathname = usePathname(), desktop = useMediaQuery("(min-width: 1180px)");
   const selected = isSaleId(params.get("orden")) ? params.get("orden")!.toLowerCase() : null, filter = filterOf(params.get("filtro"));
   const [revision, setRevision] = useState(0), [summary, setSummary] = useState<ServiceSummary | null>(null), [list, setList] = useState<{ key: string; rows: ServiceRow[]; page: number; hasMore: boolean } | null>(null), [failure, setFailure] = useState<{ title: string; detail: string } | null>(null), [more, setMore] = useState(false);
-  const [query, setQuery] = useState(""), [q, setQ] = useState(""), [signer, setSigner] = useState<Signer>({ name: "", country: "CO" }), [unlockAvailable, setUnlockAvailable] = useState(false), [setup, setSetup] = useState<ChargeSetup>({ charges: false, allowCredit: false, termDays: null }), [form, setForm] = useState<"receive" | "quick" | null>(null), [received, setReceived] = useState<Received | null>(null);
+  const [query, setQuery] = useState(""), [q, setQ] = useState(""), [signer, setSigner] = useState<Signer>({ name: "", country: "CO" }), [unlockAvailable, setUnlockAvailable] = useState(false), [estimates, setEstimates] = useState(false), [setup, setSetup] = useState<ChargeSetup>({ charges: false, allowCredit: false, termDays: null }), [form, setForm] = useState<"receive" | "quick" | null>(null), [received, setReceived] = useState<Received | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => { const timer = setTimeout(() => setQ(query.trim()), 300); return () => clearTimeout(timer); }, [query]);
   useEffect(() => {
     let live = true;
     apiRequest<unknown>("/service-settings").then(parseSettings).then(value => { if (!live) return;
-      setUnlockAvailable(value.unlockAvailable); setSetup({ charges: value.charges, allowCredit: value.allowCredit, termDays: null });
+      setUnlockAvailable(value.unlockAvailable); setEstimates(value.estimates); setSetup({ charges: value.charges, allowCredit: value.allowCredit, termDays: null });
       if (value.allowCredit) apiRequest<unknown>("/receivables/settings").then(parseReceivableSettings).then(({ defaultTermDays }) => { if (live) setSetup(current => ({ ...current, termDays: defaultTermDays })); }, () => undefined);
     }, () => undefined);
     apiRequest<unknown>("/business-profile").then(parseBusiness).then(value => { if (live) setSigner({ name: value.profile.businessName, country: value.profile.country }); }, () => undefined);
@@ -87,9 +87,9 @@ export default function ServicePage() {
     for (const [name, value] of Object.entries(patch)) { if (value === null) next.delete(name); else next.set(name, value); }
     router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
   };
-  const done = (value: Received) => { setForm(null); refresh(); navigate({ orden: value.order.id, filtro: null }); if (value.order.type !== "QUICK" || value.kind === "delivered") setReceived(value); };
+  const done = (value: Received) => { setForm(null); refresh(); navigate({ orden: value.order.id, filtro: null }); if (value.order.type !== "QUICK" || value.order.status === "DELIVERED") setReceived(value); };
   const loading = !list || list.key !== key, rows = list?.rows ?? [], aside = Boolean(selected) && desktop;
-  const panel = selected ? <OrderPanel key={selected} id={selected} revision={received ? 1 : 0} signer={signer} inSheet={!desktop} unlockAvailable={unlockAvailable} onClose={() => navigate({ orden: null })} onChanged={refresh} setup={setup} onReceipt={(order, kind) => setReceived({ order, warnings: [], failedPhotos: [], kind })} onReceived={done} /> : null;
+  const panel = selected ? <OrderPanel key={selected} id={selected} revision={received ? 1 : 0} signer={signer} inSheet={!desktop} unlockAvailable={unlockAvailable} onClose={() => navigate({ orden: null })} onChanged={refresh} setup={setup} onReport={order => setReceived({ order, warnings: [], failedPhotos: [] })} onReceived={done} /> : null;
 
   return <main className={`vy-theme mx-auto grid w-full max-w-[90rem] gap-5 px-4 pb-28 pt-5 sm:px-8 lg:pb-8 lg:pt-4 ${aside ? "grid-cols-[minmax(0,1fr)_26rem] items-start" : ""}`}>
     <div className="min-w-0 space-y-5">
@@ -115,15 +115,15 @@ export default function ServicePage() {
         {rows.length > 0 && <div aria-hidden="true" className={`hidden gap-x-2.5 border-b border-[var(--vy-border)] px-3 pb-2 text-xs font-bold tracking-wide text-[#5B6B8C] @xl:grid ${COLUMNS}`}><span>ORDEN</span><span>EQUIPO Y CLIENTE</span><span>FALLA</span><span>ESTADO</span><span className="text-right">TOTAL</span></div>}
         {failure && <div className="p-2"><Notice title={failure.title} detail={failure.detail}><button type="button" onClick={refresh} className={secondary}>Reintentar</button></Notice></div>}
         {loading && !failure && !rows.length && <p role="status" className="p-4 text-sm text-[var(--vy-text-muted)]">Cargando órdenes…</p>}
-        {!loading && !failure && !rows.length && <div data-service-empty className="space-y-3 px-4 py-10 text-center text-sm text-[var(--vy-text-muted)]"><p>{q ? "Ninguna orden coincide con la búsqueda en este filtro." : filter.id === "abiertas" ? "No hay equipos en el taller. Recibe el primero y te damos el comprobante para el cliente." : "No hay órdenes en este filtro."}</p></div>}
+        {!loading && !failure && !rows.length && <div data-service-empty className="space-y-3 px-4 py-10 text-center text-sm text-[var(--vy-text-muted)]"><p>{q ? "Ninguna orden coincide con la búsqueda en este filtro." : filter.id === "abiertas" ? "No hay equipos en el taller. Recibe el primero y te damos el informe para el cliente." : "No hay órdenes en este filtro."}</p></div>}
         {rows.length > 0 && <ul aria-label="Órdenes" aria-busy={loading} className="divide-y divide-[var(--vy-border)]">{rows.map(order => <Row key={order.id} order={order} active={order.id === selected} onOpen={() => navigate({ orden: order.id })} />)}</ul>}
         {list?.hasMore && !loading && <button type="button" disabled={more} onClick={() => void loadMore()} className={`${secondary} mt-3 w-full`}>{more ? "Cargando…" : "Ver más órdenes"}</button>}</section>
     </div>
     {aside && <aside aria-label="Orden abierta" data-service-panel className="rounded-3xl bg-white p-5 shadow-[0_24px_60px_-40px_rgba(1,28,79,0.55)] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">{panel}</aside>}
-    {/* The receipt takes its place on the phone: two windows at once would hide it. */}
+    {/* The report takes its place on the phone: two windows at once would hide it. */}
     <Sheet open={Boolean(panel) && !desktop && !received} onOpenChange={open => { if (!open) navigate({ orden: null }); }} title="Orden de servicio" full>{!desktop && panel}</Sheet>
-    {form === "receive" && <ReceiveSheet unlockAvailable={unlockAvailable} charges={setup.charges} onClose={() => setForm(null)} onDone={done} />}
+    {form === "receive" && <ReceiveSheet unlockAvailable={unlockAvailable} estimates={estimates} charges={setup.charges} onClose={() => setForm(null)} onDone={done} />}
     {form === "quick" && <QuickSheet setup={setup} onSaved={refresh} onClose={() => setForm(null)} onDone={done} />}
-    {received && <ReceiptSheet received={received} signer={signer} onClose={() => setReceived(null)} onChange={value => { setReceived(value); refresh(); }} />}
+    {received && <ReportSheet received={received} signer={signer} onClose={() => setReceived(null)} onChange={value => { setReceived(value); refresh(); }} />}
   </main>;
 }

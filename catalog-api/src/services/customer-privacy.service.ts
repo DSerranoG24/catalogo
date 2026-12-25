@@ -139,6 +139,7 @@ export function makeCustomerPrivacyService(database = prisma) {
             "unlockSecret" = NULL, "deviceImei" = CASE WHEN status = 'ABANDONED' THEN "deviceImei" END, "deviceSerial" = CASE WHEN status = 'ABANDONED' THEN "deviceSerial" END, ${Prisma.join(SERVICE_ORDER_TEXTS.map(anon))} WHERE id IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_events SET ${anon("reason")}, changes = privacy_service_changes(changes) WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_notes SET ${anon("body")} WHERE "orderId" IN (${ids})`;
+          await tx.$executeRaw`UPDATE service_order_estimates SET ${anon("note")}, ${anon("reason")} WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE service_order_costs SET ${anon("restockReason")}, ${anon("colleagueNote")}, ${anon("discountReason")} WHERE "orderId" IN (${ids})`;
           await tx.$executeRaw`UPDATE inventory_movements SET reason = privacy_text(id) WHERE origin = 'SERVICE_ORDER' AND "serviceOrderId" IN (${ids})`;
           // The rows go now; their files, through the cleanup queue.

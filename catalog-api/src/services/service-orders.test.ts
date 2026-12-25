@@ -207,3 +207,20 @@ test("fotos: una orden ajena no llega a subir el archivo; si no se guarda, el ar
     assert.equal((await call("POST", `/service-orders/${id}/photos`, form(Buffer.from("no es una foto")))).body.error, "IMAGE_INVALID"); assert.equal(seen.length, 2);
   }, files);
 });
+
+test("F4-8: el valor estimado: el primero sin motivo, un cambio con él, y nada en una orden que no es reparación o ya terminó", async () => {
+  const { estimateView, planEstimate, ServiceOrderError } = await import("./service-orders.js");
+  const repair = { type: "REPAIR" as const, status: "RECEIVED" as const }, last = { amount: 200000n, note: "Según la placa" };
+  const code = (work: () => unknown) => { try { work(); return "OK"; } catch (error) { return error instanceof ServiceOrderError ? error.code : String(error); } };
+  assert.deepEqual(planEstimate(repair, null, { amount: 1n, reason: "No hace falta" }), { amount: 1n, note: null, reason: null });
+  assert.deepEqual(planEstimate({ ...repair, status: "AT_COLLEAGUE" }, last, { amount: 1n, reason: "Bajó el repuesto" }), { amount: 1n, note: "Según la placa", reason: "Bajó el repuesto" });
+  assert.deepEqual(planEstimate(repair, last, { amount: 200000n, note: null, reason: "La placa está bien" }).note, null, "cambiar solo la nota también es un cambio");
+  assert.equal(code(() => planEstimate(repair, last, { amount: 1n })), "SERVICE_ESTIMATE_REASON"); assert.equal(code(() => planEstimate(repair, last, { amount: 200000n, reason: "Igual" })), "SERVICE_ESTIMATE_UNCHANGED");
+  for (const type of ["QUICK", "WARRANTY"] as const) assert.equal(code(() => planEstimate({ ...repair, type }, null, { amount: 1n })), "SERVICE_ESTIMATE_TYPE");
+  for (const status of ["DELIVERED", "CANCELLED", "ABANDONED"] as const) assert.equal(code(() => planEstimate({ ...repair, status }, null, { amount: 1n })), "SERVICE_ORDER_FINAL");
+  const row = (amount: bigint, kind = "ESTIMATE", note: string | null = null) => ({ kind, amount, note });
+  assert.equal(estimateView([], repair, 1n), null);
+  assert.deepEqual(estimateView([row(100n), row(200n), row(200n, "ESTIMATE", "Nota")], repair, 200n), { amount: 200n, note: "Nota", previous: 100n, needsApproval: false });
+  assert.equal(estimateView([row(100n)], repair, 101n)!.needsApproval, true); assert.equal(estimateView([row(100n)], repair, null)!.needsApproval, false);
+  assert.deepEqual(estimateView([row(100n), row(150n, "FINAL_APPROVED")], { status: "DELIVERED" }, 150n), { amount: 100n, note: null, previous: null, needsApproval: false });
+});

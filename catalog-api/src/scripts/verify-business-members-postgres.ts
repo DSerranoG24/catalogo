@@ -72,7 +72,7 @@ async function main() {
       const columns = await db.$queryRaw<{ table: string; column: string }[]>`SELECT c.conrelid::regclass::text AS "table", a.attname AS "column" FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[2]
         WHERE c.contype = 'f' AND c.confrelid = 'business_members'::regclass AND c.connamespace = current_schema()::regnamespace`;
       const authors = [...columns.map(row => ({ table: row.table.replaceAll('"', "").split(".").pop()!, column: row.column })), { table: "inventory_movements", column: "actorUserId" }];
-      assert.equal(authors.length, 23 + 1 + 22 + 1, "the authors of before, the movements, the ones of A-1c and the activity");
+      assert.equal(authors.length, 23 + 1 + 22 + 1 + 1, "the authors of before, the movements, the ones of A-1c, the activity and the estimates of F4-8");
       const place = (row: { table: string; text: string; id?: string }) => { const value = JSON.parse(row.text); return `${row.table} ${row.id ?? value.operationId}`; };
       const before = new Map((await rowsOf()).map(row => [place(row), JSON.parse(row.text)]));
       // What M has signed, before and after each write: a write that changes nothing of it left no trace of who did it.

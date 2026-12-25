@@ -32,10 +32,14 @@ const oneCustomer = (value: { customerId?: string; customer?: unknown }) => !(va
 /** F4-5: one payment per advance, with the means of payment of Ventas. The change is not for an advance: it is only shown. */
 const advance = salePaymentInputSchema.refine(value => value.cashReceived === undefined, { path: ["cashReceived"] });
 
+/** F4-8: the estimated value. A change needs its reason, which the service asks for: whether there was one before is not in the body. */
+const estimate = { amount: money.refine(value => value > 0n), note: optional(text(1, 300)) };
+export const estimateServiceOrderSchema = z.object({ ...versioned, ...estimate, reason: optional(text(3, 300)) }).strict();
+
 export const createRepairOrderSchema = z.object({
   ...keys, type: z.literal("REPAIR"), ...customer, device: deviceSchema, reportedFault: text(3, 1000), intakeNotes: optional(text(1, 2000)),
   accessories: accessoriesSchema.default([]), accessoriesNote: optional(text(1, 300)),
-  checklist: checklistSchema.default({}), diagnosticPrice: money.nullable().optional(), unlock: unlockSchema.nullable().optional(), advance: advance.nullable().optional(),
+  checklist: checklistSchema.default({}), diagnosticPrice: money.nullable().optional(), unlock: unlockSchema.nullable().optional(), advance: advance.nullable().optional(), estimate: z.object(estimate).strict().nullable().optional(),
 }).strict().refine(value => oneCustomer(value) && Boolean(value.customerId || value.customer), { path: ["customer"] });
 export const createQuickOrderSchema = z.object({ ...keys, type: z.literal("QUICK"), ...customer, workDescription: text(3, 1000), price: money, device: deviceSchema.nullable().optional() })
   .strict().refine(oneCustomer, { path: ["customer"] });
@@ -95,6 +99,8 @@ export const deviceServiceOrderSchema = z.object({ ...versioned, modelId: z.uuid
  */
 export const deliverServiceOrderSchema = z.object({ ...versioned, payments: paymentsField.optional(), customerCreditAmount: paymentAmount.optional(), creditAmount: paymentAmount.optional(), confirmCreditLimit: z.boolean().optional(),
   paymentTermDays: paymentTermDays.optional(), warrantyDays: z.number().int().min(0).max(3650).optional(), warrantyNote: optional(text(1, 300)),
+  /** F4-8: who takes the device, and that the customer approved a value above the last estimate. */
+  pickupName: optional(text(1, 160)), confirmFinalValue: z.boolean().optional(),
   /** F4-6: what happens with the claim of a product sold that could not be repaired. */
   claim: z.discriminatedUnion("decision", [
     z.object({ decision: z.literal("EXCHANGE"), replacementUnitId: z.uuid().optional(), reason: optional(text(3, 300)) }).strict(),

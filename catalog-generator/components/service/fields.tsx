@@ -4,10 +4,11 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { Camera, Check as CheckIcon, ImagePlus, Lock, Search, Smartphone, User, UserPlus, X } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useSafeCommand, type SafeCommand } from "@/components/common/useSafeCommand";
+import { AmountInput } from "@/components/expenses/Sheet";
 import { AddModelField, type PickedModel } from "@/components/inventory-v2/compatibility";
 import { field, focus, ghost, label, Notice, secondary } from "@/components/inventory-v2/shared";
 import { PhotoError, preparePhoto, type PreparedPhoto } from "@/lib/photo-compress.mjs";
-import { ACCESSORIES, addPoint, CHECKLIST, PHOTO_LIMIT, serviceFailure, type Check, type Errors, type Intake, type ServiceCustomer, type ServiceTone, type UnlockForm } from "@/lib/service-ui.mjs";
+import { ACCESSORIES, addPoint, CHECKLIST, PHOTO_LIMIT, serviceFailure, type Check, type Errors, type EstimateForm, type Intake, type ServiceCustomer, type ServiceTone, type UnlockForm } from "@/lib/service-ui.mjs";
 import Link from "next/link";
 
 // Servicio técnico, F4-4 (docs/service-contract.md, 20): the pieces shared by «Recibir equipo», «Servicio rápido», «Corregir recepción» and the panel.
@@ -101,6 +102,12 @@ export function DeviceData({ id, form, errors, disabled, onChange }: { id: strin
 }
 
 const toggled = "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]", idle = "border-[var(--vy-border)] bg-white text-[var(--vy-text)] hover:border-[var(--vy-blue-600)]";
+/** F4-8: how much it may cost, without a diagnosis. The note is printed in the report, and it says so. */
+export function EstimateField({ id, form, errors, disabled, onChange }: { id: string; form: EstimateForm; errors: Errors; disabled?: boolean; onChange: (form: EstimateForm) => void }) {
+  return <div className="space-y-3"><div className={label}><label htmlFor={`${id}-estimate`}>¿Cuánto podría costar?</label><AmountInput id={`${id}-estimate`} value={form.amount} onChange={amount => onChange({ ...form, amount })} placeholder="180.000" /><Problem id={`${id}-estimate-error`} text={errors.estimate} /></div>
+    <label htmlFor={`${id}-estimate-note`} className={label}>Nota (opcional)<input id={`${id}-estimate-note`} maxLength={300} value={form.note} autoComplete="off" disabled={disabled} placeholder="Ej.: depende de si la placa está bien" onChange={event => onChange({ ...form, note: event.target.value })} className={field} /><span className={hint}>El cliente la lee en el informe.</span></label></div>;
+}
+
 export function AccessoriesField({ id, form, disabled, onChange }: { id: string; form: Intake; disabled?: boolean; onChange: (patch: Partial<Intake>) => void }) {
   return <fieldset className="min-w-0 space-y-2"><legend className="text-sm font-medium">Accesorios que deja</legend>
     <div className="flex flex-wrap gap-2">{ACCESSORIES.map(item => { const on = form.accessories.includes(item.id);
@@ -167,7 +174,7 @@ export function UnlockField({ id, value, available, error, disabled, onChange }:
     {value.kind === "PATTERN" && <div className="flex flex-wrap items-center gap-4"><PatternPad value={value.pattern} disabled={disabled} onChange={pattern => onChange({ ...value, pattern })} />
       <div className="min-w-0 flex-1 basis-40 space-y-1"><p role="status" className="text-sm font-semibold">{value.pattern ? `${value.pattern.length} ${value.pattern.length === 1 ? "punto" : "puntos"}` : "Une al menos 4 puntos"}</p><p className={hint}>Dibújalo con el dedo o toca los puntos en orden.</p>
         {value.pattern && <button type="button" data-pattern-clear disabled={disabled} onClick={() => onChange({ ...value, pattern: "" })} className={ghost}>Borrar y repetir</button>}</div></div>}
-    {value.kind !== "NONE" && <p className={hint}>Se guarda cifrada. No sale en el comprobante ni en los mensajes, y queda registrado quién la ve.</p>}
+    {value.kind !== "NONE" && <p className={hint}>Se guarda cifrada. No sale en el informe ni en los mensajes, y queda registrado quién la ve.</p>}
     <Problem id={`${id}-unlock-error`} text={error} /></fieldset>;
 }
 

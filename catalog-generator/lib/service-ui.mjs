@@ -67,7 +67,7 @@ function common(value) {
   return { id: value.id, code: value.code, type: value.type, status: value.status, version: value.version, customer: customerOf(value.customer), device: deviceOf(value.device), reportedFault: text(value.reportedFault), workDescription: text(value.workDescription),
     diagnosticPrice: digits(value.diagnosticPrice), repairPrice: digits(value.repairPrice), total: digits(value.total), customerPays: digits(value.customerPays), createdAt: value.createdAt, readyAt: text(value.readyAt), toAbandon: value.toAbandon === true,
     // F4-6: the product of a claim, who has the device and how long it has been waiting. An API before it says nothing.
-    product: text(value.claim?.product) ?? text(value.product), colleagueName: typeof value.colleague === "string" ? value.colleague : null, waiting: waitingOf(value.waiting) };
+    product: text(value.claim?.product) ?? text(value.product), estimate: digits(value.estimate) ?? digits(value.estimate?.amount), colleagueName: typeof value.colleague === "string" ? value.colleague : null, waiting: waitingOf(value.waiting) };
 }
 const waitingOf = value => object(value) && Number.isSafeInteger(value.daysReady) && Number.isSafeInteger(value.daysLeft) ? { daysReady: value.daysReady, daysLeft: value.daysLeft, abandonOn: text(value.abandonOn), lastReminderAt: text(value.lastReminderAt), toRemind: value.toRemind === true } : null;
 export function parseOrders(value) {
@@ -98,6 +98,8 @@ export function parseOrder(value) {
     products: list(raw.products), colleague: Array.isArray(raw.colleague) ? raw.colleague : [], origin: object(raw.origin) ? raw.origin : null, claim: object(raw.claim) ? raw.claim : null,
     outOfWarranty: raw.outOfWarranty === true, outOfWarrantyReason: text(raw.outOfWarrantyReason), followUps: list(raw.followUps), stock: object(raw.stock) ? raw.stock : null,
     availableCredit: digits(raw.availableCredit), warranty: { days: Number.isSafeInteger(raw.warranty?.days) ? raw.warranty.days : 0, note: text(raw.warranty?.note), endsOn: text(raw.warranty?.endsOn) },
+    // F4-8. `estimates` null: an API before it, which refuses a body with an estimate, with who takes the device or with the approval of the final value.
+    estimates: Array.isArray(raw.estimates) ? raw.estimates : null, estimateView: object(raw.estimate) && digits(raw.estimate.amount) !== null ? { amount: raw.estimate.amount, note: text(raw.estimate.note), previous: digits(raw.estimate.previous), needsApproval: raw.estimate.needsApproval === true } : null, pickupName: text(raw.pickupName),
     history: list(raw.history), notes: list(raw.notes), photos: list(raw.photos) };
 }
 export const parseWarnings = value => list(value?.result?.warnings).map(item => text(item?.message)).filter(Boolean);
@@ -106,7 +108,7 @@ export function parseSettings(value) {
   if (!object(raw) || ![raw.reminderDays, raw.abandonDays, raw.version].every(Number.isSafeInteger)) invalid();
   return { printedTerms: text(raw.printedTerms), reminderDays: raw.reminderDays, abandonDays: raw.abandonDays, version: raw.version, unlockAvailable: raw.unlockAvailable === true,
     // Without it, the API is one before F4-5: nothing is charged from this screen yet.
-    charges: typeof raw.allowCredit === "boolean", allowCredit: raw.allowCredit === true };
+    charges: typeof raw.allowCredit === "boolean", allowCredit: raw.allowCredit === true, estimates: raw.estimates === true };
 }
 export function parsePartOptions(value) {
   if (!Array.isArray(value?.result?.parts)) invalid();
@@ -152,8 +154,10 @@ export function orderDate(value, now = new Date()) {
   return `${parts.day} ${parts.month.replace(".", "")}${day.slice(0, 4) === dayOf(now).slice(0, 4) ? "" : ` ${parts.year}`}`;
 }
 export const dateTime = value => bogota(value, { dateStyle: "medium", timeStyle: "short" }), dateOnly = value => bogota(value, { dateStyle: "medium" });
-/** The column «Total»: what the customer pays, or the diagnosis while there is no quote. */
-export const rowTotal = order => order.customerPays !== null ? formatPesos(order.customerPays) : order.status !== "CANCELLED" && order.diagnosticPrice !== null ? `Diag. ${formatPesos(order.diagnosticPrice)}` : "—";
+/** The column «Total»: what the customer pays or, while there is no quote, the estimated value or the diagnosis. */
+export const rowTotal = order => order.customerPays !== null ? formatPesos(order.customerPays) : order.status === "CANCELLED" ? "—" : order.estimate ? `Est. ${formatPesos(order.estimate)}` : order.diagnosticPrice !== null ? `Diag. ${formatPesos(order.diagnosticPrice)}` : "—";
+/** F4-8: once there is a price, the estimate goes below it. */
+export const rowEstimate = order => order.estimate && order.customerPays !== null ? `Estimado ${formatPesos(order.estimate)}` : null;
 /** The rule of the price in a line (contract, D2). */
 export function priceRule(order) {
   if (order.status === "CANCELLED") return "Cancelada: no se cobra nada.";
@@ -208,9 +212,18 @@ function customerInput(customer, errors) {
 export const amountInput = value => value.trim() ? parseAmountText(value)?.toString() : null;
 export const amountField = value => value === null || value === undefined ? "" : amountText(value);
 
+/** F4-8: the estimated value. `current`: the one in force, whose change needs a reason. Without `required` it can be left empty. */
+export function estimateInput({ amount, note, reason = "" }, { current = null, required = false } = {}) {
+  const value = amountInput(amount), errors = {}, text = note.trim() || null;
+  if (value === undefined) errors.estimate = "Escribe el valor solo con números."; else if (!value || value === "0") { if (required || text || value === "0") errors.estimate = text && !required ? "Escribe el valor, o borra la nota." : "Escribe el valor estimado."; }
+  if (current && reason.trim().length < 3) errors.reason = "Escribe por qué cambia.";
+  return Object.keys(errors).length || !value ? { errors, body: null } : { errors, body: { amount: value, ...(text ? { note: text } : {}), ...(current ? { reason: reason.trim() } : {}) } };
+}
+export const emptyEstimate = () => ({ amount: "", note: "" });
+
 /** POST /service-orders of «Recibir equipo». */
-export function repairBody({ customer, model, intake, diagnostic, unlock, advance = emptyAdvance() }) {
-  const errors = {}, who = customerInput(customer, errors), price = amountInput(diagnostic), secret = unlockInput(unlock), paid = advance.amount.trim() ? advanceInput(advance) : {};
+export function repairBody({ customer, model, intake, diagnostic, unlock, advance = emptyAdvance(), estimate = emptyEstimate() }) {
+  const errors = {}, who = customerInput(customer, errors), expected = estimateInput(estimate), price = amountInput(diagnostic), secret = unlockInput(unlock), paid = advance.amount.trim() ? advanceInput(advance) : {};
   if (!customer) errors.customer = "Elige un cliente o crea uno nuevo.";
   if (!model) errors.model = "Busca el modelo del equipo, o créalo.";
   if (imeiError(intake.imei)) errors.imei = imeiError(intake.imei);
@@ -218,10 +231,11 @@ export function repairBody({ customer, model, intake, diagnostic, unlock, advanc
   if (price === undefined) errors.diagnostic = "Escribe el valor solo con números.";
   if (secret.error) errors.unlock = secret.error;
   if (paid.error) errors.advance = paid.error;
+  Object.assign(errors, expected.errors);
   if (Object.keys(errors).length) return { errors, body: null };
   const { color, imei, serial, accessories, accessoriesNote, checklist, reportedFault, intakeNotes } = intake, optional = value => value.trim() || null;
   return { errors, body: { type: "REPAIR", ...who, device: { ...model, color: optional(color), imei: optional(imei), serial: optional(serial) }, reportedFault: reportedFault.trim(), intakeNotes: optional(intakeNotes), accessories, accessoriesNote: optional(accessoriesNote), checklist,
-    diagnosticPrice: price, ...(secret.unlock ? { unlock: secret.unlock } : {}), ...(paid.advance ? { advance: paid.advance } : {}) } };
+    diagnosticPrice: price, ...(secret.unlock ? { unlock: secret.unlock } : {}), ...(paid.advance ? { advance: paid.advance } : {}), ...(expected.body ? { estimate: expected.body } : {}) } };
 }
 /** POST /service-orders of «Servicio rápido». */
 export function quickBody({ work, price, customer, model }) {
@@ -251,10 +265,10 @@ export function warrantyInput({ days: value, note }) {
   if (n < 0 || n > 3650) return { error: "Escribe los días de garantía, hasta 3650." };
   return { body: { warrantyDays: n, ...(n && note.trim() ? { warrantyNote: note.trim() } : {}) } };
 }
-/** POST /service-orders/:id/deliver. With nothing left to pay, no payment goes. */
-export function deliverBody({ due, rows, term, warranty, confirmLimit = false, claim = null }) {
+/** POST /service-orders/:id/deliver. With nothing left to pay, no payment goes. `pickup`: who takes the device; `approved`: the customer accepted more than the estimate (F4-8). */
+export function deliverBody({ due, rows, term, warranty, confirmLimit = false, claim = null, pickup = "", approved = false }) {
   const paid = BigInt(due) > 0n ? paymentsBody(rows) : {};
-  return { ...paid, ...(paid.creditAmount && term !== null ? { paymentTermDays: term } : {}), ...(paid.creditAmount && confirmLimit ? { confirmCreditLimit: true } : {}), ...(warrantyInput(warranty).body ?? {}), ...(claim ? { claim } : {}) };
+  return { ...paid, ...(paid.creditAmount && term !== null ? { paymentTermDays: term } : {}), ...(paid.creditAmount && confirmLimit ? { confirmCreditLimit: true } : {}), ...(warrantyInput(warranty).body ?? {}), ...(claim ? { claim } : {}), ...(pickup.trim() ? { pickupName: pickup.trim() } : {}), ...(approved ? { confirmFinalValue: true } : {}) };
 }
 
 // ---- Password of the device ----
@@ -296,6 +310,7 @@ const extras = order => [listed(order, "CHARGED") && `También llevas: ${listed(
 const pickup = order => `tienes ${days(order.abandonDays)} para recogerlo`;
 const charged = order => order.diagnosticPrice !== null && order.diagnosticPrice !== "0";
 const sum = order => order.advances !== null && order.advances.total !== "0" ? moneyOf(order) : null;
+const estimated = order => order.estimateView && order.status !== "DELIVERED" && `Valor estimado: ${formatPesos(order.estimateView.amount)}. Puede cambiar tras la revisión.`;
 const METHODS = { CASH: "en efectivo", NEQUI: "por Nequi", DAVIPLATA: "por Daviplata", BANK_TRANSFER: "por transferencia", CARD: "con tarjeta" };
 /** The last advance that was not voided: the one just received. */
 export const lastAdvance = order => order.advances?.entries.filter(entry => !entry.voided).at(-1) ?? null;
@@ -305,8 +320,14 @@ export const lastAdvance = order => order.advances?.entries.filter(entry => !ent
  */
 export const MESSAGES = {
   received: (order, business) => [`${hello(order, business)} Recibimos tu ${named(order)} con la orden ${order.code}.`, `Falla reportada: ${sentence(clip(clean(order.reportedFault, order), 300))}`,
-    order.diagnosticPrice !== null && `Diagnóstico estimado: ${formatPesos(order.diagnosticPrice)}.`, sum(order) && `Abono recibido: ${formatPesos(order.advances.total)}.`, order.receipt?.terms && `Condiciones: ${sentence(clip(clean(order.receipt.terms, order), 280))}`,
+    estimated(order), order.diagnosticPrice !== null && `Diagnóstico: ${formatPesos(order.diagnosticPrice)}, que se cobra solo si no se repara.`, sum(order) && `Abono recibido: ${formatPesos(order.advances.total)}.`, order.receipt?.terms && `Condiciones: ${sentence(clip(clean(order.receipt.terms, order), 280))}`,
     `Cuando te avisemos que está listo, ${pickup(order)}.`, "Guarda este mensaje: con el número de orden te damos razón de tu equipo."].filter(Boolean).join("\n"),
+  /** F4-8: the report of an order that has nothing else to say yet. The device at a colleague is «En reparación»: who has it is only for the workshop. */
+  report: (order, business) => [`${hello(order, business)} Así va tu ${named(order)} (orden ${order.code}): ${statusLabel(order.status === "AT_COLLEAGUE" ? "IN_REPAIR" : order.status).toLowerCase()}.`,
+    order.customerPays !== null ? order.type !== "WARRANTY" && `Valor: ${formatPesos(order.customerPays)}.` : estimated(order), sum(order) && `Has abonado ${formatPesos(order.advances.total)}.`, "Cualquier duda, respóndenos por aquí."].filter(Boolean).join("\n"),
+  /** F4-8: the final value is above what was estimated, and it is asked before delivering. */
+  estimate: (order, business) => [`${hello(order, business)} El valor final de tu ${named(order)} (orden ${order.code}) es ${formatPesos(order.customerPays)}. Te habíamos estimado ${formatPesos(order.estimateView.amount)}.`,
+    order.workDescription && `Trabajo: ${sentence(clip(clean(order.workDescription, order), 400))}`, ...extras(order), "¿Nos confirmas que lo apruebas?"].filter(Boolean).join("\n"),
   quote: (order, business) => [`${hello(order, business)} Ya revisamos tu ${named(order)} (orden ${order.code}).`, order.workDescription && `Diagnóstico y trabajo: ${sentence(clip(clean(order.workDescription, order), 400))}`,
     `Con la reparación pagas en total ${formatPesos(order.customerPays)}${charged(order) ? `; el diagnóstico (${formatPesos(order.diagnosticPrice)}) ya va incluido` : ""}.`, ...extras(order),
     charged(order) && `Si prefieres no repararlo, solo pagas el diagnóstico: ${formatPesos(order.diagnosticPrice)}.`, "¿Nos confirmas si lo reparamos? Quedamos atentos."].filter(Boolean).join("\n"),
@@ -327,6 +348,8 @@ export const MESSAGES = {
 };
 /** What can be sent as the order is now. */
 export const messageFor = order => !order.customer ? null : order.status === "QUOTED" && order.customerPays !== null ? { kind: "quote", label: "Enviar presupuesto por WhatsApp" } : order.status === "READY" && order.waiting && (order.waiting.toRemind || order.toAbandon) ? { kind: "reminder", label: "Recordarle que lo recoja" } : order.status === "READY" ? { kind: "ready", label: "Avisar que está listo" } : null;
+/** F4-8: what goes with the report, by the stage of the order. */
+export const reportMessage = order => order.status === "DELIVERED" ? "delivered" : order.status === "RECEIVED" ? "received" : order.status === "READY" ? "ready" : order.status === "QUOTED" && order.customerPays !== null ? "quote" : "report";
 /** The wa.me link, or null when the phone cannot be one of WhatsApp. `signer`: name and country of Mi negocio. */
 export function serviceMessage(kind, order, signer, entry) {
   const message = MESSAGES[kind](order, order.receipt?.businessName || signer.name, entry);
@@ -410,19 +433,29 @@ export function historyText(event) {
   return event.toStatus === "QUOTED" ? "Presupuestó la reparación" : event.fromStatus ? `Pasó a «${statusLabel(event.toStatus)}»` : "Recibió la orden";
 }
 
+/** F4-8: the events and the estimated values together, the newest first. The reception is always the first thing that happened. */
+export function historyOf(order) {
+  const rows = order.history.map((event, index) => ({ id: event.id, text: historyText(event), reason: event.reason, actorName: event.actorName, createdAt: event.createdAt, first: index === 0 }));
+  (order.estimates ?? []).forEach((row, index, all) => { const before = all[index - 1];
+    rows.push({ id: row.id, reason: row.reason, actorName: row.actorName, createdAt: row.createdAt, first: false, text: row.kind === "FINAL_APPROVED" ? `El cliente aprobó el valor final de ${formatPesos(row.amount)}, mayor que el estimado`
+      : !before ? `Anotó el valor estimado: ${formatPesos(row.amount)}` : before.amount === row.amount ? "Cambió la nota del valor estimado" : `Cambió el valor estimado de ${formatPesos(before.amount)} a ${formatPesos(row.amount)}` }); });
+  return rows.sort((a, b) => Number(b.first) - Number(a.first) || Date.parse(a.createdAt) - Date.parse(b.createdAt)).reverse();
+}
+
 const FIELDS = { customer: "el cliente", "customer.fullName": "el nombre del cliente", "customer.phone": "el teléfono del cliente", device: "el equipo", "device.modelId": "el modelo", "device.brandName": "la marca", "device.modelName": "el modelo", "device.imei": "el IMEI", "device.serial": "el serial", "device.color": "el color", imei: "el IMEI", serial: "el serial", color: "el color",
   reportedFault: "la falla", intakeNotes: "las notas", accessoriesNote: "la nota de accesorios", diagnosticPrice: "el diagnóstico", repairPrice: "el precio", price: "el precio", workDescription: "la descripción", unlock: "la contraseña", reason: "el motivo", note: "la nota", body: "la nota", quantity: "la cantidad", printedTerms: "las condiciones", reminderDays: "los días de recordatorio", abandonDays: "los días de abandono", advance: "el abono", payments: "los pagos", paymentTermDays: "el plazo del fiado", warrantyDays: "los días de garantía", warrantyNote: "la nota de garantía", modelId: "el modelo", brandName: "la marca", modelName: "el modelo",
-  name: "el nombre", amount: "el valor", sentAt: "la fecha", returnedAt: "la fecha", outOfWarrantyReason: "el motivo", finalUnitPrice: "el precio final", discountReason: "el motivo de la rebaja", newProduct: "el producto", "newProduct.name": "el nombre del producto", "newProduct.price": "el precio", itemId: "el producto", claim: "qué pasa con el reclamo" };
+  name: "el nombre", amount: "el valor", sentAt: "la fecha", returnedAt: "la fecha", outOfWarrantyReason: "el motivo", finalUnitPrice: "el precio final", discountReason: "el motivo de la rebaja", newProduct: "el producto", "newProduct.name": "el nombre del producto", "newProduct.price": "el precio", itemId: "el producto", claim: "qué pasa con el reclamo", estimate: "el valor estimado", "estimate.amount": "el valor estimado", "estimate.note": "la nota del valor estimado", pickupName: "quién recoge" };
 const TITLES = {
   INVALID_SERVICE_INPUT: "Revisa los datos", SERVICE_VERSION_CONFLICT: "La orden cambió en otra parte", SERVICE_ORDER_FINAL: "La orden ya terminó", SERVICE_PART_STOCK: "No alcanza el repuesto", SERVICE_PARTS_PENDING: "Falta decidir qué vuelve al stock", SERVICE_PARTS_CHANGED: "Los repuestos o productos cambiaron", SERVICE_SETTINGS_CHANGED: "Los ajustes cambiaron en otra parte",
-  SERVICE_SECRET_UNAVAILABLE: "La contraseña no se puede guardar ni leer", SERVICE_PHOTO_LIMIT: "Ya son 8 fotos", IMAGE_UPLOAD_FAILED: "No se pudo subir la foto", SERVICE_RECEIPT_BUSY: "El comprobante no está listo", SERVICE_INTAKE_UNCHANGED: "No hay nada que corregir", SERVICE_PRICE_UNCHANGED: "El precio es el mismo",
+  SERVICE_SECRET_UNAVAILABLE: "La contraseña no se puede guardar ni leer", SERVICE_PHOTO_LIMIT: "Ya son 8 fotos", IMAGE_UPLOAD_FAILED: "No se pudo subir la foto", SERVICE_RECEIPT_BUSY: "El informe no está listo", SERVICE_INTAKE_UNCHANGED: "No hay nada que corregir", SERVICE_PRICE_UNCHANGED: "El precio es el mismo",
   SALE_BALANCE_DUE: "Falta dinero para entregar", PAYMENT_EXCEEDS_BALANCE: "Los pagos superan lo que falta", CREDIT_INSUFFICIENT: "El saldo a favor no alcanza", CREDIT_AMOUNT_MISMATCH: "El fiado no coincide", CREDIT_LIMIT_EXCEEDED: "Supera su cupo de fiado", SERVICE_CREDIT_DISABLED: "El fiado está desactivado",
   SERVICE_PRODUCT_UNIT: "Los equipos con IMEI se venden en Vender", SERVICE_PRODUCT_PRICE: "Ese producto no tiene precio", SERVICE_PRODUCT_PRICE_CHANGED: "El precio cambió", SERVICE_PRODUCT_REPEATED: "Ese producto ya está en la orden", SERVICE_PRODUCT_RETURNED: "Ese producto ya volvió al stock", SERVICE_PRODUCT_WARRANTY: "Una garantía no cobra productos",
   SERVICE_COLLEAGUE_FIRST: "El equipo está donde un colega", SERVICE_COLLEAGUE_DATE: "Revisa la fecha", SERVICE_COLLEAGUE_REASON: "Falta el motivo", SERVICE_COLLEAGUE_COST_SAME: "El valor es el mismo", SERVICE_OUT_OF_WARRANTY: "Está fuera de plazo", SERVICE_WARRANTY_OPEN: "Ya tiene una garantía abierta", SERVICE_CLAIM_DECISION: "Falta decidir el reclamo",
   SERVICE_REMINDER_UNAVAILABLE: "No se puede recordar", SERVICE_ABANDON_EARLY: "Todavía no se cumple el plazo", SERVICE_STOCK_DONE: "Ya está en inventario", SERVICE_STOCK_KNOWN: "Ese equipo ya es de tu inventario", SERVICE_STOCK_UNKNOWN: "Ese equipo no lo vendiste tú", SERVICE_STOCK_UNIT_STATUS: "Ese equipo no figura como vendido", SERVICE_STOCK_IMEI: "Falta el IMEI", SERVICE_STOCK_KIND: "Ese producto se maneja de otra forma",
-  SERVICE_NOTHING_TO_CHARGE: "No hay nada que cobrar", SERVICE_ADVANCE_VOIDED: "Ese abono ya está anulado", SERVICE_DELIVERY_RECEIPT_UNAVAILABLE: "Todavía no hay comprobante de entrega",
+  SERVICE_NOTHING_TO_CHARGE: "No hay nada que cobrar", SERVICE_ADVANCE_VOIDED: "Ese abono ya está anulado",
+  SERVICE_ESTIMATE_REASON: "Falta el motivo", SERVICE_ESTIMATE_UNCHANGED: "El valor es el mismo", SERVICE_ESTIMATE_TYPE: "Esta orden no lleva estimado", SERVICE_ESTIMATE_APPROVAL: "Falta la aprobación del cliente",
 };
-const RELOAD = ["SERVICE_VERSION_CONFLICT", "SERVICE_ORDER_FINAL", "SERVICE_TRANSITION_INVALID", "SERVICE_PARTS_PENDING", "SERVICE_PARTS_CHANGED", "SERVICE_PART_RETURNED", "SERVICE_NOTE_ANNULLED", "SERVICE_SETTINGS_CHANGED", "SERVICE_SECRET_NOT_SAVED", "SERVICE_PHOTO_NOT_FOUND", "SERVICE_ORDER_REFUSED", "SERVICE_ADVANCE_NOT_FOUND", "SERVICE_ADVANCE_VOIDED", "SERVICE_NOTHING_TO_CHARGE", "SERVICE_PRODUCT_RETURNED", "SERVICE_PRODUCT_PRICE_CHANGED", "SERVICE_COLLEAGUE_FIRST", "SERVICE_COLLEAGUE_NOT_FOUND", "SERVICE_WARRANTY_OPEN", "SERVICE_CLAIM_DECISION", "SERVICE_CLAIM_REPAIRED", "SERVICE_ABANDON_EARLY", "SERVICE_STOCK_DONE", "IDEMPOTENCY_CONFLICT"];
+const RELOAD = ["SERVICE_VERSION_CONFLICT", "SERVICE_ORDER_FINAL", "SERVICE_TRANSITION_INVALID", "SERVICE_PARTS_PENDING", "SERVICE_PARTS_CHANGED", "SERVICE_PART_RETURNED", "SERVICE_NOTE_ANNULLED", "SERVICE_SETTINGS_CHANGED", "SERVICE_SECRET_NOT_SAVED", "SERVICE_PHOTO_NOT_FOUND", "SERVICE_ORDER_REFUSED", "SERVICE_ADVANCE_NOT_FOUND", "SERVICE_ADVANCE_VOIDED", "SERVICE_NOTHING_TO_CHARGE", "SERVICE_PRODUCT_RETURNED", "SERVICE_PRODUCT_PRICE_CHANGED", "SERVICE_COLLEAGUE_FIRST", "SERVICE_COLLEAGUE_NOT_FOUND", "SERVICE_WARRANTY_OPEN", "SERVICE_CLAIM_DECISION", "SERVICE_CLAIM_REPAIRED", "SERVICE_ABANDON_EARLY", "SERVICE_STOCK_DONE", "SERVICE_ESTIMATE_APPROVAL", "IDEMPOTENCY_CONFLICT"];
 /** Shorter than the one of the API, which repeats the title. */
 const DETAILS = { SERVICE_VERSION_CONFLICT: "Recárgala para ver cómo está antes de continuar.", SERVICE_SETTINGS_CHANGED: "Recarga para ver los actuales." };
 const OWN = /^(SERVICE_|INVALID_SERVICE_|IMAGE_|CUSTOMER_|MODEL_NOT_FOUND|DEVICE_RETIRED|IDEMPOTENCY_CONFLICT|SALE_BALANCE_DUE|PAYMENT_EXCEEDS_BALANCE|CREDIT_)/;

@@ -183,8 +183,8 @@ async function main() {
       scheduled_expense_payments: ["supplierName", "paymentMethodNote", "description", "cancelReason"], recurring_expense_templates: ["supplierName", "paymentMethodNote", "description"],
       item_compatibilities: ["note", "reviewReason", "evidenceReference"],
       service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription",
-        "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
-      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"],
+        "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason", "pickupName", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
+      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_estimates: ["note", "reason"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"],
       suppliers: ["name", "normalizedKey", "phone", "note"], purchases: ["supplierNameSnapshot", "invoiceReference", "note", "paidMethodNote", "voidReason"],
       supplier_payments: ["methodNote", "reference", "reason"], supplier_opening_debts: ["note", "voidReason"],
       purchase_lines: [], purchase_line_units: [], supplier_payment_allocations: [], supplier_items: [],
@@ -240,7 +240,7 @@ async function main() {
         "receivable_due_date_changes", "warranty_claims", "warranty_claim_events", "inventory_units", "sale_line_units", "inventory_movements", "expenses",
         "scheduled_expense_payments", "recurring_expense_templates", "SaleOperation", "sale_money_operations", "compatibility_operations", "expense_operations",
         "expense_events", "inventory_batches", "inventory_batch_rows", "inventory_batch_chunk_receipts", "inventory_workbooks", "item_compatibilities", "service_settings", "service_orders", "service_order_events",
-        "service_order_notes", "service_order_costs", "suppliers", "purchases", "supplier_payments", "supplier_opening_debts", "supplier_returns"])
+        "service_order_notes", "service_order_estimates", "service_order_costs", "suppliers", "purchases", "supplier_payments", "supplier_opening_debts", "supplier_returns"])
         assert.ok(found.some(f => f.startsWith(`${table}:`)), `A has personal data in ${table}`);
     });
 

@@ -251,24 +251,24 @@ async function main() {
       assert.equal(new Set([...page1.orders, ...page2.orders, ...page3.orders].map(row => row.id)).size, 60);
     });
     await check("Settings: the defaults; a change is for the next orders; an old version answers 409", async () => {
-      const current = await ok("GET", "/service-settings"); assert.deepEqual(current, { printedTerms: null, reminderDays: 15, abandonDays: 90, allowCredit: false, version: 1, unlockAvailable: true });
+      const current = await ok("GET", "/service-settings"); assert.deepEqual(current, { printedTerms: null, reminderDays: 15, abandonDays: 90, allowCredit: false, version: 1, unlockAvailable: true, estimates: true });
       const body = { printedTerms: "A los 60 días\nel equipo queda para el local.", reminderDays: 10, abandonDays: 60 };
-      const { settings } = await ok("PUT", "/service-settings", { ...op(), ...body, expectedVersion: 1 }); assert.deepEqual(settings, { ...body, allowCredit: false, version: 2, unlockAvailable: true });
+      const { settings } = await ok("PUT", "/service-settings", { ...op(), ...body, expectedVersion: 1 }); assert.deepEqual(settings, { ...body, allowCredit: false, version: 2, unlockAvailable: true, estimates: true });
       await refused("/service-settings", { ...op(), ...body, expectedVersion: 1 }, 409, "SERVICE_SETTINGS_CHANGED", "PUT"); await refused("/service-settings", { ...op(), ...body, expectedVersion: 2, abandonDays: 0 }, 400, "INVALID_SERVICE_INPUT", "PUT");
       const { id, abandonDays } = await newOrder(); assert.deepEqual([abandonDays, (await db.serviceOrder.findUniqueOrThrow({ where: { id } })).termsSnapshot], [60, body.printedTerms]); assert.equal((await ok("GET", `/service-orders/${first}`)).order.abandonDays, 90);
       assert.equal((await call("GET", "/service-settings", undefined, other)).body.result.abandonDays, 90);
       const saved = await call("PUT", "/service-settings", { ...op(), ...body, expectedVersion: 1 }, other); assert.equal(saved.body.result.settings.version, 2, "an account without orders can save them too");
     });
-    await check("«Comprobante de recibido»: a PDF with the copies of that day and its terms, without the password, the notes or the costs; not for a quick service nor another account", async () => {
-      const pdf = async (id: string, user = owner) => { const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/service-orders/${id}/receipt`, { headers: { "x-test-user": user } }); return { status: response.status, headers: response.headers, bytes: Buffer.from(await response.arrayBuffer()) }; };
+    await check("«Orden de servicio» at the reception: a PDF with the copies of that day and its terms, without the password, the notes or the costs; the panel of before gets the same one; not for another account", async () => {
+      const pdf = async (id: string, user = owner, path = "report") => { const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/service-orders/${id}/${path}`, { headers: { "x-test-user": user } }); return { status: response.status, headers: response.headers, bytes: Buffer.from(await response.arrayBuffer()) }; };
       const { id, number } = await newOrder({ diagnosticPrice: "20000", unlock: { kind: "PASSWORD", value: PASSWORD } }), before = await db.serviceOrder.findUniqueOrThrow({ where: { id } });
       // What changes later in Mi negocio or in the settings is not in an order that was already received.
       await db.businessProfile.update({ where: { ownerId: owner }, data: { businessName: "Otro nombre", nit: "111" } }); const { version } = await ok("GET", "/service-settings");
       await ok("PUT", "/service-settings", { ...op(), printedTerms: "Condiciones nuevas", reminderDays: 5, abandonDays: 45, expectedVersion: version });
       const { receipt, abandonDays } = (await ok("GET", `/service-orders/${id}`)).order; assert.deepEqual([receipt, abandonDays], [{ businessName: "Celulares Prueba", businessAddress: null, terms: "A los 60 días\nel equipo queda para el local." }, 60]);
       const { status, headers, bytes } = await pdf(id), code = `OS-${String(number).padStart(4, "0")}`, text = extractPdfText(bytes);
-      assert.deepEqual([status, headers.get("content-type"), headers.get("cache-control"), headers.get("content-disposition"), headers.get("x-content-type-options")], [200, "application/pdf", "private, no-store", `attachment; filename="recibido-${code}.pdf"`, "nosniff"]);
-      for (const value of [code, "Celulares Prueba", "900123456-1", "Ana Ruiz", "Samsung Galaxy A36", "356938035643809", "R58X-77", "Cargador, SIM (Cable blanco)", "No enciende", "20.000", "el equipo queda para el local.", "60 días para"]) assert.ok(text.includes(value), `${value}\n${text}`);
+      assert.deepEqual([status, headers.get("content-type"), headers.get("cache-control"), headers.get("content-disposition"), headers.get("x-content-type-options")], [200, "application/pdf", "private, no-store", `attachment; filename="orden-${code}.pdf"`, "nosniff"]);
+      for (const value of [code, "Celulares Prueba", "900123456-1", "Ana Ruiz", "Samsung Galaxy A36", "356938035643809", "R58X-77", "Cargador, SIM (Cable blanco)", "No enciende", "20.000", "el equipo queda para el local.", "60 días para", "1. Recepción", "2. Trabajo realizado", "3. Entrega", "Pendiente"]) assert.ok(text.includes(value), `${value}\n${text}`);
       // The password in any way that a PDF could carry it, and what is only for the workshop.
       for (const value of [PASSWORD, "Clave-", "Rayón en la esquina", "Otro nombre", "Condiciones nuevas"]) assert.ok(!text.includes(value) && !bytes.includes(value), value);
       assert.doesNotMatch(text, /contrase|patrón|v1\.k1/i);
@@ -277,15 +277,17 @@ async function main() {
       await step(id, "intake", { intakeNotes: "Otra nota" }); assert.doesNotMatch(extractPdfText((await pdf(id)).bytes), /corregidos|Otra nota/);
       await step(id, "intake", { color: "Verde" }); const fixed = extractPdfText((await pdf(id)).bytes), today = new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "2-digit" }).format(new Date());
       assert.ok(fixed.includes(`Datos corregidos el ${today}`) && fixed.includes("Verde"), fixed);
+      for (const path of ["receipt", "delivery-receipt"]) { const old = await pdf(id, owner, path); assert.deepEqual([old.status, extractPdfText(old.bytes).replace(/Impresa el [^·]+/, "")], [200, fixed.replace(/Impresa el [^·]+/, "")], path); }
       const json = async (id: string, user = owner) => { const { status, bytes } = await pdf(id, user); return [status, JSON.parse(bytes.toString()).error]; };
       const quick = await db.serviceOrder.findFirstOrThrow({ where: { ownerId: owner, type: "QUICK" } });
-      assert.deepEqual([await json(id, other), await json(randomUUID()), await json("no-es-id"), await json(quick.id)], [[404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [409, "SERVICE_RECEIPT_UNAVAILABLE"]]);
+      assert.deepEqual([await json(id, other), await json(randomUUID()), await json("no-es-id")], [[404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"], [404, "SERVICE_ORDER_NOT_FOUND"]]);
+      const small = extractPdfText((await pdf(quick.id)).bytes); assert.ok(small.includes("Orden de servicio") && !small.includes("Falla reportada"), small);
     });
     await check("Another account: 404 in every route of the order, an empty list, and nothing changes", async () => {
       const before = await db.serviceOrder.findUniqueOrThrow({ where: { id: first } }), counts = () => Promise.all([db.serviceOrderEvent.count(), db.serviceOrderNote.count(), db.serviceOrderPhoto.count()]), was = await counts();
       const version = { ...op(), expectedVersion: before.version }, unlock = { kind: "PIN", value: "1234" }, photoId = (await db.serviceOrderPhoto.findFirstOrThrow()).id;
       for (const [method, path, body] of [["GET", ""], ["POST", "/diagnose", version], ["POST", "/quote", { ...version, repairPrice: "1" }], ["POST", "/approve", { ...version, method: "CALL" }], ["POST", "/reject", version], ["POST", "/start", version], ["POST", "/not-repairable", version],
-        ["POST", "/ready", version], ["POST", "/cancel", { ...version, reason: "Ajena" }], ["POST", "/price", { ...version, repairPrice: "1" }], ["POST", "/deliver", version], ["POST", "/device", { ...version, modelId: a36 }], ["POST", "/advances", { ...version, advance: { method: "CASH", amount: "1" } }], ["POST", `/advances/${randomUUID()}/void`, { ...version, reason: "Ajena" }], ["GET", "/delivery-receipt", undefined], ["POST", "/notes", { ...op(), visibility: "INTERNAL", body: "Ajena" }], ["PUT", "/unlock", { ...version, unlock }], ["POST", "/unlock/delete", version], ["POST", "/intake", { ...version, color: "Rojo" }],
+        ["POST", "/ready", version], ["POST", "/cancel", { ...version, reason: "Ajena" }], ["POST", "/price", { ...version, repairPrice: "1" }], ["POST", "/deliver", version], ["POST", "/device", { ...version, modelId: a36 }], ["POST", "/advances", { ...version, advance: { method: "CASH", amount: "1" } }], ["POST", `/advances/${randomUUID()}/void`, { ...version, reason: "Ajena" }], ["GET", "/report", undefined], ["GET", "/receipt", undefined], ["GET", "/delivery-receipt", undefined], ["POST", "/estimate", { ...version, amount: "1" }], ["POST", "/notes", { ...op(), visibility: "INTERNAL", body: "Ajena" }], ["PUT", "/unlock", { ...version, unlock }], ["POST", "/unlock/delete", version], ["POST", "/intake", { ...version, color: "Rojo" }],
         ["POST", "/unlock/view", {}], ["POST", `/photos/${photoId}/delete`, op()]] as [string, string, object?][]) {
         const answer = await call(method, `/service-orders/${first}${path}`, body && "operationId" in body ? { ...body, operationId: randomUUID() } : body, other);
         assert.deepEqual([answer.status, answer.body.error], [404, "SERVICE_ORDER_NOT_FOUND"], `${method} ${path}`);

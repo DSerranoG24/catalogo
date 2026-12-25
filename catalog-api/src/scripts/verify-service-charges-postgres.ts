@@ -180,13 +180,13 @@ async function main() {
       const done = await step(ready.id, "deliver", { payments: pay(["CASH", "50000"]) }); assert.equal((await db.saleLine.findUniqueOrThrow({ where: { serviceOrderId: ready.id } })).itemName, `Servicio técnico ${done.code} · Samsung A36 5G`); await refusedStep(ready.id, "device", { brandName: "Apple", modelName: "iPhone 13" }, 409, "SERVICE_ORDER_FINAL");
       const quick = await quickOf("1000"); await refusedStep(quick.id, "device", { brandName: "Apple", modelName: "iPhone 13" }, 409, "SERVICE_INTAKE_FIELD"); await step(quick.id, "cancel", { reason: "Solo era una prueba" });
     });
-    await check("«Comprobante de entrega»: the work, the notes for the customer, the payments and the warranty; never password, costs nor internal notes", async () => {
+    await check("«Orden de servicio» delivered: the work, the notes for the customer, the payments and the warranty; never password, costs nor internal notes", async () => {
       const ready = await readyRepair("130000", { parts: [[screen, 1]], advance: { method: "NEQUI", amount: "30000" }, data: { unlock: { kind: "PIN", value: "739104" } } });
-      await refused(`/service-orders/${ready.id}/delivery-receipt`, undefined, 409, "SERVICE_DELIVERY_RECEIPT_UNAVAILABLE", owner, "GET");
+      assert.ok(extractPdfText((await call("GET", `/service-orders/${ready.id}/report`)).bytes).includes("Pendiente"));
       for (const [visibility, body] of [["INTERNAL", "Costó abrirlo"], ["CUSTOMER", "Cuida la pantalla"]]) await ok("POST", `/service-orders/${ready.id}/notes`, { ...op(), visibility, body });
       await step(ready.id, "deliver", { payments: pay(["CASH", "40000"]), creditAmount: "60000", warrantyDays: 30 }); const answer = await call("GET", `/service-orders/${ready.id}/delivery-receipt`), text = extractPdfText(answer.bytes);
-      for (const value of ["Comprobante de entrega", ready.code, "Cambio de pantalla", "Cuida la pantalla", "$ 130.000", "Abonos anteriores", "$ 30.000", "Efectivo", "$ 40.000", "Saldo pendiente: $ 60.000", "30 días, hasta el"]) assert.ok(text.includes(value), `${value}\n${text}`);
-      assert.doesNotMatch(text, /Costó|difícil|739104|costo|ganancia|Pantalla A35/i);
+      for (const value of ["Orden de servicio", ready.code, "Cambio de pantalla", "Cuida la pantalla", "$ 130.000", "Anticipos", "Quién recoge", "Pantalla A35", "$ 30.000", "Efectivo", "$ 40.000", "Saldo pendiente: $ 60.000", "30 días, hasta el"]) assert.ok(text.includes(value), `${value}\n${text}`);
+      assert.doesNotMatch(text, /Costó|difícil|739104|costo|ganancia|Pendiente$/i);
       await refused(`/service-orders/${ready.id}/delivery-receipt`, undefined, 404, "SERVICE_ORDER_NOT_FOUND", other, "GET"); assert.equal((await fetch(`${base}/service-orders/${ready.id}/delivery-receipt`)).status, 401);
     });
     await check("The database refuses what the API never does: a second sale, another total, an advance of a closed order", async () => {

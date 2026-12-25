@@ -78,6 +78,7 @@ export async function workday(f: Fixture, who: Who, ids: Record<string, string>,
   await go("POST /service-orders", { ...op(), type: "REPAIR", customerId: buyer.id, device: { modelId: model }, reportedFault: "No enciende", unlock: { kind: "PIN", value: "2580" } });
   const repair = await db.serviceOrder.findFirstOrThrow({ where: { ownerId: business, customerId: buyer.id } });
   await go(`POST /service-orders/${repair.id}/parts`, { ...o(), expectedVersion: repair.version, itemId: (await item("EQ-PANTALLA")).id, quantity: 1 });
+  await go(`POST /service-orders/${repair.id}/estimate`, { ...o(), expectedVersion: repair.version + 1, amount: "90000", note: "Según la placa" });
   const photo = new FormData(); for (const [key, value] of Object.entries(op())) photo.set(key, value); photo.set("image", new Blob([f.png], { type: "image/png" }), "a.png");
   await go(`POST /service-orders/${repair.id}/photos`, photo); await go(`POST /service-orders/${repair.id}/unlock/view`, {});
   // Gastos, compras y ajustes.

@@ -4,12 +4,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { AmountInput, Sheet } from "@/components/expenses/Sheet";
 import type { PickedModel } from "@/components/inventory-v2/compatibility";
 import { field, label, primary, secondary } from "@/components/inventory-v2/shared";
-import { emptyAdvance, emptyIntake, emptyUnlock, emptyWarranty, moneyOf, parseOrder, parseWarnings, quickBody, repairBody, warrantyInput, type Errors, type ServiceCustomer, type ServiceOrder } from "@/lib/service-ui.mjs";
-import { AccessoriesField, ChecklistField, CustomerPicker, DeviceData, DevicePicker, hint, legend, PhotosField, Problem, UnlockField, useServiceCommand, type PendingPhoto } from "./fields";
+import { emptyAdvance, emptyEstimate, emptyIntake, emptyUnlock, emptyWarranty, moneyOf, parseOrder, parseWarnings, quickBody, repairBody, warrantyInput, type Errors, type ServiceCustomer, type ServiceOrder } from "@/lib/service-ui.mjs";
+import { AccessoriesField, ChecklistField, CustomerPicker, DeviceData, DevicePicker, EstimateField, hint, legend, PhotosField, Problem, UnlockField, useServiceCommand, type PendingPhoto } from "./fields";
 import { uploadServicePhotos } from "./files";
 import { AdvanceField, useCharge, useDelivery, WarrantyField, type ChargeSetup } from "./Money";
 
-export type Received = { order: ServiceOrder; warnings: string[]; failedPhotos: PendingPhoto[]; /** Which receipt: without it, the one of the reception. */ kind?: "received" | "delivered" };
+export type Received = { order: ServiceOrder; warnings: string[]; failedPhotos: PendingPhoto[] };
 export const Block = ({ title, children }: { title: string; children: ReactNode }) => <section className="space-y-3 border-t border-[var(--vy-border)] pt-4 first:border-0 first:pt-0"><h3 className={legend}>{title}</h3>{children}</section>;
 
 /** Closing with something written asks first: a reception is long, and the password is kept nowhere. */
@@ -25,16 +25,16 @@ export const focusError = () => requestAnimationFrame(() => document.querySelect
 export const footer = "sticky -bottom-5 -mx-5 space-y-3 border-t border-[var(--vy-border)] bg-white px-5 py-4 sm:-bottom-7 sm:-mx-7 sm:px-7";
 
 /** «Recibir equipo» (docs/service-contract.md, 20): the customer, the device and how it arrives, in one go. */
-export function ReceiveSheet({ unlockAvailable, charges, onClose, onDone }: { unlockAvailable: boolean; charges: boolean; onClose: () => void; onDone: (received: Received) => void }) {
-  const [customer, setCustomer] = useState<ServiceCustomer | null>(null), [model, setModel] = useState<PickedModel | null>(null), [intake, setIntake] = useState(emptyIntake), [diagnostic, setDiagnostic] = useState(""), [unlock, setUnlock] = useState(emptyUnlock), [advance, setAdvance] = useState(emptyAdvance);
+export function ReceiveSheet({ unlockAvailable, estimates, charges, onClose, onDone }: { unlockAvailable: boolean; estimates: boolean; charges: boolean; onClose: () => void; onDone: (received: Received) => void }) {
+  const [customer, setCustomer] = useState<ServiceCustomer | null>(null), [model, setModel] = useState<PickedModel | null>(null), [intake, setIntake] = useState(emptyIntake), [diagnostic, setDiagnostic] = useState(""), [unlock, setUnlock] = useState(emptyUnlock), [advance, setAdvance] = useState(emptyAdvance), [estimate, setEstimate] = useState(emptyEstimate);
   const [photos, setPhotos] = useState<PendingPhoto[]>([]), [tried, setTried] = useState(false), [progress, setProgress] = useState("");
   const command = useServiceCommand(), busy = Boolean(command.busy || progress);
   const kept = useRef(photos); useEffect(() => { kept.current = photos; }, [photos]);
-  const dirty = Boolean(customer || model || photos.length || diagnostic || advance.amount || unlock.kind !== "NONE" || JSON.stringify(intake) !== JSON.stringify(emptyIntake()));
+  const dirty = Boolean(customer || model || photos.length || diagnostic || advance.amount || estimate.amount || estimate.note || unlock.kind !== "NONE" || JSON.stringify(intake) !== JSON.stringify(emptyIntake()));
   const leave = useLeave(dirty, busy, () => { kept.current.forEach(item => URL.revokeObjectURL(item.url)); onClose(); });
   const patch = (value: Partial<typeof intake>) => setIntake(current => ({ ...current, ...value }));
   // From the first try on, each message goes away as soon as its field is right.
-  const { errors: found, body } = repairBody({ customer, model: model?.model ?? null, intake, diagnostic, unlock, advance }), errors: Errors = tried ? found : {};
+  const { errors: found, body } = repairBody({ customer, model: model?.model ?? null, intake, diagnostic, unlock, advance, estimate }), errors: Errors = tried ? found : {};
   function submit(event: FormEvent) {
     event.preventDefault(); if (busy) return;
     setTried(true); if (!body) { focusError(); return; }
@@ -45,7 +45,7 @@ export function ReceiveSheet({ unlockAvailable, charges, onClose, onDone }: { un
       setProgress(""); onDone({ order, warnings, failedPhotos: failed });
     });
   }
-  return <Sheet open onOpenChange={leave.onOpenChange} title="Recibir equipo" description="Al guardar te damos el comprobante para el cliente.">
+  return <Sheet open onOpenChange={leave.onOpenChange} title="Recibir equipo" description="Al guardar te damos el informe para el cliente.">
     <form data-service-form="receive" noValidate onSubmit={submit} className="space-y-5">
       <Block title="Cliente"><CustomerPicker id="receive-customer" value={customer} errors={errors} disabled={busy} onChange={setCustomer} /></Block>
       <Block title="Equipo"><DevicePicker id="receive-model" value={model} error={errors.model} disabled={busy} onChange={setModel} /><DeviceData id="receive" form={intake} errors={errors} disabled={busy} onChange={patch} /><AccessoriesField id="receive" form={intake} disabled={busy} onChange={patch} /></Block>
@@ -54,12 +54,13 @@ export function ReceiveSheet({ unlockAvailable, charges, onClose, onDone }: { un
         <ChecklistField id="receive" form={intake} disabled={busy} onChange={patch} /></Block>
       <Block title="Contraseña o patrón"><UnlockField id="receive" value={unlock} available={unlockAvailable} error={errors.unlock} disabled={busy} onChange={setUnlock} /></Block>
       <Block title="Fotos del equipo"><PhotosField id="receive-photo" photos={photos} disabled={busy} onChange={setPhotos} /></Block>
+      {estimates && <Block title="Valor estimado (opcional)"><EstimateField id="receive" form={estimate} errors={errors} disabled={busy} onChange={setEstimate} /><p className={hint}>No es un cobro ni reemplaza el presupuesto: puede cambiar tras la revisión.</p></Block>}
       <Block title="Diagnóstico y notas">
-        <div className={label}><label htmlFor="receive-diagnostic">Diagnóstico estimado (opcional)</label><AmountInput id="receive-diagnostic" value={diagnostic} onChange={setDiagnostic} placeholder="30.000" /><Problem id="receive-diagnostic-error" text={errors.diagnostic} /><span className={hint}>Se cobra si no se hace la reparación; si se hace, se descuenta.</span></div>
-        <label htmlFor="receive-notes" className={label}>Notas internas (opcional)<textarea id="receive-notes" rows={2} maxLength={2000} value={intake.intakeNotes} disabled={busy} onChange={event => patch({ intakeNotes: event.target.value })} className={`${field} py-2.5`} /><span className={hint}>Solo para el taller: no salen en el comprobante. No escribas aquí la contraseña.</span></label></Block>
+        <div className={label}><label htmlFor="receive-diagnostic">Costo del diagnóstico (opcional)</label><AmountInput id="receive-diagnostic" value={diagnostic} onChange={setDiagnostic} placeholder="30.000" /><Problem id="receive-diagnostic-error" text={errors.diagnostic} /><span className={hint}>Se cobra si no se hace la reparación; si se hace, se descuenta.</span></div>
+        <label htmlFor="receive-notes" className={label}>Notas internas (opcional)<textarea id="receive-notes" rows={2} maxLength={2000} value={intake.intakeNotes} disabled={busy} onChange={event => patch({ intakeNotes: event.target.value })} className={`${field} py-2.5`} /><span className={hint}>Solo para el taller: no salen en el informe. No escribas aquí la contraseña.</span></label></Block>
       {charges && <Block title="Anticipo"><AdvanceField id="receive-advance" text="¿Cuánto abona hoy? (opcional)" form={advance} error={errors.advance} disabled={busy} onChange={setAdvance} /><p className={hint}>Queda reservado para esta orden y se descuenta al entregar. Si se cancela, queda como saldo a favor del cliente.</p></Block>}
       <div className={footer}>{command.failureView}{leave.question}
-        <button type="submit" data-service-submit disabled={busy} className={`${primary} w-full`}>{progress || command.busy || "Guardar y ver el comprobante"}</button></div>
+        <button type="submit" data-service-submit disabled={busy} className={`${primary} w-full`}>{progress || command.busy || "Guardar y ver el informe"}</button></div>
     </form></Sheet>;
 }
 
@@ -71,7 +72,7 @@ export function QuickSheet({ setup, onClose, onDone, onSaved }: { setup: ChargeS
   const [work, setWork] = useState(""), [price, setPrice] = useState(""), [customer, setCustomer] = useState<ServiceCustomer | null>(null), [model, setModel] = useState<PickedModel | null>(null), [tried, setTried] = useState(false), [warranty, setWarranty] = useState(emptyWarranty);
   const [created, setCreated] = useState<{ order: ServiceOrder; warnings: string[] } | null>(null);
   const keep = (value: { order: ServiceOrder; warnings: string[] }) => onDone({ ...value, failedPhotos: [] }), close = () => { if (created) keep(created); else onClose(); };
-  const create = useServiceCommand(), delivery = useDelivery(close, order => onDone({ order, warnings: created?.warnings ?? [], failedPhotos: [], kind: "delivered" })), busy = Boolean(create.busy || delivery.command.busy);
+  const create = useServiceCommand(), delivery = useDelivery(close, order => onDone({ order, warnings: created?.warnings ?? [], failedPhotos: [] })), busy = Boolean(create.busy || delivery.command.busy);
   const leave = useLeave(!created && Boolean(work || price || customer || model), busy, close);
   const { errors: found, body } = quickBody({ work, price, customer, model: model?.model ?? null }), errors: Errors = tried ? found : {}, badWarranty = warrantyInput(warranty).error;
   const due = created ? moneyOf(created.order).due : String(body?.price ?? "0"), charge = useCharge({ due, credit: null, setup, hasCustomer: Boolean(customer), customerSearch: "quick-customer-q" }), locked = busy || Boolean(created);

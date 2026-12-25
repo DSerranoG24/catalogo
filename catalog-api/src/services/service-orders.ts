@@ -119,6 +119,26 @@ export function planPriceChange(order: Prices & { type: ServiceOrderType; status
   return { kind: "LOWER", ...next };
 }
 
+// ---- Estimated value (F4-8) ----
+
+export type EstimateInput = { amount: bigint; note?: string | null; reason?: string | null };
+/** A repair that is still open, in any status. The first value needs no reason; changing the amount or its note does. An absent note is the one there was. */
+export function planEstimate(order: { type: ServiceOrderType; status: ServiceOrderStatus }, last: { amount: bigint; note: string | null } | null, input: EstimateInput) {
+  assertOpen(order);
+  if (order.type !== "REPAIR") fail("SERVICE_ESTIMATE_TYPE");
+  const amount = input.amount, note = input.note === undefined ? last?.note ?? null : input.note, reason = last ? input.reason ?? null : null;
+  if (last && amount === last.amount && note === last.note) fail("SERVICE_ESTIMATE_UNCHANGED");
+  if (last && !reason) fail("SERVICE_ESTIMATE_REASON");
+  return { amount, note, reason };
+}
+type EstimateRow = { kind: string; amount: bigint; note: string | null };
+/** The estimate in force of rows in their order. `previous`: the amount before, if it was another. `needsApproval`: delivering it now asks if the customer approved the value. */
+export function estimateView(rows: EstimateRow[], order: { status: ServiceOrderStatus }, pays: bigint | null) {
+  const values = rows.filter(row => row.kind === "ESTIMATE"), current = values.at(-1);
+  if (!current) return null;
+  return { amount: current.amount, note: current.note, previous: values.filter(row => row.amount !== current.amount).at(-1)?.amount ?? null, needsApproval: !isFinal(order.status) && pays !== null && pays > current.amount };
+}
+
 // ---- Reception (F4-2b) ----
 
 type Intake = { deviceColor: string | null; deviceImei: string | null; deviceSerial: string | null; accessories: string[]; accessoriesNote: string | null; reportedFault: string | null; intakeNotes: string | null; intakeChecklist: unknown };

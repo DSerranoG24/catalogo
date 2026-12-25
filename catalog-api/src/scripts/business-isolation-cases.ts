@@ -163,6 +163,8 @@ export const CASES: Record<string, Case> = {
   "DELETE /catalogs/:id/banners/:bannerId": { url: "/catalogs/{store}/banners/{banner}" },
   // Servicio técnico
   "GET /service-orders/:id": { url: "/service-orders/{serviceOrder}" },
+  "GET /service-orders/:id/report": { url: "/service-orders/{openOrder}/report" },
+  "POST /service-orders/:id/estimate": { url: "/service-orders/{openOrder}/estimate", body: o({ ...v, amount: "1000", reason }) },
   "GET /service-orders/:id/receipt": { url: "/service-orders/{openOrder}/receipt" },
   "GET /service-orders/:id/delivery-receipt": { url: "/service-orders/{quickOrder}/delivery-receipt" },
   "POST /service-orders/:id/diagnose": { url: "/service-orders/{openOrder}/diagnose", body: o(v) },

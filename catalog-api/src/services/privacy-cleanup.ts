@@ -24,7 +24,7 @@ const any = (columns: string[]) => columns.map(c => dirty(c)).join(" OR ");
 const sets = (columns: string[]) => columns.map(c => anon(c)).join(", ");
 
 /** Free text of a service order about the customer or their device; «Anonimizar cliente» uses the same list. */
-export const SERVICE_ORDER_TEXTS = ["reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason"];
+export const SERVICE_ORDER_TEXTS = ["reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason", "warrantyNote", "outOfWarrantyReason", "pickupName"];
 /** Texts of a purchase (F2c-1): the supplier's name copied in it, the invoice, the notes and the reason to void it. */
 export const PURCHASE_TEXTS = ["supplierNameSnapshot", "invoiceReference", "note", "paidMethodNote", "voidReason"];
 const SERVICE_ORDER_SELLER = ["sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"];
@@ -85,6 +85,7 @@ export const ACCOUNT_PRIVACY_STEPS: Step[] = [
     WHERE id IN (SELECT id FROM service_order_events WHERE "ownerId" = $1 AND (${dirty("reason")} OR changes IS DISTINCT FROM privacy_service_changes(changes)) ORDER BY id LIMIT $2 FOR UPDATE)` },
   update("service_order_notes", `"ownerId" = $1`, ["body"]),
   update("service_order_costs", `"ownerId" = $1`, ["restockReason", "colleagueName", "colleagueNote", "discountReason"]),
+  update("service_order_estimates", `"ownerId" = $1`, ["note", "reason"]),
   remove("service_order_photos", "id", `"ownerId" = $1`),
   remove("service_settings", `"ownerId"`, `"ownerId" = $1`),
   // Compras (F2c-1). A supplier may be a person: its name and the copy of it in each purchase, its phone, notes, invoices and references.

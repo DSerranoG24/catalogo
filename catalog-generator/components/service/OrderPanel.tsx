@@ -6,7 +6,7 @@ import { apiRequest } from "@/lib/api";
 import { Sheet } from "@/components/expenses/Sheet";
 import { field, focus, ghost, Notice, primary, secondary } from "@/components/inventory-v2/shared";
 import { formatPesos } from "@/lib/pos-ui.mjs";
-import { accessoryNames, approvalLabel, atColleague, checklistView, dateOnly, dateTime, historyText, inWarranty, isOpen, lastAdvance, orderName, maskImei, maskPhone, messageFor, parseOrder, PHOTO_LIMIT, priceRule, progressOf, serviceFailure, shortName, statusView, TYPE_LABELS,
+import { accessoryNames, approvalLabel, atColleague, checklistView, dateOnly, dateTime, historyOf, inWarranty, isOpen, lastAdvance, orderName, maskImei, maskPhone, messageFor, parseOrder, PHOTO_LIMIT, priceRule, progressOf, serviceFailure, shortName, statusView, TYPE_LABELS,
   type ServiceAdvance, type ServiceOrder, type ServicePhoto, type ServiceStatus, type Signer } from "@/lib/service-ui.mjs";
 import { hint, legend, PhotoButtons, preparePhotos, StatusPill, useServiceCommand } from "./fields";
 import { uploadServicePhotos } from "./files";
@@ -23,7 +23,7 @@ const Line = ({ name, value, strong, tone }: { name: ReactNode; value: string; s
 /** The step that moves the order forward, by the status it goes to. Which ones are allowed is said by the API. */
 const FORWARD: [ServiceStatus, Mode, string][] = [["DIAGNOSING", "diagnose", "Empezar diagnóstico"], ["QUOTED", "quote", "Presupuestar"], ["APPROVED", "approve", "Marcar aprobado"], ["IN_REPAIR", "start", "Empezar reparación"], ["READY", "ready", "Marcar listo"]];
 
-export default function OrderPanel({ id, revision, signer, inSheet, unlockAvailable, setup, onClose, onChanged, onReceipt, onReceived }: { id: string; revision: number; signer: Signer; inSheet: boolean; unlockAvailable: boolean; setup: ChargeSetup; onClose: () => void; onChanged: () => void; onReceipt: (order: ServiceOrder, kind: "received" | "delivered") => void; /** F4-6: an order of warranty opened from this one. */ onReceived: (received: Received) => void }) {
+export default function OrderPanel({ id, revision, signer, inSheet, unlockAvailable, setup, onClose, onChanged, onReport, onReceived }: { id: string; revision: number; signer: Signer; inSheet: boolean; unlockAvailable: boolean; setup: ChargeSetup; onClose: () => void; onChanged: () => void; onReport: (order: ServiceOrder) => void; /** F4-6: an order of warranty opened from this one. */ onReceived: (received: Received) => void }) {
   const [order, setOrder] = useState<ServiceOrder | null>(null), [failure, setFailure] = useState<{ title: string; detail: string } | null>(null), [attempt, setAttempt] = useState(0), [mode, setMode] = useState<Mode | null>(null), [money, setMoney] = useState<MoneyMode | null>(null), [extra, setExtra] = useState<ExtraMode | null>(null), [warranty, setWarranty] = useState(false), [advance, setAdvance] = useState<ServiceAdvance | null>(null), [sending, setSending] = useState(false), [notice, setNotice] = useState("");
   useEffect(() => {
     let live = true;
@@ -69,6 +69,10 @@ export default function OrderPanel({ id, revision, signer, inSheet, unlockAvaila
     <Logbook order={order} onSaved={saved} onReload={reload} onAnnul={note => setMode({ annuls: note })} />
 
     <section className={card} data-service-price><div className="flex flex-wrap items-center justify-between gap-x-2"><h3 className={legend}>Precio</h3>{showPrice && <button type="button" data-open-price onClick={() => setMode("price")} className={ghost}>Cambiar precio</button>}</div>
+      {order.type === "REPAIR" && order.estimates && (order.estimateView || open) && <div data-service-estimate={order.estimateView?.amount ?? "none"} className="space-y-1 rounded-2xl bg-[var(--vy-surface-soft)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3"><span className="font-semibold">Valor estimado</span>{order.estimateView && <strong>{formatPesos(order.estimateView.amount)}</strong>}</div>
+        {order.estimateView?.previous && <p className={hint}>Antes {formatPesos(order.estimateView.previous)}.</p>}{order.estimateView?.note && <p className="break-words">{order.estimateView.note}</p>}
+        {open && <button type="button" data-open-estimate onClick={() => setMode("estimate")} className={`${ghost} -ml-2`}>{order.estimateView ? "Cambiar estimado" : "Agregar valor estimado"}</button>}</div>}
       {repair && !free && <Line name="Diagnóstico" value={order.diagnosticPrice === null ? "Sin cobro" : formatPesos(order.diagnosticPrice)} />}
       {order.repairPrice !== null && <Line name={repair ? ["QUOTED", "REJECTED"].includes(order.status) ? "Reparación propuesta" : "Reparación" : "Servicio"} value={formatPesos(order.repairPrice)} />}
       {charged.map(row => <Line key={row.id} name={`${row.quantity > 1 ? `${row.quantity} × ` : ""}${row.name}`} value={formatPesos(row.total ?? "0")} />)}
@@ -78,7 +82,7 @@ export default function OrderPanel({ id, revision, signer, inSheet, unlockAvaila
       {order.approval && <p className={hint}>Aprobado {approvalLabel(order.approval.method)} el {dateTime(order.approval.approvedAt)}{order.approval.note ? `. ${order.approval.note}` : ""}</p>}</section>
 
     <ProductsSection order={order} open={open} onMode={setExtra} />
-    <MoneySection order={order} onMode={setMoney} onMessage={setAdvance} onReceipt={() => onReceipt(order, "delivered")} />
+    <MoneySection order={order} onMode={setMoney} onMessage={setAdvance} onReport={() => onReport(order)} />
 
     <ColleagueSection order={order} open={open} onMode={setExtra} />
 
@@ -90,9 +94,9 @@ export default function OrderPanel({ id, revision, signer, inSheet, unlockAvaila
         {profit !== null && <Line strong name={order.status === "DELIVERED" ? "Ganancia" : "Ganancia provisional"} value={formatPesos(profit)} tone={profit.startsWith("-") ? "text-[#B42318]" : "text-[#067647]"} />}
         {order.costs.withoutCost > 0 && <p className="text-xs font-semibold text-[#B93815]">{order.charges ? order.costs.withoutCost === 1 ? "Hay 1 costo sin anotar" : `Hay ${order.costs.withoutCost} costos sin anotar` : order.costs.withoutCost === 1 ? "Hay 1 repuesto sin costo" : `Hay ${order.costs.withoutCost} repuestos sin costo`}: la ganancia real es menor.</p>}</div>}</section>}
 
-    <details className={card}><summary className={`cursor-pointer font-semibold ${focus}`}>Historial</summary><ol className="mt-3 space-y-2" data-order-history>{[...order.history].reverse().map(event => <li key={event.id}><span className="block font-medium">{historyText(event)}</span><span className="block break-words text-xs text-[var(--vy-text-muted)]">{dateTime(event.createdAt)}{event.actorName ? ` · ${event.actorName}` : ""}{event.reason ? ` · ${event.reason}` : ""}</span></li>)}</ol></details>
+    <details className={card}><summary className={`cursor-pointer font-semibold ${focus}`}>Historial</summary><ol className="mt-3 space-y-2" data-order-history>{historyOf(order).map(event => <li key={event.id}><span className="block font-medium">{event.text}</span><span className="block break-words text-xs text-[var(--vy-text-muted)]">{dateTime(event.createdAt)}{event.actorName ? ` · ${event.actorName}` : ""}{event.reason ? ` · ${event.reason}` : ""}</span></li>)}</ol></details>
 
-    <div className="flex flex-wrap gap-x-1">{repair && order.customer && <button type="button" data-open-receipt onClick={() => onReceipt(order, "received")} className={ghost}><FileText aria-hidden="true" className="size-4" />Comprobante de recibido</button>}
+    <div className="flex flex-wrap gap-x-1">{order.status !== "DELIVERED" && <button type="button" data-open-report onClick={() => onReport(order)} className={ghost}><FileText aria-hidden="true" className="size-4" />Informe de la orden</button>}
       {can("AT_COLLEAGUE") && <button type="button" data-open-colleague onClick={() => setExtra("colleague")} className={ghost}><Handshake aria-hidden="true" className="size-4" />Enviar a un colega</button>}
       {can("NOT_REPAIRABLE") && !away && <button type="button" data-open-not-repairable onClick={() => setMode("not-repairable")} className={ghost}>No tiene arreglo</button>}
       {can("CANCELLED") && <button type="button" data-open-cancel onClick={() => setMode("cancel")} className={`${ghost} !text-[#B42318]`}>Cancelar orden</button>}</div>
@@ -107,7 +111,7 @@ export default function OrderPanel({ id, revision, signer, inSheet, unlockAvaila
 
     {mode && <OrderForm key={`${typeof mode === "string" ? mode : "item"}-${order.version}`} mode={mode} order={order} onClose={() => setMode(null)} onReload={reload} onSaved={saved} />}
     {money && <MoneyForm key={`${typeof money === "string" ? money : "void"}-${order.version}`} mode={money} order={order} setup={setup} onClose={() => setMoney(null)} onReload={reload} onSaved={saved} onAdvance={value => setAdvance(lastAdvance(value))}
-      onDelivered={value => { setOrder(value); setMoney(null); setNotice("Orden entregada."); onChanged(); onReceipt(value, "delivered"); }} />}
+      onDelivered={value => { setOrder(value); setMoney(null); setNotice("Orden entregada."); onChanged(); onReport(value); }} signer={signer} />}
     {advance && order.customer && <Sheet open onOpenChange={value => { if (!value) setAdvance(null); }} title="Comprobante del anticipo" description="Se abre WhatsApp con este texto. Tú lo envías."><MessageBox kind="advance" order={order} entry={advance} signer={signer} action="Abrir WhatsApp" /></Sheet>}
     {extra && <ExtraForm key={`${typeof extra === "string" ? extra : "item"}-${order.version}`} mode={extra} order={order} onClose={() => setExtra(null)} onReload={reload} onSaved={saved} />}
     {warranty && <WarrantySheet source={{ originOrderId: order.id }} title="Recibir por garantía" description={`${[name, order.code].filter(Boolean).join(" · ")}. Se abre una orden nueva, sin cobro, enlazada a esta.`} customerName={order.customer?.name ?? null} outside={!inWarranty(order.warranty.endsOn)} outsideText={order.warranty.endsOn ? `La garantía venció el ${formatDay(order.warranty.endsOn)}.` : "Esa reparación se entregó sin garantía."}
@@ -151,5 +155,5 @@ function Logbook({ order, onSaved, onReload, onAnnul }: { order: ServiceOrder; o
       {!note.annulledById && <button type="button" data-note-annul aria-label={`Corregir la nota «${note.body.slice(0, 40)}»`} onClick={() => onAnnul(note)} className={`grid size-9 shrink-0 place-items-center rounded-xl text-[var(--vy-text-muted)] hover:bg-[var(--vy-surface-soft)] ${focus}`}><Pencil aria-hidden="true" className="size-4" /></button>}</li>)}</ul> : <p className={hint}>Todavía no hay notas.</p>}
     <div className="space-y-2"><div role="group" aria-label="Para quién es la nota" className="inline-flex gap-0.5 rounded-xl bg-[#EDF2FB] p-0.5">{([["INTERNAL", "Interna"], ["CUSTOMER", "Para el cliente"]] as const).map(([kind, text]) => <button key={kind} type="button" data-note-kind={kind} aria-pressed={visibility === kind} onClick={() => setVisibility(kind)} className={`min-h-9 rounded-[0.6rem] px-3 text-xs font-semibold ${visibility === kind ? "bg-white shadow-sm" : "text-[#4A5A7D]"} ${focus}`}>{text}</button>)}</div>
       <div className="flex gap-2"><label htmlFor="order-log" className="sr-only">Nueva nota</label><input id="order-log" ref={input} value={body} maxLength={1000} autoComplete="off" placeholder="Escribe una nota" onChange={event => setBody(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(); } }} className={field} /><button type="button" data-note-add disabled={Boolean(command.busy)} onClick={add} className={secondary}>Agregar</button></div>
-      {visibility === "CUSTOMER" && <p className={hint}>Sale en el comprobante de entrega.</p>}{command.failureView}</div></section>;
+      {visibility === "CUSTOMER" && <p className={hint}>Sale en el informe de la orden.</p>}{command.failureView}</div></section>;
 }

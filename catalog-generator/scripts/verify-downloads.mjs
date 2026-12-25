@@ -13,5 +13,5 @@ for (const name of launchers) assert.match(read(`scripts/${name}`), /await refus
 const places = [];
 const walk = dir => { for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) { const file = `${dir}/${entry.name}`; if (entry.isDirectory()) walk(file); else if (/\.(tsx?|mjs)$/.test(entry.name) && /\.download\s*=|\sdownload(=|>|\s*\/>)|setAttribute\(\s*["']download/.test(read(file))) places.push(file); } };
 for (const dir of ["app", "components", "lib"]) walk(dir);
-assert.deepEqual(places.sort(), ["components/inventory-v2/ImportPage.tsx", "components/legal/ContactDraftForm.tsx", "components/service/files.ts"]);
+assert.deepEqual(places.sort(), ["components/inventory-v2/ImportPage.tsx", "components/legal/ContactDraftForm.tsx", "components/service/ReceiptSheet.tsx"]);
 console.log(`Downloads: ${launchers.length} test browsers refuse them; the panel saves files in ${places.length} known places`);

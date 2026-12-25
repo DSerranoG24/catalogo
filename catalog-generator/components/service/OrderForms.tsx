@@ -6,13 +6,13 @@ import { apiRequest } from "@/lib/api";
 import { AmountInput, Sheet } from "@/components/expenses/Sheet";
 import { field, focus, ghost, label, Notice, primary, secondary } from "@/components/inventory-v2/shared";
 import { formatPesos } from "@/lib/pos-ui.mjs";
-import { amountField, amountInput, APPROVAL_METHODS, deviceName, emptyUnlock, intakeBody, intakeOf, parsePartOptions, parseUnlock, serviceFailure, toDecide, unlockInput,
+import { amountField, amountInput, APPROVAL_METHODS, deviceName, emptyUnlock, estimateInput, intakeBody, intakeOf, parsePartOptions, parseUnlock, serviceFailure, toDecide, unlockInput,
   type Errors, type PartOption, type ServiceNote, type ServiceOrder, type ServicePart, type Unlock } from "@/lib/service-ui.mjs";
 import type { PickedModel } from "@/components/inventory-v2/compatibility";
-import { AccessoriesField, ChecklistField, DeviceData, DevicePicker, hint, PatternPad, patternText, Problem, UnlockField, useServiceCommand } from "./fields";
+import { AccessoriesField, ChecklistField, DeviceData, DevicePicker, EstimateField, hint, PatternPad, patternText, Problem, UnlockField, useServiceCommand } from "./fields";
 
 // The windows of an order: each one writes one thing, with the version that is on screen.
-export type Mode = "diagnose" | "quote" | "approve" | "reject" | "start" | "not-repairable" | "ready" | "cancel" | "price" | "intake" | "part" | "unlock" | "unlock-view" | "unlock-delete" | { returns: ServicePart } | { annuls: ServiceNote };
+export type Mode = "diagnose" | "quote" | "approve" | "reject" | "start" | "not-repairable" | "ready" | "cancel" | "price" | "estimate" | "intake" | "part" | "unlock" | "unlock-view" | "unlock-delete" | { returns: ServicePart } | { annuls: ServiceNote };
 export type FormProps = { order: ServiceOrder; onClose: () => void; onReload: () => void; onSaved: (reply: unknown, notice: string) => void };
 type Props = FormProps;
 export const choice = (on: boolean) => `min-h-11 rounded-xl border px-3 text-sm font-semibold ${on ? "border-[var(--vy-blue-600)] bg-[#E8EFFE] text-[var(--vy-blue-700)]" : "border-[var(--vy-border)] bg-white hover:border-[var(--vy-blue-600)]"} ${focus}`;
@@ -40,6 +40,7 @@ export default function OrderForm({ mode, ...props }: Props & { mode: Mode }) {
     case "diagnose": case "start": case "ready": case "not-repairable": return <StepForm {...props} step={mode} />;
     case "quote": return <PriceForm {...props} quote />;
     case "price": return <PriceForm {...props} quote={false} />;
+    case "estimate": return <EstimateSheet {...props} />;
     case "approve": return <ApproveForm {...props} />;
     case "reject": case "cancel": return <EndForm {...props} cancel={mode === "cancel"} />;
     case "intake": return <IntakeForm {...props} />;
@@ -85,6 +86,16 @@ function PriceForm({ quote, ...props }: Props & { quote: boolean }) {
     {!quick && <div className={label}><label htmlFor="order-diagnostic">Diagnóstico (opcional)</label><AmountInput id="order-diagnostic" value={diagnostic} onChange={setDiagnostic} placeholder="30.000" /><Problem id="order-diagnostic-error" text={errors.diagnostic} />{repairs && <span className={hint}>Si se repara se descuenta: el cliente paga el mayor de los dos.</span>}</div>}
     {quote && <label htmlFor="order-work" className={label}>Qué encontraste y qué vas a hacer (opcional)<textarea id="order-work" rows={3} maxLength={1000} value={work} onChange={event => setWork(event.target.value)} placeholder="Ej.: el pin de carga está sulfatado; se cambia el flex" className={`${field} py-2.5`} /><Problem id="order-work-error" text={errors.work} /><span className={hint}>El cliente lo lee en el mensaje del presupuesto.</span></label>}
     {!quote && <Reason value={reason} onChange={setReason} text="Motivo (opcional)" />}</FormSheet>;
+}
+
+/** F4-8: the estimated value, the first one or a change with its reason, which stays in the history and is never printed. */
+function EstimateSheet(props: Props) {
+  const { command, save } = useOrderCommand(props), now = props.order.estimateView, [form, setForm] = useState({ amount: amountField(now?.amount), note: now?.note ?? "" }), [reason, setReason] = useState(""), [errors, setErrors] = useState<Errors>({});
+  const same = Boolean(now) && amountInput(form.amount) === now!.amount && (form.note.trim() || null) === now!.note;
+  function submit() { const { errors: found, body } = estimateInput({ ...form, reason }, { current: now?.amount ?? null, required: true }); setErrors(found); if (body) save("estimate", body, now ? "Valor estimado cambiado." : "Valor estimado guardado."); }
+  return <FormSheet title={now ? "Cambiar el valor estimado" : "Agregar valor estimado"} description="Es una idea para el cliente: no cobra nada ni reemplaza el presupuesto." action={now ? "Guardar cambio" : "Guardar estimado"} disabled={same} command={command} onClose={props.onClose} onSubmit={submit}>
+    <EstimateField id="order" form={form} errors={errors} disabled={Boolean(command.busy)} onChange={value => { setErrors({}); setForm({ amount: value.amount, note: value.note }); }} />
+    {now && <div className="space-y-1"><Reason value={reason} error={errors.reason} onChange={value => { setErrors({}); setReason(value); }} text="¿Por qué cambia?" /><p className={hint}>Queda en el historial con tu nombre. El cliente no lo ve.</p></div>}</FormSheet>;
 }
 
 function ApproveForm(props: Props) {

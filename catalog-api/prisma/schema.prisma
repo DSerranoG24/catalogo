@@ -119,6 +119,7 @@ model Business {
   customerPrivacyEvents CustomerPrivacyEvent[] @relation("CustomerPrivacyEventOwner")
   serviceSettings ServiceSettings?
   serviceOrders ServiceOrder[] @relation("ServiceOrderOwner")
+  serviceOrderEstimates ServiceOrderEstimate[]
   suppliers Supplier[]
   purchases Purchase[] @relation("PurchaseOwner")
   purchaseOperations PurchaseOperation[]
@@ -163,6 +164,7 @@ model BusinessMember {
   serviceOrderNotes ServiceOrderNote[] @relation("ServiceOrderNoteActor")
   serviceOrderPhotos ServiceOrderPhoto[] @relation("ServiceOrderPhotoActor")
   serviceOrderCosts ServiceOrderCost[] @relation("ServiceOrderCostActor")
+  serviceOrderEstimates ServiceOrderEstimate[] @relation("ServiceOrderEstimateActor")
   purchasesRegistered Purchase[] @relation("PurchaseActor")
   supplierReturnsRegistered SupplierReturn[] @relation("SupplierReturnActor")
   itemsArchived InventoryItem[] @relation("InventoryItemArchivedBy")
@@ -2099,6 +2101,8 @@ model ServiceOrder {
   /// Days in READY before ABANDONED, copied from the settings when the order is created (they are printed for the customer).
   abandonDays Int @default(90)
   lastReminderAt DateTime?
+  /// F4-8: who took the device, written at the delivery. Personal data. Null in the orders delivered before.
+  pickupName String? @db.VarChar(160)
   /// «Pasar a inventario» of an ABANDONED order (F4-6): set once.
   stockItemId String?
   stockUnitId String?
@@ -2135,6 +2139,7 @@ model ServiceOrder {
   notes ServiceOrderNote[]
   photos ServiceOrderPhoto[]
   costs ServiceOrderCost[]
+  estimates ServiceOrderEstimate[]
   movements InventoryMovement[]
 
   @@unique([id, ownerId])
@@ -2175,6 +2180,30 @@ model ServiceOrderEvent {
   @@unique([orderId, orderVersion])
   @@index([orderId, createdAt])
   @@map("service_order_events")
+}
+
+/// F4-8: each estimated value of a repair, immutable. ESTIMATE: the first one without a reason and every change with it. FINAL_APPROVED: delivered for
+/// more than the last estimate, and the owner confirmed that the customer approved it. It is information: it creates no debt nor sale. The note
+/// and the reason are personal data; the note is printed for the customer, the reason never.
+model ServiceOrderEstimate {
+  id String @id @default(uuid())
+  ownerId String
+  orderId String
+  position Int
+  kind String @db.VarChar(20)
+  amount BigInt
+  note String? @db.VarChar(300)
+  reason String? @db.VarChar(300)
+  operationId String
+  actorId String
+  createdAt DateTime @default(now())
+  owner Business @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  order ServiceOrder @relation(fields: [orderId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+  actor BusinessMember @relation("ServiceOrderEstimateActor", fields: [ownerId, actorId], references: [businessId, userId], onDelete: Restrict, onUpdate: Restrict, map: "service_order_estimates_actorId_fkey")
+
+  @@unique([orderId, position])
+  @@index([ownerId])
+  @@map("service_order_estimates")
 }
 
 /// Logbook. Immutable; CUSTOMER notes go in the delivery receipt. None is added to a final order.

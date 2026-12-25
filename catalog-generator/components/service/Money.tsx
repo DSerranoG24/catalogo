@@ -10,8 +10,9 @@ import PaymentBox from "@/components/sell/PaymentBox";
 import UnitPicker from "@/components/sell/UnitPicker";
 import { dueDateFor, formatDay, parseTerm } from "@/lib/fiado-ui.mjs";
 import { addPaymentRow, formatPesos, METHOD_LABELS, payExactly, TRANSFER_METHODS, validatePayments, type PaymentMethod, type PaymentRow } from "@/lib/pos-ui.mjs";
-import { advanceInput, dateTime, deliverBody, emptyAdvance, emptyWarranty, isOpen, moneyOf, needsClaimDecision, parseOrder, warrantyInput, type AdvanceForm, type ClaimDecision, type ServiceAdvance, type ServiceOrder, type WarrantyForm } from "@/lib/service-ui.mjs";
+import { advanceInput, dateTime, deliverBody, emptyAdvance, emptyWarranty, isOpen, moneyOf, needsClaimDecision, parseOrder, warrantyInput, type AdvanceForm, type ClaimDecision, type ServiceAdvance, type ServiceOrder, type Signer, type WarrantyForm } from "@/lib/service-ui.mjs";
 import { hint, legend, Problem, useServiceCommand } from "./fields";
+import { MessageBox } from "./ReceiptSheet";
 import { choice, FormSheet, Reason, useOrderCommand, type FormProps } from "./OrderForms";
 
 // The money of an order, F4-5 (docs/service-contract.md, 21): advances, the delivery with its payments and what was charged. The figures are the ones of the API;
@@ -53,7 +54,7 @@ export function WarrantyField({ id, form, error, disabled, onChange }: { id: str
     <div className="flex flex-wrap items-center gap-2">{["", "30", "60", "90"].map(days => <button key={days} type="button" data-warranty-days={days || "0"} disabled={disabled} aria-pressed={form.days === days} onClick={() => onChange({ ...form, days })} className={choice(form.days === days)}>{days ? `${days} días` : "Sin garantía"}</button>)}
       <label htmlFor={`${id}-warranty`} className="flex items-center gap-2 text-sm font-medium"><span className="sr-only">Días de garantía</span><input id={`${id}-warranty`} inputMode="numeric" maxLength={4} value={form.days} disabled={disabled} placeholder="Otro" aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-warranty-error` : undefined} onChange={event => onChange({ ...form, days: event.target.value })} className={`${field} !w-20`} />días</label></div>
     <Problem id={`${id}-warranty-error`} text={error} />
-    {until && <><p className={hint}>Hasta el {until}. Sale en el comprobante.</p><label htmlFor={`${id}-warranty-note`} className={label}>Qué cubre (opcional)<input id={`${id}-warranty-note`} maxLength={300} value={form.note} autoComplete="off" disabled={disabled} placeholder="Ej.: cubre el repuesto, no golpes ni humedad" onChange={event => onChange({ ...form, note: event.target.value })} className={field} /></label></>}</fieldset>;
+    {until && <><p className={hint}>Hasta el {until}. Sale en el informe.</p><label htmlFor={`${id}-warranty-note`} className={label}>Qué cubre (opcional)<input id={`${id}-warranty-note`} maxLength={300} value={form.note} autoComplete="off" disabled={disabled} placeholder="Ej.: cubre el repuesto, no golpes ni humedad" onChange={event => onChange({ ...form, note: event.target.value })} className={field} /></label></>}</fieldset>;
 }
 
 /** POST /deliver, shared by «Entregar» and «Servicio rápido». The limit of fiado is asked as in Ventas: confirming it is another operation. */
@@ -88,20 +89,26 @@ const claimInput = ({ decision, unit, reason }: ClaimForm, byUnit: boolean): { c
     : decision === "EXCHANGE" ? byUnit && !unit ? { error: "Elige el equipo que le entregas." } : { claim: { decision, ...(unit ? { replacementUnitId: unit.id } : {}) } } : { claim: { decision } };
 
 /** «Entregar»: what the customer pays, less the advances, and how the rest is paid. */
-function DeliverForm({ order, setup, onClose, onReload, onDelivered }: FormProps & { setup: ChargeSetup; onDelivered: (order: ServiceOrder) => void }) {
+function DeliverForm({ order, setup, signer, onClose, onReload, onDelivered }: FormProps & { setup: ChargeSetup; signer: Signer; onDelivered: (order: ServiceOrder) => void }) {
   const money = moneyOf(order), [warranty, setWarranty] = useState(emptyWarranty), [tried, setTried] = useState(false), problem = warrantyInput(warranty).error, repaired = order.outcome !== "NOT_REPAIRED", asks = needsClaimDecision(order);
   const [decided, setDecided] = useState<ClaimForm>({ decision: null, unit: null, reason: "" }), answer = asks ? claimInput(decided, Boolean(order.claim!.unitId)) : {}, charges = order.charges;
+  // F4-8. An API before it takes neither who picks it up nor the approval.
+  const [pickup, setPickup] = useState(order.estimates ? order.customer?.name ?? "" : ""), [approved, setApproved] = useState(false), above = order.estimateView?.needsApproval ? order.estimateView : null;
   const charge = useCharge({ due: money.due, credit: order.availableCredit, setup, hasCustomer: Boolean(order.customer) }), { command, deliver, limited } = useDelivery(onReload, onDelivered), busy = Boolean(command.busy), touch = () => command.clearFailure();
-  return <FormSheet title={`Entregar ${order.code}`} description={order.hasUnlockCode ? "Al entregar, la contraseña guardada se borra." : undefined} action={charge.action} command={command} disabled={!charge.ready || limited} onClose={onClose}
-    onSubmit={() => { setTried(true); if (!problem && !answer.error) void deliver(order, { due: money.due, rows: charge.rows, term: charge.term, warranty, claim: answer.claim ?? null }); }}>
+  return <FormSheet title={`Entregar ${order.code}`} description={order.hasUnlockCode ? "Al entregar, la contraseña guardada se borra." : undefined} action={charge.action} command={command} disabled={!charge.ready || limited || Boolean(above && !approved)} onClose={onClose}
+    onSubmit={() => { setTried(true); if (!problem && !answer.error) void deliver(order, { due: money.due, rows: charge.rows, term: charge.term, warranty, claim: answer.claim ?? null, pickup, approved: Boolean(above && approved) }); }}>
     <dl data-deliver-summary className="space-y-2 rounded-2xl bg-[var(--vy-surface-soft)] p-4 text-sm">{charges && charges.products !== "0" && <><Amount name={repaired ? "Reparación" : "Diagnóstico"} value={formatPesos(charges.service ?? "0")} data="service" /><Amount name="Productos" value={formatPesos(charges.products)} data="products" /></>}<Amount name="Paga el cliente" value={formatPesos(money.pays)} data="pays" />
       {money.applied !== "0" && <Amount name="Anticipos" value={`− ${formatPesos(money.applied)}`} data="advances" />}<Amount strong name="Falta por pagar" value={formatPesos(money.due)} data="due" /></dl>
+    {above && <section data-estimate-approval className="space-y-3 rounded-2xl border border-[#F9DBAF] bg-[#FFF6ED] p-4 text-sm"><p className="font-semibold text-[#8A3A0C]">El valor final supera el estimado: {formatPesos(money.pays)} en lugar de {formatPesos(above.amount)}.</p>
+      <label className="flex min-h-11 items-center gap-3 font-semibold"><input type="checkbox" data-estimate-approved checked={approved} disabled={busy} onChange={event => { touch(); setApproved(event.target.checked); }} className="size-5 shrink-0 accent-[var(--vy-blue-600)]" />El cliente aprobó el nuevo valor</label>
+      {order.customer && !approved && <MessageBox kind="estimate" order={order} signer={signer} action="Preguntarle por WhatsApp" />}</section>}
     {asks && <ClaimField order={order} form={decided} error={tried ? answer.error : undefined} disabled={busy} onChange={value => { touch(); setDecided(value); }} />}
     {order.claim && repaired && <p className="rounded-2xl bg-[#E2F6EA] p-3 text-sm text-[#067647]">Al entregar, el reclamo de {order.claim.product} se cierra como «reparado y devuelto».</p>}
     {money.pays === "0" && <p className={hint}>No hay nada que cobrar: la orden se cierra sin venta.</p>}
     {money.excess !== "0" && <p data-advance-excess className="rounded-2xl bg-[#F4F3FF] p-3 text-sm text-[#5925DC]">Abonó {formatPesos(money.excess)} de más: quedan como saldo a favor de {order.customer?.name ?? "el cliente"}. Lo devuelves o lo cruzas desde Cartera.</p>}
     {charge.view("deliver", busy, touch)}
-    {repaired && <WarrantyField id="deliver" form={warranty} error={tried ? problem : undefined} disabled={busy} onChange={value => { touch(); setWarranty(value); }} />}</FormSheet>;
+    {repaired && <WarrantyField id="deliver" form={warranty} error={tried ? problem : undefined} disabled={busy} onChange={value => { touch(); setWarranty(value); }} />}
+    {order.estimates && <label htmlFor="deliver-pickup" className={label}>Quién recoge<input id="deliver-pickup" maxLength={160} value={pickup} autoComplete="off" disabled={busy} placeholder="Nombre de quien se lleva el equipo" onChange={event => { touch(); setPickup(event.target.value); }} className={field} /><span className={hint}>Sale en el informe. Déjalo vacío si no lo sabes.</span></label>}</FormSheet>;
 }
 
 function AdvanceSheet(props: FormProps) {
@@ -115,8 +122,8 @@ function VoidAdvanceSheet({ entry, ...props }: FormProps & { entry: ServiceAdvan
   return <FormSheet title="Anular el anticipo" description={`${formatPesos(entry.amount)} · ${methodName(entry.method)}. Úsalo si lo escribiste mal: queda tachado con su motivo y deja de descontarse.`} action="Anular anticipo" danger command={command} onClose={props.onClose} onSubmit={() => { if (reason.trim().length < 3) setError("Escribe por qué se anula."); else save(`advances/${entry.id}/void`, { reason: reason.trim() }, "Anticipo anulado."); }}>
     <Reason value={reason} error={error} onChange={setReason} text="Motivo" /></FormSheet>;
 }
-export function MoneyForm({ mode, setup, onDelivered, onAdvance, ...props }: FormProps & { mode: MoneyMode; setup: ChargeSetup; onDelivered: (order: ServiceOrder) => void; onAdvance: (order: ServiceOrder) => void }) {
-  if (mode === "deliver") return <DeliverForm {...props} setup={setup} onDelivered={onDelivered} />;
+export function MoneyForm({ mode, setup, signer, onDelivered, onAdvance, ...props }: FormProps & { mode: MoneyMode; setup: ChargeSetup; signer: Signer; onDelivered: (order: ServiceOrder) => void; onAdvance: (order: ServiceOrder) => void }) {
+  if (mode === "deliver") return <DeliverForm {...props} setup={setup} signer={signer} onDelivered={onDelivered} />;
   if (mode === "advance") return <AdvanceSheet {...props} onSaved={(reply, notice) => { props.onSaved(reply, notice); onAdvance(parseOrder(reply)); }} />;
   return <VoidAdvanceSheet {...props} entry={mode.voids} />;
 }
@@ -124,7 +131,7 @@ export function MoneyForm({ mode, setup, onDelivered, onAdvance, ...props }: For
 const card = "space-y-3 rounded-2xl border border-[var(--vy-border)] p-4";
 const Line = ({ name, value, strong, tone = "" }: { name: string; value: string; strong?: boolean; tone?: string }) => <div className={`flex items-baseline justify-between gap-3 ${strong ? "font-bold" : ""} ${tone}`}><span className="min-w-0 break-words">{name}</span><span className="shrink-0">{value}</span></div>;
 /** The advances of an open order, and what was charged of a delivered one. */
-export function MoneySection({ order, onMode, onMessage, onReceipt }: { order: ServiceOrder; onMode: (mode: MoneyMode) => void; onMessage: (entry: ServiceAdvance) => void; onReceipt: () => void }) {
+export function MoneySection({ order, onMode, onMessage, onReport }: { order: ServiceOrder; onMode: (mode: MoneyMode) => void; onMessage: (entry: ServiceAdvance) => void; onReport: () => void }) {
   if (!order.advances) return null;
   const open = isOpen(order.status), { advances, charge, warranty } = order, money = moneyOf(order), kept = ["CANCELLED", "ABANDONED"].includes(order.status) && advances.total !== "0";
   return <>{(advances.entries.length > 0 || (open && order.customer)) && <section className={card} data-service-advances={advances.total}><div className="flex flex-wrap items-center justify-between gap-x-2"><h3 className={legend}>Anticipos</h3>{open && order.customer && <button type="button" data-open-advance onClick={() => onMode("advance")} className={ghost}><Plus aria-hidden="true" className="size-4" />Recibir anticipo</button>}</div>
@@ -137,5 +144,6 @@ export function MoneySection({ order, onMode, onMessage, onReceipt }: { order: S
       {charge ? <>{charge.payments.map((payment, index) => <Line key={index} name={payment.label} value={formatPesos(payment.amount)} />)}
         <div className="space-y-1 border-t border-[var(--vy-border)] pt-3">{charge.returned !== "0" && <Line name="Devuelto" value={`− ${formatPesos(charge.returned)}`} tone="text-[#B42318]" />}<Line strong name="Pagado" value={formatPesos(charge.paid)} />{charge.balance !== "0" && <Line strong name={`Fiado${charge.dueDate ? ` · vence el ${formatDay(charge.dueDate)}` : ""}`} value={formatPesos(charge.balance)} tone="text-[#B93815]" />}</div></> : <p className={hint}>No se cobró nada.</p>}
       <p data-order-warranty={warranty.endsOn ?? "none"}>{warranty.endsOn ? <><strong>Garantía:</strong> {warranty.days} {warranty.days === 1 ? "día" : "días"}, hasta el {formatDay(warranty.endsOn)}{warranty.note ? `. ${warranty.note}` : ""}</> : "Sin garantía."}</p>
-      <button type="button" data-open-delivery-receipt onClick={onReceipt} className={`${secondary} min-h-12 w-full`}><FileText aria-hidden="true" className="size-5" />Comprobante de entrega</button></section>}</>;
+      {order.pickupName && <p data-order-pickup className="break-words"><strong>Lo recogió:</strong> {order.pickupName}</p>}
+      <button type="button" data-open-report onClick={onReport} className={`${secondary} min-h-12 w-full`}><FileText aria-hidden="true" className="size-5" />Informe de la orden</button></section>}</>;
 }

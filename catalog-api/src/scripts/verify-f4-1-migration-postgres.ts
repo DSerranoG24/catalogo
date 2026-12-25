@@ -441,8 +441,8 @@ async function main() {
     // ---- 6. Closure ----
     const PERSONAL: Record<string, string[]> = {
       service_orders: ["customerNameSnapshot", "customerPhoneSnapshot", "deviceImei", "deviceSerial", "unlockSecret", "reportedFault", "intakeNotes", "accessoriesNote", "workDescription", "approvalNote", "cancelReason",
-        "warrantyNote", "outOfWarrantyReason", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
-      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"], inventory_movements: ["reason", "supplierName", "supplierNote"],
+        "warrantyNote", "outOfWarrantyReason", "pickupName", "sellerNameSnapshot", "sellerPhoneSnapshot", "sellerAddressSnapshot", "sellerNitSnapshot", "termsSnapshot"],
+      service_order_events: ["reason", "changes"], service_order_notes: ["body"], service_order_estimates: ["note", "reason"], service_order_costs: ["restockReason", "colleagueName", "colleagueNote", "discountReason"], inventory_movements: ["reason", "supplierName", "supplierNote"],
     };
     /** Every other column (amounts, dates, quantities, states, versions, ids) of the orders and movements of an account. */
     const figures = async (owner: string) => {

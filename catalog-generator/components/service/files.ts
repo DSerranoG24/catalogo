@@ -14,12 +14,19 @@ export async function uploadServicePhotos(order: ServiceOrder, photos: PendingPh
   return { order: current, failed, error };
 }
 
-/** «Comprobante de recibido» or «de entrega» as a file: with the session of the panel, never with a public link. */
-export async function downloadReceipt(order: Pick<ServiceOrder, "id" | "code">, kind: "received" | "delivered" = "received") {
+/** «Orden de servicio OS-0001» (F4-8), as it is now: with the session of the panel, never with a public link. */
+export async function loadReport(order: Pick<ServiceOrder, "id" | "code">): Promise<File> {
   let response: Response;
-  try { response = await fetch(`/api/backend/service-orders/${order.id}/${kind === "delivered" ? "delivery-receipt" : "receipt"}`, { credentials: "same-origin", cache: "no-store" }); } catch { throw new Error("OFFLINE"); }
+  try { response = await fetch(`/api/backend/service-orders/${order.id}/report`, { credentials: "same-origin", cache: "no-store" }); } catch { throw new Error("OFFLINE"); }
   if (!response.ok) { const reply = await response.json().catch(() => null); throw new ApiError("", response.status, typeof reply?.error === "string" ? reply.error : undefined, reply); }
-  const url = URL.createObjectURL(await response.blob()), link = document.createElement("a");
-  link.href = url; link.download = `${kind === "delivered" ? "entrega" : "recibido"}-${order.code}.pdf`; link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return new File([await response.blob()], `orden-${order.code}.pdf`, { type: "application/pdf" });
+}
+/** Prints without leaving the screen. A browser that does not show a PDF by itself (most phones) opens it, and it is printed from there. */
+export function printReport(url: string) {
+  if (!navigator.pdfViewerEnabled) { window.open(url, "_blank", "noopener"); return; }
+  document.querySelector("[data-report-frame]")?.remove();
+  const frame = document.createElement("iframe");
+  frame.dataset.reportFrame = ""; frame.title = "Informe para imprimir"; frame.setAttribute("aria-hidden", "true"); frame.tabIndex = -1; frame.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0";
+  frame.onload = () => { try { frame.contentWindow?.focus(); frame.contentWindow?.print(); } catch { window.open(url, "_blank", "noopener"); } };
+  frame.src = url; document.body.append(frame);
 }
