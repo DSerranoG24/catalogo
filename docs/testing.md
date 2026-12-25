@@ -101,6 +101,8 @@ Resultado: PostgreSQL 73 de 73 (`inventory-import` a solas, como siempre; `platf
 
 Para T-3: `test:store-brand-browser` falló una vez con tres pilas a la vez: lee los productos de una categoría antes de que la tienda responda al filtro. Pasó al repetirla.
 
+**Desde F2c-8 (24/12/2026, rama `f2c-8`, migración `20261229100000_release_returned_identity`, sin aplicar en producción ni publicar):** pérdida por devolución e IMEI de un equipo devuelto ([contrato, 24](purchases-contract.md#24-f2c-8-pérdida-por-devolución-e-imei-de-un-equipo-devuelto), [runbook](despliegue-f2c-8.md)). Nueva `test:f2c-8-migration-postgres` (6 comprobaciones). `test:supplier-returns-postgres` suma dos (la pérdida en Inicio y el IMEI), y `test:supplier-returns-browser`, una por ancho.
+
 **Desde F4-8 (24/12/2026, rama `f4-8`, migración `20261228100000_service_estimates`, sin aplicar en producción ni publicar):** un solo informe por orden y valor estimado ([contrato, 24](service-contract.md#24-f4-8-un-solo-informe-por-orden-y-valor-estimado), [runbook](despliegue-f4-8.md)). Nuevas:
 
 - `src/services/service-receipt-pdf.test.ts` (reescrita, 10 unitarias): el informe solo con la recepción, con el trabajo y completo; sin estimado y con el estimado cambiado; sin costos, colega, contraseña ni motivo.

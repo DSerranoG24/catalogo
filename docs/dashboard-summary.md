@@ -88,6 +88,7 @@ Código:
 
 **Costo y utilidad**
 - `costOfSales` del periodo: Σ `unitCost × quantity` de las líneas de las ventas entregadas en el periodo, más los costos de las órdenes de taller sin cobro que terminaron en él, **menos** Σ `unitCost × resellableQuantity` de las devoluciones registradas en el periodo.
+- `supplierReturnLoss` (F2c-8, solo en `period` y `period.previous`): lo que los proveedores no reconocieron de la mercancía devuelta, `value − amount` de las devoluciones vigentes con `returnedOn` en el periodo. **Ya está dentro de `costOfSales`**; se da aparte para el desglose. Las devoluciones revertidas no cuentan ningún día.
   - Lo revendible vuelve al inventario y deja de ser costo de venta.
   - Lo dañado mantiene su costo, que es una pérdida.
   - Las líneas sin `unitCost` no suman costo, y cada venta con al menos una de esas líneas cuenta una vez en `salesWithoutCostCount`. Se informa para el mes actual y para el periodo elegido.

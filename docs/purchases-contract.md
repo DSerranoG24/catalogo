@@ -1102,7 +1102,7 @@ Es una sentencia más, en la misma transacción de solo lectura, con el dueño c
 - **Crédito:** paga primero lo que se debe de esa compra y después lo más antiguo de ese proveedor. Lo que sobra queda como **saldo a favor** con él.
 - **Saldo a favor:** se usa en la próxima compra (`payment.supplierCreditAmount`; pagado + fiado + saldo = total) o en un abono (`fromCredit: true`). Nunca más de lo que hay ni de lo que se debe.
 - **Reembolso:** el dinero que vuelve, con su medio y su referencia. No es una venta ni toca la deuda.
-- **Otro valor (`amount`, opcional):** el proveedor puede reconocer menos que el costo, hasta $ 0. Hoy la diferencia se ve en la devolución, pero **no** se resta de la utilidad. **Decisión del dueño (23/12/2026):** debe contar como pérdida el día de la devolución; se hará en F2c-8 (23.9).
+- **Otro valor (`amount`, opcional):** el proveedor puede reconocer menos que el costo, hasta $ 0. Desde F2c-8, la diferencia cuenta como pérdida el día de la devolución ([24.1](#241-la-pérdida)).
 - El crédito aplicado se guarda como un `supplier_payment` con `fromCredit = true`. Así la deuda se calcula igual que antes, también con la API anterior.
 - Revertir un abono hecho con saldo a favor devuelve ese monto al saldo.
 
@@ -1159,16 +1159,57 @@ También cambian: la compra trae `returns`, `paidWithCredit` y `lines[].returned
 
 ### 23.9 Pendientes al cerrar el módulo
 
-**F2c-8, sin empezar** (primera fase de la próxima ronda de mantenimiento, decisión del dueño del 23/12/2026):
-
-- Si el proveedor reconoce menos de lo que costó lo devuelto, la diferencia cuenta como pérdida en la utilidad del día de la devolución, igual que una baja.
-- Liberar el IMEI de un equipo devuelto al proveedor, igual que en F2c-5b. Hoy sigue ocupado: F2c-5b libera solo los de compras anuladas.
+**F2c-8:** hecha en la rama `f2c-8` ([24](#24-f2c-8-pérdida-por-devolución-e-imei-de-un-equipo-devuelto)).
 
 **Otros:**
 
 - Notas crédito electrónicas de la DIAN (facturación) y reportes con exportación (Bloque B).
 - Un reembolso no se convierte en crédito, ni al revés: se revierte y se registra de nuevo.
 - Recordatorios a proveedores por WhatsApp y garantía del proveedor como trámite con seguimiento.
+
+## 24. F2c-8: pérdida por devolución e IMEI de un equipo devuelto
+
+Hecha en la rama `f2c-8` (24/12/2026), con la migración `20261229100000_release_returned_identity` **sin aplicar** y el código **sin publicar** ([runbook](despliegue-f2c-8.md)). Las dos cosas las decidió el dueño el 23/12/2026.
+
+### 24.1 La pérdida
+
+- Pérdida = valor de lo devuelto (su costo con flete) − lo que reconoció el proveedor. Con todo reconocido, es 0.
+- Cuenta en la **fecha de la devolución**, en la utilidad bruta y en la neta, con crédito o con reembolso.
+- Una devolución revertida deja de contar, como en «Devuelto al proveedor».
+- La calcula la única función de utilidad (`profit.ts`). No necesita migración: los datos ya se guardaban, así que las devoluciones de antes también cuentan en su día. **La utilidad de días pasados puede bajar** si hubo devoluciones reconocidas por menos.
+
+**Ejemplo.** Se devuelve un celular que costó $ 500.000 y el proveedor reconoce $ 450.000. Ese día la utilidad baja $ 50.000.
+
+**En la API**, `costOfSales` incluye la pérdida, y `supplierReturnLoss` dice cuánta es. Así, ventas menos costo sigue dando la utilidad también en el panel anterior.
+
+**En el panel**, «Cómo se calcula tu utilidad» separa «Costo de lo vendido» y «Pérdida en devoluciones al proveedor»; la segunda línea sale solo si hay pérdida. Al devolver por menos, se avisa que la diferencia cuenta como pérdida.
+
+**Diferencia con una baja de inventario.** El encargo dice «igual que una baja», pero hoy una baja (I-4) guarda su costo perdido y **no** lo resta de la utilidad de Inicio. F2c-8 no cambia eso: queda como decisión del dueño.
+
+### 24.2 El IMEI de un equipo devuelto
+
+Como en F2c-5b ([21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-registrar)): el IMEI y el serial de un equipo devuelto al proveedor se pueden volver a registrar, por cualquier camino, y entra como un **equipo nuevo**. El devuelto conserva su IMEI, sus eventos y su devolución.
+
+- **Solo con la devolución vigente.** Si se revirtió, el equipo volvió y ocupa su IMEI, también si después se da de baja por otra causa.
+- **Una devolución ya no se revierte si su equipo se volvió a registrar** (`RETURN_IMEI_REUSED`): quedarían dos equipos con el mismo IMEI.
+- La búsqueda por IMEI abre el equipo vigente y dice en qué devoluciones estuvo (`supplierReturns`).
+- Lo hace cumplir la base (`inventory_unit_guard`). La migración solo reemplaza esa función.
+
+### 24.3 Compatibilidad
+
+| Combinación | Qué pasa |
+|---|---|
+| Migración aplicada y API anterior | Funciona igual: rechaza el IMEI devuelto antes de llegar a la base |
+| API nueva sin la migración | Todo funciona menos volver a registrar un IMEI devuelto, que falla sin guardar nada. Por eso la migración va primero |
+| API nueva y panel anterior | El desglose suma la pérdida dentro de «Costo de lo vendido». El IMEI se puede registrar; no sale el aviso |
+| Panel nuevo y API anterior | Sin la línea de pérdida ni el aviso. Volver a registrar el IMEI se rechaza |
+
+### 24.4 Pruebas
+
+- `profit.test.ts`: la pérdida en el costo, un día sin ventas y la suma de los días del mes.
+- `test:supplier-returns-postgres` (20): la pérdida con crédito, con reembolso, con $ 0, otro día y revertida; el IMEI cruzado, por serial, de una devolución revertida y con dos compras o una reversión a la vez.
+- `test:f2c-8-migration-postgres` (6): consulta previa antes y después, solo cambia una función, ninguna fila reescrita, casos inválidos y vuelta atrás.
+- Panel: `verify-dashboard-ui.mjs`, `verify-inventory-units-ui.mjs` y `test:supplier-returns-browser` a 1440 y 375 px.
 
 ## Anexo A: consulta de solo lectura sobre gastos
 
