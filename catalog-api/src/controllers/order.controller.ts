@@ -36,7 +36,8 @@ export function createConvertOrderToSaleController(saleService: ConversionServic
     const code = error instanceof Error ? error.message : "CONVERSION_FAILED";
     if (["ORDER_NOT_FOUND", "CUSTOMER_NOT_FOUND"].includes(code)) return res.status(404).json({ success: false, error: code, message: code });
     if (["IDEMPOTENCY_CONFLICT", "STOCK_INSUFFICIENT", "ORDER_STATUS_NOT_CONVERTIBLE", "ORDER_ALREADY_CONVERTED", "CUSTOMER_ARCHIVED",
-      "PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "CUSTOMER_REQUIRED_FOR_CREDIT", "CREDIT_INSUFFICIENT"].includes(code)) return res.status(409).json({ success: false, error: code, message: code });
+      "PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "CUSTOMER_REQUIRED_FOR_CREDIT"].includes(code)) return res.status(409).json({ success: false, error: code, message: code });
+    if (code === "CREDIT_INSUFFICIENT") return res.status(409).json({ success: false, error: code, message: "El saldo a favor del cliente no alcanza." });
     // C-5: `lines`, optional: the order's price and today's of each product that changed.
     if (error instanceof OrderPriceDifferenceError) return res.status(409).json({ success: false, error: code, message: "El precio de un producto cambió desde que se hizo el pedido. Confirma que la venta conserva el precio del pedido.", lines: error.lines });
     if (code === "ORDER_CONVERSION_DELIVERY_REMOVED") return res.status(409).json({ success: false, error: code, message: "Un pedido ya no se convierte y entrega en un paso: conviértelo en venta confirmada y cóbrala y entrégala desde su detalle en Historial." });
