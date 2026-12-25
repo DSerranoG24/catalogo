@@ -127,7 +127,9 @@ export function parseLookup(value) {
   return { ...unit, matchedBy: r.unit.matchedBy, variant: { id: r.unit.variant.id, name: r.unit.variant.name, sku: r.unit.variant.sku }, product: { id: r.unit.product.id, name: r.unit.product.name, kind: r.unit.product.kind },
     saleId: text(r.unit.saleId) ? r.unit.saleId : warranty?.saleId ?? null, warranty,
     // F2c-5b: the voided purchases where a phone with this IMEI was (none with an API before it).
-    voidedPurchases: Array.isArray(r.unit.voidedPurchases) ? r.unit.voidedPurchases.filter(row => object(row) && text(row.id) && text(row.label)).map(row => ({ id: row.id, label: row.label })) : [] };
+    voidedPurchases: Array.isArray(r.unit.voidedPurchases) ? r.unit.voidedPurchases.filter(row => object(row) && text(row.id) && text(row.label)).map(row => ({ id: row.id, label: row.label })) : [],
+    // F2c-8: the returns to a supplier in force where one was (none with an older API).
+    supplierReturns: Array.isArray(r.unit.supplierReturns) ? r.unit.supplierReturns.filter(row => object(row) && text(row.id) && text(row.label)).map(row => ({ id: row.id, label: row.label })) : [] };
 }
 /**
  * F2c-5b: what a search by IMEI says about its voided purchases, before their links. The phone that takes the IMEI now goes first; when only the one of
@@ -138,6 +140,12 @@ export function voidedText(unit) {
   const many = unit.voidedPurchases.length > 1;
   return unit.status === "WRITTEN_OFF" ? { before: many ? "Estuvo en las compras anuladas" : "Es de la compra anulada", after: "Puedes volver a registrar este IMEI." }
     : { before: many ? "También estuvo en las compras anuladas" : "También estuvo en la compra anulada", after: "" };
+}
+/** F2c-8: the same about the returns to a supplier. The phone that is no longer here frees its IMEI. */
+export function returnedText(unit) {
+  if (!unit.supplierReturns.length) return null;
+  const labels = unit.supplierReturns.map(row => row.label).join(", "), many = unit.supplierReturns.length > 1;
+  return unit.status === "WRITTEN_OFF" ? `Se devolvió al proveedor en ${labels}. Puedes volver a registrar este IMEI.` : `Antes se devolvió al proveedor en ${many ? "las devoluciones" : "la devolución"} ${labels}.`;
 }
 /** «Negro · Nuevo · 128 GB…»: the line of a unit in a selector. */
 export const unitLine = (unit, conditions) => [unit.imei1, conditions[unit.condition] ?? unit.condition, unit.serial ? `Serial ${unit.serial}` : null].filter(Boolean).join(" · ");

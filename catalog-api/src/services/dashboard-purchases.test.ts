@@ -5,7 +5,7 @@ import { presentSummary, type RawSummary } from "./dashboard-summary";
 import { dashboardPurchasesSql, readDashboardSummary } from "../repositories/dashboard-summary.repository";
 
 const at = new Date("2026-11-25T17:00:00.000Z"), none = { count: 0, total: "0", suppliers: 0, items: [] };
-const base: RawSummary = { today: "2026-11-25", days: [{ date: "2026-11-25", sales: "900", returns: "0", cost: "400", costBack: "0", uncharged: "0", count: 1, missing: 0 }], undelivered: { count: 0, total: "0" },
+const base: RawSummary = { today: "2026-11-25", days: [{ date: "2026-11-25", sales: "900", returns: "0", cost: "400", costBack: "0", uncharged: "0", supplierLoss: "0", count: 1, missing: 0 }], undelivered: { count: 0, total: "0" },
   attention: { low: 0, out: 0, pending: 0, dueSoon: 0, overdue: 0, serviceRemind: 0, serviceAbandon: 0 }, recent: [], setup: { hasInventoryItems: true, hasPublishedCatalog: true, hasSales: true } };
 const day = (date: string, invested: string, paid: string, count = 0) => ({ date, invested, paid, count });
 const raw = (patch: Partial<RawPurchases> = {}): RawPurchases => ({ hasPurchases: true, days: [], returnDays: [], hasOpeningDebts: false, credit: "0", balance: "0", suppliers: 0, overdue: none, dueSoon: none, ...patch });

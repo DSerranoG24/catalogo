@@ -82,6 +82,8 @@ async function main() {
     const screensBefore = await screens();
     const goBack = async () => {
       // The later migrations build on A-1a: they go back first, as in production.
+      // F2c-8 only replaced a function: going back without it changes nothing.
+      assert.equal(schema.runSql("../docs/sql/f2c-8-vuelta.sql").status, 0, schema.output().text);
       if ((await db.$queryRaw<{ on: boolean }[]>`SELECT to_regclass('service_order_estimates') IS NOT NULL AS "on"`)[0]!.on) assert.equal(schema.runSql("../docs/sql/f4-8-vuelta.sql").status, 0, schema.output().text);
       if ((await db.$queryRaw<{ on: boolean }[]>`SELECT to_regclass('business_activity') IS NOT NULL AS "on"`)[0]!.on) assert.equal(schema.runSql("../docs/sql/a-1c-vuelta.sql").status, 0, schema.output().text);
       assert.equal(schema.runSql("../docs/sql/a-1a-vuelta.sql").status, 0, schema.output().text); assert.deepEqual([...new Set(Object.values(await log()))], ["revertida"]); };

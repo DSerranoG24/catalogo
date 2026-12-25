@@ -12,7 +12,7 @@ const zero: RawSummary = {
   setup: { hasInventoryItems: false, hasPublishedCatalog: false, hasSales: false },
 };
 const at = new Date("2026-11-25T17:00:00.000Z");
-const day = (date: string, patch: Partial<RawSummary["days"][number]> = {}) => ({ date, sales: "0", returns: "0", cost: "0", costBack: "0", uncharged: "0", count: 0, missing: 0, ...patch });
+const day = (date: string, patch: Partial<RawSummary["days"][number]> = {}) => ({ date, sales: "0", returns: "0", cost: "0", costBack: "0", uncharged: "0", supplierLoss: "0", count: 0, missing: 0, ...patch });
 
 test("query: days 7|30|90 (default 7); unknown, repeated, nested or other values are rejected", () => {
   assert.deepEqual(parseDashboardQuery({}), { days: 7, period: { key: "hoy" } });
@@ -76,7 +76,7 @@ test("raw rows are validated: money must be a decimal string, no extra keys, rec
 test("SQL: owner bound as a parameter in every owned table; fixed statements; expenses only with the module", async () => {
   const sql = dashboardSummarySql("owner-a", at, 30);
   assert.ok(!sql.sql.includes("owner-a"), "owner is never interpolated");
-  assert.equal(sql.values.filter(v => v === "owner-a").length, 13, "sales, sales to be delivered (R2b), returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2, devices not picked up ×2 (F4-6)");
+  assert.equal(sql.values.filter(v => v === "owner-a").length, 14, "sales, sales to be delivered (R2b), returns ×2 (return and its sale), service orders without a charge (F4-5), stock, recent, orders, hasSales, scheduled ×2, devices not picked up ×2 (F4-6), returns to suppliers (F2c-8)");
   // C-8b: the step of the store is not in this SQL any more; readStoreSetup counts it with the rule of the store.
   assert.ok(!sql.sql.includes("'hasPublishedCatalog',") );
   // F4-3: a service has no stock to run out of, and the spare parts are counted in their own section.

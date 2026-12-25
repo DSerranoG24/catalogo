@@ -47,11 +47,14 @@ export function parseDashboardSummary(value, days) {
   if (purchases !== undefined && (!spent(purchases) || !given(purchases.returned) || !(payables?.credit === undefined || plus(payables.credit)) || !spent(purchases.previous) || !object(payables) || !plus(payables.balance) || !count(payables.suppliers) || !due(payables.overdue) || !due(payables.dueSoon))) fail();
   // R2b: the figures of the period chosen. An API before R2b does not send them: Inicio shows today and the month.
   const { period } = value, range = v => object(v) && isoDay(v.from) && isoDay(v.to) && v.from <= v.to;
-  const figures = v => range(v) && [v.salesTotal, v.costOfSales, v.grossProfit, v.netProfit].every(money) && count(v.salesCount) && expenses(v.expensesTotal);
+  const figures = v => range(v) && [v.salesTotal, v.costOfSales, v.grossProfit, v.netProfit].every(money) && count(v.salesCount) && expenses(v.expensesTotal) && (v.supplierReturnLoss === undefined || plus(v.supplierReturnLoss));
   if (period !== undefined && (!figures(period) || !PERIOD_NAMES[period.key] || !count(period.salesWithoutCostCount) || !figures(period.previous)
     || !object(period.undelivered) || !count(period.undelivered.count) || !money(period.undelivered.total))) fail();
   return { ...value, period: period ?? null, purchases: purchases ?? null, payables: payables ?? null, receivables: block !== undefined && modules.receivables !== false ? block : null };
 }
+
+/** F2c-8: the cost of the period in two lines: what was sold, and what the suppliers did not recognise of the goods given back. */
+export const costLines = ({ costOfSales, supplierReturnLoss = "0" }) => ({ sold: (BigInt(costOfSales) - BigInt(supplierReturnLoss)).toString(), loss: supplierReturnLoss === "0" ? null : supplierReturnLoss });
 
 /** F2c-6: rows of «Requiere tu atención» for the debts with suppliers: overdue first, then due soon; the suppliers beyond the ones named, in one row. */
 export function payableRows(payables, today) {

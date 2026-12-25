@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { Range } from "./profit";
 
 /**
- * F2c-6: Compras in Inicio (docs/purchases-contract.md, 22). Never part of the profit (profit.ts knows nothing of this file).
+ * F2c-6: Compras in Inicio (docs/purchases-contract.md, 22). Never part of the profit (profit.ts knows nothing of this file); what a supplier
+ * did not recognise of a return is, on its own (F2c-8, dashboard-summary.ts).
  *
  * - invested = Σ total, freight included, of the REGISTERED purchases by purchasedOn. A voided purchase does not count on any day.
  * - paid = Σ paidAmount of those purchases + the abonos by paidOn − the reversals of abonos by their own paidOn. It can be negative: an abono

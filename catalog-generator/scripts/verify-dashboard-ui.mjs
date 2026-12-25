@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { bogotaTime, compare, comparedWith, periodChoice, periodName, periodQuery, rangeError, rangeText, formatAxis, formatCopCompact, longDay, movementTime, parseDashboardSummary, payableRows, plural, weekday } from "../lib/dashboard-ui.mjs";
+import { bogotaTime, compare, comparedWith, costLines, periodChoice, periodName, periodQuery, rangeError, rangeText, formatAxis, formatCopCompact, longDay, movementTime, parseDashboardSummary, payableRows, plural, weekday } from "../lib/dashboard-ui.mjs";
 
 const sp = s => s.replace(/\s/g, " ");
 const series = (n, last = "2026-11-25") => Array.from({ length: n }, (_, i) => { const d = new Date(`${last}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - (n - 1) + i); return { date: d.toISOString().slice(0, 10), total: "0" }; });
@@ -62,6 +62,9 @@ assert.equal(comparedWith({ ...period, key: "mes_anterior", previous: figures("2
 assert.equal(parseDashboardSummary(valid(), 7).period, null, "an older API sends no period"); assert.deepEqual(parseDashboardSummary(valid({ period }), 7).period, period);
 for (const bad of [{ ...period, key: "siempre" }, { ...period, netProfit: 6 }, { ...period, expensesTotal: "1" }, { ...period, from: "2026-12-01" }, { ...period, previous: undefined }, { ...period, undelivered: { count: 1 } }])
   assert.throws(() => parseDashboardSummary(valid({ period: bad }), 7), /no es válida/, JSON.stringify(bad));
+// F2c-8: what the suppliers did not recognise is part of the cost and has its own line; an older API does not send it.
+assert.deepEqual(costLines(period), { sold: "4", loss: null }); assert.deepEqual(costLines({ costOfSales: "42500", supplierReturnLoss: "2500" }), { sold: "40000", loss: "2500" }); assert.deepEqual(costLines({ costOfSales: "0", supplierReturnLoss: "0" }), { sold: "0", loss: null });
+assert.deepEqual(parseDashboardSummary(valid({ period: { ...period, supplierReturnLoss: "3" } }), 7).period.supplierReturnLoss, "3"); assert.throws(() => parseDashboardSummary(valid({ period: { ...period, supplierReturnLoss: "-3" } }), 7), /no es válida/);
 // Dates and words.
 assert.equal(bogotaTime("2026-11-25T19:32:00.000Z"), "14:32");
 assert.equal(bogotaTime("2026-11-26T04:59:00.000Z"), "23:59");

@@ -81,6 +81,7 @@ export const PURCHASE_ERRORS: Record<string, [number, string]> = {
   RETURN_AMOUNT_EXCEEDS: [409, "Lo que reconoce el proveedor no puede superar el valor de lo que devuelves."],
   RETURN_PREVIEW_CHANGED: [409, "Las existencias, el costo o la deuda cambiaron desde que revisaste la devolución. Revísala otra vez."],
   RETURN_ALREADY_REVERSED: [409, "Esa devolución ya se había revertido. Recarga para verla."],
+  RETURN_IMEI_REUSED: [409, "Ese equipo se volvió a registrar después de devolverlo: ya está otra vez en tu inventario. Esta devolución no se puede revertir."],
   RETURN_CREDIT_USED: [409, "Ya usaste el saldo a favor de esta devolución. Revierte primero el abono que lo usó, en la cuenta del proveedor."],
   CREDIT_EXCEEDED: [409, "No tienes tanto saldo a favor con ese proveedor. Revisa el monto."],
   PURCHASE_HAS_RETURNS: [409, "Esta compra tiene devoluciones al proveedor. Para anularla, primero revierte esas devoluciones."],

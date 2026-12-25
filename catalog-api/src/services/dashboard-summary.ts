@@ -21,6 +21,9 @@ import { rangeFigures } from "./profit";
  * - F4-5: the charge of a service order is a sale like the others, and its cost, its internal costs. An order that ended without a charge
  *   (cancelled, or delivered for $ 0) is not a sale: its internal costs add to costOfSales the Bogotá day it ended, and a part used without a
  *   cost counts in salesWithoutCostCount, so that the profit says it is incomplete (service-order-charge.ts, unchargedCostsSql).
+ * - F2c-8: a return to a supplier that recognises less than what the goods cost is a loss: value − amount of the returns in force, the day of
+ *   the return (returnedOn). It is part of costOfSales, so that sales − cost is still the profit for any panel, and it is told apart in
+ *   supplierReturnLoss. A reversed return does not count on any day.
  * - expensesTotal: CONFIRMED expenses of the period (F1a), by expenseDate (a Bogotá calendar date); VOIDED never count.
  * - estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). It can be negative.
  * - period (R2b): the figures of the period asked for (dashboard-period.ts), «hoy» by default, and those of the previous one.
@@ -78,7 +81,7 @@ const isoDay = z.iso.date();
 export const rawSummarySchema = z.object({
   today: isoDay,
   // One row per day with activity, of the days of the chart and the months and of those of the period.
-  days: z.array(z.object({ date: isoDay, sales: money, returns: money, cost: money, costBack: money, uncharged: money, count, missing: count }).strict()),
+  days: z.array(z.object({ date: isoDay, sales: money, returns: money, cost: money, costBack: money, uncharged: money, supplierLoss: money, count, missing: count }).strict()),
   undelivered: z.object({ count, total: money }).strict(),
   attention: z.object({ low: count, out: count, pending: count, dueSoon: count, overdue: count, serviceRemind: count, serviceAbandon: count }).strict(),
   recent: z.array(z.object({ id: z.string(), status: z.enum(["CONFIRMED", "DELIVERED", "CANCELLED", "RETURNED"]), total: money, at: z.iso.datetime(), customerName: z.string().nullable() }).strict()).max(5),

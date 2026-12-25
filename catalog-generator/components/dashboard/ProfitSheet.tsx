@@ -1,12 +1,14 @@
 import type { RefObject } from "react";
-import { formatCop, isNegative, plural, type DashboardPeriod } from "@/lib/dashboard-ui.mjs";
+import { costLines, formatCop, isNegative, plural, type DashboardPeriod } from "@/lib/dashboard-ui.mjs";
 import { Sheet } from "@/components/expenses/Sheet";
 
 /** R2b: how the profit of the period is made, one plain line per figure. Every figure comes from the server. */
 export default function ProfitSheet({ period, caption, open, onOpenChange, returnTo }: { period: DashboardPeriod; caption: string; open: boolean; onOpenChange: (open: boolean) => void; returnTo: RefObject<HTMLButtonElement | null> }) {
+  const cost = costLines(period);
   const rows: { name: string; value: string; note: string; sign?: string; total?: boolean }[] = [
     { name: "Ventas", value: period.salesTotal, note: `Lo que vendiste y entregaste, menos las devoluciones. ${plural(period.salesCount, "venta", "ventas")}.` },
-    { name: "Costo de lo vendido", value: period.costOfSales, sign: "−", note: "Lo que te costó esa mercancía, más los repuestos de arreglos que terminaron sin cobro." },
+    { name: "Costo de lo vendido", value: cost.sold, sign: "−", note: "Lo que te costó esa mercancía, más los repuestos de arreglos que terminaron sin cobro." },
+    ...(cost.loss === null ? [] : [{ name: "Pérdida en devoluciones al proveedor", value: cost.loss, sign: "−", note: "Lo que el proveedor no te reconoció de la mercancía que le devolviste estos días." }]),
     { name: "Utilidad bruta", value: period.grossProfit, sign: "=", total: true, note: "Lo que te queda de las ventas después de pagar su costo." },
     ...(period.expensesTotal === null ? [] : [
       { name: "Gastos", value: period.expensesTotal, sign: "−", note: "Los gastos registrados con fecha de estos días: arriendo, servicios, nómina…" },

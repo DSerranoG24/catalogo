@@ -495,7 +495,7 @@ const TITLES = {
   INVALID_RETURN_INPUT: "Revisa la devolución", INVALID_RETURN_DATE: "Fecha no válida", INVALID_RETURN_REVERSAL_INPUT: "Revisa el motivo", RETURN_NOT_FOUND: "Devolución no encontrada", RETURN_LINE_NOT_FOUND: "Ese producto no está en la compra",
   RETURN_UNIT_NOT_FOUND: "Ese equipo no está en la compra", RETURN_UNITS_REQUIRED: "Elige los equipos por su IMEI", RETURN_STOCK_GONE: "Ya no tienes esas unidades", RETURN_NOT_AT_SUPPLIER: "Aún no está donde el proveedor", RETURN_HAS_PURCHASE: "Ese equipo tiene su compra",
   RETURN_EXCEEDS_PURCHASE: "Es más de lo que queda por devolver", RETURN_COST_REQUIRED: "Ese producto no tiene costo", RETURN_VARIANT_CHANGED: "El producto cambió", RETURN_AMOUNT_EXCEEDS: "Es más de lo que vale", RETURN_PREVIEW_CHANGED: "Algo cambió desde que la revisaste",
-  RETURN_ALREADY_REVERSED: "Esa devolución ya se revirtió", RETURN_CREDIT_USED: "Ya usaste ese saldo a favor", CREDIT_EXCEEDED: "No te alcanza el saldo a favor", PURCHASE_HAS_RETURNS: "La compra tiene devoluciones",
+  RETURN_ALREADY_REVERSED: "Esa devolución ya se revirtió", RETURN_IMEI_REUSED: "Ese equipo ya volvió a entrar", RETURN_CREDIT_USED: "Ya usaste ese saldo a favor", CREDIT_EXCEEDED: "No te alcanza el saldo a favor", PURCHASE_HAS_RETURNS: "La compra tiene devoluciones",
 };
 const ACTIONS = { SUPPLIER_INACTIVE: "reactivate", TOTAL_CHANGED: "confirmTotal", VERSION_CONFLICT: "reload", IDEMPOTENCY_CONFLICT: "list", INVALID_SUPPLIER_TRANSITION: "reload", SUPPLIER_DUPLICATE: "useExisting",
   CREDIT_AMOUNT_MISMATCH: "confirmTotal", NO_OPEN_DEBT: "reload", BALANCE_CHANGED: "reload", ALREADY_REVERSED: "reload", PAYMENT_NOT_REVERSIBLE: "reload", PAYMENT_NOT_FOUND: "reload", OPENING_DEBT_NOT_FOUND: "reload",

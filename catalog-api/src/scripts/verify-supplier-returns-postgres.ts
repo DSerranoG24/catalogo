@@ -140,6 +140,46 @@ async function main() {
       await reverse(r); assert.deepEqual([(await state(item)).stock, (await state(item)).cost, (await home()).purchases.returned.refunded], [6, "11000", before.purchases.returned.refunded]); await ok("POST", `/purchases/${p.id}/void`, undo());
     });
 
+    await check("F2c-8: recognised for less than its cost, the difference is a loss of the day of the return, in the gross and the net profit; a reversed one does not count", async () => {
+      const figures = async (from = today, to = from) => { const { period } = await ok("GET", `/dashboard/summary?desde=${from}&hasta=${to}`); return [period.costOfSales, period.supplierReturnLoss, period.grossProfit, period.netProfit, period.salesTotal, period.previous.supplierReturnLoss].map(BigInt); };
+      const change = async (was: bigint[], range: [string, string?] = [today]) => (await figures(...range)).map((value, index) => String(value - was[index]!));
+      const item = await variant(0), p = await buy([line(item, 10, 1000)], { purchasedOn: day(-3), ...fiado(10000) });
+      const before = await figures(), all = await give(p.id, [{ itemId: item, available: 1 }]); assert.deepEqual(await change(before), ["0", "0", "0", "0", "0", "0"], "recognised whole: no loss");
+      // 3 at 1.000, recognised for 2.200: 800 less.
+      const credit = await give(p.id, [{ itemId: item, available: 3 }], { amount: "2200" }); assert.deepEqual([credit.value, credit.amount], ["3000", "2200"]); assert.deepEqual(await change(before), ["800", "800", "-800", "-800", "0", "0"]);
+      const refund = await give(p.id, [{ itemId: item, available: 2 }], { ...cashBack, amount: "1500" }), nothing = await give(p.id, [{ itemId: item, available: 1 }], { amount: "0" }); assert.equal(nothing.amount, "0"); assert.deepEqual(await change(before), ["2300", "2300", "-2300", "-2300", "0", "0"], "800 + 500 + 1.000");
+      const month = await ok("GET", "/dashboard/summary?periodo=mes"); assert.equal(month.period.supplierReturnLoss, (await figures(`${today.slice(0, 8)}01`, today))[1]!.toString()); assert.equal(month.month.estimatedProfit, month.period.netProfit, "the month of before R2b says the same");
+      // On another day: it counts then, and today only as the previous period.
+      const yesterday = await figures(day(-1)); await give(p.id, [{ itemId: item, available: 1 }], { amount: "400", returnedOn: day(-1) });
+      assert.deepEqual(await change(yesterday, [day(-1)]), ["600", "600", "-600", "-600", "0", "0"]); assert.deepEqual(await change(before), ["2300", "2300", "-2300", "-2300", "0", "600"]);
+      await reverse(credit); await reverse(refund); assert.deepEqual(await change(before), ["1000", "1000", "-1000", "-1000", "0", "600"], "reversed: only the one recognised for nothing is left"); assert.equal(all.value, all.amount);
+      const theirs = await ok("GET", "/dashboard/summary", undefined, other); assert.equal(theirs.period.supplierReturnLoss, "0");
+    });
+
+    await check("F2c-8: the IMEI of a phone given back can be registered again, as another phone; then its return cannot be reversed; one reversed before still takes it", async () => {
+      const item = await phone("Vuelve a entrar"), units = [{ imei1: imei(200), imei2: imei(201), serial: "SN-200" }, { imei1: imei(202) }], p = await buy([line(item, 2, 300000, { units })], { purchasedOn: day(-2) }), ids = p.lines[0].units.map((u: Json) => u.unitId) as string[];
+      const buying = (list: object[]) => ({ ...op(), supplierId: sur, purchasedOn: today, payment: { method: "CASH" }, lines: [line(item, list.length, 310000, { units: list })] });
+      await refused("POST", "/purchases", buying([units[0]!]), 409, "IMEI_TAKEN");
+      const first = await give(p.id, [{ itemId: item, unitIds: [ids[0]] }]), second = await give(p.id, [{ itemId: item, unitIds: [ids[1]] }]); assert.deepEqual((await state(item)).stock, 0);
+      const lookup = async (q: string) => (await ok("GET", `/inventory/units/lookup?q=${q}`)).unit as Json; let found = await lookup(imei(200)); assert.deepEqual([found.id, found.status, found.supplierReturns], [ids[0], "WRITTEN_OFF", [{ id: first.id, label: first.label }]]);
+      // Reversed: the phone is back and takes its IMEI, also after it is written off for another reason.
+      await reverse(second); await refused("POST", "/purchases", buying([units[1]!]), 409, "IMEI_TAKEN"); assert.deepEqual((await lookup(imei(202))).supplierReturns, []);
+      await ok("POST", `/inventory/variants/${item}/buckets`, { ...op(), action: "DAMAGE", quantity: 1, reason: "Se cayó", unitIds: [ids[1]] }); await ok("POST", `/inventory/variants/${item}/buckets`, { ...op(), action: "WRITE_OFF", quantity: 1, reason: "Se perdió", unitIds: [ids[1]] });
+      await refused("POST", "/purchases", buying([units[1]!]), 409, "IMEI_TAKEN");
+      // The first one enters again, with its IMEI crossed: another phone, and the old one keeps everything.
+      const again = (await ok("POST", "/purchases", buying([{ imei1: imei(201), imei2: imei(200), serial: "SN-200" }]))).purchase as Json, now = again.lines[0].units[0].unitId as string; assert.notEqual(now, ids[0]);
+      const old = await db.inventoryUnit.findUniqueOrThrow({ where: { id: ids[0]! }, include: { events: { orderBy: { unitVersion: "asc" } } } }); assert.deepEqual([old.status, old.imei1, old.serial, old.identityReleasedAt !== null, old.events.map(e => e.action)], ["WRITTEN_OFF", imei(200), "SN-200", true, ["RECEIVED", "SUPPLIER_RETURNED"]]);
+      for (const q of [imei(200), "SN-200"]) { found = await lookup(q); assert.deepEqual([found.id, found.status, found.supplierReturns], [now, "AVAILABLE", [{ id: first.id, label: first.label }]]); }
+      const stuck = await refused("POST", `/supplier-returns/${first.id}/reverse`, back(first), 409, "RETURN_IMEI_REUSED"); assert.equal(stuck.details.imei, imei(200)); assert.deepEqual([(await state(item)).stock, await ledger()], [1, 0], "nothing moved");
+      // The new one is given back too, and enters a third time.
+      const third = await give(again.id, [{ itemId: item, unitIds: [now] }]); await ok("POST", `/inventory/variants/${item}/units`, { ...op(), units: [{ imei1: imei(200) }] }); found = await lookup(imei(200)); assert.deepEqual([found.status, found.supplierReturns.map((x: Json) => x.label)], ["AVAILABLE", [first.label, third.label]]);
+      // Two at once: one gets it. A reversal and a purchase at once: never two phones with one IMEI.
+      for (let round = 0; round < 6; round += 1) { const one = [{ imei1: imei(210 + round) }], q = await buy([line(item, 1, 1000, { units: one })]), r = await give(q.id, [{ itemId: item, unitIds: [q.lines[0].units[0].unitId] }]);
+        const race = await Promise.all([call("POST", "/purchases", buying(one)), round % 2 ? call("POST", "/purchases", buying(one)) : call("POST", `/supplier-returns/${r.id}/reverse`, back(r))]);
+        assert.equal(race.filter(a => a.status < 300).length, 1, race.map(a => a.text.slice(0, 160)).join("\n")); assert.ok(race.every(a => a.status < 500)); assert.equal(await db.inventoryUnit.count({ where: { ownerId: owner.id, imei1: imei(210 + round), identityReleasedAt: null } }), 1); }
+      assert.equal(await ledger(), 0);
+    });
+
     await check("Parts add up to the line to the peso: 3 for 10.000, one at a time", async () => {
       const item = await variant(0), p = await buy([line(item, 3, 3333)], { freight: "1" }), values: string[] = [];
       for (let n = 0; n < 3; n++) values.push((await give(p.id, [{ itemId: item, available: 1 }], cashBack)).value);
@@ -163,7 +203,7 @@ async function main() {
       const options = await ok("GET", `/supplier-returns/options?purchaseId=${p.id}`); assert.deepEqual(options.lines[0].units.map((u: Json) => [u.status, u.returnable]), [["AVAILABLE", true], ["AT_SUPPLIER", true], ["AVAILABLE", true], ["RESERVED", false]]);
       const r = await give(p.id, [{ itemId: item, unitIds: [id[0], id[1]] }]); assert.deepEqual([r.lines[0].available, r.lines[0].atSupplier, r.value], [1, 1, "600002"]);
       const status = async () => (await db.inventoryUnit.findMany({ where: { itemId: item }, orderBy: { imei1: "asc" } })).map(u => u.status); assert.deepEqual(await status(), ["WRITTEN_OFF", "WRITTEN_OFF", "AVAILABLE", "RESERVED"]); assert.deepEqual([(await state(item)).stock, (await state(item)).away], [1, 0]);
-      await refused("POST", "/supplier-returns", giveBody(p.id, [{ itemId: item, unitIds: [id[0]] }]), 409, "RETURN_STOCK_GONE"); await refused("POST", `/inventory/variants/${item}/units`, { ...op(), units: [{ imei1: imei(40) }] }, 409, "IMEI_TAKEN");
+      await refused("POST", "/supplier-returns", giveBody(p.id, [{ itemId: item, unitIds: [id[0]] }]), 409, "RETURN_STOCK_GONE");
       await reverse(r); assert.deepEqual(await status(), ["AVAILABLE", "AT_SUPPLIER", "AVAILABLE", "RESERVED"]); assert.deepEqual((await db.inventoryUnitEvent.findMany({ where: { unitId: id[1]! }, orderBy: { unitVersion: "asc" } })).slice(-2).map(e => e.action), ["SUPPLIER_RETURNED", "SUPPLIER_RETURN_REVERSED"]);
       const foreign = await buy([line(item, 1, 1, { units: [{ imei1: imei(44) }] })]); await refused("POST", "/supplier-returns", giveBody(p.id, [{ itemId: item, unitIds: [foreign.lines[0].units[0].unitId] }]), 404, "RETURN_UNIT_NOT_FOUND");
     });

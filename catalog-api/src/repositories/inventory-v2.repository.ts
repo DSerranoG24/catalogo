@@ -14,6 +14,7 @@ import {
 } from "../services/inventory-v2";
 import { bucketOf, imeiWarnings, REPLACED_BY_SUPPLIER_REASON, repeatedIdentifier, UNIT_ACTIONS, unitCounts, type UnitStatus } from "../services/inventory-units";
 import { purchaseLabel } from "../services/purchases";
+import { returnLabel } from "../services/supplier-returns";
 import { currentUnitFirst, identifierTaken, insertUnit, lockUnits, moveUnit, unitMovement, type LockedUnit } from "./inventory-units";
 import { ONLY_PARTS, sectionSql } from "../services/spare-parts";
 import { currentPriceView, precioVigente } from "../services/current-price";
@@ -1357,8 +1358,10 @@ export function makeInventoryV2Repository(database = prisma) {
         const warranty = await unitWarranty(tx, ownerId, row.id);
         // F2c-5b: the voided purchases where a phone with this IMEI or serial was, also when it is the one of the answer.
         const voided = await tx.purchase.findMany({ where: { ownerId, status: "VOIDED", lines: { some: { units: { some: { unit: same } } } } }, orderBy: { number: "asc" }, select: { id: true, number: true } });
+        // F2c-8: and the returns to a supplier in force that took one.
+        const returned = await tx.supplierReturn.findMany({ where: { ownerId, status: "REGISTERED", lines: { some: { units: { some: { unit: same } } } } }, orderBy: { number: "asc" }, select: { id: true, number: true } });
         return { unit: { ...unitView(row), matchedBy: row.imei1 === imei || row.imei2 === imei ? "IMEI" : "SERIAL", saleId: row.saleLines[0]?.saleId ?? null, warranty, voidedPurchases: voided.map(purchase => ({ id: purchase.id, label: purchaseLabel(purchase.number) })),
-          variant: { id: row.item.id, name: row.item.name, sku: row.item.sku }, product: row.item.product } };
+          supplierReturns: returned.map(row => ({ id: row.id, label: returnLabel(row.number) })), variant: { id: row.item.id, name: row.item.name, sku: row.item.sku }, product: row.item.product } };
       });
     },
     /** One unit with its whole history (events in order) and the sales it was in (GET). */

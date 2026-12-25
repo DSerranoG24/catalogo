@@ -22,7 +22,8 @@ export function unitsBody(rows: UnitRow[], parseCost: (text: string) => bigint |
 export function parseUnitList(value: unknown): { variant: { id: string; name: string; sku: string; kind: string }; counts: UnitCounts; units: Unit[]; page: number; hasMore: boolean };
 export function parseUnitDetail(value: unknown): UnitDetail;
 export function parseLookup(value: unknown): (Unit & { matchedBy: "IMEI" | "SERIAL"; variant: { id: string; name: string; sku: string }; product: { id: string; name: string; kind: string };
-  warranty: { saleId: string; endsOn: string; inWarranty: boolean } | null; voidedPurchases: { id: string; label: string }[] }) | null;
+  warranty: { saleId: string; endsOn: string; inWarranty: boolean } | null; voidedPurchases: { id: string; label: string }[]; supplierReturns: { id: string; label: string }[] }) | null;
+export function returnedText(unit: { status: UnitStatus; supplierReturns: { id: string; label: string }[] }): string | null;
 export function voidedText(unit: { status: UnitStatus; voidedPurchases: { id: string; label: string }[] }): { before: string; after: string } | null;
 export function unitLine(unit: { imei1: string; condition: string; serial: string | null }, conditions: Record<string, string>): string;
 export function shortImei(imei: string): string;

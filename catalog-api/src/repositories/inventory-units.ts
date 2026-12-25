@@ -17,10 +17,11 @@ export class UnitOperationError extends Error {
 export type LockedUnit = { id: string; itemId: string; status: UnitStatus; version: number; purchaseCost: bigint | null; imei1: string; imei2: string | null; serial: string | null; condition: string };
 
 /**
- * F2c-5b (docs/purchases-contract.md, 21): a unit whose purchase was voided no longer takes its IMEI nor its serial, and never comes back. The
- * database frees it when the same IMEI enters again (inventory_unit_guard sets identityReleasedAt). `notVoided`: the units that still take theirs.
+ * F2c-5b and F2c-8 (docs/purchases-contract.md, 21 and 24): a unit whose purchase was voided, or that was given back to its supplier, no longer
+ * takes its IMEI nor its serial. The database frees it when the same IMEI enters again (inventory_unit_guard sets identityReleasedAt). A return
+ * that was reversed does not free anything, and one whose phone was freed cannot be reversed. `stillHere`: the units that still take theirs.
  */
-export const notVoided = { NOT: { status: "WRITTEN_OFF", events: { some: { action: "PURCHASE_VOIDED" } } } } satisfies Prisma.InventoryUnitWhereInput;
+export const stillHere = { NOT: { status: "WRITTEN_OFF", OR: [{ events: { some: { action: "PURCHASE_VOIDED" } } }, { supplierReturnUnits: { some: { line: { supplierReturn: { status: "REGISTERED" } } } } }] } } satisfies Prisma.InventoryUnitWhereInput;
 /** Several units with one IMEI: the one that takes it now goes first, then the latest. */
 export const currentUnitFirst = [{ identityReleasedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }, { id: "asc" }] satisfies Prisma.InventoryUnitOrderByWithRelationInput[];
 
@@ -63,7 +64,7 @@ export async function insertUnit(tx: Tx, ownerId: string, itemId: string, input:
 }
 
 /**
- * An IMEI or serial already used in the account (any unit, any status, except the ones of a voided purchase): which product and variant it
+ * An IMEI or serial already used in the account (any unit, any status, except the ones of a voided purchase or given back to a supplier): which product and variant it
  * belongs to (contract 8). The only check of every path that brings phones in.
  * Only the owner's units are read: another account's IMEI is never revealed (contract 7).
  */
@@ -77,7 +78,8 @@ export async function identifierTaken(tx: Tx, ownerId: string, units: { imei1: s
      WHERE u."ownerId" = ${ownerId}
        AND (${imeis.length ? Prisma.sql`u.imei1 IN (${Prisma.join(imeis)}) OR u.imei2 IN (${Prisma.join(imeis)})` : Prisma.sql`FALSE`}
             OR ${serials.length ? Prisma.sql`u.serial IN (${Prisma.join(serials)})` : Prisma.sql`FALSE`})
-       AND NOT (u.status = 'WRITTEN_OFF' AND EXISTS (SELECT 1 FROM inventory_unit_events e WHERE e."unitId" = u.id AND e.action = 'PURCHASE_VOIDED'))
+       AND NOT (u.status = 'WRITTEN_OFF' AND (EXISTS (SELECT 1 FROM inventory_unit_events e WHERE e."unitId" = u.id AND e.action = 'PURCHASE_VOIDED')
+         OR EXISTS (SELECT 1 FROM supplier_return_units ru JOIN supplier_return_lines rl ON rl.id = ru."lineId" JOIN supplier_returns r ON r.id = rl."returnId" WHERE ru."unitId" = u.id AND r.status = 'REGISTERED')))
      ORDER BY u."createdAt", u.id LIMIT 1`);
   if (!hit) return null;
   const imei = imeis.find(value => value === hit.imei1 || value === hit.imei2);

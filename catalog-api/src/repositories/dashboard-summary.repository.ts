@@ -67,17 +67,25 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       FROM (${unchargedCostsSql(ownerId)}) u CROSS JOIN win w
       WHERE ${inside(Prisma.sql`u.at`)}
       GROUP BY 1
+    ), supplier_losses AS (
+      -- F2c-8: what the supplier did not recognise of the goods given back, the day of the return (a Bogotá date already).
+      SELECT r."returnedOn" AS day, sum(r.value::numeric - r.amount::numeric) AS loss FROM supplier_returns r
+      WHERE r."ownerId" = ${ownerId} AND r.status = 'REGISTERED' AND r.amount < r.value
+        AND ((r."returnedOn" >= ${since}::date AND r."returnedOn" <= ${today}::date) OR (r."returnedOn" >= ${period.previous.from}::date AND r."returnedOn" <= ${period.to}::date))
+      GROUP BY 1
     ), daily AS (
       SELECT e.day, sum(e.sales) AS sales, sum(e.returns) AS returns, sum(e.cost) AS cost, sum(e.cost_back) AS cost_back,
-        sum(e.uncharged) AS uncharged, sum(e.n) AS n, sum(e.missing) AS missing
+        sum(e.uncharged) AS uncharged, sum(e.supplier_loss) AS supplier_loss, sum(e.n) AS n, sum(e.missing) AS missing
       FROM (
-        SELECT s.day, s.amount AS sales, 0::numeric AS returns, coalesce(c.cost, 0) AS cost, 0::numeric AS cost_back, 0::numeric AS uncharged, 1 AS n,
+        SELECT s.day, s.amount AS sales, 0::numeric AS returns, coalesce(c.cost, 0) AS cost, 0::numeric AS cost_back, 0::numeric AS uncharged, 0::numeric AS supplier_loss, 1 AS n,
           CASE WHEN c.missing THEN 1 ELSE 0 END AS missing
         FROM sales s LEFT JOIN sale_costs c ON c.id = s.id
         UNION ALL
-        SELECT r.day, 0, r.amount, 0, r.cost, 0, 0, 0 FROM returned r
+        SELECT r.day, 0, r.amount, 0, r.cost, 0, 0, 0, 0 FROM returned r
         UNION ALL
-        SELECT u.day, 0, 0, 0, 0, u.cost, 0, u.missing FROM uncharged u
+        SELECT u.day, 0, 0, 0, 0, u.cost, 0, 0, u.missing FROM uncharged u
+        UNION ALL
+        SELECT l.day, 0, 0, 0, 0, 0, l.loss, 0, 0 FROM supplier_losses l
       ) e
       GROUP BY e.day
     ), undelivered AS (
@@ -104,7 +112,7 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
     SELECT jsonb_build_object(
       'today', (SELECT today::text FROM bounds),
       'days', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', d.day::text, 'sales', d.sales::text, 'returns', d.returns::text, 'cost', d.cost::text,
-        'costBack', d.cost_back::text, 'uncharged', d.uncharged::text, 'count', d.n, 'missing', d.missing) ORDER BY d.day), '[]'::jsonb) FROM daily d),
+        'costBack', d.cost_back::text, 'uncharged', d.uncharged::text, 'supplierLoss', d.supplier_loss::text, 'count', d.n, 'missing', d.missing) ORDER BY d.day), '[]'::jsonb) FROM daily d),
       'undelivered', (SELECT jsonb_build_object('count', u.n, 'total', u.amount::text) FROM undelivered u),
       'attention', (SELECT jsonb_build_object('low', st.low, 'out', st.out, 'pending', (
         SELECT count(*) FROM orders o JOIN catalogs c ON c.id = o."catalogId"

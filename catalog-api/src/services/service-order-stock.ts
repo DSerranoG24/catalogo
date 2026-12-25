@@ -1,6 +1,6 @@
 import { Prisma, type ServiceOrder } from "@prisma/client";
 import type { z } from "zod";
-import { insertUnit, lockUnits, moveUnit, notVoided } from "../repositories/inventory-units";
+import { insertUnit, lockUnits, moveUnit, stillHere } from "../repositories/inventory-units";
 import { searchCondition } from "../repositories/inventory-v2.repository";
 import type { passToStockSchema } from "../schemas/service-order.schema";
 import { defaultWarrantyDays } from "./inventory-v2";
@@ -27,7 +27,7 @@ async function knownUnit(tx: Tx, order: ServiceOrder, imei: string | null) {
   const claim = order.warrantyClaimId ? await tx.warrantyClaim.findFirst({ where: { id: order.warrantyClaimId, ownerId: order.ownerId }, select: { unitId: true } }) : null;
   const same = [...(claim?.unitId ? [{ id: claim.unitId }] : []), ...(imei ? [{ imei1: imei }, { imei2: imei }] : []), ...(order.deviceSerial ? [{ serial: order.deviceSerial }] : [])];
   if (!same.length) return null;
-  return tx.inventoryUnit.findFirst({ where: { ownerId: order.ownerId, OR: same, ...notVoided }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, status: true, imei1: true, item: { select: { name: true, sku: true, archivedAt: true, product: { select: { status: true } } } } } });
+  return tx.inventoryUnit.findFirst({ where: { ownerId: order.ownerId, OR: same, ...stillHere }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, itemId: true, status: true, imei1: true, item: { select: { name: true, sku: true, archivedAt: true, product: { select: { status: true } } } } } });
 }
 
 /** A new reference for the device: one variant, used and with a cost of 0, so its profit is the whole price. Its SKU comes from the order. */

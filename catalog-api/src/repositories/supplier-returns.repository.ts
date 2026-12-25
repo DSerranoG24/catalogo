@@ -216,9 +216,12 @@ export function makeSupplierReturnRepository(database = prisma) {
         if (r.status === "REVERSED") fail("RETURN_ALREADY_REVERSED");
         if (r.version !== input.expectedVersion) fail("VERSION_CONFLICT");
         const items = new Map((await tx.inventoryItem.findMany({ where: { userId: ownerId, id: { in: itemIds } }, select: itemSelect })).map(item => [item.id, item]));
+        const freed = new Set((await tx.inventoryUnit.findMany({ where: { ownerId, id: { in: [...units.keys()] }, identityReleasedAt: { not: null } }, select: { id: true } })).map(unit => unit.id));
         for (const line of r.lines) {
           const item = items.get(line.itemId)!, about = { itemId: item.id, itemName: item.name };
           if (item.archivedAt) fail("VARIANT_ARCHIVED", about);
+          // F2c-8: its IMEI entered again as another phone: this one cannot come back.
+          const taken = line.units.map(row => units.get(row.unitId)!).find(unit => freed.has(unit.id)); if (taken) fail("RETURN_IMEI_REUSED", { ...about, imei: taken.imei1 });
           if ((item.product.kind === "UNIT") !== line.units.length > 0) fail("RETURN_VARIANT_CHANGED", about);
           if (Math.max(item.stock + line.availableQuantity, item.atSupplierStock + line.supplierQuantity) > 2147483647) fail("BUCKET_LIMIT", about);
         }

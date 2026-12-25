@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { addScan, checkUnitRows, dropUnits, inBusiness, isImei, legacyReturnLine, linesNeedingUnits, luhnValid, normalizeImei, parseLookup, parseUnitList, saleUnitsBody,
-  unitReturnLine, unitsBody, unitWarranty, UNIT_ACTION_FROM, UNIT_EVENTS, UNIT_STATUS, voidedText } from "../lib/inventory-units-ui.mjs";
+  unitReturnLine, unitsBody, unitWarranty, UNIT_ACTION_FROM, UNIT_EVENTS, UNIT_STATUS, returnedText, voidedText } from "../lib/inventory-units-ui.mjs";
 import { inventoryFailure, parseProductPage } from "../lib/inventory-v2-ui.mjs";
 import { describeFailure } from "../lib/sales-ui.mjs";
 import { conversionFailure, convertOrder, ConversionKeys } from "../lib/order-conversion.mjs";
@@ -40,6 +40,12 @@ assert.deepEqual(found({ voidedPurchases: [cp(1), { id: 3 }, null] }).voidedPurc
 assert.deepEqual(voidedText(found({ status: "AVAILABLE", voidedPurchases: [cp(1)] })), { before: "También estuvo en la compra anulada", after: "" });
 assert.equal(voidedText(found({ status: "SOLD", voidedPurchases: [cp(1), cp(2)] })).before, "También estuvo en las compras anuladas");
 assert.deepEqual(voidedText(found({ status: "WRITTEN_OFF", voidedPurchases: [cp(1)] })), { before: "Es de la compra anulada", after: "Puedes volver a registrar este IMEI." });
+// F2c-8: the returns to a supplier in force where one was; an older API sends none.
+const dp = n => ({ id: `d${n}`, label: `DP-000${n}` });
+assert.deepEqual(found({}).supplierReturns, []); assert.equal(returnedText(found({})), null); assert.deepEqual(found({ supplierReturns: [dp(1), { label: "x" }, 7] }).supplierReturns, [dp(1)]);
+assert.equal(returnedText(found({ status: "WRITTEN_OFF", supplierReturns: [dp(1)] })), "Se devolvió al proveedor en DP-0001. Puedes volver a registrar este IMEI.");
+assert.equal(returnedText(found({ status: "AVAILABLE", supplierReturns: [dp(1)] })), "Antes se devolvió al proveedor en la devolución DP-0001.");
+assert.equal(returnedText(found({ status: "SOLD", supplierReturns: [dp(1), dp(2)] })), "Antes se devolvió al proveedor en las devoluciones DP-0001, DP-0002.");
 assert.equal(UNIT_EVENTS.PURCHASE_VOIDED, "Baja por anular su compra");
 assert.deepEqual(Object.keys(UNIT_STATUS).map(status => UNIT_STATUS[status].label), ["Disponible", "Apartado", "Vendido", "Averiado", "En reparación", "En proveedor", "Dado de baja", "En servicio técnico"]);
 assert.deepEqual(UNIT_ACTION_FROM.WRITE_OFF, ["DAMAGED", "IN_REPAIR"]);
