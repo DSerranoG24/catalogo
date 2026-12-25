@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
-import { createRequire } from "node:module";
 import { Prisma } from "@prisma/client";
 import { createMigratedSchema } from "./local-migrated-schema";
 import { r2Double } from "./local-r2-double";
 import { storageDouble } from "./local-storage-double";
 import { json, markedValues, op, privacyServices, seedPrivacyAccount } from "./privacy-fixture";
+import { applicationRoutes } from "./application-routes";
 
 /** What verify-business-isolation-postgres (A-1a) and verify-business-members-postgres (A-1b) share: the real application, and businesses full of data. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON answers and the router of Express, which has no public types.
@@ -19,25 +19,6 @@ export type Who = { token: string; business?: string };
 const NOT_OF_A_BUSINESS = [/^GET $/, / \/health$/, / \/auth\//, / \/me$/, / \/public\//, / \/admin\//];
 export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
-async function routesOf() {
-  // Express 5 does not tell where a router was mounted: it is written down while the application mounts them.
-  const Router = createRequire(createRequire(__filename).resolve("express"))("router") as Any, mounts = new WeakMap<object, [string, Any][]>(), use = Router.prototype.use;
-  Router.prototype.use = function (this: Any, first: Any, ...rest: Any[]) {
-    const at = typeof first === "string" ? first : "";
-    for (const handler of [first, ...rest].flat()) if (typeof handler === "function" && handler.stack) mounts.set(this, [...(mounts.get(this) ?? []), [at, handler]]);
-    return use.call(this, first, ...rest);
-  };
-  const loaded = (await import("../app.js") as Any).default, app = loaded.default ?? loaded;
-  Router.prototype.use = use;
-  const out: string[] = [];
-  const walk = (router: Any, base: string) => {
-    for (const layer of router.stack) if (layer.route) for (const method of Object.keys(layer.route.methods)) out.push(`${method.toUpperCase()} ${base}${layer.route.path === "/" ? "" : layer.route.path}`.replace(" /api", " "));
-    for (const [at, child] of mounts.get(router) ?? []) walk(child, base + (at === "/" ? "" : at));
-  };
-  walk(app.router, "");
-  return { app, routes: [...new Set(out)] };
-}
-
 export async function isolationFixture(schema: string) {
   const storage = await storageDouble(), r2 = await r2Double();
   const { db, close } = await createMigratedSchema(schema).catch(error => { storage.server.close(); r2.close(); throw error; });
@@ -48,7 +29,7 @@ export async function isolationFixture(schema: string) {
   let api: Server | undefined, disconnect = async () => {};
   const end = async () => { api?.closeAllConnections(); api?.close(); storage.server.close(); r2.close(); await disconnect(); await close(); };
   try {
-  const { app, routes } = await routesOf();
+  const { app, routes } = await applicationRoutes();
   const { prisma } = await import("../config/prisma.js"); disconnect = () => prisma.$disconnect();
   const { generateToken } = await import("../utils/jwt.js");
   api = app.listen(0, "127.0.0.1") as Server; await once(api, "listening");

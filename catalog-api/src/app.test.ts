@@ -81,6 +81,11 @@ const retired = [
   // C-8b: the routes of the catalogs that the panel no longer called (it creates and deletes the store in Catálogo; the logo is of «Mi negocio»).
   ["POST", "/api/catalogs"], ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001"], ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/logo"], ["DELETE", "/api/catalogs/00000000-0000-4000-8000-000000000001/logo"], ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/archive"],
   ["POST", "/api/catalogs/00000000-0000-4000-8000-000000000001/reactivate"], ["GET", "/api/catalogs/00000000-0000-4000-8000-000000000001/order-count"], ["DELETE", "/api/catalogs/00000000-0000-4000-8000-000000000001"],
+  // T-3: the batches and the export of the sheet of Inventario, and the API of compatibilities before I-10.
+  ["GET", "/api/inventory/batches"], ["POST", "/api/inventory/batches"], ["POST", "/api/inventory/batches/00000000-0000-4000-8000-000000000001/apply"], ["GET", "/api/inventory/export"],
+  ["GET", "/api/device-brands"], ["POST", "/api/device-brands"], ["GET", "/api/device-models"], ["POST", "/api/device-models"], ["POST", "/api/device-models/00000000-0000-4000-8000-000000000001/names"],
+  ["GET", "/api/inventory/items/00000000-0000-4000-8000-000000000001/compatibilities"], ["POST", "/api/inventory/items/00000000-0000-4000-8000-000000000001/compatibilities"],
+  ["GET", "/api/inventory/items/00000000-0000-4000-8000-000000000001/compatibility-events"],
 ] as const;
 
 type Layer = { match(path: string): boolean; path: string; route?: { methods: Record<string, boolean> }; handle: { stack?: Layer[] } };

@@ -22,26 +22,20 @@ export async function workday(f: Fixture, who: Who, ids: Record<string, string>,
   const o = () => ({ operationId: randomUUID() }), business = who.business!, today = services.today;
 
   // Dictionary, products and compatibilities.
-  await go("POST /device-brands", { ...o(), name: "Marca del equipo" });
-  const brand = (await db.deviceBrand.findFirstOrThrow({ where: { ownerId: business, names: { some: { label: "Marca del equipo" } } } })).id;
-  await go("POST /device-models", { ...o(), brandId: brand, name: "Modelo del equipo" });
-  const model = (await db.deviceModel.findFirstOrThrow({ where: { ownerId: business, brandId: brand } })).id;
   await go("POST /inventory/products/quick", { ...op(), product: { name: "Funda del equipo" }, variants: ["Rojo", "Azul"].map(value => ({ sku: `EQ-${value.toUpperCase()}`, attributes: [{ name: "Color", value }], price: "20000", cost: "9000", initialStock: 20 })) });
   await go("POST /inventory/products/quick", { ...op(), product: { name: "Pantalla del equipo", internalUse: true }, variants: [{ sku: "EQ-PANTALLA", attributes: [{ name: "Tipo", value: "Original" }], price: "0", cost: "5000", initialStock: 5 }] });
   const item = async (sku: string) => db.inventoryItem.findFirstOrThrow({ where: { userId: business, sku } }), [red, blue] = [(await item("EQ-ROJO")).id, (await item("EQ-AZUL")).id];
-  await go(`POST /inventory/items/${red}/compatibilities`, { ...o(), expectedSetVersion: 0, modelId: model });
-  const fits = await db.itemCompatibility.findFirstOrThrow({ where: { ownerId: business, set: { inventoryItemId: red } }, include: { set: true } });
-  await go(`PATCH /inventory/items/${red}/compatibilities/${fits.id}`, { ...o(), expectedSetVersion: fits.set.version, expectedVersion: fits.version, status: "VERIFIED", evidenceType: "SELLER_TEST", evidenceReference: "Probado en el mostrador" });
+  await go("POST /inventory/compatibilities", { ...op(), itemIds: [red], model: { brandName: "Marca del equipo", modelName: "Modelo del equipo" } });
+  const model = (await db.deviceModel.findFirstOrThrow({ where: { ownerId: business, names: { some: { label: "Modelo del equipo" } } } })).id;
   // A variant with history and without stock: it is archived, not deleted.
   await go(`POST /inventory/items/${blue}/movements`, { key: randomUUID(), type: "OUT", quantity: 20, reason });
   await go(`POST /inventory/variants/${blue}/remove`, { ...op(), expectedAction: "ARCHIVE", expectedStockVersion: (await item("EQ-AZUL")).stockVersion });
 
-  // The old routes of Inventario, the free batches and what is exported.
+  // The old routes of Inventario and what is exported.
   const old = randomUUID(); await go("POST /inventory/items", { id: old, name: "Suelto del equipo", sku: "EQ-SUELTO", minimumStock: 0 });
   await go(`PATCH /inventory/items/${old}`, { expectedVersion: 1, name: "Suelto", sku: "EQ-SUELTO", minimumStock: 2 });
   await go(`PUT /inventory/items/${old}/commercial-terms`, { expectedVersion: null, unitSalePrice: "1000", referenceUnitCost: null });
-  await go("POST /inventory/batches", { id: randomUUID(), source: "GRID", totalRows: 1, reason });
-  await go("GET /inventory/export?q=&format=csv&limit=100"); await go("GET /inventory/imports/export?file=1");
+  await go("GET /inventory/imports/export?file=1");
 
   // Customers: one that is anonymized and one that buys on credit.
   const customer = async (fullName: string, phone: string) => { await go("POST /customers", { fullName, phone }); return db.customer.findFirstOrThrow({ where: { ownerId: business, fullName } }); };

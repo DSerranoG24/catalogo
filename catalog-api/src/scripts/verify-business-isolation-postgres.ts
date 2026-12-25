@@ -23,7 +23,7 @@ async function main() {
     observations.routes = routes.length; observations.ofABusiness = mine.length; observations.withId = withId.length; observations.reads = reads.length; observations.idsOfA = idsA.size; observations.rowsOfA = rowsA.length;
 
     await check("The routes are the ones of the application: every one with an id, every read and every write has its case here", async () => {
-      assert.ok(routes.length > 280, String(routes.length)); assert.deepEqual([...idsA].filter(id => idsB.has(id)), [], "the two businesses share nothing"); assert.ok(idsA.size > 100);
+      assert.ok(routes.length > 260, String(routes.length)); assert.deepEqual([...idsA].filter(id => idsB.has(id)), [], "the two businesses share nothing"); assert.ok(idsA.size > 100);
       assert.deepEqual(withId.filter(route => !(route in CASES)), []); assert.deepEqual(Object.keys(CASES).filter(route => !withId.includes(route)), []);
       const referenced = new Set(REFERENCES.map(row => row.route)); assert.deepEqual([...referenced].filter(route => !mine.includes(route)), []);
       assert.deepEqual(mine.filter(route => !route.startsWith("GET ") && !route.includes(":") && !referenced.has(route) && !OWN_ONLY.includes(route)), []);
