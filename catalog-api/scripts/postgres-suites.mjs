@@ -11,7 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** Miden un tiempo con un tope que depende del equipo (y la importación, el tope de 30 s de su transacción): van solas, al final. */
-export const MEASURED = ["test:inventory-import-postgres", "test:simple-compatibilities-postgres"];
+export const MEASURED = ["test:inventory-import-postgres", "test:simple-compatibilities-postgres", "test:platform-metrics-postgres"];
 
 export const suitesOf = folder => Object.keys(JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")).scripts).filter(name => /^test:.+-postgres$/.test(name));
 
@@ -27,10 +27,12 @@ export async function localUrl() {
 
 export async function runSuites(folder, suites, url, parallel) {
   const logs = mkdtempSync(path.join(tmpdir(), "suites-postgres-")), results = [];
+  // Each suite migrates its own schema: the lock of Prisma is of the whole database, and with several at once it gives up (P1002). An API of before
+  // T-3 does not turn it off by itself.
   const one = async suite => {
     const started = Date.now(), { status, stdout, stderr } = await new Promise(resolve => {
       const [cmd, args] = process.platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", `npm.cmd run -s ${suite}`]] : ["npm", ["run", "-s", suite]];
-      const child = spawn(cmd, args, { cwd: folder, env: { ...process.env, ALLOW_LOCAL_DB_TESTS: "1" }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      const child = spawn(cmd, args, { cwd: folder, env: { ...process.env, ALLOW_LOCAL_DB_TESTS: "1", PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK: "1" }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       let stdout = "", stderr = ""; child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; }); child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
       child.on("error", () => resolve({ status: 1, stdout, stderr })); child.on("close", status => resolve({ status, stdout, stderr }));
       child.stdin.on("error", () => {}); child.stdin.end(url);
