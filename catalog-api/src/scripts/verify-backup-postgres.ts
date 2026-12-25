@@ -135,9 +135,25 @@ async function main() {
       checks.push("pg_dump older than the server: it stops with a clear message, without a copy and without rotating");
     }
 
+    stage = "CONNECTION_CUT";
+    // The pooler cuts the copy halfway (23/12/2026): here, both of its sessions, the one of the snapshot and the one of pg_dump, once pg_dump is in.
+    const cut = start("respaldar", [], { RESPALDO_ESPERAS: "3000,3000" });
+    for (let n = 0; ; n++) {
+      assert.ok(n < 3000, "pg_dump did not arrive");
+      const [row] = await admin.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = ${names.production} AND application_name = 'vitrinaya-respaldo'`; if (row!.n >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await admin.$executeRaw`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${names.production} AND application_name = 'vitrinaya-respaldo'`;
+    while (!cut.output().includes("Se cortó la conexión") && !cut.output().includes("FALLÓ")) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(!fs.readdirSync(copies).some(entry => entry.endsWith(".parcial")), "the half-made file is deleted before the next attempt");
+    const again = await ok(cut.done); assert.match(again, /Se cortó la conexión \(intento 1 de 3\)/); assert.match(again, /Copia lista/);
+    assert.match(fs.readFileSync(path.join(copies, "registro.txt"), "utf8"), /respaldar \| OK \| [\d.,]+ MB \| intento 2 \| \d+ s/);
+    await ok(run("verificar")); const afterCut = dumps(); assert.equal(afterCut.filter(entry => entry.startsWith("vitrinaya-")).length, 11);
+    checks.push("The connection cut halfway: the half-made file is deleted, it tries again by itself with a snapshot of its own, and the copy serves");
+
     stage = "CONNECTION_FAILURES";
-    await refused(run("respaldar", [], { RESPALDO_DATABASE_URL: "postgresql://nadie:muysecreta@127.0.0.1:1/x" }), "SIN_CONEXION", /No se pudo conectar/);
-    assert.deepEqual(dumps(), kept); assert.ok(!fs.readFileSync(path.join(copies, "registro.txt"), "utf8").includes("muysecreta"));
+    await refused(run("respaldar", [], { RESPALDO_DATABASE_URL: "postgresql://nadie:muysecreta@127.0.0.1:1/x", RESPALDO_ESPERAS: "10,10" }), "SIN_CONEXION", /intento 2 de 3[\s\S]*No se pudo conectar/);
+    assert.deepEqual(dumps(), afterCut); assert.ok(!fs.readFileSync(path.join(copies, "registro.txt"), "utf8").includes("muysecreta"));
     assert.match(fs.readFileSync(path.join(copies, "registro.txt"), "utf8"), /respaldar \| FALLO SIN_CONEXION/);
     checks.push("The variable RESPALDO_DATABASE_URL is used before the configuration; a server that does not answer is a failure in the record, without the password");
 
