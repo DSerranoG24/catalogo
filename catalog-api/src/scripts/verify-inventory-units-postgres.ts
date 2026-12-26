@@ -412,6 +412,9 @@ async function main() {
   await v2.bucketAction(ownerA, celularViejo, { ...op(), action: "SEND_TO_SUPPLIER", quantity: 1, reason: "Garantía de fábrica", unitIds: [c1Unit] });
   const supplierOff = await v2.bucketAction(ownerA, celularViejo, { ...op(), action: "SUPPLIER_WRITE_OFF", quantity: 1, reason: "El proveedor no respondió", unitIds: [c1Unit] });
   assert.deepEqual([supplierOff.result.loss?.total, await statusOf(c1Unit)], ["500000", "WRITTEN_OFF"]);
+  // F2c-8: in Inicio, by phone: u4 already lost its cost when the customer gave it back damaged; the replacement and c1 did not.
+  const { readDashboardSummary } = await import("../repositories/dashboard-summary.repository.js");
+  assert.equal((await readDashboardSummary(ownerA, 7, { database: db })).period.writeOffLoss, "2500000", "2.000.000 + 500.000, without the 1.950.000 of u4");
   // u6 out and back as its replacement (available ±0), the replacement damaged then written off (available −1), u4 written off (damaged −1).
   assert.deepEqual(await counters(), [start[0]! - 1, start[1]! - 1, start[2]!]);
   passed("Bucket actions by unit: without units UNITS_REQUIRED, a unit in another state UNIT_WRONG_STATE, units on QUANTITY UNITS_NOT_ALLOWED; damage, repair, send, back from the supplier as a replacement (new IMEI AVAILABLE, old one WRITTEN_OFF «Reemplazada por el proveedor», one TRANSFER), write-off at the unit's cost or the reference cost, supplier write-off");

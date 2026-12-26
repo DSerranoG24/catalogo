@@ -73,19 +73,40 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
       WHERE r."ownerId" = ${ownerId} AND r.status = 'REGISTERED' AND r.amount < r.value
         AND ((r."returnedOn" >= ${since}::date AND r."returnedOn" <= ${today}::date) OR (r."returnedOn" >= ${period.previous.from}::date AND r."returnedOn" <= ${period.to}::date))
       GROUP BY 1
+    ), written_off AS (
+      -- F2c-8: the write-offs of stock (I-4) of these days, with the loss that each one copied. Only a write-off is a manual exit out of «Disponible».
+      SELECT m.id, m."itemId", m."lossUnitCost" AS unit_cost, (m."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date AS day
+      FROM inventory_movements m JOIN inventory_items i ON i.id = m."itemId" AND i."userId" = ${ownerId} CROSS JOIN win w
+      WHERE m.type = 'OUT' AND m.bucket <> 'AVAILABLE' AND m.origin = 'MANUAL' AND m."lossTotal" > 0 AND ${inside(Prisma.sql`m."createdAt"`)}
+    ), written_off_net AS (
+      -- What a customer gave back damaged already lost its cost the day of that return (it is not in returned.cost), so writing it off does not
+      -- count again: by phone, and for a product by quantity the ones already counted go first. net = units written off − units given back so far.
+      SELECT m.id, m."itemId", m."unitId", m."createdAt",
+        sum(CASE WHEN m.type = 'OUT' THEN m.quantity ELSE -m.quantity END) OVER (PARTITION BY m."itemId", m."unitId" ORDER BY m."createdAt", m.id) AS net
+      FROM inventory_movements m LEFT JOIN "SaleLine" l ON l.id = m."saleLineId"
+      WHERE m."itemId" IN (SELECT o."itemId" FROM written_off o)
+        AND ((m.type = 'OUT' AND m.bucket <> 'AVAILABLE' AND m.origin = 'MANUAL') OR (m."saleMovementRole" = 'SALE_RETURN_DAMAGED' AND l."unitCost" IS NOT NULL))
+    ), written_off_so_far AS (
+      SELECT n.*, greatest(0, max(n.net) OVER (PARTITION BY n."itemId", n."unitId" ORDER BY n."createdAt", n.id)) AS counted FROM written_off_net n
+    ), written_off_units AS (
+      SELECT f.id, f.counted - coalesce(lag(f.counted) OVER (PARTITION BY f."itemId", f."unitId" ORDER BY f."createdAt", f.id), 0) AS quantity FROM written_off_so_far f
+    ), write_off_losses AS (
+      SELECT o.day, sum(u.quantity * o.unit_cost::numeric) AS loss FROM written_off o JOIN written_off_units u ON u.id = o.id WHERE u.quantity > 0 GROUP BY o.day
     ), daily AS (
       SELECT e.day, sum(e.sales) AS sales, sum(e.returns) AS returns, sum(e.cost) AS cost, sum(e.cost_back) AS cost_back,
-        sum(e.uncharged) AS uncharged, sum(e.supplier_loss) AS supplier_loss, sum(e.n) AS n, sum(e.missing) AS missing
+        sum(e.uncharged) AS uncharged, sum(e.supplier_loss) AS supplier_loss, sum(e.write_off) AS write_off, sum(e.n) AS n, sum(e.missing) AS missing
       FROM (
-        SELECT s.day, s.amount AS sales, 0::numeric AS returns, coalesce(c.cost, 0) AS cost, 0::numeric AS cost_back, 0::numeric AS uncharged, 0::numeric AS supplier_loss, 1 AS n,
+        SELECT s.day, s.amount AS sales, 0::numeric AS returns, coalesce(c.cost, 0) AS cost, 0::numeric AS cost_back, 0::numeric AS uncharged, 0::numeric AS supplier_loss, 0::numeric AS write_off, 1 AS n,
           CASE WHEN c.missing THEN 1 ELSE 0 END AS missing
         FROM sales s LEFT JOIN sale_costs c ON c.id = s.id
         UNION ALL
-        SELECT r.day, 0, r.amount, 0, r.cost, 0, 0, 0, 0 FROM returned r
+        SELECT r.day, 0, r.amount, 0, r.cost, 0, 0, 0, 0, 0 FROM returned r
         UNION ALL
-        SELECT u.day, 0, 0, 0, 0, u.cost, 0, 0, u.missing FROM uncharged u
+        SELECT u.day, 0, 0, 0, 0, u.cost, 0, 0, 0, u.missing FROM uncharged u
         UNION ALL
-        SELECT l.day, 0, 0, 0, 0, 0, l.loss, 0, 0 FROM supplier_losses l
+        SELECT l.day, 0, 0, 0, 0, 0, l.loss, 0, 0, 0 FROM supplier_losses l
+        UNION ALL
+        SELECT o.day, 0, 0, 0, 0, 0, 0, o.loss, 0, 0 FROM write_off_losses o
       ) e
       GROUP BY e.day
     ), undelivered AS (
@@ -112,7 +133,7 @@ export function dashboardSummarySql(ownerId: string, asOf: Date, days: Dashboard
     SELECT jsonb_build_object(
       'today', (SELECT today::text FROM bounds),
       'days', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', d.day::text, 'sales', d.sales::text, 'returns', d.returns::text, 'cost', d.cost::text,
-        'costBack', d.cost_back::text, 'uncharged', d.uncharged::text, 'supplierLoss', d.supplier_loss::text, 'count', d.n, 'missing', d.missing) ORDER BY d.day), '[]'::jsonb) FROM daily d),
+        'costBack', d.cost_back::text, 'uncharged', d.uncharged::text, 'supplierLoss', d.supplier_loss::text, 'writeOff', d.write_off::text, 'count', d.n, 'missing', d.missing) ORDER BY d.day), '[]'::jsonb) FROM daily d),
       'undelivered', (SELECT jsonb_build_object('count', u.n, 'total', u.amount::text) FROM undelivered u),
       'attention', (SELECT jsonb_build_object('low', st.low, 'out', st.out, 'pending', (
         SELECT count(*) FROM orders o JOIN catalogs c ON c.id = o."catalogId"

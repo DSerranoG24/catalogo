@@ -285,6 +285,23 @@ async function main() {
   await expectCode(v2.archiveProduct(ownerA, cable, { ...op(), expectedVersion: cableVersion }), "PRODUCT_HAS_STOCK", { stock: cableStock, damagedStock: cableDamaged, atSupplierStock: 0 });
   passed(`Reads: summary with ${cableDamaged} damaged units and their value at cost, losses of the month $ 36.000 in 3 write-offs (1 without cost); the «Averiados» filter; archiving needs every bucket at 0`);
 
+  stage = "PROFIT_OF_INICIO";
+  // F2c-8: Inicio subtracts the write-offs of the day, and not twice what a customer gave back damaged (2 cables; a third one fell in the shop).
+  {
+    const { readDashboardSummary } = await import("../repositories/dashboard-summary.repository.js");
+    const profit = async (who = ownerA) => { const { period, month } = await readDashboardSummary(who, 7, { database: db }); assert.equal(month.costOfSales, period.costOfSales, "everything happened today"); return [period.writeOffLoss, period.costOfSales, period.netProfit].map(BigInt); };
+    const before = await profit(); assert.equal(before[0], 36000n, "the same $ 36.000 of «Pérdidas del mes»");
+    assert.equal(cableDamaged, 3);
+    const change = async () => { const now = await profit(); return now.map((value, i) => String(value - before[i]!)); };
+    await act(ownerA, cable, "WRITE_OFF", 2); assert.deepEqual(await change(), ["0", "0", "0"], "the two given back lost their cost with the return");
+    await act(ownerA, cable, "WRITE_OFF", 1); assert.deepEqual(await change(), ["8000", "8000", "-8000"], "the one that fell in the shop");
+    await act(ownerA, cable, "DAMAGE", 1); assert.deepEqual(await change(), ["8000", "8000", "-8000"], "to mark as damaged is not a loss");
+    await act(ownerA, cable, "REPAIR", 1);
+    assert.equal((await v2.summary(ownerA)).lossesThisMonth, "60000", "«Pérdidas del mes» of Inventario still tells every write-off at cost");
+    assert.equal((await profit(ownerB))[0], 0n);
+  }
+  passed("F2c-8: Inicio subtracts a write-off from the profit of the day; what a customer gave back damaged only once; marking as damaged or repairing changes nothing; isolated");
+
   stage = "LEDGER_PER_BUCKET";
   assert.deepEqual(await ledgerMismatches(), [], "stock, damagedStock and atSupplierStock = sum of the ledger of their bucket, for every item");
   const [pairs] = await db.$queryRaw<{ unpaired: bigint }[]>`SELECT count(*) AS unpaired FROM (SELECT "transferId" FROM inventory_movements WHERE "transferId" IS NOT NULL GROUP BY "transferId" HAVING count(*) <> 2) x`;
@@ -295,7 +312,7 @@ async function main() {
   await expectCode(act(ownerB, forro, "DAMAGE", 1), "VARIANT_NOT_FOUND");
   await act(ownerB, forroB, "DAMAGE", 2);
   assert.equal((await v2.summary(ownerB)).damagedUnits, 2);
-  assert.equal((await v2.summary(ownerA)).damagedUnits, cableDamaged, "B's damaged units never count for A");
+  assert.equal((await v2.summary(ownerA)).damagedUnits, 0, "B's damaged units never count for A");
   assert.deepEqual((await v2.listProducts(ownerB, { q: "", status: "active", page: 1, damaged: true } as never)).products.map(p => p.name), ["Forro de B"]);
   passed("Isolation: B never moves A's buckets; each summary and «Averiados» list only counts its own account");
 }

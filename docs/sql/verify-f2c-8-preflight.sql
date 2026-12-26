@@ -42,7 +42,8 @@ SELECT (SELECT count(*) FROM (SELECT 1 FROM inventory_units WHERE "identityRelea
 SELECT (SELECT count(*) FROM inventory_units) AS equipos, (SELECT count(*) FROM inventory_unit_events) AS eventos, (SELECT coalesce(sum(version), 0) FROM inventory_units) AS versiones,
        (SELECT coalesce(sum(stock), 0) FROM inventory_items) AS disponibles, (SELECT count(*) FROM inventory_movements) AS movimientos, (SELECT count(*) FROM purchases) AS compras,
        (SELECT count(*) FROM supplier_returns) AS devoluciones, (SELECT coalesce(sum(value), 0) FROM supplier_returns) AS valor_devuelto,
-       (SELECT coalesce(sum(value - amount), 0) FROM supplier_returns WHERE status = 'REGISTERED') AS no_reconocido, (SELECT count(*) FROM "Sale") AS ventas;
+       (SELECT coalesce(sum(value - amount), 0) FROM supplier_returns WHERE status = 'REGISTERED') AS no_reconocido,
+       (SELECT coalesce(sum("lossTotal"), 0) FROM inventory_movements WHERE type = 'OUT' AND bucket <> 'AVAILABLE' AND origin = 'MANUAL') AS bajas_a_costo, (SELECT count(*) FROM "Sale") AS ventas;
 
 -- 5. Registro de Prisma.
 SELECT migration_name AS migracion, finished_at IS NOT NULL AS aplicada, rolled_back_at IS NOT NULL AS revertida, started_at

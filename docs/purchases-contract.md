@@ -1184,7 +1184,17 @@ Hecha en la rama `f2c-8` (24/12/2026), con la migración `20261229100000_release
 
 **En el panel**, «Cómo se calcula tu utilidad» separa «Costo de lo vendido» y «Pérdida en devoluciones al proveedor»; la segunda línea sale solo si hay pérdida. Al devolver por menos, se avisa que la diferencia cuenta como pérdida.
 
-**Diferencia con una baja de inventario.** El encargo dice «igual que una baja», pero hoy una baja (I-4) guarda su costo perdido y **no** lo resta de la utilidad de Inicio. F2c-8 no cambia eso: queda como decisión del dueño.
+**Bajas de inventario (decisión del dueño, 26/12/2026).** Una baja (I-4) también resta de la utilidad, bruta y neta, el día en que se registra:
+
+- Resta el costo que ya copiaba el movimiento (`lossTotal`): el del equipo o, si no tiene, el de referencia. Cuentan las bajas desde averiado y desde el proveedor. Una baja sin costo no resta nada; Inventario ya dice cuántas hay.
+- **Una pérdida no cuenta dos veces.** Lo que un cliente devuelve dañado ya conserva su costo como pérdida el día de esa devolución (regla de R2b), así que darlo de baja después no vuelve a restar. En un equipo se sabe por su IMEI. En un producto por cantidad no se sabe cuál es cuál: las primeras bajas se toman como las devueltas. Si la venta no tenía costo, la devolución no restó nada y la baja sí cuenta.
+- En la API, `writeOffLoss` dice cuánto es y ya está dentro de `costOfSales`. En el desglose sale «Pérdida por bajas de inventario», solo si hay.
+- No necesita migración, y las bajas de antes cuentan en su día: **la utilidad de esos días baja al publicar**.
+- «Pérdidas del mes» de Inventario sigue sumando todas las bajas a su costo, también las de lo devuelto dañado. Por eso puede ser mayor que la línea de Inicio.
+
+**Ejemplo.** Un cliente devuelve dañados 2 cables que costaron $ 8.000 y otro se cae en la vitrina. Se dan de baja los 3: la utilidad de ese día baja $ 8.000, no $ 24.000. Los otros $ 16.000 ya se perdieron el día de la devolución.
+
+**Límite conocido.** Si lo devuelto dañado por un cliente se devuelve después a un proveedor que reconoce menos de su costo, o se repara y se vuelve a vender, su costo sigue contando en la devolución del cliente y otra vez en la operación nueva. Viene de la regla de R2b, que no devuelve el costo de lo dañado; F2c-8 no la cambia.
 
 ### 24.2 El IMEI de un equipo devuelto
 
@@ -1201,11 +1211,12 @@ Como en F2c-5b ([21](#21-f2c-5b-el-imei-de-una-compra-anulada-se-puede-volver-a-
 |---|---|
 | Migración aplicada y API anterior | Funciona igual: rechaza el IMEI devuelto antes de llegar a la base |
 | API nueva sin la migración | Todo funciona menos volver a registrar un IMEI devuelto, que falla sin guardar nada. Por eso la migración va primero |
-| API nueva y panel anterior | El desglose suma la pérdida dentro de «Costo de lo vendido». El IMEI se puede registrar; no sale el aviso |
+| API nueva y panel anterior | El desglose suma las dos pérdidas dentro de «Costo de lo vendido». El IMEI se puede registrar; no sale el aviso |
 | Panel nuevo y API anterior | Sin la línea de pérdida ni el aviso. Volver a registrar el IMEI se rechaza |
 
 ### 24.4 Pruebas
 
+- Bajas: `profit.test.ts`; `test:dashboard-postgres` (bordes del día de Bogotá, lo devuelto dañado antes y después, sin costo, mes = suma de días y otra cuenta); `test:inventory-damaged-postgres` y `test:inventory-units-postgres`, con las operaciones reales, por cantidad y por IMEI.
 - `profit.test.ts`: la pérdida en el costo, un día sin ventas y la suma de los días del mes.
 - `test:supplier-returns-postgres` (20): la pérdida con crédito, con reembolso, con $ 0, otro día y revertida; el IMEI cruzado, por serial, de una devolución revertida y con dos compras o una reversión a la vez.
 - `test:f2c-8-migration-postgres` (6): consulta previa antes y después, solo cambia una función, ninguna fila reescrita, casos inválidos y vuelta atrás.

@@ -24,6 +24,9 @@ import { rangeFigures } from "./profit";
  * - F2c-8: a return to a supplier that recognises less than what the goods cost is a loss: value − amount of the returns in force, the day of
  *   the return (returnedOn). It is part of costOfSales, so that sales − cost is still the profit for any panel, and it is told apart in
  *   supplierReturnLoss. A reversed return does not count on any day.
+ * - F2c-8: a write-off of stock (I-4) is a loss too: the cost it copied (lossTotal), the Bogotá day it was registered. Part of costOfSales and
+ *   told apart in writeOffLoss. What a customer gave back damaged is not counted again: it already kept its cost the day of that return.
+ *   A write-off without a cost adds nothing.
  * - expensesTotal: CONFIRMED expenses of the period (F1a), by expenseDate (a Bogotá calendar date); VOIDED never count.
  * - estimatedProfit = salesTotal − costOfSales − (expensesTotal ?? 0). It can be negative.
  * - period (R2b): the figures of the period asked for (dashboard-period.ts), «hoy» by default, and those of the previous one.
@@ -81,7 +84,7 @@ const isoDay = z.iso.date();
 export const rawSummarySchema = z.object({
   today: isoDay,
   // One row per day with activity, of the days of the chart and the months and of those of the period.
-  days: z.array(z.object({ date: isoDay, sales: money, returns: money, cost: money, costBack: money, uncharged: money, supplierLoss: money, count, missing: count }).strict()),
+  days: z.array(z.object({ date: isoDay, sales: money, returns: money, cost: money, costBack: money, uncharged: money, supplierLoss: money, writeOff: money, count, missing: count }).strict()),
   undelivered: z.object({ count, total: money }).strict(),
   attention: z.object({ low: count, out: count, pending: count, dueSoon: count, overdue: count, serviceRemind: count, serviceAbandon: count }).strict(),
   recent: z.array(z.object({ id: z.string(), status: z.enum(["CONFIRMED", "DELIVERED", "CANCELLED", "RETURNED"]), total: money, at: z.iso.datetime(), customerName: z.string().nullable() }).strict()).max(5),

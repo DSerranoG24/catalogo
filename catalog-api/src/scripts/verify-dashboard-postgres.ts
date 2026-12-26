@@ -291,6 +291,47 @@ async function main() {
   }
   passed("R2b: hoy, ayer, 7d, mes, mes_anterior and a range with their previous period; a sale counts the day it is delivered; return on another day; sales without cost; the days of a month add up to the month; another account sees zeros");
 
+  stage = "WRITE_OFFS";
+  // F2c-8: a write-off lowers the profit of its Bogotá day, but not for what a customer gave back damaged, whose cost was already lost that day.
+  {
+    const q = await db.user.create({ data: { email: `${runId}-q@example.invalid` }, select: { id: true } });
+    const clock = new Date("2026-03-21T15:00:00.000Z");
+    const [mixed, plain, unknown] = [await item(q.id, "Q1", 100, 0), await item(q.id, "Q2", 100, 0), await item(q.id, "Q3", 100, 0)];
+    const move = (itemId: string, at: string, quantity: number, extra: object) => db.inventoryMovement.create({ data: { itemId, key: randomUUID(), quantity, reason: "Prueba", actorUserId: q.id, bucket: "DAMAGED", createdAt: new Date(at), ...extra } as never });
+    const writeOff = (itemId: string, at: string, quantity: number, cost: bigint | null, bucket = "DAMAGED") =>
+      move(itemId, at, quantity, { type: "OUT", bucket, previousStock: 50, resultingStock: 50 - quantity, delta: -quantity, lossUnitCost: cost, lossTotal: cost === null ? null : cost * BigInt(quantity) });
+    const damagedReturn = async (itemId: string, at: string, quantity: number, unitCost: bigint | null) => {
+      const sold = await sale(q.id, "RETURNED", "2025-06-01T17:00:00.000Z", [{ item: itemId, quantity, unitPrice: 1000n, unitCost }]);
+      await giveBack(q.id, sold.id, sold.lines[0]!.id, at, 0, quantity);
+      await move(itemId, at, quantity, { type: "IN", origin: "SALE", previousStock: 0, resultingStock: quantity, delta: quantity, saleId: sold.id, saleLineId: sold.lines[0]!.id, saleMovementRole: "SALE_RETURN_DAMAGED" });
+    };
+    await damagedReturn(mixed.id, "2026-03-10T17:00:00.000Z", 2, 800n);
+    await writeOff(mixed.id, "2026-03-21T04:59:59.999Z", 1, 1000n); // 23:59:59.999 of the 20th: the first of the two given back
+    await writeOff(mixed.id, "2026-03-21T05:00:00.000Z", 3, 1000n); // 00:00 of the 21st: the second one and two more
+    await writeOff(mixed.id, "2026-03-21T13:00:00.000Z", 1, null); // without cost: nothing to subtract
+    await writeOff(mixed.id, "2026-03-21T14:00:00.000Z", 1, 1000n, "AT_SUPPLIER");
+    await writeOff(plain.id, "2026-03-21T04:59:59.999Z", 2, 500n);
+    await damagedReturn(plain.id, "2026-03-21T13:00:00.000Z", 1, 400n); // a later return does not take back what already counted
+    await writeOff(plain.id, "2026-03-21T14:00:00.000Z", 1, 500n);
+    await damagedReturn(unknown.id, "2026-03-11T17:00:00.000Z", 1, null); // its sale had no cost, so the return lost none
+    await writeOff(unknown.id, "2026-03-15T17:00:00.000Z", 1, 70n);
+    await writeOff(plain.id, "2026-02-10T17:00:00.000Z", 1, 900n); // the previous month
+    type Query = NonNullable<NonNullable<Parameters<typeof readDashboardSummary>[2]>["period"]>;
+    const read = async (query: Query, ownerId = q.id) => presentSummary(withStoreSetup((await db.$queryRaw<{ data: unknown }[]>(dashboardSummarySql(ownerId, clock, 7, query)))[0]?.data, { hasPublishedCatalog: false }), null, clock, 7, null, query);
+    const today = (await read({ key: "hoy" })).period;
+    assert.deepEqual([today.writeOffLoss, today.costOfSales, today.supplierReturnLoss], ["3000", "3000", "0"], "2 × 1.000 + 1 × 1.000; the one of Q2 was already lost with its return");
+    assert.deepEqual([today.grossProfit, today.netProfit, today.salesCount, today.salesWithoutCostCount], ["-4000", "-4000", 0, 0], "and the 1.000 of the sale given back");
+    assert.deepEqual([today.previous.writeOffLoss, today.previous.grossProfit], ["1000", "-1000"], "the 20th: only the 2 × 500 of Q2");
+    const whole = await read({ key: "mes" });
+    assert.equal(whole.period.writeOffLoss, "4070"); assert.equal(whole.period.previous.writeOffLoss, "900");
+    assert.equal(whole.month.estimatedProfit, whole.period.netProfit, "the month of before R2b says the same");
+    let days = 0n, net = 0n;
+    for (let n = 1; n <= 21; n += 1) { const date = `2026-03-${String(n).padStart(2, "0")}`, one = (await read({ key: "rango", from: date, to: date })).period; days += BigInt(one.writeOffLoss); net += BigInt(one.netProfit); }
+    assert.deepEqual([days.toString(), net.toString()], [whole.period.writeOffLoss, whole.period.netProfit], "the days add up to the month");
+    assert.equal((await read({ key: "mes" }, c.id)).period.writeOffLoss, "0", "another account sees nothing");
+  }
+  passed("F2c-8: a write-off lowers the profit of its Bogotá day (gross and net), from «Averiados» or from the supplier; what a customer gave back damaged is not counted twice; without cost it adds nothing; the days add up to the month; isolated");
+
   stage = "RUNTIME_PATH";
   const bogotaToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
   await spend(a.id, categoryA.id, 321n, bogotaToday);
@@ -304,7 +345,14 @@ async function main() {
     INSERT INTO "Sale" (id, "userId", status, total, subtotal, "discountTotal", "confirmedAt", "createdAt", "updatedAt")
     SELECT gen_random_uuid()::text, CASE WHEN g % 10 = 0 THEN '${a.id}' ELSE '${b.id}' END, 'DELIVERED', 1000, 1000, 0,
       timestamp '2026-03-01 05:00' - (g % 365) * interval '1 day', now(), now() FROM generate_series(1, 200000) g`);
-  for (const table of ["Sale", "SaleLine", "SaleReturn", "SaleReturnLine", "inventory_items", "orders", "catalogs"]) await db.$executeRawUnsafe(`ANALYZE "${table}"`);
+  // F2c-8: 100,000 movements of 1,000 items of A, 1 in 10 a write-off of the last year.
+  await db.$executeRawUnsafe(`INSERT INTO inventory_items (id, "userId", name, sku, "updatedAt") SELECT 'bulk-' || g, '${a.id}', 'Bulk ' || g, 'BULK-' || g, now() FROM generate_series(1, 1000) g`);
+  await db.$executeRawUnsafe(`
+    INSERT INTO inventory_movements (id, "itemId", key, type, quantity, "previousStock", "resultingStock", delta, reason, "actorUserId", origin, bucket, "lossUnitCost", "lossTotal", "createdAt")
+    SELECT gen_random_uuid()::text, 'bulk-' || (1 + g % 1000), 'bulk-' || g, CASE WHEN x.off THEN 'OUT' ELSE 'IN' END, 1, 5, CASE WHEN x.off THEN 4 ELSE 6 END, CASE WHEN x.off THEN -1 ELSE 1 END, 'Carga', '${a.id}', 'MANUAL',
+      (CASE WHEN x.off THEN 'DAMAGED' ELSE 'AVAILABLE' END)::"InventoryBucket", CASE WHEN x.off THEN 10 END, CASE WHEN x.off THEN 10 END, timestamp '2026-03-01 05:00' - (g % 365) * interval '1 day'
+    FROM generate_series(1, 100000) g CROSS JOIN LATERAL (SELECT (g / 1000) % 10 = 0 AS off) x`);
+  for (const table of ["Sale", "SaleLine", "SaleReturn", "SaleReturnLine", "inventory_items", "inventory_movements", "orders", "catalogs"]) await db.$executeRawUnsafe(`ANALYZE "${table}"`);
   const sql = dashboardSummarySql(a.id, asOf, 90);
   const plan = await db.$queryRawUnsafe<{ "QUERY PLAN": string }[]>(`EXPLAIN (ANALYZE, BUFFERS) ${sql.text}`, ...sql.values);
   const text = plan.map(row => row["QUERY PLAN"]).join("\n");

@@ -1,10 +1,10 @@
 # Despliegue de F2c-8
 
-F2c-8 cuenta como pérdida lo que un proveedor no reconoce de una devolución y libera el IMEI de un equipo devuelto. Diseño: [contrato de Compras, 24](purchases-contract.md#24-f2c-8-pérdida-por-devolución-e-imei-de-un-equipo-devuelto).
+F2c-8 cuenta como pérdida lo que un proveedor no reconoce de una devolución y las bajas de inventario, y libera el IMEI de un equipo devuelto. Diseño: [contrato de Compras, 24](purchases-contract.md#24-f2c-8-pérdida-por-devolución-e-imei-de-un-equipo-devuelto).
 
 | Rama | Migración | Estado |
 | --- | --- | --- |
-| `f2c-8`, desde `main` en `8fb232c` | Una: `20261229100000_release_returned_identity` | **Sin aplicar y sin publicar** |
+| `f2c-8`, con `main` en `05bd230` integrada | Una: `20261229100000_release_returned_identity` | **Sin aplicar y sin publicar** |
 
 ## Runbook
 
@@ -17,14 +17,14 @@ Reutiliza los procedimientos del [runbook de Ventas](despliegue-2026-11-ventas.m
 | Parte | Cambio |
 | --- | --- |
 | Migración `20261229100000_release_returned_identity` | Reemplaza **una función** (`inventory_unit_guard`), con `lock_timeout` de 5 s. Sin tablas, columnas ni índices. **No toca ninguna fila** y no bloquea las tablas. |
-| API (`f2c-8`) | La pérdida por devolución en la utilidad; el IMEI devuelto se puede volver a registrar; revertir esa devolución después se rechaza. |
-| Panel (`f2c-8`) | La línea «Pérdida en devoluciones al proveedor» en el desglose y el aviso al buscar un IMEI devuelto. |
+| API (`f2c-8`) | La pérdida por devolución y las bajas de inventario en la utilidad; el IMEI devuelto se puede volver a registrar; revertir esa devolución después se rechaza. |
+| Panel (`f2c-8`) | Las líneas «Pérdida en devoluciones al proveedor» y «Pérdida por bajas de inventario» en el desglose y el aviso al buscar un IMEI devuelto. |
 
-**Requisito:** F2c-5b, F2c-7 y F4-8 aplicadas, y `main` en `8fb232c` o posterior.
+**Requisito:** F2c-5b, F2c-7 y F4-8 aplicadas, y `main` en `05bd230` (T-3).
 
 **Variables de Render:** ninguna.
 
-**Lo que vas a notar:** si alguna devolución pasada se reconoció por menos de su costo, la utilidad de ese día baja al publicar. La consulta 4 dice cuánto en total (`no_reconocido`).
+**Lo que vas a notar:** si alguna devolución pasada se reconoció por menos de su costo, la utilidad de ese día baja al publicar. Lo mismo con las bajas de inventario de antes. La consulta 4 dice cuánto en total, de todas las cuentas: `no_reconocido` y `bajas_a_costo`. Lo segundo es un máximo: lo que un cliente devolvió dañado no vuelve a restar.
 
 ### 1. Consulta previa de solo lectura
 
@@ -109,13 +109,14 @@ Solo después del paso 3 y con autorización del dueño, publica `f2c-8` en `mai
 3. **En la cuenta de prueba**, nunca en la real:
    - Compra un celular con IMEI y devuélvelo reconociendo menos de su costo.
    - En Inicio, toca «Utilidad hoy»: la diferencia sale en «Pérdida en devoluciones al proveedor».
+   - Marca como averiada una unidad con costo y dala de baja: su costo sale en «Pérdida por bajas de inventario» y baja la utilidad de hoy.
    - Busca el IMEI: dice en qué devolución salió y que se puede volver a registrar.
    - Regístralo en otra compra: entra. Intenta revertir la devolución: lo rechaza y explica por qué.
 4. **SQL Editor:** la consulta 3 sigue en 0 en las cuatro.
 
 ### 7. Volver atrás
 
-- **Solo el código:** publica `8fb232c`, o el SHA que estuviera publicado. Funciona con la migración aplicada. La utilidad deja de restar la pérdida y el IMEI devuelto vuelve a rechazarse.
+- **Solo el código:** publica `05bd230`, o el SHA que estuviera publicado. Funciona con la migración aplicada. La utilidad deja de restar las dos pérdidas y el IMEI devuelto vuelve a rechazarse.
 - **La migración:** no hace falta revertirla. Si la base diera un problema, [`f2c-8-vuelta.sql`](sql/f2c-8-vuelta.sql) deja la función como estaba. Los equipos ya registrados otra vez se quedan.
 
 Los riesgos del despliegue simultáneo están en el [contrato, 24.3](purchases-contract.md#243-compatibilidad).

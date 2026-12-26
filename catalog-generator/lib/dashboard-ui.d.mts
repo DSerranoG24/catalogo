@@ -4,11 +4,11 @@ export type RecentSale = { kind: "SALE"; id: string; status: "CONFIRMED" | "DELI
 export type PeriodKey = "hoy" | "ayer" | "7d" | "mes" | "mes_anterior";
 /** What the owner chose; it is what the browser remembers. */
 export type PeriodChoice = PeriodKey | `rango:${string}:${string}`;
-type PeriodFigures = { from: string; to: string; salesTotal: string; salesCount: number; costOfSales: string; /** F2c-8: part of costOfSales; absent with an older API. */ supplierReturnLoss?: string; grossProfit: string; expensesTotal: string | null; netProfit: string };
+type PeriodFigures = { from: string; to: string; salesTotal: string; salesCount: number; costOfSales: string; /** F2c-8: part of costOfSales; absent with an older API. */ supplierReturnLoss?: string; /** F2c-8: also part of costOfSales. */ writeOffLoss?: string; grossProfit: string; expensesTotal: string | null; netProfit: string };
 export type DashboardPeriod = PeriodFigures & { key: PeriodKey | "rango"; salesWithoutCostCount: number; undelivered: { count: number; total: string }; previous: PeriodFigures };
 export const PERIODS: { key: PeriodKey; label: string }[];
 export const MAX_RANGE_DAYS: number;
-export function costLines(period: { costOfSales: string; supplierReturnLoss?: string }): { sold: string; loss: string | null };
+export function costLines(period: { costOfSales: string; supplierReturnLoss?: string; writeOffLoss?: string }): { sold: string; loss: string | null; writeOff: string | null };
 export function periodName(period: DashboardPeriod): string;
 export function rangeError(from: string, to: string, today: string): string | null;
 export function rangeOf(choice: PeriodChoice): { from: string; to: string } | null;
