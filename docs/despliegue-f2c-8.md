@@ -131,3 +131,10 @@ Los riesgos del despliegue simultáneo están en el [contrato, 24.3](purchases-c
 - **La API publicada (`8fb232c`) con la migración aplicada:** 74 de sus 75 suites pasan (`npm run rehearse:previous-api -- 8fb232c`). Ocho hubo que repetirlas sin carga, por fallos de las pruebas que ya corrige T-3. La que no pasa es `a-1a-migration`: la prueba publicada compara la función con la de antes, y el cambio es justo ese.
 - En el navegador, con el panel de la rama: `supplier-returns`, `release-imei`, `dashboard`, `units` e `inventory`.
 - 571 pruebas unitarias.
+
+26/12/2026, con T-3 (`05bd230`) integrada y las bajas de inventario en la utilidad:
+
+- 75 de 75 suites de PostgreSQL, seis a la vez, a la primera; 559 unitarias; `lint` y `typecheck` de la API; `lint`, `test` y `build` del panel.
+- Navegador: 17 de 17 con la API real y 24 de 24 simuladas.
+- **La API publicada (`05bd230`) con la migración aplicada:** 73 de sus 74 suites, sin repetir ninguna. La que no pasa es otra vez `a-1a-migration`, y la única diferencia es la función `inventory_unit_guard`.
+- El resumen de Inicio, con 200.000 ventas y 100.000 movimientos, tarda 0,13 s; con un rango de un año, 0,19 s.
