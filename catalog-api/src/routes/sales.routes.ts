@@ -17,13 +17,14 @@ import { businessUnavailable, inBusiness } from "../config/business-context";
 // Payment fields of the existing sale bodies; a Zod error on them answers INVALID_PAYMENT_INPUT instead of INVALID_SALE_INPUT.
 const PAYMENT_FIELDS = new Set(["payments", "customerCreditAmount", "refundNow", "paymentTermDays", "creditAmount", "confirmCreditLimit"]);
 // Payment errors (F2a-2b, docs/sales-payments-cartera-contract.md section 8).
-const PAYMENT_CONFLICTS = ["PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "LEGACY_SALE_PAYMENTS_UNSUPPORTED", "INVALID_PAYMENT_STATE", "CUSTOMER_REQUIRED_FOR_CREDIT", "CREDIT_INSUFFICIENT",
+const PAYMENT_CONFLICTS = ["PAYMENT_EXCEEDS_BALANCE", "SALE_BALANCE_DUE", "LEGACY_SALE_PAYMENTS_UNSUPPORTED", "INVALID_PAYMENT_STATE", "CUSTOMER_REQUIRED_FOR_CREDIT",
   "CREDIT_ALREADY_USED", "PAYMENT_ALREADY_REFUNDED", "PAYMENT_ALREADY_VOIDED", "PAYMENT_NOT_VOIDABLE", "REFUND_EXCEEDS_DUE", "REFUND_REQUIRES_NO_CUSTOMER", "CUSTOMER_CHANGE_BLOCKED"];
 
 // Rules of F2a-3c, with their message for whoever calls the API directly.
 const SPANISH: Record<string, [number, string]> = {
   VOID_REQUIRES_REPLACEMENT: [409, "En una venta entregada, anula el pago y registra el pago correcto (anular y reemplazar)."],
   REPLACEMENT_AMOUNT_MISMATCH: [409, "El pago que reemplaza debe ser por el mismo monto que el pago anulado."],
+  CREDIT_INSUFFICIENT: [409, "El saldo a favor del cliente no alcanza."],
   // C-3: the terms changed, or an offer started, ended or was paused, after the ticket was saved.
   PRICE_CHANGED: [409, "El precio de un producto cambió desde que armaste la venta (cambió su precio, o su oferta empezó o terminó). Actualiza los precios, revisa el total y cobra de nuevo."],
   PAYMENTS_REQUIRED: [400, "Indica cómo se pagó la venta: envía los pagos (un anticipo de 0 es payments: [])."],

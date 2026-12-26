@@ -66,7 +66,6 @@ async function main() {
     /** The three buckets of every variant are what their movements say. */
     const ledger = async () => (await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM inventory_items i WHERE i.stock < 0 OR i."damagedStock" < 0 OR i."atSupplierStock" < 0
       OR i.stock <> COALESCE((SELECT sum(m.delta) FROM inventory_movements m WHERE m."itemId" = i.id AND m.bucket = 'AVAILABLE'), 0)`)[0]!.n;
-    const debtTotal = async (who = owner) => (await ok("GET", "/payables", undefined, who)).total as string;
     const fingerprint = async () => {
       const [{ schema }] = await db.$queryRaw<{ schema: string }[]>`SELECT current_schema() AS schema`;
       const sql = FINGERPRINT_SQL.replaceAll("public.", `"${schema}".`).replaceAll("'public'::regnamespace", `'"${schema}"'::regnamespace`);

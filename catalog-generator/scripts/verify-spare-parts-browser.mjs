@@ -46,7 +46,9 @@ await lightPhotosStack(async ({ db, owner, folder, evaluate, poll, viewport, go,
 
   // 3. The search by a model it also fits, and the filter of what ran out.
   await go("/dashboard/inventario/repuestos", "document.querySelector('[data-product-row]')"); await type("#inventory-search", "a37"); await poll(() => has("[data-row-serves]"), 20000, "serves"); assert.match(await text(), /Sirve para A37/i); await shot("1440-busqueda-a37");
-  await type("#inventory-search", ""); await press("[data-chip=lowStock]"); await poll(() => has("[data-product-row]")); await press("[data-chip=all]");
+  await type("#inventory-search", ""); await press("[data-chip=outOfStock]");
+  // The row of the search is still there until the new list arrives: only that one says what model it fits.
+  await poll(async () => (await has("[data-product-row]")) && !(await has("[data-row-serves]")), 20000, "outOfStock"); await press("[data-chip=all]");
   passed.push("la búsqueda encuentra el repuesto por un modelo compatible");
 
   // 4. «Pasar a Repuestos» with a sale: the notice, and then it is here and not in Inventario.

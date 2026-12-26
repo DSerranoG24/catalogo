@@ -943,13 +943,11 @@ Código:
 - **Retirado del panel:** la sección «Compatible con», el bloque «Compatibilidades de …» (`components/inventory/InventoryCompatibilities.tsx`), sus parsers (`lib/compatibilities.mjs`) y sus pruebas (`scripts/verify-compatibilities.mjs` y `scripts/verify-compatibilities-browser.mjs`, con el script `test:compatibilities-browser`). Con ellos se van los estados, las evidencias y los botones «pendiente».
 - **Errores:** ningún código en crudo; `COMPATIBILITY_LIMIT`, `MODEL_NOT_FOUND`, `DEVICE_RETIRED` y `COMPATIBILITY_NOT_FOUND` tienen su texto.
 
-#### API anterior (se mantiene)
+#### API anterior (retirada en T-3)
 
-Las rutas de I-1 (`/device-brands`, `/device-models`, `/inventory/items/:id/compatibilities` y `/inventory/items/:id/compatibility-events`) **siguen publicadas**:
-- el panel publicado las usa durante el despliegue simultáneo;
-- el diálogo «Agrupar» del panel nuevo usa `GET /device-models/:id` para nombrar los conflictos de compatibilidad.
+T-3 (24/12/2026) retiró las rutas de I-1: `/device-brands*`, `/device-models` (lista y alta), `/device-models/:id/names`, `/inventory/items/:id/compatibilities*` e `/inventory/items/:id/compatibility-events`. Ninguna pantalla las usaba. Responden 404.
 
-Retirarlas es una fase posterior, cuando el panel nuevo esté publicado y «Agrupar» lea el nombre de otra fuente.
+**Se conserva `GET /device-models/:id`:** el diálogo «Agrupar» la usa para nombrar los conflictos de compatibilidad. Las tablas de I-1 siguen: «También sirve para» escribe en ellas.
 
 #### Despliegue simultáneo
 

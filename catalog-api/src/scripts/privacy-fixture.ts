@@ -96,7 +96,7 @@ export async function seedPrivacyAccount(db: PrismaClient, s: Services, marked: 
   let version = delivered.version as number;
   version = json(await s.sales.returnSale(owner, sale1, { ...op(), expectedVersion: version, reason: marked.reason,
     lines: [{ saleLineId: lineOf(delivered, charger), receivedQuantity: 1, resellableQuantity: 1, damagedQuantity: 0 }] } as never)).version;
-  version = json(await s.cartera.changeSaleDueDate(owner, sale1, { ...op(), expectedVersion: version, dueDate: s.addDays(s.today, 60), reason: marked.reason } as never)).result.version;
+  await s.cartera.changeSaleDueDate(owner, sale1, { ...op(), expectedVersion: version, dueDate: s.addDays(s.today, 60), reason: marked.reason } as never);
   const opened = json(await s.claims.open(owner, sale1, { operationId: randomUUID(), saleLineId: lineOf(delivered, phone), unitId: unit, customerReason: marked.claimReason } as never));
   const claimId = opened.result.claim.id as string;
   await s.claims.reject(owner, sale1, claimId, { operationId: randomUUID(), expectedVersion: 1, reason: marked.reason } as never);

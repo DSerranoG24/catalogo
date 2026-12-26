@@ -14,16 +14,7 @@ const cash = { method: "CASH", amount: "1000" };
 
 export const CASES: Record<string, Case> = {
   // Marcas, modelos y compatibilidades
-  "GET /device-brands/:id": { url: "/device-brands/{brand}" },
-  "GET /device-brands/:id/names": { url: "/device-brands/{brand}/names" },
-  "POST /device-brands/:id/names": { url: "/device-brands/{brand}/names", body: o({ ...v, label: "Otra marca" }) },
   "GET /device-models/:id": { url: "/device-models/{model}" },
-  "GET /device-models/:id/names": { url: "/device-models/{model}/names" },
-  "POST /device-models/:id/names": { url: "/device-models/{model}/names", body: o({ ...v, label: "Otro modelo" }) },
-  "GET /inventory/items/:id/compatibilities": { url: "/inventory/items/{item}/compatibilities" },
-  "POST /inventory/items/:id/compatibilities": { url: "/inventory/items/{item}/compatibilities", body: i => ({ operationId: i.operationId, expectedSetVersion: 1, modelId: i.ids.model }) },
-  "PATCH /inventory/items/:id/compatibilities/:compatibilityId": { url: "/inventory/items/{item}/compatibilities/{compatibility}", body: o({ ...v, expectedSetVersion: 1, note: "Otra" }) },
-  "GET /inventory/items/:id/compatibility-events": { url: "/inventory/items/{item}/compatibility-events" },
   "POST /inventory/variants/:id/compatibilities/remove": { url: "/inventory/variants/{item}/compatibilities/remove", body: i => ({ ...keys(i), modelId: i.ids.model }) },
   "GET /inventory/variants/:id/compatibilities/history": { url: "/inventory/variants/{item}/compatibilities/history" },
   // Gastos
@@ -91,13 +82,6 @@ export const CASES: Record<string, Case> = {
   "GET /inventory/variants/:id/images/:imageId/impact": { url: "/inventory/variants/{item}/images/{variantImage}/impact" },
   "POST /inventory/variants/:id/images/:imageId/delete": { url: "/inventory/variants/{item}/images/{variantImage3}/delete", body: k() },
   "POST /inventory/variants/:id/images/:imageId/promote": { url: "/inventory/variants/{item}/images/{variantImage4}/promote", body: k() },
-  "PATCH /inventory/batches/:id/rows": { url: "/inventory/batches/{batch}/rows", body: i => ({ chunkId: i.operationId, expectedRevision: 1, totalRows: 1, rows: [{ rowId: i.requestId, rowNumber: 2, values: { name: "Otro" } }] }) },
-  "GET /inventory/batches/:id": { url: "/inventory/batches/{batch}" },
-  "GET /inventory/batches/:id/rows": { url: "/inventory/batches/{batch}/rows" },
-  "POST /inventory/batches/:id/preview": { url: "/inventory/batches/{batch}/preview", body: () => ({ expectedRevision: 1 }) },
-  "POST /inventory/batches/:id/apply": { url: "/inventory/batches/{batch}/apply", body: o({ expectedRevision: 1, previewRevision: 1, planHash: "a".repeat(64) }) },
-  "POST /inventory/batches/:id/cancel": { url: "/inventory/batches/{batch}/cancel", body: () => ({}) },
-  "GET /inventory/batches/:id/report": { url: "/inventory/batches/{batch}/report" },
   "PATCH /inventory/items/:id": { url: "/inventory/items/{item}", body: () => ({ ...v, name: "Otro", sku: "OTRO-1", minimumStock: 2 }) },
   "PUT /inventory/items/:id/commercial-terms": { url: "/inventory/items/{item}/commercial-terms", body: () => ({ ...v, unitSalePrice: "1000", referenceUnitCost: null }) },
   "GET /inventory/items/:id/commercial-terms": { url: "/inventory/items/{item}/commercial-terms" },
@@ -208,9 +192,7 @@ export const READS: Record<string, { url: string; status?: number }> = {
   "GET /inventory/search": { url: "/inventory/search?q={tag}" },
   "GET /inventory/device-models/suggest": { url: "/inventory/device-models/suggest?q=Modelo" },
   "GET /inventory/compatibilities/candidates": { url: "/inventory/compatibilities/candidates?modelId={model}", status: 404 },
-  "GET /inventory/export": { url: "/inventory/export?format=csv" },
   "GET /supplier-returns/options": { url: "/supplier-returns/options?purchaseId={purchase}", status: 404 },
-  "GET /device-models": { url: "/device-models?brandId={brand}", status: 404 },
   "GET /expenses": { url: "/expenses?from={from}&to={today}&status=all" },
   "GET /expenses/summary": { url: "/expenses/summary?from={from}&to={today}" },
   "GET /expenses/overview": { url: "/expenses/overview?month={month}" },
@@ -235,7 +217,6 @@ export const REFERENCES: Reference[] = [
   { route: "POST /expenses", body: i => ({ ...keys(i), expenseDate: i.today, amount: "1000", categoryId: i.ids.expenseCategory, paymentMethod: "CASH", description: "Prueba" }) },
   { route: "POST /expenses/scheduled", body: i => ({ ...keys(i), dueDate: i.addDays(i.today, 3), plannedAmount: "1000", description: "Prueba", categoryId: i.ids.expenseCategory, paymentMethod: "CASH" }) },
   { route: "POST /expenses/recurring", body: i => ({ ...keys(i), description: "Prueba", categoryId: i.ids.expenseCategory, paymentMethod: "CASH", estimatedAmount: "1000", frequency: "MONTHLY", interval: 1, anchorDate: i.addDays(i.today, 5) }) },
-  { route: "POST /device-models", body: i => ({ operationId: i.operationId, brandId: i.ids.brand, name: "Otro modelo" }) },
   { route: "POST /inventory/products", body: i => ({ ...keys(i), name: "Prueba", kind: "QUANTITY", categoryId: i.ids.category, variant: { sku: "AISLADO-1", attributes: [], condition: "NEW", minimumStock: 0 } }) },
   { route: "POST /inventory/products/quick", body: i => ({ ...keys(i), product: { name: "Prueba", categoryId: i.ids.category }, variants: [{ sku: "AISLADO-2", attributes: [] }] }) },
   { route: "PATCH /inventory/products/:id", url: "/inventory/products/{product}", body: i => ({ ...keys(i), ...v, categoryId: i.ids.category }) },
@@ -258,6 +239,6 @@ export const REFERENCES: Reference[] = [
 ];
 
 /** Writes without an id that name nothing: they only reach the business of the session. */
-export const OWN_ONLY = ["POST /device-brands", "POST /expense-categories/seed", "POST /expense-categories", "POST /expenses/scheduled/sync", "POST /suppliers", "POST /inventory/imports/preview", "POST /inventory/categories",
-  "POST /inventory/skus/suggest", "POST /inventory/device-models/resolve", "PUT /receivables/settings", "POST /inventory/batches", "POST /inventory/items", "PUT /service-settings", "POST /customers", "POST /store",
+export const OWN_ONLY = ["POST /expense-categories/seed", "POST /expense-categories", "POST /expenses/scheduled/sync", "POST /suppliers", "POST /inventory/imports/preview", "POST /inventory/categories",
+  "POST /inventory/skus/suggest", "POST /inventory/device-models/resolve", "PUT /receivables/settings", "POST /inventory/items", "PUT /service-settings", "POST /customers", "POST /store",
   "PUT /store/publication", "PUT /store/brand", "PUT /business-profile", "POST /business-profile/logo", "DELETE /business-profile/logo"];

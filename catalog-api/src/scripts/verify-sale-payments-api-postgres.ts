@@ -180,7 +180,7 @@ async function main() {
   sale = json<SaleView>(await sales.confirm(a, d.id, { ...keys(), expectedVersion: d.version, payments: [] }));
   advanced = json<{ result: SaleView; idempotent: boolean }>(await money.advance(a, sale.id, { ...keys(), expectedVersion: sale.version, payments: [cash("100000")] }));
   const entryId = (await db.salePaymentEntry.findFirstOrThrow({ where: { saleId: sale.id, kind: "PAYMENT" } })).id;
-  let voided = json<{ result: SaleView }>(await money.voidPayment(a, sale.id, entryId, { ...keys(), expectedVersion: advanced.result.version, reason: "Transferencia rechazada" }));
+  const voided = json<{ result: SaleView }>(await money.voidPayment(a, sale.id, entryId, { ...keys(), expectedVersion: advanced.result.version, reason: "Transferencia rechazada" }));
   assert.deepEqual([voided.result.payments.paid, voided.result.payments.balance, voided.result.payments.entries?.map(e => [e.kind, e.voided])], ["0", "400000", [["PAYMENT", true], ["REVERSAL", false]]]);
   await rejects(() => money.voidPayment(a, sale.id, entryId, { ...keys(), expectedVersion: voided.result.version, reason: "Otra vez" }), "PAYMENT_ALREADY_VOIDED", "voiding twice");
   // A cancelled sale whose advance became credit that the customer then spent: voiding the advance cannot take it back.

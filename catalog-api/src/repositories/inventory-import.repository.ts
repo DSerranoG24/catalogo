@@ -22,11 +22,9 @@ import { recordActivity } from "./business-activity";
 /**
  * Inventario I-11 (docs/inventory-v2-contract.md, 9.19): an imported file is kept in the tables of the batches, in parts of up to 200 rows.
  * Each part is one transaction with its own receipt, in order; a part applied answers its receipt again and never repeats. The parts of the
- * import carry `inputHash` = "IMP2:<import>:<file>", which tells them apart from the batches of the published panel (INV1).
+ * import carry `inputHash` = "IMP2:<import>:<file>", which tells them apart from the batches of before T-3 (INV1), still in the table.
  */
 export const IMPORT_PREFIX = "IMP2:";
-/** For the routes of the batches of before: the parts of an import are not theirs. */
-export const notAnImport = { OR: [{ inputHash: null }, { NOT: { inputHash: { startsWith: IMPORT_PREFIX } } }] } satisfies Prisma.InventoryBatchWhereInput;
 
 type Tx = Prisma.TransactionClient;
 const fail = (code: string, details?: Record<string, unknown>): never => { throw new InventoryV2Error(code, details); };

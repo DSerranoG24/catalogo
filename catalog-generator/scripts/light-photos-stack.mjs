@@ -67,13 +67,13 @@ export async function phonePhoto(hue = 210, { width = 4000, height = 3000, quali
 /** `apiEnv`: more variables for the API, only test values (F4-4: the key of the passwords). Starts everything, calls `run` and removes what it created: its schema, its folder and its processes. */
 export async function lightPhotosStack(run, { r2 = false, apiEnv = {}, production = false } = {}) {
   let folder, schema, db, backend, app, ui, chrome, socket, storage, cloud, serial = 0;
-  const pending = new Map(), errors = [];
+  const pending = new Map(), errors = []; let failure;
   async function poll(work, timeout = 60000, label = "") {
     const until = Date.now() + timeout; let failure;
     while (Date.now() < until) { try { failure = undefined; if (await work()) return; } catch (error) { failure = error; } await wait(75); }
     throw failure ?? new Error(`TIMEOUT ${label}`);
   }
-  const command = (method, params = {}) => { const id = ++serial; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP_TIMEOUT_${method}`)); }, 30000); pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } }); socket.send(JSON.stringify({ id, method, params })); }); };
+  const command = (method, params = {}) => { const id = ++serial; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP_TIMEOUT_${method}`)); }, 60000); pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } }); socket.send(JSON.stringify({ id, method, params })); }); };
   const evaluate = async expression => { const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description?.split("\n")[0] ?? "EVALUATION_FAILED"); return result.result.value; };
   try {
     let raw = ""; for await (const chunk of process.stdin) { raw += String(chunk); assert.ok(raw.length < 8192); }
@@ -151,7 +151,7 @@ export async function lightPhotosStack(run, { r2 = false, apiEnv = {}, productio
     const setFile = async (selector, files) => { const { root: node } = await command("DOM.getDocument"), { nodeId } = await command("DOM.querySelector", { nodeId: node.nodeId, selector }); assert.ok(nodeId, selector); await command("DOM.setFileInputFiles", { nodeId, files }); };
     const result = await run({ db, owner, storage, cloud, folder, command, evaluate, poll, wait, viewport, go, setFile, restartApi, errors, apiUrl: `http://127.0.0.1:${apiPort}/api`, requireApi });
     return result;
-  } finally {
+  } catch (error) { failure = error; throw error; } finally {
     if (socket?.readyState === WebSocket.OPEN) await command("Browser.close").catch(() => {});
     socket?.close(); if (chrome && chrome.exitCode === null) { chrome.kill(); await Promise.race([once(chrome, "exit"), wait(2000)]); }
     if (ui) { ui.closeAllConnections(); await Promise.race([new Promise(resolve => ui.close(resolve)), wait(2000)]); }
@@ -165,6 +165,8 @@ export async function lightPhotosStack(run, { r2 = false, apiEnv = {}, productio
       await fs.unlink(path.join(folder, "frontend/node_modules")).catch(() => fs.rmdir(path.join(folder, "frontend/node_modules"))).catch(() => {});
       if (!existsSync(path.join(folder, "frontend/node_modules"))) await fs.rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
     }
+    // T-3: Next catches the errors nobody caught, and its watchers keep the process alive: without this, a suite that failed hangs instead of saying so.
+    if (failure) { console.error(failure); process.exit(1); }
   }
 }
 

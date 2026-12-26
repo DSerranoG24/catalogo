@@ -37,14 +37,13 @@ async function main() {
     const { makeInventoryImportRouter } = await import("../routes/inventory-import.routes.js");
     const { makeInventoryImportRepository } = await import("../repositories/inventory-import.repository.js");
     const { makeInventoryV2Repository } = await import("../repositories/inventory-v2.repository.js");
-    const { makeInventoryBatchService } = await import("../services/inventory-batch.service.js");
     const { IMPORT_COLUMNS } = await import("../services/inventory-import-sheet.js");
     const loaded = await import("../app.js") as unknown as { default: express.Express | { default: express.Express } }, api = typeof loaded.default === "function" ? loaded.default : loaded.default.default;
     const { generateToken } = await import("../utils/jwt.js");
     disconnect = () => prisma.$disconnect();
     const account = async (name: string) => (await db.user.create({ data: { email: `${randomUUID()}@catalogo-test.invalid`, name } })).id;
     const owner = await account("Dueña"), other = await account("Otra"), big = await account("Grande");
-    const v2 = makeInventoryV2Repository(db), old = makeInventoryBatchService(db), keys = () => ({ operationId: randomUUID(), requestId: randomUUID() });
+    const v2 = makeInventoryV2Repository(db), keys = () => ({ operationId: randomUUID(), requestId: randomUUID() });
     const auth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => { req.user = { id: String(req.headers["x-test-user"]) } as AuthenticatedRequest["user"]; req.business = req.user && { id: req.user.id }; next(); return undefined; };
     const app = express(); app.use("/inventory", makeInventoryImportRouter(makeInventoryImportRepository(db), auth, { writes: 1000, files: 1000 })); app.use("/real", api);
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening"); stop = async () => { server.closeAllConnections(); server.close(); };
@@ -177,8 +176,10 @@ async function main() {
     for (const [method, path, body] of [["POST", `/${list}/parts/1/apply`, { planHash: mine.parts[0].planHash }], ["POST", `/${list}/review`, {}], ["GET", `/${list}/pending`, undefined]] as const) assert.deepEqual([(await call(method, path, body, other)).status], [404], path);
     assert.equal((await call("POST", `/${list}/discard`, {}, other)).body.result.discarded, 0); assert.equal((await call("GET", "")).body.result.current.importId, list);
     const theirs = await preview(firstFile, other); assert.equal(theirs.summary.newVariants, 8); assert.equal(theirs.needsRepeatConfirmation, false, "what another account imported is not seen"); await applyAll(theirs, { user: other }); assert.equal((await item("FOR-0", other)).stock, 5); assert.equal((await item("FOR-0")).stock, 8);
-    const batch = await db.inventoryBatch.findFirstOrThrow({ where: { userId: owner, status: "APPLIED" } }); await assert.rejects(old.get(owner, batch.id), /NOT_FOUND/); assert.equal((await old.list(owner, 1)).total, 0); await old.create(owner, { id: randomUUID(), source: "GRID", totalRows: 1 } as never); assert.equal((await old.list(owner, 1)).total, 1, "the batches of the published panel go on as they were");
-    passed.push("Another account sees nothing; the batches of the published panel do not mix with the imports");
+    // A batch of before T-3, still in the table: it is not an import and nothing here touches it.
+    const oldBatch = await db.inventoryBatch.create({ data: { id: randomUUID(), userId: owner, source: "GRID", totalRows: 1 } }), current = (await call("GET", "")).body.result.current;
+    assert.equal(current.importId, list); assert.equal((await call("GET", `/${oldBatch.id}/pending`)).status, 404); assert.equal((await call("POST", `/${oldBatch.id}/parts/1/apply`, { planHash: mine.parts[0].planHash })).status, 404); assert.deepEqual(await db.inventoryBatch.findUniqueOrThrow({ where: { id: oldBatch.id } }), oldBatch);
+    passed.push("Another account sees nothing; the batches of before do not mix with the imports");
 
     // ---- The old sheet: its document as Excel, its routes retired ----
     assert.equal((await file("/previous-sheet")).status, 404); await db.inventoryWorkbook.create({ data: { userId: owner, snapshot: JSON.stringify({ id: "b", name: "n", sheetOrder: ["s"], sheets: { s: { id: "s", name: "Mi bodega", cellData: { 0: { 0: { v: "Nota libre" } } } } } }) } });

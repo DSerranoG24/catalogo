@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { PrismaClient } from "@prisma/client";
 import { createInventory, listInventory, moveInventory } from "../repositories/inventory.repository";
-import { InventoryV2Error, makeInventoryV2Repository } from "../repositories/inventory-v2.repository";
+import { makeInventoryV2Repository } from "../repositories/inventory-v2.repository";
 import { makeSaleService } from "../services/sale.service";
 import { imeiCheckDigitValid } from "../services/inventory-units";
 import { confirmSaleSchema, convertOrderToSaleSchema } from "../schemas/sales.schema";

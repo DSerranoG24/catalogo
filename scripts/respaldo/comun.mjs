@@ -121,7 +121,8 @@ export function explain(output, conn, code) {
   const text = output.replace(/\r/g, ""), where = `${conn.host}:${conn.port}`;
   if (/no password supplied|no se proporcion. contrase/i.test(text)) return new RespaldoError("SIN_CONTRASENA", `No hay contraseña para ${where}. Revisa que pgpass.conf tenga una línea con ese servidor, puerto y usuario (docs/respaldo.md, paso 3).`);
   if (/password authentication failed|autentificaci.n password|SASL authentication failed|Tenant or user not found/i.test(text)) return new RespaldoError("CONTRASENA_RECHAZADA", `${where} rechazó el usuario o la contraseña. Revisa pgpass.conf (docs/respaldo.md, paso 3).`);
-  if (/could not translate host|connection to server|timeout expired|Connection refused|server closed the connection/i.test(text)) return new RespaldoError("SIN_CONEXION", `No se pudo conectar con ${where} o la conexión se cortó. Revisa internet, el servidor y el puerto. La conexión directa de Supabase (db.….supabase.co) necesita IPv6; el Session pooler, no.`);
+  // Los dos de «snapshot»: pg_dump sí entró, pero se cortó la sesión que sostenía la instantánea.
+  if (/could not translate host|connection to server|timeout expired|Connection refused|server closed the connection|SSL connection has been closed|SSL SYSCALL|could not (?:receive|send) data|connection (?:reset|timed out|not open)|lost synchronization|terminating connection|db_termination|DbHandler exited|invalid snapshot identifier|could not import the requested snapshot/i.test(text)) return new RespaldoError("SIN_CONEXION", `No se pudo conectar con ${where} o la conexión se cortó. Revisa internet, el servidor y el puerto. La conexión directa de Supabase (db.….supabase.co) necesita IPv6; el Session pooler, no.`);
   if (/No space left|could not write/i.test(text)) return new RespaldoError("SIN_ESPACIO", "No se pudo escribir la copia: revisa el espacio libre del disco.");
   const lines = text.split("\n").filter(line => /error|fatal/i.test(line) && !/DETAIL|DETALLE|CONTEXT|Failing row/i.test(line)).slice(0, 3).map(line => line.slice(0, 200));
   return new RespaldoError(code, `${{ RESTAURACION: "Falló la restauración", PG_DUMP: "Falló pg_dump", COPIA_ILEGIBLE: "La copia no se puede leer" }[code] ?? "Falló la consulta"}. ${lines.join(" ") || "Sin detalle."}`);
@@ -242,6 +243,21 @@ export async function openCopy(file) {
   catch { fail("SIN_HUELLA", `Falta la huella de ${path.basename(file)} o no se puede leer: no se puede comprobar esa copia.`); }
   if (await sha256(file) !== saved.sha256) fail("COPIA_DANADA", `${path.basename(file)} cambió después de crearse: está dañada o alguien la modificó. Usa otra copia.`);
   return saved;
+}
+
+/**
+ * T-3: repite el trabajo solo si se cortó la conexión (SIN_CONEXION): una espera por cada reintento. Un error de contraseña, de versión, de
+ * espacio o de la copia misma no se arregla repitiendo, y sale a la primera. `work` limpia lo suyo antes de fallar.
+ */
+export async function withRetries(work, { waits = [30_000, 120_000], sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), notice = () => undefined } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await work(attempt); }
+    catch (error) {
+      const wait = waits[attempt - 1];
+      if (wait === undefined || !(error instanceof RespaldoError) || error.code !== "SIN_CONEXION") throw error;
+      notice(attempt, wait); await sleep(wait);
+    }
+  }
 }
 
 // ---------- Registro ----------

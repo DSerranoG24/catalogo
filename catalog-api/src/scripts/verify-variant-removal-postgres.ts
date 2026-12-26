@@ -117,7 +117,7 @@ async function main() {
     });
 
     await check("An archived variant is in no list, search, figure, store nor cart; it does not move nor change; the database keeps date and author together", async () => {
-      const places = [`/inventory/products?q=azul`, `/inventory/search?q=azul`, `/inventory/search?q=forro`, "/inventory/products", "/inventory/items?q=forro", "/inventory/export?format=csv", "/store/products", `/public/catalogs/${owner.publicId}`];
+      const places = [`/inventory/products?q=azul`, `/inventory/search?q=azul`, `/inventory/search?q=forro`, "/inventory/products", "/inventory/items?q=forro", "/store/products", `/public/catalogs/${owner.publicId}`];
       for (const path of places) { const answer = await call("GET", path); assert.equal(answer.status, 200, `${path} ${answer.text.slice(0, 200)}`); assert.ok(!/Azul|Rojo|Lila/.test(answer.text), `${path} shows an archived variant`); if (path.startsWith("/inventory/") && !path.includes("azul")) assert.ok(/Verde/.test(answer.text), `${path} shows the active one`); }
       const summary = await ok("GET", "/inventory/summary"); assert.deepEqual([summary.products, summary.variants], [1, 1]);
       const ficha = await ok("GET", `/inventory/products/${product}`);

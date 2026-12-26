@@ -50,7 +50,7 @@ async function main() {
       const ids: string[] = [];
       for (const input of variants) {
         const sku = `SKU-${randomUUID().slice(0, 8)}`;
-        const item = await db.inventoryItem.create({ data: { userId: user.id, productId: reference.id, name, sku, barcode: `770${randomUUID().slice(0, 8)}`, condition: input.condition ?? "NEW",
+        const item = await db.inventoryItem.create({ data: { userId: user.id, productId: reference.id, name, sku, barcode: `BARRAS-${randomUUID().slice(0, 8)}`, condition: input.condition ?? "NEW",
           ...(input.color ? { attribute1Name: "Color", attribute1Value: input.color } : {}), stock: data.kind === "SERVICE" ? 0 : input.stock ?? 10, minimumStock: input.minimumStock ?? 0 } });
         if (input.price !== null) {
           await db.itemCommercialTerms.create({ data: { itemId: item.id, userId: user.id, unitSalePrice: input.price ?? 50_000n, referenceUnitCost: COST, ...input.offer } });
@@ -101,7 +101,7 @@ async function main() {
     const foreign = await add(other, "Ajeno", {}, [{}]);
     const [marble, red, noPhoto, , , blue] = cover.variants as [string, string, string, string, string, string];
 
-    const clean = (answer: Answer) => { for (const secret of [COST.toString(), "SKU-", "770", "35693803564", "minimumStock", '"stock"', "storagePath"]) assert.ok(!answer.text.replace(/"(url|imageUrl|logoUrl|id|productId|variantId|inventoryItemId)":"[^"]*"/g, "").includes(secret), `${secret} no es público`); };
+    const clean = (answer: Answer) => { for (const secret of [COST.toString(), "SKU-", "BARRAS-", "35693803564", "minimumStock", '"stock"', "storagePath"]) assert.ok(!answer.text.replace(/"(url|imageUrl|logoUrl|id|productId|variantId|inventoryItemId)":"[^"]*"/g, "").includes(secret), `${secret} no es público`); };
     const snapshot = async () => JSON.stringify(await Promise.all([db.inventoryItem.findMany({ orderBy: { id: "asc" } }), db.inventoryMovement.count(), db.inventoryProduct.findMany({ orderBy: { id: "asc" } }), db.catalog.findMany({ orderBy: { id: "asc" } })]));
 
     await check("Store: the three kinds of reference; only eligible references and variants, with their categories, prices and states", async () => {

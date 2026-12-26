@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { args, checkDumpVersion, compareFingerprints, connectionFromUrl, copyDate, copyName, dumpMajor, explain, pgEnv, readConfig, rotate } from "./comun.mjs";
+import { args, checkDumpVersion, compareFingerprints, connectionFromUrl, copyDate, copyName, dumpMajor, explain, pgEnv, readConfig, RespaldoError, rotate, withRetries } from "./comun.mjs";
 
 const day = (start, n) => { const d = new Date(`${start}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const copy = (date, time = "210000") => `vitrinaya-${date}_${time}.dump`;
@@ -105,4 +105,22 @@ test("configuración: fuera de git, sin contraseñas y con una sola base que se 
     assert.throws(() => readConfig(path.join(folder, "no.json")), code("CONFIGURACION"));
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
   assert.throws(() => args(["--clave", "secreta"], ["config"]), error => error.code === "ARGUMENTOS" && !error.message.includes("secreta"));
+});
+
+test("cortes de conexión: hasta 3 intentos con espera; otro error no se repite", async () => {
+  const conn = { host: "db.example.invalid", port: 5432 };
+  for (const text of ["pg_dump: error: query failed: server closed the connection unexpectedly", "SSL connection has been closed unexpectedly", "SSL SYSCALL error: EOF detected", "FATAL:  terminating connection due to administrator command", "could not receive data from server: Connection reset by peer", "pg_dump: error: query failed: ERROR:  invalid snapshot identifier: \"00000003-1\"", "pg_dump: error: query failed: ERROR:  could not import the requested snapshot"])
+    assert.equal(explain(text, conn, "PG_DUMP").code, "SIN_CONEXION", text);
+  assert.equal(explain("ERROR:  permission denied for table users", conn, "PG_DUMP").code, "PG_DUMP");
+  const run = async failures => {
+    const waits = [], tries = [];
+    const work = async attempt => { tries.push(attempt); const error = failures[attempt - 1]; if (error) throw new RespaldoError(error, "x"); return "lista"; };
+    const outcome = await withRetries(work, { sleep: async ms => { waits.push(ms); } }).catch(error => error.code);
+    return { outcome, tries: tries.length, waits };
+  };
+  assert.deepEqual(await run([]), { outcome: "lista", tries: 1, waits: [] });
+  assert.deepEqual(await run(["SIN_CONEXION", "SIN_CONEXION"]), { outcome: "lista", tries: 3, waits: [30_000, 120_000] });
+  assert.deepEqual(await run(["SIN_CONEXION", "SIN_CONEXION", "SIN_CONEXION", "SIN_CONEXION"]), { outcome: "SIN_CONEXION", tries: 3, waits: [30_000, 120_000] });
+  for (const code of ["CONTRASENA_RECHAZADA", "VERSION_PG_DUMP", "SIN_ESPACIO", "PG_DUMP", "COPIA_ILEGIBLE"]) assert.deepEqual(await run([code]), { outcome: code, tries: 1, waits: [] });
+  await assert.rejects(withRetries(async () => { throw new TypeError("otro"); }, { sleep: async () => undefined }), TypeError);
 });

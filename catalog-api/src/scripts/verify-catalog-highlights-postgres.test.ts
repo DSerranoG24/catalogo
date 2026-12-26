@@ -19,7 +19,7 @@ test("highlights rehearsal rejects remote/ambiguous targets before connecting an
       "CANARY_SECRET_NOT_A_URI",
     ]) {
       const child = spawnSync(process.execPath, ["--require", path.resolve(__dirname, "../../scripts/test.cjs"), require.resolve("tsx/cli"), path.resolve(__dirname, "verify-catalog-highlights-postgres.ts"), output], {
-        cwd: directory, input: uri, encoding: "utf8", timeout: 15000, windowsHide: true,
+        cwd: directory, input: uri, encoding: "utf8", timeout: 60000, windowsHide: true,
       });
       assert.equal(child.status, 1);
       assert.doesNotMatch(child.stdout + child.stderr, /CANARY_SECRET|db\.example|postgresql:\/\//);

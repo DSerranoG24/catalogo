@@ -58,7 +58,7 @@ SELECT status, count(*) AS ventas FROM "Sale" GROUP BY status ORDER BY status;
 SELECT id, "userId", count(*) AS repeticiones FROM "Sale" GROUP BY id, "userId" HAVING count(*) > 1;
 
 -- 7. Informativo: transacciones que podrían retrasar el bloqueo de "Sale".
-SELECT pid, state, now() - xact_start AS duracion FROM pg_stat_activity
+SELECT pid, state, (now() - xact_start)::text AS duracion FROM pg_stat_activity
  WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid() AND now() - xact_start > interval '1 minute';
 
 ROLLBACK;

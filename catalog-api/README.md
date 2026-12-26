@@ -9,7 +9,7 @@ en [Clientes: primera fase](docs/customers.md). La asociación opcional con vent
 internas y sus snapshots se documenta en [Clientes en ventas](docs/sale-customers.md).
 La acción privada de revisión y alta desde pedidos está en [Guardar comprador como cliente](docs/order-customers.md).
 
-Los esquemas Zod usados para validar las solicitudes son la fuente de verdad del contrato de entrada. Ejecuta `npm run contracts:generate` para generar `openapi.json` (OpenAPI 3.1) con esos esquemas y las operaciones principales. El documento se genera localmente y no hace falta instalar dependencias nuevas. Al agregar o cambiar un endpoint, actualiza el registro de operaciones en `src/scripts/generate-openapi.ts` y regenera el documento. La generación tipada del cliente del frontend queda como siguiente paso, después de completar la cobertura de respuestas y rutas.
+Los esquemas Zod usados para validar las solicitudes son la fuente de verdad del contrato de entrada. `npm run contracts:generate` los renueva dentro de `openapi.json` (OpenAPI 3.1) y **conserva las operaciones**, que se escriben a mano en ese archivo. Un esquema nuevo se registra en `src/scripts/generate-openapi.ts`. `npm test` falla si un esquema está atrasado o si se documenta una ruta que no existe. No todas las rutas están documentadas (por ejemplo, las de Compras).
 
 `JWT_SECRET` debe tener al menos 32 bytes aleatorios; la API rechaza secretos ausentes o más cortos al iniciar. Antes de desplegar este cambio, comprueba el requisito en el gestor de secretos de Render sin copiar el valor a archivos ni logs. Cambiar un secreto ya usado invalida las sesiones actuales.
 

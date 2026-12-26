@@ -34,7 +34,9 @@ try {
   const retired = [/["'`]\/products(?:[/"'`?]|$)/, /["'`]\/categories(?:[/"'`?]|$)/, /["'`]\/reviews(?:[/"'`?]|$)/, /["'`]\/product-images(?:[/"'`?]|$)/,
     /\/inventory\/publications/, /\/catalogs\/[^"'`]*\/featured/, /\/products\/[^"'`]*\/reviews/,
     // I-11: the «Hoja de inventario» and what only it called.
-    /\/inventory\/(?:workbook|batches|export)(?:[/"'`?]|$)/, /\/dashboard\/inventario\/(?:hoja|lotes)/];
+    /\/inventory\/(?:workbook|batches|export)(?:[/"'`?]|$)/, /\/dashboard\/inventario\/(?:hoja|lotes)/,
+    // T-3: the API of compatibilities before I-10. Of it only one model is read, GET /device-models/:id.
+    /["'`]\/device-brands/, /["'`]\/device-models(?!\/\$\{)/, /\/inventory\/items\/[^"'`]*\/compatib/];
   // The public detail of the store (/public/catalogs/:id/products/:id, lib/public-catalog.server.ts) is current: its reads are skipped.
   const offenders = files.flatMap(file => { const text = fs.readFileSync(file, "utf8").split("\n").filter(line => !line.includes("readPublic<")).join("\n"); return retired.filter(pattern => pattern.test(text)).map(pattern => `${path.relative(root, file)} ${pattern}`); });
   assert.deepEqual(offenders, [], "a live file calls a retired route of the API");

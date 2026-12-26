@@ -103,7 +103,7 @@ Para T-3: `test:store-brand-browser` falló una vez con tres pilas a la vez: lee
 
 **Desde F2c-8 (24/12/2026, rama `f2c-8`, migración `20261229100000_release_returned_identity`, sin aplicar en producción ni publicar):** pérdida por devolución e IMEI de un equipo devuelto ([contrato, 24](purchases-contract.md#24-f2c-8-pérdida-por-devolución-e-imei-de-un-equipo-devuelto), [runbook](despliegue-f2c-8.md)). Nueva `test:f2c-8-migration-postgres` (6 comprobaciones). `test:supplier-returns-postgres` suma dos (la pérdida en Inicio y el IMEI), y `test:supplier-returns-browser`, una por ancho.
 
-**Desde F4-8 (24/12/2026, rama `f4-8`, migración `20261228100000_service_estimates`, sin aplicar en producción ni publicar):** un solo informe por orden y valor estimado ([contrato, 24](service-contract.md#24-f4-8-un-solo-informe-por-orden-y-valor-estimado), [runbook](despliegue-f4-8.md)). Nuevas:
+**Desde F4-8 (24/12/2026, migración `20261228100000_service_estimates`, aplicada en producción por el dueño; publicada en `main` `8fb232c`):** un solo informe por orden y valor estimado ([contrato, 24](service-contract.md#24-f4-8-un-solo-informe-por-orden-y-valor-estimado), [runbook](despliegue-f4-8.md)). Nuevas:
 
 - `src/services/service-receipt-pdf.test.ts` (reescrita, 10 unitarias): el informe solo con la recepción, con el trabajo y completo; sin estimado y con el estimado cambiado; sin costos, colega, contraseña ni motivo.
 - `test:service-estimates-postgres` (7 comprobaciones por HTTP) y `test:f4-8-migration-postgres` (8: la [consulta previa](sql/verify-f4-8-preflight.sql) antes y después, corte y reintento, ninguna fila reescrita, [vuelta atrás](sql/f4-8-vuelta.sql) y otra vez, y las reglas de la base).
@@ -111,7 +111,43 @@ Para T-3: `test:store-brand-browser` falló una vez con tres pilas a la vez: lee
 
 Cambios en las que ya había: `service-orders`, `service-charges`, `service-extras`, `service-browser` y `service-extras-browser` leen el informe en lugar de los comprobantes; `s-3-migration` y `f4-1-migration` conocen la tabla y la columna nuevas; `business-members` exige 48 columnas de autor; `a-1a-migration` vuelve atrás F4-8 antes que lo demás; y `verify-downloads.mjs`, que el enlace de descarga está en `ReceiptSheet.tsx`.
 
-`openapi.json` se edita a mano: `contracts:generate` borra decenas de rutas que el generador no conoce. Aquí solo se fusionaron las de Servicio técnico.
+**Desde T-3 (24/12/2026, rama `t-3`, sin migración, sin publicar):** las operaciones de `openapi.json` se escriben a mano y `contracts:generate` renueva sus esquemas. `src/openapi.test.ts`, dentro de `npm test`, falla si un esquema está atrasado o si se documenta una ruta que no existe.
+
+- **Todas las suites de PostgreSQL:** `npm.cmd run test:postgres`, con la URL por la entrada estándar como cada una. `SUITES_PARALLEL=5` corre cinco a la vez (4 si no se dice); con nombres (`-- sales payables`), solo esas. `inventory-import`, `simple-compatibilities` y `platform-metrics` miden un tiempo y van solas al final. No corras a la vez las de navegador con el panel real: con el equipo sobrecargado, las pruebas de operaciones simultáneas pasan del tope de 5 segundos de una transacción. La salida de cada suite queda en una carpeta temporal, que el resumen nombra: un fallo no se pierde al repetir.
+- **La API publicada con las migraciones nuevas:** `npm.cmd run rehearse:previous-api -- <commit> <carpeta nueva>`. Ya extrae `scripts/respaldo` y `catalog-generator` del mismo commit y crea el repositorio de Git que pide `backup`; no hay que añadir nada a mano.
+- **Retiradas:** `test:inventory-batches-postgres`, con las rutas que probaba. `test:business-isolation-postgres` recorre ahora 264 rutas, 242 de un negocio.
+
+#### Pruebas intermitentes corregidas en T-3
+
+Ninguna era un fallo de la app.
+
+| Prueba | Causa | Corrección |
+|---|---|---|
+| `store-inventory` («770 no es público») | «770» coincidía por azar con un identificador o una fecha | El valor secreto es un texto que no puede coincidir |
+| `storage.test.ts` | Una firma de 1 segundo vencía antes de usarse | Firma de 60 segundos; la de 1 segundo solo prueba que vence |
+| `units-browser` y demás de navegador | El navegador tardaba en responder con el equipo cargado | Más plazo, y las esperas cuentan tiempo real y no intentos |
+| `expenses-browser` | Exigía que la lista de gastos se pidiera después de sincronizar. Las dos salen a la vez, y está bien: sincronizar solo crea pagos programados, nunca un gasto | Exige ese orden solo a las cifras y a los pagos programados |
+| `store-brand-browser` | Leía los productos antes de que respondiera el filtro | Espera los productos esperados |
+| `purchases-browser` («…») | Leía «último costo» mientras cargaba | Espera el dato |
+| `spare-parts-browser` (vista en T-3) | Filtraba «Stock bajo», que ahí no tiene productos, y pasaba solo si leía la lista anterior | Filtra «Agotados», que sí tiene, y espera la lista nueva |
+| Las 17 de navegador con el panel real (vista en T-3) | Si fallaban, el proceso no terminaba: Next se queda con el error y su vigilante sigue vivo | `light-photos-stack.mjs` limpia, muestra el error y termina con código 1 |
+| `price-cut`, `inventory-units` | La consulta previa devolvía una duración que Prisma no lee si otra suite tenía una transacción larga; `price-cut` además exigía que no la hubiera | Las consultas previas pasan la duración a texto, y la prueba admite transacciones de otras suites |
+| `simple-compatibilities`, `inventory-import`, `platform-metrics` | Miden un tiempo, o usan el tope de 30 segundos de la transacción, con otras suites a la vez | Van solas al final de `test:postgres` |
+| `platform-metrics` | Vaciaba sus datos borrando usuarios, y la base ya no lo permite | Vacía su propio esquema sin borrar usuarios uno por uno |
+| `c-2-migration`, `c-7b-migration` | Comparaban la tienda con todas sus columnas, también las nuevas | Comparan las que existían entonces |
+| `business-members` | Exigía 48 columnas de autor también a la API anterior | Cuenta las que conoce la API que se prueba |
+| `scheduled`, `inventory-v2-schema` («Ñ») | Ya corregidas o por la configuración del clúster local | Tres vueltas seguidas en verde |
+| Las tres unitarias que arrancan otro proceso (`verify-catalog-highlights`, `verify-catalog-theme` y `verify-platform-metrics`, vistas en T-3) | Le daban 15 segundos para arrancar | 60 segundos |
+| Cualquier suite de PostgreSQL con `P1002` (vista en T-3) | `migrate deploy` espera como mucho 10 segundos un bloqueo de toda la base, y con muchas suites a la vez no alcanza | Cada suite migra su propio esquema: en los ensayos no se usa ese bloqueo (`local-db-test-guard.ts`). En producción sigue igual |
+| `--public-themes` | Buscaba el botón de reseñas, retirado en C-8 | Sin reseñas, y con la referencia de las fichas grabada de nuevo |
+
+**Resultado (24/12/2026, clúster local desechable):**
+
+- **PostgreSQL, 74 suites:** en verde seis a la vez, en verde una por una (24 minutos), y en verde otra vez seis a la vez.
+- **Navegador, panel real, 17 suites:** dos vueltas seguidas en verde, tres a la vez. **Con API simulada, 24 suites:** dos vueltas seguidas en verde.
+- **`verify-ui-pilot.mjs`:** `--public-themes`, con todas las plantillas y paletas, pasa. `--public-store`, tres de tres: el fallo del carrito que estaba anotado en I-8c no se repite. Pide compilar con `NEXT_PUBLIC_CATALOG_API_URL=https://127.0.0.1:4317/api`.
+- **Límite conocido:** con PostgreSQL y el navegador real a la vez, el equipo no da abasto y fallan las suites que miden tiempo o cruzan operaciones simultáneas.
+
 
 Resultado: todas las suites de `f4-8`: PostgreSQL 75 de 75 (`expenses`, `services`, `c-2-migration`, `c-7b-migration` y `simple-compatibilities` fallaron con seis a la vez y pasaron al repetirlas con menos carga; `f4-1-migration`, tras adaptarla; `inventory-import`, aparte, como siempre); navegador 41 de 41 a la primera (17 con la API real y 24 con API simulada o compilada), sin archivos nuevos en Descargas; 570 unitarias de la API y su `build` (no tiene scripts `lint` ni `typecheck`; `build` es `tsc`); y `lint` (0 errores, 4 advertencias de siempre), `test` y `build` del panel.
 
@@ -272,6 +308,8 @@ En `npm.cmd test` de la API (416 pruebas): `app.test.ts` comprueba que ninguna r
 |---|---|---|
 | API: `npm.cmd test` | Dependencias y cliente Prisma generado. Sin `.env` ni base (sección anterior). | Suite declarada por [test.cjs](../catalog-api/scripts/test.cjs): esquemas, servicios, repositorios, HTTP loopback, autorización, PDF y límites. Usa dobles estrictos de persistencia/transacciones; no certifica PostgreSQL real ni Storage remoto. |
 | API: `npm.cmd run build` | Cliente Prisma generado (`npm.cmd run prisma:generate`). | TypeScript mediante `tsc`; no ejecuta compras ni migraciones. |
+| API: `npm.cmd run lint` | Dependencias de los dos paquetes: usa el ESLint del panel. | ESLint sobre `src` y `scripts`, con las excepciones temporales de `eslint.config.mjs`. |
+| API: `npm.cmd run typecheck` | Cliente Prisma generado. | TypeScript sin escribir archivos. |
 | Frontend: `npm.cmd run lint` | Dependencias instaladas. | ESLint; no verifica interacción o persistencia. |
 | Frontend: `npm.cmd run build` | Configuración local válida. | Compilación Next y TypeScript; no acredita conectividad de producción. |
 | Frontend: `npm.cmd test` | Dependencias instaladas. | Empieza por [las defensas ZIP y XML](../catalog-generator/scripts/verify-xlsx-defenses.mjs) que usa Importar / Exportar Excel (antes `verify-product-import.mjs`) y termina con [las rutas retiradas](../catalog-generator/scripts/verify-retired-routes.mjs) (C-8): redirección del panel, ninguna llamada a la API retirada y `/admin` con la API anterior y la nueva. El proxy real (Origin antes de leer, límites) está en `verify-inventory-sheet.mjs`. Sin PostgreSQL. |
@@ -312,16 +350,15 @@ Se ejecutan **de una en una** (comparten puertos) y sobre el `.next` ya construi
 - Borra la variable al terminar (`Remove-Item Env:NEXT_PUBLIC_CATALOG_API_URL`) y reconstruye: esos builds no se publican.
 - `--public-store` (C-4) recorre la tienda del inventario: tarjetas y detalle en todas las plantillas y paletas, y el flujo de variante, carrito, pedido y WhatsApp a 375 y 1280 px. Los datos están simulados. `scripts/verify-public-store.mjs`, dentro de `npm.cmd test`, comprueba la lectura de las respuestas.
 - `--public-variants` (C-9) recorre la ficha con 8 y con 67 variantes a 320, 375 y 1280 px, en las 7 plantillas con todas las paletas: buscar, ver todas, elegir, añadir al carrito, por compatibilidad, sin resultados con WhatsApp y solo con teclado. Mide el contraste de «Seguir explorando» y del botón principal, también con el puntero encima, y recorre la ficha en celulares de 568, 667 y 844 px de alto para comprobar que el botón de WhatsApp nunca tapa el selector (C-9b). Las únicas diferencias admitidas con la referencia son el color de esos dos textos (TECH y GRID sin paleta) y el botón de WhatsApp. Necesita `--variant-baseline scripts/visual-baselines/product-variants.json.gz` (estilos, cajas y píxeles de la ficha con 8 variantes, grabados antes de C-9); `--record-variant-baseline <archivo>` graba otra. Con `VARIANT_SCREENSHOTS=<carpeta fuera del repositorio>` guarda las capturas.
-- **`--public-themes` falla desde C-8** (visto el 14/12/2026 en `main`, `7e3b13f`): al comparar la ficha espera el botón de reseñas, que C-8 retiró («Historical review action identified»). Pendiente para T-3.
 - Para comparar con las referencias versionadas, descomprímelas y pásalas tal cual. Una grabada después de C-1 no sirve: la prueba repone la frase de existencias anterior a C-1.
 - `--public-cards` y `--public-themes` comparan el antes y el después de un cambio. **Antes** de tocar el catálogo público, graba la referencia con `--record-card-baseline <archivo>` o `--record-theme-baseline <archivo>`; después, compara con `--card-baseline <archivo>` o `--theme-baseline <archivo>`. Sin referencia fallan a propósito. Las referencias vigentes, grabadas antes de C-1, están en [visual-baselines](../catalog-generator/scripts/visual-baselines/README.md). El 07/12/2026 se grabó y comparó el mismo código: acredita que las pruebas funcionan, no que el aspecto sea igual al de octubre.
 - **Fallos intermitentes.** `BROWSER_CPU_THROTTLE=6` (procesador seis veces más lento) y `BROWSER_API_DELAY=300` (hasta 300 ms por respuesta) los reproducen en las pruebas que usan [private-panel-browser-fixture.mjs](../catalog-generator/scripts/private-panel-browser-fixture.mjs). Regla: después de una acción, esperar al valor (`waitFor`, `waitText`), no leerlo en el acto.
 
 ## Otros scripts disponibles
 
-La API declara `dev`, `start`, `contracts:generate`, `prisma:generate`, `prisma:migrate`, `prisma:migrate:deploy` y `prisma:studio`; el frontend declara `dev` y `start`. Son herramientas de desarrollo/operación, no pruebas. `contracts:generate` modifica el contrato generado y no cubre aún todas las rutas/respuestas. Las migraciones y Studio pueden modificar datos: no ejecutarlos como comprobaciones inocuas.
+La API declara `dev`, `start`, `contracts:generate`, `prisma:generate`, `prisma:migrate`, `prisma:migrate:deploy` y `prisma:studio`; el frontend declara `dev` y `start`. Son herramientas de desarrollo/operación, no pruebas. `contracts:generate` renueva los esquemas de `openapi.json`, que no documenta aún todas las rutas. Las migraciones y Studio pueden modificar datos: no ejecutarlos como comprobaciones inocuas.
 
-No hay scripts independientes `typecheck` en ninguno de los paquetes; ambos builds incluyen TypeScript. La API no declara `lint`. No instalar herramientas para suplir estos scripts durante una verificación.
+El panel no tiene `typecheck`: su build incluye TypeScript. La API tiene `lint` y `typecheck` desde T-3. No instalar herramientas para suplir estos scripts durante una verificación.
 
 La validación de esquema, `migrate status`, reproducción de migraciones, `migrate diff`, inspección de las cinco CHECK y restauración se ejecutan por separado en base aislada con el [procedimiento de migraciones](migrations.md#cómo-verificar-antes-de-aplicar). Prisma diff no acredita las CHECK no representadas por PSL.
 

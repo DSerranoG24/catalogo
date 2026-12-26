@@ -62,7 +62,7 @@ UNION ALL SELECT 'customer_credit_entries', count(*) FROM customer_credit_entrie
 UNION ALL SELECT 'customers', count(*) FROM customers;
 
 -- 5. Transacciones abiertas con más de un minuto (informativo).
-SELECT pid, state, now() - xact_start AS duracion FROM pg_stat_activity
+SELECT pid, state, (now() - xact_start)::text AS duracion FROM pg_stat_activity
  WHERE datname = current_database() AND xact_start IS NOT NULL AND now() - xact_start > interval '1 minute' AND pid <> pg_backend_pid();
 
 ROLLBACK;

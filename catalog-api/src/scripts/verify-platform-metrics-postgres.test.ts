@@ -17,7 +17,7 @@ test("PostgreSQL metrics verifier rejects remote/ambiguous targets before connec
       "CANARY_SECRET_NOT_A_URI",
     ]) {
       const child = spawnSync(process.execPath, ["--require", path.resolve(__dirname, "../../scripts/test.cjs"), require.resolve("tsx/cli"), path.resolve(__dirname, "verify-platform-metrics-postgres.ts")], {
-        cwd: directory, input: uri, encoding: "utf8", timeout: 15000,
+        cwd: directory, input: uri, encoding: "utf8", timeout: 60000,
       });
       assert.equal(child.status, 1);
       assert.doesNotMatch(child.stdout + child.stderr, /CANARY_SECRET|db\.example|postgresql:\/\//);

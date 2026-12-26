@@ -88,32 +88,6 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
     // Compare rendered sRGB channels, not equivalent CSS serialization formats.
     return evaluate(`(()=>{const rows=${JSON.stringify(snapshot)};const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});for(const row of rows)for(const i of [1,2,4,5,6,7,10]){ctx.clearRect(0,0,1,1);ctx.fillStyle=row[i];ctx.fillRect(0,0,1,1);row[i]=Array.from(ctx.getImageData(0,0,1,1).data)}return rows})()`);
   }
-  const reviewRegressions = [];
-  async function expectedSnapshot(expected, actual, kind) {
-    if (kind !== "detail") return expected;
-    const index = await evaluate(`[...document.querySelectorAll('main,main *')].filter(e=>!['SCRIPT','STYLE'].includes(e.tagName)&&!e.closest('a[href^="https://wa.me/"]')).indexOf(document.querySelector('button[type="submit"]'))`);
-    assert.ok(index >= 0 && expected[index]?.[0] === "BUTTON", "Historical review action identified");
-    // Only its authorized text/currentColor change is exempt; geometry/background stay exact.
-    return expected.map((row, i) => i === index ? row.map((value, column) => [1, 4, 5, 6, 7, 10].includes(column) ? actual[i][column] : value) : row);
-  }
-  async function verifyReview(template, width) {
-    for (const state of ["normal", "hover", "focus"]) {
-      const selector = 'button[type="submit"]';
-      await evaluate(`document.querySelector('${selector}').scrollIntoView({block:'center'})`);
-      if (state === "hover") {
-        const point = await evaluate(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-        await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-      } else {
-        await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
-        if (state === "focus") await evaluate(`document.querySelector('${selector}').focus()`);
-      }
-      await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
-      const audit = await evaluate(`(${auditThemeContrast.toString()})(${JSON.stringify(selector)},false)`);
-      assert.deepEqual(audit.failures, [], `${template}/${width}/NULL/review/${state}: contrast`);
-      assert.ok(audit.minimum >= 4.5);
-      reviewRegressions.push({ template, width, state, contrast: audit.minimum });
-    }
-  }
   for (const template of process.argv.includes("--theme-palettes-only") ? [] : templates) {
     for (const width of widths) {
       await command("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -124,7 +98,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
         const snapshot = await evaluate(snapshotExpression);
         if (recording) baseline[key] = snapshot;
         else {
-          const actual = await normalizeColors(snapshot), expected = await normalizeColors(await expectedSnapshot(baseline[key], snapshot, kind));
+          const actual = await normalizeColors(snapshot), expected = await normalizeColors(baseline[key]);
           const mismatch = actual.findIndex((row, i) => JSON.stringify(row) !== JSON.stringify(expected[i]));
           if (mismatch >= 0 || actual.length !== expected.length) {
             console.error(JSON.stringify({ key, index: mismatch, actual: snapshot[mismatch], expected: baseline[key][mismatch] }));
@@ -132,7 +106,6 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
           }
         }
         comparisons++;
-        if (!recording && kind === "detail") await verifyReview(template, width);
       }
     }
     console.log(`PASS ${template}: null preset, catalog/detail/empty+full cart, four widths`);
@@ -153,7 +126,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
           assert.equal(await evaluate("document.querySelector('main').hasAttribute('data-catalog-themed')"), false);
           if (!recording && kind === "cart-full") await evaluate(restoreStockSentence);
           const actual = await evaluate(snapshotExpression);
-          assert.deepEqual(await normalizeColors(actual), await normalizeColors(await expectedSnapshot(baseline[`${template}:320:${kind}`], actual, kind)), `${template}/${preset}/${kind}: unknown/absent/incompatible preset retains legacy appearance`);
+          assert.deepEqual(await normalizeColors(actual), await normalizeColors(baseline[`${template}:320:${kind}`]), `${template}/${preset}/${kind}: unknown/absent/incompatible preset retains legacy appearance`);
           fallbackComparisons++;
         }
       }
@@ -180,7 +153,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
             checked += contrast.checked;
             if (Number.isFinite(contrast.minimum)) minimumTextContrast = Math.min(minimumTextContrast, contrast.minimum);
             const selectors = kind === "catalog" ? ['[data-product-card] button', 'a[href="#productos"]', 'nav[aria-label="Filtrar por categoría"] button:nth-child(2)', 'input[type="search"]', 'select', 'button[aria-label="Página siguiente"]']
-              : kind === "detail" ? ['button[type="submit"]', 'button[aria-label="1 estrella"]', 'input[maxlength="60"]', 'button + a']
+              : kind === "detail" ? ['main button', 'main form input', 'button + a']
               : kind === "cart-full" ? ['button[type="submit"]', 'input[autocomplete="name"]', 'button[aria-label^="Quitar una unidad"]', 'button[aria-label^="Añadir una unidad"]'] : ['main section a'];
             selectors.push('a[href^="https://wa.me/"]');
             for (const selector of selectors) {
@@ -217,7 +190,7 @@ export async function verifyPublicThemes({ command, evaluate, poll, pause, base,
       }
     }
   }
-  const report = { recording, comparisons, fallbackComparisons, reviewRegressions, weight, previousWeight: baseline.weight, resolverChunks, paletteResults, artifacts: path.resolve(folder) };
+  const report = { recording, comparisons, fallbackComparisons, weight, previousWeight: baseline.weight, resolverChunks, paletteResults, artifacts: path.resolve(folder) };
   if (!recording) fs.writeFileSync(path.join(folder, "theme-results.json"), JSON.stringify(report, null, 2));
   return report;
 }

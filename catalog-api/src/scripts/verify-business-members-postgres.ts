@@ -1,6 +1,7 @@
 import "./local-db-test-guard";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { UUID, isolationFixture } from "./business-isolation-fixture";
 import { workday } from "./business-member-workday";
 import { requestAccountClosure } from "../services/account-closure.service";
@@ -14,7 +15,7 @@ import { requestAccountClosure } from "../services/account-closure.service";
  * Usage: '<postgresql://user@127.0.0.1:port/catalogo_test>' | node dist/scripts/verify-business-members-postgres.js. Never production.
  */
 /** Writes that change nothing that has an author: they only calculate, repeat what already is so, or are of the system. */
-const WITHOUT_TRACE = ["POST /customers/:id/reactivate", "POST /expenses/scheduled/sync", "POST /inventory/batches/:id/preview", "POST /inventory/compatibilities/own-model-check",
+const WITHOUT_TRACE = ["POST /customers/:id/reactivate", "POST /expenses/scheduled/sync", "POST /inventory/compatibilities/own-model-check",
   "POST /inventory/imports/:id/discard", "POST /inventory/imports/:id/review", "POST /orders/:orderId/customer-preview", "POST /supplier-returns/preview"];
 
 async function main() {
@@ -71,8 +72,11 @@ async function main() {
       const wrong: string[] = [];
       const columns = await db.$queryRaw<{ table: string; column: string }[]>`SELECT c.conrelid::regclass::text AS "table", a.attname AS "column" FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[2]
         WHERE c.contype = 'f' AND c.confrelid = 'business_members'::regclass AND c.connamespace = current_schema()::regnamespace`;
-      const authors = [...columns.map(row => ({ table: row.table.replaceAll('"', "").split(".").pop()!, column: row.column })), { table: "inventory_movements", column: "actorUserId" }];
-      assert.equal(authors.length, 23 + 1 + 22 + 1 + 1, "the authors of before, the movements, the ones of A-1c, the activity and the estimates of F4-8");
+      // Only the columns that this code knows: rehearse:previous-api runs it over a database with newer migrations.
+      const known = new Set(Prisma.dmmf.datamodel.models.flatMap(model => model.fields.map(field => `${model.dbName ?? model.name}.${field.dbName ?? field.name}`)));
+      const authors = [...columns.map(row => ({ table: row.table.replaceAll('"', "").split(".").pop()!, column: row.column })).filter(({ table, column }) => known.has(`${table}.${column}`)), { table: "inventory_movements", column: "actorUserId" }];
+      // The authors of before, the movements, the ones of A-1c, the activity and the estimates of F4-8: a table can only add more.
+      assert.ok(authors.length >= 23 + 1 + 22 + 1 + 1, `only ${authors.length} columns say who`);
       const place = (row: { table: string; text: string; id?: string }) => { const value = JSON.parse(row.text); return `${row.table} ${row.id ?? value.operationId}`; };
       const before = new Map((await rowsOf()).map(row => [place(row), JSON.parse(row.text)]));
       // What M has signed, before and after each write: a write that changes nothing of it left no trace of who did it.
@@ -81,13 +85,16 @@ async function main() {
       const watched = async (route: string, send: () => ReturnType<typeof call>) => {
         const was = await signature(), answer = await send(), name = route.replace(UUID, ":id");
         if (answer.status < 300 && (!route.startsWith("GET ") || route.includes("export"))) (await signature() === was ? untraced : traced).add(name);
-        // Who did it is not in the answers yet (contract, 15): only where it already was, the history of an order and of the compatibilities.
-        if (/"actorId"/.test(answer.text) && !/\/service-orders|compatibility-events/.test(name)) wrong.push(`${name} answers actorId`);
+        // Who did it is not in the answers yet (contract, 15): only where it already was, the history of an order.
+        if (/"actorId"/.test(answer.text) && !/\/service-orders/.test(name)) wrong.push(`${name} answers actorId`);
         return answer;
       };
       await workday(f, inA, A.ids, (who, route, url, body) => watched(route, () => call(who, route, url, body)));
       for (const { route, url, body } of REFERENCES) { const answer = await watched(route, () => call(inA, route, withIds(url ?? route.split(" ")[1]!, A.ids), body(input(A.ids, A.ids)))); if (answer.status === 401 || answer.status === 403 || answer.status >= 500) wrong.push(`${route} ${answer.status} ${answer.text.slice(0, 160)}`); }
       for (const route of f.controlOrder()) { const answer = await watched(route, () => ask(inA, route, A.ids, A.ids)); if (f.refused(answer)) wrong.push(`${route} ${answer.status} ${answer.text.slice(0, 160)}`); }
+      // Last: a new import takes the place of the one in progress, which the walk uses.
+      const imported = await watched("POST /inventory/imports/preview", () => call(inA, "POST /inventory/imports/preview", "/inventory/imports/preview", { importId: randomUUID(), rows: [{ row: 2, values: { product: "Importado del equipo", variant: "Única", sku: "EQ-IMPORTADO", price: "1000" } }] }));
+      assert.equal(imported.status, 200, imported.text.slice(0, 300));
       const signed = new Map<string, number>();
       for (const row of await rowsOf()) for (const { column } of authors.filter(author => author.table === row.table)) {
         const now = JSON.parse(row.text), was = before.get(place(row));
@@ -112,7 +119,7 @@ async function main() {
       return { answers: await answers!, waiting };
     };
     // One write for each handler of errors.
-    const WRITES = ["PATCH /customers/:id", "PATCH /inventory/products/:id", "POST /inventory/items/:id/movements", "POST /device-brands/:id/names", "PATCH /expenses/:id", "PATCH /suppliers/:id", "POST /service-orders/:id/notes", "PUT /inventory/variants/:id/offer"];
+    const WRITES = ["PATCH /customers/:id", "PATCH /inventory/products/:id", "POST /inventory/items/:id/movements", "POST /inventory/variants/:id/compatibilities/remove", "PATCH /expenses/:id", "PATCH /suppliers/:id", "POST /service-orders/:id/notes", "PUT /inventory/variants/:id/offer"];
     await check("Deactivated while its request waits: refused with a 403, nothing written, and its session goes on in its own business", () => failures(async () => {
       const wrong: string[] = [], known = WRITES.filter(route => withId.includes(route)); assert.deepEqual(known, WRITES);
       for (let from = 0; from < known.length; from += 4) {

@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { z } from "zod";
 import { authenticatePerson } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { accountClosureSchema } from "../schemas/account-closure.schema";

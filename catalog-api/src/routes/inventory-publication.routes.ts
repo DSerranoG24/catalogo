@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { authenticate } from "../middlewares/auth.middleware";
 import type { AuthenticatedRequest } from "../types/auth.types";
 import { makeInventoryPublicationService } from "../services/inventory-publication.service";
@@ -8,7 +8,7 @@ import { businessUnavailable, inBusiness } from "../config/business-context";
 /** The photos of the variants (Inventario). C-8 retired «Publicar en catálogo»: /publications answers 404. */
 export function makeInventoryPublicationRouter() {
   const router = Router(); const service = makeInventoryPublicationService();
-  const wrap = (fn: (userId: string, request: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: any) => {
+  const wrap = (fn: (userId: string, request: AuthenticatedRequest) => Promise<unknown>) => async (req: AuthenticatedRequest, res: Response) => {
     if (!req.user) return res.sendStatus(401);
     try { return res.json({ result: await inBusiness(req, business => fn(business, req)) }); }
     catch (error) {

@@ -88,7 +88,7 @@ SELECT (SELECT count(*) FROM "SaleLine") AS lineas_de_venta, (SELECT coalesce(su
 --        (SELECT count(*) FROM store_category_settings) AS ajustes_de_categoria, (SELECT count(*) FROM business_profiles) AS negocios;
 
 -- 9. Transacciones abiertas con más de un minuto (idealmente 0 filas).
-SELECT pid, state, now() - xact_start AS duracion, left(query, 60) AS consulta
+SELECT pid, state, (now() - xact_start)::text AS duracion, left(query, 60) AS consulta
   FROM pg_stat_activity
  WHERE xact_start IS NOT NULL AND now() - xact_start > interval '1 minute' AND pid <> pg_backend_pid()
  ORDER BY duracion DESC;

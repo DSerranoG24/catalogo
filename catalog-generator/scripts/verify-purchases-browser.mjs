@@ -79,6 +79,8 @@ await lightPhotosStack(async ({ db, owner, evaluate, poll, viewport, go, command
   // 4. An inactive supplier: the purchase says so and «Reactivar» lets it go on with the same form.
   await go("/dashboard/compras/nueva", "document.querySelector('#purchase-supplier-search')");
   await pickSupplier("distribuidora", sur.id); await pickVariant("Cargador", charger.variantId);
+  // «…» is shown while the last cost with this supplier loads.
+  await poll(() => evaluate(`/\\d/.test(document.querySelector('[data-line="${charger.variantId}"] [data-last-cost]')?.textContent??'')`), 30000, "last cost");
   assert.match(await evaluate(`document.querySelector('[data-line="${charger.variantId}"] [data-last-cost]').textContent.replace(/\u00a0/g,' ')`), /\$ 9\.500/, "the last cost with this supplier");
   assert.equal(await evaluate(`document.querySelector('[data-line="${charger.variantId}"] input[id^=cost-]').value`), "9.500", "and it fills the cost");
   const version = (await db.supplier.findUniqueOrThrow({ where: { id: sur.id } })).version;
